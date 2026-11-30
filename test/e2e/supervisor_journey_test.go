@@ -76,8 +76,6 @@ type supervisorHarness struct {
 	// codexHome is CODEX_HOME for the server and the child, for the same
 	// reason as claudeConfigDir.
 	codexHome string
-	// abandoned holds coordinators a simulated crash left open.
-	abandoned []*supervisor.Coordinator
 	// updates, when set, serves the next start through the runtime server
 	// with these update options, so the update scheduler runs checks and
 	// installs as on a real server; nil serves the bare handler.
@@ -139,9 +137,6 @@ func (h *supervisorHarness) init(mutate ...func(*supervisor.Options)) {
 	t.Cleanup(func() {
 		h.stopServer()
 		_ = h.coord.Close()
-		for _, c := range h.abandoned {
-			_ = c.Close()
-		}
 		h.sessions.Shutdown()
 	})
 }
@@ -223,13 +218,13 @@ func (h *supervisorHarness) restart() {
 }
 
 // crash simulates a server process dying mid-flight: the old coordinator is
-// abandoned without Close, so its provider keeps running and its
-// turn-in-flight record stays, and a new coordinator boots over the same
+// abandoned, so it writes nothing more while its provider keeps running and
+// its turn-in-flight record stays, and a new coordinator boots over the same
 // state directory.
 func (h *supervisorHarness) crash(mutate ...func(*supervisor.Options)) {
 	h.t.Helper()
 	h.stopServer()
-	h.abandoned = append(h.abandoned, h.coord)
+	h.coord.Abandon()
 	h.start(mutate...)
 }
 

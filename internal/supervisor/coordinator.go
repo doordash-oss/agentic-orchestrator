@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -248,6 +249,8 @@ type Coordinator struct {
 	interrupt      *interruptAttempt
 	closed         bool
 	subs           map[*Subscription]struct{}
+	// abandoned fences every write once Abandon ran.
+	abandoned atomic.Bool
 }
 
 type rebuildProbe struct {
@@ -1683,7 +1686,7 @@ func (c *Coordinator) watchExit(sess ports.SessionView, sessionID string) {
 	<-sess.Done()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.sessionID != sessionID {
+	if c.abandoned.Load() || c.sessionID != sessionID {
 		return
 	}
 	c.applyExitLocked(sess.Status() != ports.SessionFailed)
@@ -1777,7 +1780,7 @@ func (c *Coordinator) interruptGrace(attempt *interruptAttempt, sess ports.Sessi
 	case <-timer.C:
 	}
 	c.mu.Lock()
-	if c.interrupt != attempt || c.sessionID != sessionID {
+	if c.abandoned.Load() || c.interrupt != attempt || c.sessionID != sessionID {
 		c.mu.Unlock()
 		return
 	}
@@ -1860,6 +1863,17 @@ func (c *Coordinator) Close() error {
 	return c.store.close()
 }
 
+// Abandon stops the coordinator as if its process died: it stops observing
+// its provider and writes nothing more, leaving the provider running and
+// every persisted record as it was. Tests use it to simulate a crash.
+func (c *Coordinator) Abandon() {
+	c.abandoned.Store(true)
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	_ = c.store.close()
+}
+
 // generationObserver routes one generation's session output into the
 // coordinator. Any provider output completes the launch handshake.
 type generationObserver struct {
@@ -1872,11 +1886,17 @@ type generationObserver struct {
 
 func (o *generationObserver) ObserveSessionMessage(sessionID string, msg llm.SDKMessage) {
 	o.once.Do(func() { close(o.handshake) })
+	if o.c.abandoned.Load() {
+		return
+	}
 	o.observeShellChanges(sessionID, msg)
 	o.c.observeMessage(o.generation, sessionID, msg)
 }
 
 func (o *generationObserver) ObserveControlAnswer(sessionID string, answer ports.ControlAnswer) {
+	if o.c.abandoned.Load() {
+		return
+	}
 	o.c.observeAnswer(o.generation, sessionID, answer)
 }
 
@@ -2083,7 +2103,7 @@ func (c *Coordinator) observeCompactionLocked(gen int64, sessionID string, bound
 		payload, err := capture.CaptureCompaction(ctx, nativeID)
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.conv.Generation != gen || c.sessionID != sessionID {
+		if c.abandoned.Load() || c.conv.Generation != gen || c.sessionID != sessionID {
 			return
 		}
 		if err != nil || len(payload) == 0 {

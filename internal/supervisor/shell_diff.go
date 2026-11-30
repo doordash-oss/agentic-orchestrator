@@ -554,7 +554,7 @@ func (o *generationObserver) pollShellDiff(sessionID, turn string, stop chan str
 				return
 			}
 			o.c.mu.Lock()
-			live := o.c.conv.Generation == o.generation && o.c.sessionID == sessionID && o.c.currentTurnLocked() == turn && o.c.lifecycle != LifecycleStopped && o.c.lifecycle != LifecycleIdle && o.c.lifecycle != LifecycleFailed
+			live := !o.c.abandoned.Load() && o.c.conv.Generation == o.generation && o.c.sessionID == sessionID && o.c.currentTurnLocked() == turn && o.c.lifecycle != LifecycleStopped && o.c.lifecycle != LifecycleIdle && o.c.lifecycle != LifecycleFailed
 			o.c.mu.Unlock()
 			if !live {
 				o.stopShellDiffLocked()

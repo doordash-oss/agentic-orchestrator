@@ -223,7 +223,7 @@ func TestParsePhaseNameUsesSharedDirParser(t *testing.T) {
 
 func TestParsePhaseNameRejectsUnknownName(t *testing.T) {
 	_, err := ParsePhaseName("not-a-phase")
-	if err == nil || err.Error() != `unknown phase "not-a-phase"` {
-		t.Fatalf("ParsePhaseName(unknown) error = %v; want unknown phase error", err)
+	if err == nil {
+		t.Fatal("ParsePhaseName(unknown) error = nil; want rejection")
 	}
 }

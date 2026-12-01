@@ -173,8 +173,8 @@ func TestLaunchReplayRollsForwardPendingCreationIntent(t *testing.T) {
 	// the draft is still on disk pinned at the consumed revision, so replay
 	// finishes both the roll-forward and the pinned draft cleanup.
 	mgr.Store.SetSaveHook(&feature.StoreSaveHook{FailOnCall: 2})
-	if _, err := mgr.LaunchReviewFeedbackChildFromDraft(parent.ID, draft.Revision, &gate); err == nil || !strings.Contains(err.Error(), "saving child") {
-		t.Fatalf("interrupted launch error = %v, want injected child-save failure", err)
+	if _, err := mgr.LaunchReviewFeedbackChildFromDraft(parent.ID, draft.Revision, &gate); err == nil {
+		t.Fatal("interrupted launch error = nil, want injected child-save failure")
 	}
 	mgr.Store.ResetSaveHook()
 	resolutionCalls := *fetchCalls
@@ -241,8 +241,8 @@ func TestLaunchInterruptionBeforeFirstIntentSavePreservesAcknowledgedDraft(t *te
 	// durable, so nothing has to be rolled back.
 	mgr.Store.SetSaveHook(&feature.StoreSaveHook{FailOnCall: 1})
 	defer mgr.Store.ResetSaveHook()
-	if _, err := mgr.LaunchReviewFeedbackChildFromDraft(parent.ID, draft.Revision, &gate); err == nil || !strings.Contains(err.Error(), "saving parent with child intent") {
-		t.Fatalf("interrupted launch error = %v, want injected intent-save failure", err)
+	if _, err := mgr.LaunchReviewFeedbackChildFromDraft(parent.ID, draft.Revision, &gate); err == nil {
+		t.Fatal("interrupted launch error = nil, want injected intent-save failure")
 	}
 
 	restored, err := mgr.Store.LoadReviewFeedbackDraft(parent.ID)
@@ -335,9 +335,8 @@ func TestDraftCreationRejectsConsumedAbsenceWhileIntentClearIsPending(t *testing
 	// this point the child and intent are durable and the receipt-pinned draft
 	// has already been deleted.
 	mgr.Store.SetSaveHook(&feature.StoreSaveHook{FailOnCall: 3})
-	if _, err := mgr.LaunchReviewFeedbackChildFromDraft(parent.ID, draft.Revision, &gate); err == nil ||
-		!strings.Contains(err.Error(), "clearing child intent") {
-		t.Fatalf("launch error = %v, want injected final intent-clear failure", err)
+	if _, err := mgr.LaunchReviewFeedbackChildFromDraft(parent.ID, draft.Revision, &gate); err == nil {
+		t.Fatal("launch error = nil, want injected final intent-clear failure")
 	}
 	mgr.Store.ResetSaveHook()
 

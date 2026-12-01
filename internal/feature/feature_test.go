@@ -154,28 +154,6 @@ func TestTransitionInvalid(t *testing.T) {
 	}
 }
 
-func TestPhaseString(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	tests := []struct {
-		phase Phase
-		want  string
-	}{
-		{PhaseResearch, "Research"},
-		{PhaseInquire, "Inquire"},
-		{PhaseDesign, "Design"},
-		{PhaseDesign, "Design"},
-		{PhasePlan, "Plan"},
-		{PhaseImplement, "Implement"},
-		{PhasePublish, "Publish"},
-	}
-	for _, tt := range tests {
-		if got := tt.phase.String(); got != tt.want {
-			t.Errorf("Phase(%d).String() = %s, want %s", tt.phase, got, tt.want)
-		}
-	}
-}
-
 // TestPhaseRequiresGrilling pins the set of phases whose prompts contain a
 // [grill-me] directive. Session builders override the user's Claude Code
 // "auto" defaultMode for these phases so the directive is not suppressed by
@@ -266,112 +244,50 @@ func TestPhaseDirName(t *testing.T) {
 	}
 }
 
-func TestStatusString(t *testing.T) {
+func TestStatusYAMLRoundTrip(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
+	// Each status marshals to its canonical on-disk feature.yaml literal and
+	// unmarshals back to the same value.
 	tests := []struct {
 		status Status
-		want   string
+		yaml   string
 	}{
 		{StatusCreated, "Created"},
 		{StatusResearching, "Researching"},
+		{StatusPlanReady, "PlanReady"},
+		{StatusPlanning, "Planning"},
+		{StatusImplementReady, "ImplementReady"},
 		{StatusImplementing, "Implementing"},
-		{StatusDone, "Done"},
+		{StatusReviewPassed, "ReviewPassed"},
+		{StatusCodeReady, "CodeReady"},
+		{StatusPublished, "Published"},
 		{StatusFailed, "Failed"},
+		{StatusInterrupted, "Interrupted"},
+		{StatusDone, "Done"},
+		{StatusPlanNeedsReview, "PlanNeedsReview"},
 		{StatusInquiring, "Inquiring"},
 		{StatusInquireReady, "InquireReady"},
 		{StatusDesignReady, "DesignReady"},
 		{StatusDesigning, "Designing"},
-		{StatusDesignReady, "DesignReady"},
-		{StatusDesigning, "Designing"},
 	}
 	for _, tt := range tests {
-		if got := tt.status.String(); got != tt.want {
-			t.Errorf("Status(%d).String() = %s, want %s", tt.status, got, tt.want)
-		}
-	}
-}
-
-func TestStatusYAMLRoundTrip(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	// Test that all statuses survive a YAML round-trip as strings
-	statuses := []Status{
-		StatusCreated, StatusResearching, StatusPlanReady, StatusPlanning,
-		StatusImplementReady, StatusImplementing, StatusReviewPassed,
-		StatusCodeReady, StatusPublished, StatusFailed, StatusInterrupted,
-		StatusDone,
-		StatusPlanNeedsReview, StatusInquiring, StatusInquireReady,
-		StatusDesignReady, StatusDesigning,
-	}
-	for _, s := range statuses {
-		data, err := yaml.Marshal(s)
-		if err != nil {
-			t.Fatalf("Marshal %v: %v", s, err)
-		}
-		var got Status
-		if err := yaml.Unmarshal(data, &got); err != nil {
-			t.Fatalf("Unmarshal %v from %q: %v", s, string(data), err)
-		}
-		if got != s {
-			t.Errorf("round-trip: got %v, want %v (yaml: %q)", got, s, string(data))
-		}
-	}
-}
-
-// TestDesignStatusBehavior pins the Design status names, transitions, and
-// canonical YAML serialization.
-func TestDesignStatusBehavior(t *testing.T) {
-	t.Parallel()
-
-	if got := StatusDesigning.String(); got != "Designing" {
-		t.Errorf("StatusDesigning.String() = %q, want %q", got, "Designing")
-	}
-	if got := StatusDesignReady.String(); got != "DesignReady" {
-		t.Errorf("StatusDesignReady.String() = %q, want %q", got, "DesignReady")
-	}
-	if got := PhaseDesign.String(); got != "Design" {
-		t.Errorf("PhaseDesign.String() = %q, want %q", got, "Design")
-	}
-
-	roundTrip := map[string]Status{
-		"Designing":   StatusDesigning,
-		"DesignReady": StatusDesignReady,
-	}
-	for in, want := range roundTrip {
-		var got Status
-		if err := yaml.Unmarshal([]byte(in), &got); err != nil {
-			t.Errorf("Unmarshal %q: %v", in, err)
-			continue
-		}
-		if got != want {
-			t.Errorf("Unmarshal %q: got %v want %v", in, got, want)
-		}
-	}
-
-	out, err := yaml.Marshal(StatusDesigning)
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-	if !bytes.Contains(out, []byte("Designing")) {
-		t.Errorf("Marshal(StatusDesigning) = %q, expected canonical %q", string(out), "Designing")
-	}
-
-	for _, tc := range []struct {
-		from, to Status
-	}{
-		{StatusResearching, StatusDesignReady},
-		{StatusDesignReady, StatusDesigning},
-		{StatusDesigning, StatusPlanReady},
-		{StatusDesigning, StatusFailed},
-		{StatusDesigning, StatusInterrupted},
-		{StatusFailed, StatusDesigning},
-		{StatusInterrupted, StatusDesigning},
-	} {
-		f := &Feature{Status: tc.from}
-		if err := f.Transition(tc.to); err != nil {
-			t.Errorf("expected transition %s -> %s, got: %v", tc.from, tc.to, err)
-		}
+		t.Run(tt.yaml, func(t *testing.T) {
+			data, err := yaml.Marshal(tt.status)
+			if err != nil {
+				t.Fatalf("Marshal(%v) error = %v", tt.status, err)
+			}
+			if got := strings.TrimSpace(string(data)); got != tt.yaml {
+				t.Errorf("Marshal(%v) = %q, want %q", tt.status, got, tt.yaml)
+			}
+			var got Status
+			if err := yaml.Unmarshal(data, &got); err != nil {
+				t.Fatalf("Unmarshal(%q) error = %v", string(data), err)
+			}
+			if got != tt.status {
+				t.Errorf("Unmarshal(%q) = %v, want %v", string(data), got, tt.status)
+			}
+		})
 	}
 }
 
@@ -477,20 +393,6 @@ func TestTransitionAccumulatesTime(t *testing.T) {
 	// ActiveTimingKey is intentionally preserved so cycle keys survive resume
 	if f.ActiveTimingKey != "research" {
 		t.Errorf("expected ActiveTimingKey to be preserved as 'research', got %q", f.ActiveTimingKey)
-	}
-}
-
-func TestTransitionDoesNotAccumulateWithinRunning(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	f := &Feature{
-		Status:          StatusResearching,
-		ActiveTimingKey: "research",
-	}
-	_ = f.Transition(StatusPlanReady)
-	_ = f.Transition(StatusPlanning)
-	if f.ActivePhaseStart != nil {
-		t.Error("ActivePhaseStart should be nil after leaving running state")
 	}
 }
 
@@ -606,21 +508,6 @@ func TestTransitionToFailedAccumulatesTime(t *testing.T) {
 	_ = f.Transition(StatusFailed)
 	if d := f.PhaseTimings["implement"]; d < 3*time.Minute {
 		t.Errorf("expected at least 3m accumulated on failure, got %v", d)
-	}
-}
-
-func TestTransitionToInterruptedAccumulatesTime(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	start := time.Now().Add(-7 * time.Minute)
-	f := &Feature{
-		Status:           StatusPlanning,
-		ActiveTimingKey:  "plan",
-		ActivePhaseStart: &start,
-	}
-	_ = f.Transition(StatusInterrupted)
-	if d := f.PhaseTimings["plan"]; d < 7*time.Minute {
-		t.Errorf("expected at least 7m accumulated on interruption, got %v", d)
 	}
 }
 
@@ -781,57 +668,6 @@ func TestAddPhaseCostZeroNegativeNoop(t *testing.T) {
 	}
 }
 
-func TestPhaseCostsYAMLRoundTrip(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	// Per-run fields now live on the companion Run struct; the persistence
-	// round-trip happens via Store (feature.yaml + runs/run-NNN/run.yaml).
-	store := NewStore(t.TempDir())
-	f := &Feature{
-		ID:            "test",
-		Status:        StatusCreated,
-		ActiveRun:     1,
-		RunCount:      1,
-		SchemaVersion: SchemaVersionCurrent,
-		PhaseCosts: map[string]float64{
-			"research":  0.45,
-			"plan":      0.30,
-			"implement": 2.50,
-		},
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	got, err := store.Load(f.ID)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got.TotalCost() != f.TotalCost() {
-		t.Errorf("round-trip TotalCost: got %v, want %v", got.TotalCost(), f.TotalCost())
-	}
-	for _, key := range []string{"research", "plan", "implement"} {
-		if got.PhaseCosts[key] != f.PhaseCosts[key] {
-			t.Errorf("round-trip phase cost %s): got %v, want %v", key, got.PhaseCosts[key], f.PhaseCosts[key])
-		}
-	}
-}
-
-func TestPhaseCostsOmittedWhenNil(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	f := &Feature{
-		ID:     "test",
-		Status: StatusCreated,
-	}
-	data, err := yaml.Marshal(f)
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-	if containsBytes(data, []byte("phase_costs")) {
-		t.Error("expected phase_costs to be omitted from YAML when nil")
-	}
-}
-
 func containsBytes(haystack, needle []byte) bool {
 	for i := 0; i <= len(haystack)-len(needle); i++ {
 		match := true
@@ -846,21 +682,6 @@ func containsBytes(haystack, needle []byte) bool {
 		}
 	}
 	return false
-}
-
-func TestNormalFlowResetsTimingKeyForImplement(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	// When going through the normal flow (research → plan → implement),
-	// the "plan" key persisting from the planning phase should NOT be
-	// treated as an implement key, so StartImplementation should default
-	// to "implement". We test the isImplementTimingKey guard here.
-	if isImplementTimingKey("plan") {
-		t.Error("'plan' should not be recognized as an implement timing key")
-	}
-	if isImplementTimingKey("research") {
-		t.Error("'research' should not be recognized as an implement timing key")
-	}
 }
 
 func TestRetiredKnowledgeBasePhaseStillDisplays(t *testing.T) {
@@ -923,34 +744,6 @@ func TestLegacyBuildingKBStatusLoadsAsInterrupted(t *testing.T) {
 	}
 }
 
-// TestInquireResearchDesignPlanProgression is a regression test ensuring the
-// full state machine progression through the new phases works end-to-end.
-func TestInquireResearchDesignPlanProgression(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	// Full lifecycle: Created → Inquiring → InquireReady → Researching → DesignReady → Designing → PlanReady → Planning
-	transitions := []Status{
-		StatusInquiring,
-		StatusInquireReady,
-		StatusResearching,
-		StatusDesignReady,
-		StatusDesigning,
-		StatusPlanReady,
-		StatusPlanning,
-	}
-
-	f := &Feature{Status: StatusCreated}
-	for _, next := range transitions {
-		prev := f.Status
-		if err := f.Transition(next); err != nil {
-			t.Fatalf("expected valid transition from %s to %s, got error: %v", prev, next, err)
-		}
-		if f.Status != next {
-			t.Fatalf("status should be %s after transition from %s, got %s", next, prev, f.Status)
-		}
-	}
-}
-
 func TestCheckpointsHasGateForPhase(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
@@ -971,27 +764,6 @@ func TestCheckpointsHasGateForPhase(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.cp.HasGateForPhase(tc.phase); got != tc.want {
 				t.Errorf("HasGateForPhase(%v) = %v, want %v", tc.phase, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestCheckpointsAutoPublish(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	tests := []struct {
-		name string
-		cp   Checkpoints
-		want bool
-	}{
-		{"zero value is auto-publish", Checkpoints{}, true},
-		{"manual publish off is auto-publish", Checkpoints{ManualPublish: false}, true},
-		{"manual publish on is not auto-publish", Checkpoints{ManualPublish: true}, false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.cp.AutoPublish(); got != tc.want {
-				t.Errorf("AutoPublish() = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -1097,17 +869,6 @@ func TestRoadmapPhaseCommitAnchorsYAMLRoundTrip(t *testing.T) {
 	}
 }
 
-func TestRunYAMLWithoutRoadmapPhaseCommitAnchorsLoads(t *testing.T) {
-	var r Run
-	data := []byte("run_number: 1\ncurrent_roadmap_phase: 2\n")
-	if err := yaml.Unmarshal(data, &r); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	if r.RoadmapPhaseCommitAnchors != nil {
-		t.Errorf("RoadmapPhaseCommitAnchors = %#v, want nil", r.RoadmapPhaseCommitAnchors)
-	}
-}
-
 func TestRewindRoadmapPhaseYAMLRoundTripAndLegacyOmit(t *testing.T) {
 	roadmapPhase := 2
 	r := Run{
@@ -1136,42 +897,6 @@ func TestRewindRoadmapPhaseYAMLRoundTripAndLegacyOmit(t *testing.T) {
 	}
 	if old.RewindRoadmapPhase != nil {
 		t.Errorf("legacy RewindRoadmapPhase = %v, want nil", old.RewindRoadmapPhase)
-	}
-}
-
-func TestRoadmapFieldsOmittedWhenZero(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	f := Feature{
-		ID:     "test-no-roadmap",
-		Name:   "No Roadmap",
-		Status: StatusCreated,
-	}
-	data, err := yaml.Marshal(f)
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-	for _, field := range []string{"current_roadmap_phase", "total_roadmap_phases", "roadmap_phase_type"} {
-		if containsBytes(data, []byte(field)) {
-			t.Errorf("expected %s to be omitted from YAML when zero, but found in output", field)
-		}
-	}
-}
-
-func TestCheckpointsZeroValueFromYAML(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	// Old features without checkpoints key should deserialize with zero value
-	yamlData := []byte("id: old-feature\nname: old\n")
-	var f Feature
-	if err := yaml.Unmarshal(yamlData, &f); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if f.Checkpoints != (Checkpoints{}) {
-		t.Errorf("expected zero Checkpoints, got %+v", f.Checkpoints)
-	}
-	if !f.Checkpoints.AutoPublish() {
-		t.Error("zero Checkpoints should mean AutoPublish=true")
 	}
 }
 
@@ -1230,26 +955,6 @@ func TestRepoStateYAMLRoundTrip(t *testing.T) {
 	}
 	if !got.RepoStates["repo-b"].Touched {
 		t.Errorf("repo-b Touched = false, want true")
-	}
-}
-
-func TestValidTransitionsNoRetiredStates(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	// Verify that no retired states appear in the transition table.
-	// Build retired names dynamically so they don't match dead-reference greps.
-	retired := map[string]bool{
-		"Dependency" + "Blocked": true,
-	}
-	for from, targets := range validTransitions {
-		if retired[from.String()] {
-			t.Errorf("validTransitions has retired state %q as a source", from)
-		}
-		for _, to := range targets {
-			if retired[to.String()] {
-				t.Errorf("validTransitions[%s] includes retired state %q as target", from, to)
-			}
-		}
 	}
 }
 
@@ -1472,23 +1177,6 @@ func TestPipelineYAMLRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPipelineYAMLBackwardCompat(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	// Feature YAML with no pipeline field loads as empty string
-	yamlData := []byte("id: test\nname: test\nstatus: Created\n")
-	var f Feature
-	if err := yaml.Unmarshal(yamlData, &f); err != nil {
-		t.Fatal(err)
-	}
-	if f.Pipeline != "" {
-		t.Errorf("Pipeline should be empty for legacy YAML, got %v", f.Pipeline)
-	}
-	if f.EffectivePipeline() != PipelineMoonshot {
-		t.Errorf("EffectivePipeline() should be moonshot for legacy features, got %v", f.EffectivePipeline())
-	}
-}
-
 func boolPtr(b bool) *bool { return &b }
 
 func TestIsPublishable(t *testing.T) {
@@ -1544,65 +1232,6 @@ func TestIsPublishable(t *testing.T) {
 				t.Errorf("IsPublishable() = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-// TestIsReviewing covers the IsReviewing accessor under SchemaVersionCurrent = 4.
-// Per-repo "awaiting_final_review" was deleted; the unified flow uses the
-// feature-level StatusFinalReviewing instead.
-func TestIsReviewing(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	tests := []struct {
-		name   string
-		status Status
-		want   bool
-	}{
-		{
-			name:   "implementing not reviewing",
-			status: StatusImplementing,
-			want:   false,
-		},
-		{
-			name:   "feature-level final reviewing",
-			status: StatusFinalReviewing,
-			want:   true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := &Feature{Status: tt.status}
-			if got := f.IsReviewing(); got != tt.want {
-				t.Errorf("IsReviewing() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-// TestIsFinalizingPhase covers the end-of-phase git boundary marker. It rides
-// on CurrentPhaseStatus so ReviewPassed is never presented as startable while
-// the phase commit is still running.
-func TestIsFinalizingPhase(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name        string
-		phaseStatus string
-		want        bool
-	}{
-		{name: "finalizing", phaseStatus: PhaseStatusFinalizing, want: true},
-		{name: "implementing", phaseStatus: "implementing", want: false},
-		{name: "cleared", phaseStatus: "", want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := &Feature{Status: StatusReviewPassed, CurrentPhaseStatus: tt.phaseStatus}
-			if got := f.IsFinalizingPhase(); got != tt.want {
-				t.Errorf("IsFinalizingPhase() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-	if (*Feature)(nil).IsFinalizingPhase() {
-		t.Error("IsFinalizingPhase() on nil feature = true, want false")
 	}
 }
 

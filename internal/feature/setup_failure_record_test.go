@@ -53,6 +53,9 @@ func TestManagerSetupFailureStoresCanonicalRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
+	if loaded.ID != f.ID || loaded.Slug != f.Slug || loaded.ActiveRun != 1 || loaded.RunCount != 1 {
+		t.Fatalf("feature identity changed after failure: id=%q slug=%q active=%d count=%d", loaded.ID, loaded.Slug, loaded.ActiveRun, loaded.RunCount)
+	}
 	if loaded.Status != feature.StatusFailed {
 		t.Fatalf("Status = %s, want Failed", loaded.Status)
 	}
@@ -93,6 +96,13 @@ func TestManagerSetupFailureStoresCanonicalRecord(t *testing.T) {
 	}
 	if task.Error.Context.Command == nil || len(task.Error.Context.Command.LogPaths) != 1 || task.Error.Context.Command.LogPaths[0] != setup.LatestLogPath {
 		t.Fatalf("task record command block = %+v, want the setup log path %q", task.Error.Context.Command, setup.LatestLogPath)
+	}
+	logBytes, err := os.ReadFile(setup.LatestLogPath)
+	if err != nil {
+		t.Fatalf("read setup log: %v", err)
+	}
+	if logText := string(logBytes); !strings.Contains(logText, "setup failed on worktree:test-repo") || !strings.Contains(logText, "git worktree add failed") {
+		t.Fatalf("setup log missing failure diagnostic:\n%s", logText)
 	}
 
 	if owner := loaded.FailedSetupTask(); owner == nil || owner.Key != "worktree:test-repo" {

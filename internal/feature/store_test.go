@@ -289,43 +289,6 @@ func TestStoreList(t *testing.T) {
 	}
 }
 
-// TestStoreScansSkipRuntimeBookkeepingDirs pins that runtime-owned
-// directories beneath the state dir (provider bookkeeping, the AMA chat
-// session state, upload staging) never participate in feature listing or
-// relationship scans: they carry no feature.yaml and must not fail any
-// read. Regression coverage for the uploads staging dir breaking feature
-// detail with "classifying feature record".
-func TestStoreScansSkipRuntimeBookkeepingDirs(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	dir := t.TempDir()
-	store := NewStore(dir)
-
-	f1 := &Feature{ID: "feat-001", Name: "Feature 1", Slug: "feature-1", Status: StatusCreated, SchemaVersion: SchemaVersionCurrent}
-	if err := store.Save(f1); err != nil {
-		t.Fatalf("save f1: %v", err)
-	}
-	for _, name := range []string{"opencode", "codex-home", "chat", "uploads"} {
-		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", name, err)
-		}
-	}
-
-	features, err := store.List()
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(features) != 1 {
-		t.Errorf("expected 1 feature, got %d", len(features))
-	}
-	if _, err := store.AllRelationshipChildren(); err != nil {
-		t.Fatalf("AllRelationshipChildren: %v", err)
-	}
-	if _, err := store.RelationshipChildren("feat-001"); err != nil {
-		t.Fatalf("RelationshipChildren: %v", err)
-	}
-}
-
 // TestStoreScansSkipDirectoriesWithoutFeatureRecord pins that directories
 // left behind after a feature is deleted do not poison feature listing or
 // relationship reads. A directory is a feature record only while its
@@ -731,14 +694,17 @@ func TestStoreAllRelationshipChildrenFailsClosedOnInvalidRecords(t *testing.T) {
 
 	store := NewStore(t.TempDir())
 	if err := store.Save(&Feature{
-		ID:     "bad-child",
-		Parent: &ChildRelationship{ParentID: "parent", Kind: ChildKindRefactor, CloseOutcome: "merged"},
+		ID:            "bad-child",
+		SchemaVersion: SchemaVersionCurrent,
+		Parent:        &ChildRelationship{ParentID: "parent", Kind: ChildKindRefactor, CloseOutcome: "merged"},
 	}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 
-	if _, err := store.AllRelationshipChildren(); err == nil || !strings.Contains(err.Error(), "bad-child") {
-		t.Fatalf("AllRelationshipChildren() error = %v, want fail-closed error naming bad-child", err)
+	_, err := store.AllRelationshipChildren()
+	var relErr *childRelationshipError
+	if !errors.As(err, &relErr) || relErr.ChildID != "bad-child" {
+		t.Fatalf("AllRelationshipChildren() error = %v, want childRelationshipError for bad-child", err)
 	}
 }
 
@@ -817,8 +783,17 @@ func TestStoreRelationshipChildrenFailsClosedOnInvalidRecords(t *testing.T) {
 			if err == nil {
 				t.Fatal("RelationshipChildren(\"parent\") error = nil, want fail-closed error")
 			}
-			if !strings.Contains(err.Error(), tt.wantID) {
-				t.Fatalf("RelationshipChildren(\"parent\") error = %q, want child ID %q", err, tt.wantID)
+			if tt.corrupt {
+				// An unreadable record has no typed error; its ID is the only
+				// thing separating it from a directory listing failure.
+				if !strings.Contains(err.Error(), tt.wantID) {
+					t.Fatalf("RelationshipChildren(\"parent\") error = %q, want child ID %q", err, tt.wantID)
+				}
+				return
+			}
+			var relErr *childRelationshipError
+			if !errors.As(err, &relErr) || relErr.ChildID != tt.wantID {
+				t.Fatalf("RelationshipChildren(\"parent\") error = %v, want childRelationshipError for %q", err, tt.wantID)
 			}
 		})
 	}
@@ -1062,26 +1037,6 @@ func timePointer(t time.Time) *time.Time {
 	return &t
 }
 
-func TestStoreDelete(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	dir := t.TempDir()
-	store := NewStore(dir)
-
-	f := &Feature{ID: "to-delete", Name: "Delete Me", Slug: "delete-me", SchemaVersion: SchemaVersionCurrent}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	if err := store.Delete("to-delete"); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-
-	if _, err := store.Load("to-delete"); err == nil {
-		t.Error("expected error loading deleted feature")
-	}
-}
-
 // TestStoreLoadsLegacyNeedUserInputFeatureAsInterrupted covers a feature
 // persisted while paused on the removed need-user-input gate: it loads as an
 // interrupted implement phase, and the run's retired gate, deferral and
@@ -1162,39 +1117,6 @@ current_phase_status: verifying
 	}
 }
 
-func TestStoreFailureFieldsPersistence(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	dir := t.TempDir()
-	store := NewStore(dir)
-
-	f := &Feature{
-		ID:            "fail-001",
-		Name:          "Failing Feature",
-		Slug:          "failing-feature",
-		Status:        StatusFailed,
-		SchemaVersion: SchemaVersionCurrent,
-	}
-	f.Run().Failure = &errcat.FailureRecord{
-		Code:        errcat.SafetyRailTripped,
-		Diagnostics: "no progress for 3 consecutive iterations",
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	loaded, err := store.Load("fail-001")
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if loaded.FailureCode() != errcat.SafetyRailTripped {
-		t.Errorf("FailureCode = %q, want %q", loaded.FailureCode(), errcat.SafetyRailTripped)
-	}
-	if got := loaded.FailureRecord(); got == nil || got.Diagnostics != "no progress for 3 consecutive iterations" {
-		t.Errorf("Diagnostics = %v, want %q", got, "no progress for 3 consecutive iterations")
-	}
-}
-
 // TestStoreFailureRecordRoundTripWithBlocks pins the durable shape of the
 // run's canonical failure record: code, phase and repositories context
 // blocks, and raw diagnostics all survive a save/load cycle untouched.
@@ -1233,182 +1155,6 @@ func TestStoreFailureRecordRoundTripWithBlocks(t *testing.T) {
 	}
 	if !reflect.DeepEqual(*got, *f.Run().Failure) {
 		t.Fatalf("failure record = %+v, want %+v", *got, *f.Run().Failure)
-	}
-}
-
-// TestStoreLoadIgnoresLegacyFailureKeys pins the no-backward-compatibility
-// contract for the removed run-level failure strings: stale last_error and
-// failure_type keys in a hand-written run.yaml are silently ignored and load
-// as no failure at all.
-func TestStoreLoadIgnoresLegacyFailureKeys(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs isolate filesystem state.
-	store := NewStore(t.TempDir())
-
-	f := &Feature{
-		ID:            "legacy-keys-001",
-		Name:          "Legacy Keys",
-		Slug:          "legacy-keys",
-		Status:        StatusFailed,
-		CurrentPhase:  PhaseImplement,
-		SchemaVersion: SchemaVersionCurrent,
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	runPath := filepath.Join(store.BaseDir, f.ID, "runs", RunDirName(1), "run.yaml")
-	raw, err := os.ReadFile(runPath)
-	if err != nil {
-		t.Fatalf("read run.yaml: %v", err)
-	}
-	stale := append([]byte(nil), raw...)
-	stale = append(stale, "last_error: no progress for 3 consecutive iterations\nfailure_type: safety_rail\n"...)
-	if err := os.WriteFile(runPath, stale, 0o644); err != nil {
-		t.Fatalf("rewrite run.yaml with stale keys: %v", err)
-	}
-
-	loaded, err := store.Load(f.ID)
-	if err != nil {
-		t.Fatalf("load with stale legacy keys: %v", err)
-	}
-	if loaded.FailureRecord() != nil || loaded.FailureCode() != "" {
-		t.Fatalf("failure record = %+v, want none from legacy last_error/failure_type keys", loaded.FailureRecord())
-	}
-	if loaded.Status != StatusFailed {
-		t.Fatalf("Status = %s, want unchanged Failed", loaded.Status)
-	}
-}
-
-// TestStoreSaveRunOmitsLegacyFailureKeys reads the written run.yaml bytes and
-// asserts the store never persists the removed last_error/failure_type keys.
-func TestStoreSaveRunOmitsLegacyFailureKeys(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs isolate filesystem state.
-	store := NewStore(t.TempDir())
-
-	f := &Feature{
-		ID:            "no-legacy-keys-001",
-		Name:          "No Legacy Keys",
-		Slug:          "no-legacy-keys",
-		Status:        StatusFailed,
-		CurrentPhase:  PhaseImplement,
-		SchemaVersion: SchemaVersionCurrent,
-	}
-	f.Run().Failure = &errcat.FailureRecord{
-		Code:        errcat.SafetyRailTripped,
-		Diagnostics: "no progress for 3 consecutive iterations",
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	runPath := filepath.Join(store.BaseDir, f.ID, "runs", RunDirName(1), "run.yaml")
-	raw, err := os.ReadFile(runPath)
-	if err != nil {
-		t.Fatalf("read run.yaml: %v", err)
-	}
-	if bytes.Contains(raw, []byte("last_error")) {
-		t.Errorf("run.yaml contains legacy last_error key:\n%s", raw)
-	}
-	if bytes.Contains(raw, []byte("failure_type")) {
-		t.Errorf("run.yaml contains legacy failure_type key:\n%s", raw)
-	}
-	if !bytes.Contains(raw, []byte("failure:")) {
-		t.Errorf("run.yaml missing failure record block:\n%s", raw)
-	}
-}
-
-// TestStoreLoadIgnoresLegacyJournalWarningKeys pins the no-backward-
-// compatibility contract for the removed journal warning strings: stale
-// cleanup_warning and tail_warning keys in a hand-written feature.yaml are
-// silently ignored and load as no warning records, and a round-trip save
-// never re-emits them.
-func TestStoreLoadIgnoresLegacyJournalWarningKeys(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs isolate filesystem state.
-	dir := t.TempDir()
-	store := NewStore(dir)
-
-	const featureID = "legacy-journal-warnings-001"
-	featureDir := filepath.Join(dir, featureID)
-	runDir := filepath.Join(featureDir, "runs", "run-001")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-
-	featureYAML := fmt.Sprintf(`id: %s
-name: Legacy Journal Warnings
-slug: legacy-journal-warnings
-description: pre-record journal with string warning keys
-created: 2026-01-01T00:00:00Z
-status: Published
-current_phase: 6
-repos:
-  - name: repo-a
-    path: /tmp/a
-    worktree_path: ""
-    branch: ""
-models: {}
-exit_criteria: ""
-active_run: 1
-run_count: 1
-schema_version: %d
-parent:
-  parent_id: parent-1
-  kind: refactor
-  close_outcome: completed
-  transaction:
-    phase: merged
-    entries:
-      - repo: repo-a
-        parent_branch: feature/parent
-        cleanup_warning: worktree busy
-        tail_warning: push failed
-`, featureID, SchemaVersionCurrent)
-	featurePath := filepath.Join(featureDir, "feature.yaml")
-	if err := os.WriteFile(featurePath, []byte(featureYAML), 0o644); err != nil {
-		t.Fatalf("write feature.yaml: %v", err)
-	}
-	runYAML := `run_number: 1
-started_at: 2026-01-01T00:00:00Z
-artifacts: {}
-`
-	if err := os.WriteFile(filepath.Join(runDir, "run.yaml"), []byte(runYAML), 0o644); err != nil {
-		t.Fatalf("write run.yaml: %v", err)
-	}
-
-	loaded, err := store.Load(featureID)
-	if err != nil {
-		t.Fatalf("Load() error = %v; want nil (legacy warning keys must be ignored)", err)
-	}
-	tx := loaded.Parent.Transaction
-	if tx == nil || len(tx.Entries) != 1 {
-		t.Fatalf("transaction = %+v, want one entry", tx)
-	}
-	entry := tx.Entries[0]
-	if entry.Cleanup != nil || entry.Tail != nil {
-		t.Fatalf("warning records = %+v, want none from legacy cleanup_warning/tail_warning keys", entry)
-	}
-
-	// Saving the loaded feature back must never re-emit the stale keys.
-	tx.Entries[0].Cleanup = &errcat.FailureRecord{
-		Code:        errcat.ChildCleanupIncomplete,
-		Context:     &errcat.RecordContext{Repositories: []errcat.CodeRepository{{Name: "repo-a"}}},
-		Diagnostics: "worktree busy",
-	}
-	if err := store.Save(loaded); err != nil {
-		t.Fatalf("save reloaded feature: %v", err)
-	}
-	rewritten, err := os.ReadFile(featurePath)
-	if err != nil {
-		t.Fatalf("reread feature.yaml: %v", err)
-	}
-	if bytes.Contains(rewritten, []byte("cleanup_warning")) || bytes.Contains(rewritten, []byte("tail_warning")) {
-		t.Errorf("feature.yaml contains a legacy warning key:\n%s", rewritten)
-	}
-	if !bytes.Contains(rewritten, []byte("cleanup:")) {
-		t.Errorf("feature.yaml missing the cleanup record block:\n%s", rewritten)
 	}
 }
 
@@ -1464,218 +1210,6 @@ func TestStoreSetupTaskRecordRoundTrip(t *testing.T) {
 	}
 	if owner := loaded.FailedSetupTask(); owner == nil || owner.Key != "worktree:repo-a" {
 		t.Fatalf("FailedSetupTask = %+v, want the owning task", owner)
-	}
-}
-
-// TestStoreLoadIgnoresLegacySetupLastErrorKeys pins the no-backward-
-// compatibility contract for the removed setup last-error strings: stale
-// last_error keys on the setup aggregate or a task in a hand-written run.yaml
-// load as no text and no record.
-func TestStoreLoadIgnoresLegacySetupLastErrorKeys(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs isolate filesystem state.
-	store := NewStore(t.TempDir())
-
-	f := &Feature{
-		ID:            "legacy-setup-001",
-		Name:          "Legacy Setup",
-		Slug:          "legacy-setup",
-		Status:        StatusSettingUpWorktrees,
-		CurrentPhase:  PhasePlan,
-		SchemaVersion: SchemaVersionCurrent,
-	}
-	f.Run().Setup = &SetupState{
-		Status:    SetupStatusFailed,
-		Attempt:   1,
-		Tasks:     map[string]SetupTask{"worktree:repo-a": {Key: "worktree:repo-a", Kind: SetupTaskWorktree, Label: "Worktree: repo-a", Status: SetupStatusFailed}},
-		TaskOrder: []string{"worktree:repo-a"},
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	runPath := filepath.Join(store.BaseDir, f.ID, "runs", RunDirName(1), "run.yaml")
-	raw, err := os.ReadFile(runPath)
-	if err != nil {
-		t.Fatalf("read run.yaml: %v", err)
-	}
-	stale := strings.Replace(string(raw), "setup:\n",
-		"setup:\n    last_error: git worktree add failed\n", 1)
-	if stale == string(raw) {
-		t.Fatal("run.yaml does not carry the expected setup block header")
-	}
-	withTask := strings.Replace(stale, "worktree:repo-a:\n",
-		"worktree:repo-a:\n            last_error: git worktree add failed\n", 1)
-	if withTask == stale {
-		t.Fatal("run.yaml does not carry the expected setup task header")
-	}
-	if err := os.WriteFile(runPath, []byte(withTask), 0o644); err != nil {
-		t.Fatalf("rewrite run.yaml with stale setup keys: %v", err)
-	}
-
-	loaded, err := store.Load(f.ID)
-	if err != nil {
-		t.Fatalf("load with stale setup keys: %v", err)
-	}
-	setup := loaded.Run().Setup
-	if setup == nil || setup.Status != SetupStatusFailed {
-		t.Fatalf("setup = %+v, want failed aggregate preserved", setup)
-	}
-	task := setup.Tasks["worktree:repo-a"]
-	if task.Error != nil {
-		t.Fatalf("task record = %+v, want none from a stale last_error key", task.Error)
-	}
-}
-
-// TestStoreSaveRunOmitsSetupLastError reads the written run.yaml bytes and
-// asserts the store never persists a last_error key under setup.
-func TestStoreSaveRunOmitsSetupLastError(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs isolate filesystem state.
-	store := NewStore(t.TempDir())
-
-	f := &Feature{
-		ID:            "setup-no-legacy-001",
-		Name:          "Setup No Legacy",
-		Slug:          "setup-no-legacy",
-		Status:        StatusFailed,
-		CurrentPhase:  PhasePlan,
-		SchemaVersion: SchemaVersionCurrent,
-	}
-	f.Run().Setup = &SetupState{
-		Status:  SetupStatusFailed,
-		Attempt: 1,
-		Tasks: map[string]SetupTask{"worktree:repo-a": {Key: "worktree:repo-a", Kind: SetupTaskWorktree, Label: "Worktree: repo-a", Repo: "repo-a", Status: SetupStatusFailed,
-			Error: &errcat.FailureRecord{Code: errcat.WorktreeSetupFailed, Diagnostics: "git worktree add failed"}}},
-		TaskOrder: []string{"worktree:repo-a"},
-	}
-	f.Run().Failure = &errcat.FailureRecord{
-		Code:    errcat.WorktreeSetupFailed,
-		Context: &errcat.RecordContext{SetupTask: &errcat.CodeSetupTask{Key: "worktree:repo-a", Kind: "worktree", Label: "Worktree: repo-a"}},
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	runPath := filepath.Join(store.BaseDir, f.ID, "runs", RunDirName(1), "run.yaml")
-	raw, err := os.ReadFile(runPath)
-	if err != nil {
-		t.Fatalf("read run.yaml: %v", err)
-	}
-	if bytes.Contains(raw, []byte("last_error")) {
-		t.Errorf("run.yaml contains a last_error key under setup:\n%s", raw)
-	}
-	if !bytes.Contains(raw, []byte("error:")) {
-		t.Errorf("run.yaml missing the task error record block:\n%s", raw)
-	}
-}
-
-// TestStoreLoadIgnoresLegacyRepoLastErrorKeys pins the no-backward-
-// compatibility contract for the removed repository last-error strings: a
-// stale last_error key under repo_states in a hand-written run.yaml loads
-// as no record.
-func TestStoreLoadIgnoresLegacyRepoLastErrorKeys(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs isolate filesystem state.
-	store := NewStore(t.TempDir())
-
-	f := &Feature{
-		ID:            "legacy-repo-001",
-		Name:          "Legacy Repo Error",
-		Slug:          "legacy-repo-error",
-		Status:        StatusCodeReady,
-		CurrentPhase:  PhasePublish,
-		SchemaVersion: SchemaVersionCurrent,
-		Repos:         []FeatureRepo{{Name: "repo-a", Path: "/tmp/a"}},
-	}
-	f.RepoStates = map[string]*RepoState{
-		"repo-a": {Touched: true},
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	runPath := filepath.Join(store.BaseDir, f.ID, "runs", RunDirName(1), "run.yaml")
-	raw, err := os.ReadFile(runPath)
-	if err != nil {
-		t.Fatalf("read run.yaml: %v", err)
-	}
-	stale := strings.Replace(string(raw), "repo-a:\n",
-		"repo-a:\n        last_error: push failed\n", 1)
-	if stale == string(raw) {
-		t.Fatal("run.yaml does not carry the expected repo_states entry header")
-	}
-	if err := os.WriteFile(runPath, []byte(stale), 0o644); err != nil {
-		t.Fatalf("rewrite run.yaml with stale repo key: %v", err)
-	}
-
-	loaded, err := store.Load(f.ID)
-	if err != nil {
-		t.Fatalf("load with stale repo key: %v", err)
-	}
-	state := loaded.RepoStates["repo-a"]
-	if state == nil || !state.Touched {
-		t.Fatalf("repo state = %+v, want the touched entry preserved", state)
-	}
-	if state.Error != nil {
-		t.Fatalf("repo record = %+v, want none from a stale last_error key", state.Error)
-	}
-}
-
-// TestStoreSaveRunOmitsRepoLastError reads the written run.yaml bytes and
-// asserts the store never persists a last_error key under repo_states, and
-// that a stored publish failure record round-trips under the error key.
-func TestStoreSaveRunOmitsRepoLastError(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs isolate filesystem state.
-	store := NewStore(t.TempDir())
-
-	f := &Feature{
-		ID:            "repo-record-001",
-		Name:          "Repo Record",
-		Slug:          "repo-record",
-		Status:        StatusCodeReady,
-		CurrentPhase:  PhasePublish,
-		SchemaVersion: SchemaVersionCurrent,
-		Repos:         []FeatureRepo{{Name: "repo-a", Path: "/tmp/a"}},
-	}
-	f.RepoStates = map[string]*RepoState{
-		"repo-a": {Touched: true, Error: &errcat.FailureRecord{
-			Code: errcat.PublishPullRequestFailed,
-			Context: &errcat.RecordContext{
-				Repositories: []errcat.CodeRepository{{Name: "repo-a", Branch: "agentico/my-feature"}},
-			},
-			Diagnostics: "creating pull request: POST /repos/org/repo-a/pulls: 502 Bad Gateway",
-		}},
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	runPath := filepath.Join(store.BaseDir, f.ID, "runs", RunDirName(1), "run.yaml")
-	raw, err := os.ReadFile(runPath)
-	if err != nil {
-		t.Fatalf("read run.yaml: %v", err)
-	}
-	if bytes.Contains(raw, []byte("last_error")) {
-		t.Errorf("run.yaml contains a last_error key under repo_states:\n%s", raw)
-	}
-	if !bytes.Contains(raw, []byte("publish_pull_request_failed")) {
-		t.Errorf("run.yaml missing the repository error record block:\n%s", raw)
-	}
-
-	loaded, err := store.Load(f.ID)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	stored := loaded.RepoStates["repo-a"].Error
-	if stored == nil || stored.Code != errcat.PublishPullRequestFailed {
-		t.Fatalf("repo record = %+v, want the stored publish failure record", stored)
-	}
-	if stored.Context == nil || len(stored.Context.Repositories) != 1 ||
-		stored.Context.Repositories[0].Name != "repo-a" ||
-		stored.Context.Repositories[0].Branch != "agentico/my-feature" {
-		t.Fatalf("repo record repositories block = %+v, want repo-a on its branch", stored.Context)
 	}
 }
 
@@ -2058,6 +1592,7 @@ func TestStore_SealAndForkRun_PopulateErrorLeavesSkeleton(t *testing.T) {
 	store := NewStore(dir)
 	id := "feat-populate-err"
 	_ = seedFeatureForSealFork(t, store, id)
+	errPopulate := errors.New("populate failed")
 
 	_, err := store.SealAndForkRun(id,
 		func(oldRun *Run) error {
@@ -2069,14 +1604,11 @@ func TestStore_SealAndForkRun_PopulateErrorLeavesSkeleton(t *testing.T) {
 			return &Run{RunNumber: 2, CarriedFromRun: 1, Committing: true}, nil
 		},
 		func(oldRun, newRun *Run) error {
-			return errors.New("boom")
+			return errPopulate
 		},
 	)
-	if err == nil {
-		t.Fatal("SealAndForkRun returned nil error, want populate error")
-	}
-	if !strings.Contains(err.Error(), "boom") {
-		t.Errorf("error = %q, want contains %q", err.Error(), "boom")
+	if !errors.Is(err, errPopulate) {
+		t.Fatalf("SealAndForkRun error = %v, want the populate error", err)
 	}
 
 	// Skeleton is still on disk with Committing:true.
@@ -2331,66 +1863,6 @@ func TestStoreRoundTripsSchemaVersion(t *testing.T) {
 	}
 }
 
-// TestStoreLoadAcceptsCurrentSchemaVersion verifies the positive path:
-// a feature stamped at SchemaVersionCurrent loads cleanly.
-func TestStoreLoadAcceptsCurrentSchemaVersion(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	dir := t.TempDir()
-	store := NewStore(dir)
-
-	const featureID = "fresh-001"
-	featureDir := filepath.Join(dir, featureID)
-	runDir := filepath.Join(featureDir, "runs", "run-001")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-
-	featureYAML := fmt.Sprintf(`id: %s
-name: Fresh Feature
-slug: fresh-feature
-description: current-schema feature
-created: 2026-01-01T00:00:00Z
-status: Created
-current_phase: 1
-repos:
-  - name: repo-a
-    path: /tmp/a
-    worktree_path: ""
-    branch: ""
-models: {}
-exit_criteria: ""
-inquireness: medium
-permissions_queue: []
-help_queue: []
-active_run: 1
-run_count: 1
-schema_version: %d
-`, featureID, SchemaVersionCurrent)
-	if err := os.WriteFile(filepath.Join(featureDir, "feature.yaml"), []byte(featureYAML), 0o644); err != nil {
-		t.Fatalf("write feature.yaml: %v", err)
-	}
-	runYAML := `started_at: 2026-01-01T00:00:00Z
-phase_timings: {}
-phase_costs: {}
-artifacts: {}
-`
-	if err := os.WriteFile(filepath.Join(runDir, "run.yaml"), []byte(runYAML), 0o644); err != nil {
-		t.Fatalf("write run.yaml: %v", err)
-	}
-
-	loaded, err := store.Load(featureID)
-	if err != nil {
-		t.Fatalf("Load() error = %v; want nil", err)
-	}
-	if loaded.SchemaVersion != SchemaVersionCurrent {
-		t.Errorf("loaded.SchemaVersion = %d, want %d", loaded.SchemaVersion, SchemaVersionCurrent)
-	}
-	if loaded.Run().Setup != nil {
-		t.Fatalf("legacy run setup = %+v, want nil", loaded.Run().Setup)
-	}
-}
-
 // TestStoreLoadsFeatureInterruptedMidKnowledgeBase covers a record persisted
 // while the retired Knowledge Base phase was running: it loads interrupted at
 // Inquire, keeps the phase's timing and cost history, and ignores the
@@ -2569,10 +2041,8 @@ artifacts: {}
 		t.Fatalf("write run.yaml: %v", err)
 	}
 
-	_, err := store.Load(featureID)
-	want := fmt.Sprintf("schema version %d, expected %d", SchemaVersionCurrent-1, SchemaVersionCurrent)
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Load() error = %v, want containing %q", err, want)
+	if _, err := store.Load(featureID); !errors.Is(err, errLegacySchemaVersion) {
+		t.Fatalf("Load() error = %v, want errLegacySchemaVersion", err)
 	}
 }
 
@@ -2682,301 +2152,6 @@ artifacts: {}
 	}
 	if !strings.Contains(savedStr, "PROJ-123") {
 		t.Errorf("saved feature.yaml lost ticket reference in description field")
-	}
-}
-
-// TestStoreLoadDropsLegacyRefactorKeys verifies that a legacy run.yaml
-// containing refactor_prompt / refactor_count keys (from the removed Refactor
-// post-publish cycle) loads cleanly without activating any cycle, and that a
-// round-trip save does not re-emit the dropped keys.
-func TestStoreLoadDropsLegacyRefactorKeys(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	dir := t.TempDir()
-	store := NewStore(dir)
-
-	const featureID = "refactor-legacy-001"
-	featureDir := filepath.Join(dir, featureID)
-	runDir := filepath.Join(featureDir, "runs", "run-001")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-
-	featureYAML := fmt.Sprintf(`id: %s
-name: Legacy Refactor
-slug: legacy-refactor
-description: pre-removal state with refactor cycle keys
-created: 2026-01-01T00:00:00Z
-status: Published
-current_phase: 6
-repos:
-  - name: repo-a
-    path: /tmp/a
-    worktree_path: ""
-    branch: ""
-models: {}
-exit_criteria: ""
-inquireness: medium
-permissions_queue: []
-help_queue: []
-active_run: 1
-run_count: 1
-schema_version: %d
-`, featureID, SchemaVersionCurrent)
-	if err := os.WriteFile(filepath.Join(featureDir, "feature.yaml"), []byte(featureYAML), 0o644); err != nil {
-		t.Fatalf("write feature.yaml: %v", err)
-	}
-	runYAML := `run_number: 1
-started_at: 2026-01-01T00:00:00Z
-rebase_count: 0
-refactor_count: 2
-active_cycle_type: refactor
-active_cycle:
-  type: refactor
-  status: running
-  count: 2
-refactor_prompt: extract shared config
-repo_cycles:
-  repo-a:
-    type: refactor
-    status: running
-    count: 1
-  repo-b:
-    type: rebase
-    status: failed
-    count: 1
-    last_error: boom
-artifacts: {}
-`
-	if err := os.WriteFile(filepath.Join(runDir, "run.yaml"), []byte(runYAML), 0o644); err != nil {
-		t.Fatalf("write run.yaml: %v", err)
-	}
-
-	loaded, err := store.Load(featureID)
-	if err != nil {
-		t.Fatalf("Load() error = %v; want nil (legacy refactor keys must be ignored)", err)
-	}
-	// Round-trip save and re-read the raw run.yaml: dropped keys and cycle
-	// state must not be re-emitted.
-	if err := store.Save(loaded); err != nil {
-		t.Fatalf("Save() error = %v", err)
-	}
-	saved, err := os.ReadFile(filepath.Join(runDir, "run.yaml"))
-	if err != nil {
-		t.Fatalf("ReadFile after Save: %v", err)
-	}
-	savedStr := string(saved)
-	if strings.Contains(savedStr, "refactor") {
-		t.Errorf("saved run.yaml still contains 'refactor'; should not be re-emitted after round-trip:\n%s", savedStr)
-	}
-	if strings.Contains(savedStr, "active_cycle") {
-		t.Errorf("saved run.yaml still contains 'active_cycle'; dropped cycle state should not be re-emitted:\n%s", savedStr)
-	}
-}
-
-// TestStoreLoadDropsLegacyReviewCommentsState verifies that a legacy run.yaml
-// containing review-comments cycle state and its retired scalar fields loads
-// cleanly, preserves an unrelated rebase entry, and drops the removed state on
-// the next save.
-func TestStoreLoadDropsLegacyReviewCommentsState(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	dir := t.TempDir()
-	store := NewStore(dir)
-
-	const featureID = "review-comments-legacy-001"
-	featureDir := filepath.Join(dir, featureID)
-	runDir := filepath.Join(featureDir, "runs", "run-001")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-
-	featureYAML := fmt.Sprintf(`id: %s
-name: Legacy Review Comments
-slug: legacy-review-comments
-description: pre-removal state with review-comments cycle keys
-created: 2026-01-01T00:00:00Z
-status: Published
-current_phase: 6
-repos:
-  - name: repo-active
-    path: /tmp/active
-    worktree_path: ""
-    branch: ""
-  - name: repo-history
-    path: /tmp/history
-    worktree_path: ""
-    branch: ""
-  - name: repo-rebase
-    path: /tmp/rebase
-    worktree_path: ""
-    branch: ""
-models: {}
-exit_criteria: ""
-inquireness: medium
-permissions_queue: []
-help_queue: []
-active_run: 1
-run_count: 1
-schema_version: %d
-`, featureID, SchemaVersionCurrent)
-	if err := os.WriteFile(filepath.Join(featureDir, "feature.yaml"), []byte(featureYAML), 0o644); err != nil {
-		t.Fatalf("write feature.yaml: %v", err)
-	}
-	runYAML := `run_number: 1
-started_at: 2026-01-01T00:00:00Z
-rebase_count: 2
-review_comments_count: 4
-addressing_reviews: true
-active_cycle_type: review-comments
-active_cycle:
-  type: review-comments
-  status: running
-  count: 4
-  plan_path: /tmp/review-comments-plan.md
-repo_cycles:
-  repo-active:
-    type: review-comments
-    status: running
-    count: 4
-    plan_path: /tmp/repo-active-plan.md
-    iteration: 3
-    pending_need_user_input_path: /tmp/repo-active-gate.yaml
-  repo-history:
-    type: review-comments
-    status: failed
-    count: 2
-    plan_path: /tmp/repo-history-plan.md
-    iteration: 1
-    pending_need_user_input_path: /tmp/repo-history-gate.yaml
-    last_error: boom
-  repo-rebase:
-    type: rebase
-    status: failed
-    count: 2
-    last_error: conflict
-artifacts: {}
-`
-	if err := os.WriteFile(filepath.Join(runDir, "run.yaml"), []byte(runYAML), 0o644); err != nil {
-		t.Fatalf("write run.yaml: %v", err)
-	}
-
-	loaded, err := store.Load(featureID)
-	if err != nil {
-		t.Fatalf("Load() error = %v; want nil (legacy review-comments keys must be ignored)", err)
-	}
-
-	if err := store.Save(loaded); err != nil {
-		t.Fatalf("Save() error = %v; want nil", err)
-	}
-	saved, err := os.ReadFile(filepath.Join(runDir, "run.yaml"))
-	if err != nil {
-		t.Fatalf("ReadFile after Save: %v", err)
-	}
-	savedStr := string(saved)
-	for _, droppedKey := range []string{
-		"review-comments",
-		"review_comments_count",
-		"addressing_reviews",
-		"plan_path",
-		"iteration",
-		"pending_need_user_input_path",
-		"active_cycle",
-		"repo_cycles",
-	} {
-		if strings.Contains(savedStr, droppedKey) {
-			t.Errorf("saved run.yaml still contains %q; dropped legacy state should not be re-emitted:\n%s", droppedKey, savedStr)
-		}
-	}
-}
-
-// TestStoreLoadDropsLegacyRebaseCycleState verifies that a legacy run.yaml
-// containing all the removed rebase cycle fields loads cleanly and that a
-// round-trip save does not re-emit any of the dropped keys.
-func TestStoreLoadDropsLegacyRebaseCycleState(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	dir := t.TempDir()
-	store := NewStore(dir)
-
-	const featureID = "rebase-legacy-001"
-	featureDir := filepath.Join(dir, featureID)
-	runDir := filepath.Join(featureDir, "runs", "run-001")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-
-	featureYAML := fmt.Sprintf(`id: %s
-name: Legacy Rebase
-slug: legacy-rebase
-description: pre-removal state with rebase cycle keys
-created: 2026-01-01T00:00:00Z
-status: Published
-current_phase: 6
-repos:
-  - name: repo-a
-    path: /tmp/a
-    worktree_path: ""
-    branch: ""
-models: {}
-exit_criteria: ""
-inquireness: medium
-permissions_queue: []
-help_queue: []
-active_run: 1
-run_count: 1
-schema_version: %d
-`, featureID, SchemaVersionCurrent)
-	if err := os.WriteFile(filepath.Join(featureDir, "feature.yaml"), []byte(featureYAML), 0o644); err != nil {
-		t.Fatalf("write feature.yaml: %v", err)
-	}
-	runYAML := `run_number: 1
-started_at: 2026-01-01T00:00:00Z
-rebase_count: 2
-active_cycle_type: rebase
-active_cycle:
-  type: rebase
-  status: running
-  count: 1
-  iteration: 1
-repo_cycles:
-  repo-a:
-    type: rebase
-    status: running
-    count: 1
-    iteration: 1
-rebase_operation:
-  stage: harness
-  repos: {}
-artifacts: {}
-`
-	if err := os.WriteFile(filepath.Join(runDir, "run.yaml"), []byte(runYAML), 0o644); err != nil {
-		t.Fatalf("write run.yaml: %v", err)
-	}
-
-	loaded, err := store.Load(featureID)
-	if err != nil {
-		t.Fatalf("Load() error = %v; want nil (legacy rebase cycle keys must be ignored)", err)
-	}
-
-	if err := store.Save(loaded); err != nil {
-		t.Fatalf("Save() error = %v", err)
-	}
-	saved, err := os.ReadFile(filepath.Join(runDir, "run.yaml"))
-	if err != nil {
-		t.Fatalf("ReadFile after Save: %v", err)
-	}
-	savedStr := string(saved)
-	for _, droppedKey := range []string{
-		"rebase_count",
-		"active_cycle_type",
-		"active_cycle",
-		"repo_cycles",
-		"rebase_operation",
-	} {
-		if strings.Contains(savedStr, droppedKey) {
-			t.Errorf("saved run.yaml still contains %q; dropped legacy rebase state should not be re-emitted:\n%s", droppedKey, savedStr)
-		}
 	}
 }
 

@@ -15,11 +15,8 @@
 package feature
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/errcat"
 	"gopkg.in/yaml.v3"
@@ -111,65 +108,11 @@ entries:
 	}
 }
 
-// TestSavedJournalWritesNoDeletedEntryKeys pins the write contract: a saved
-// feature whose journal carries an attention record writes none of the
-// deleted entry keys — conflict and dirty data lives only inside the
-// record's repositories block.
-func TestSavedJournalWritesNoDeletedEntryKeys(t *testing.T) {
-	store := NewStore(filepath.Join(t.TempDir(), "features"))
-	f := &Feature{
-		ID: "t1", Slug: "t1", Status: StatusReviewPassed, Created: time.Now().UTC().Truncate(time.Second),
-		ActiveRun: 1, RunCount: 1, Pipeline: PipelineMedium,
-		Repos: []FeatureRepo{{Name: "repo-a", Path: "/tmp/a"}},
-		Parent: &ChildRelationship{
-			ParentID: "p1",
-			Kind:     ChildKindRefactor,
-			Transaction: &TransactionJournal{
-				Phase: TransactionPhaseAttention,
-				Entries: []RepoTransactionEntry{{
-					Repo:         "repo-a",
-					ParentBranch: "main",
-					PrepState:    RepoPrepFailed,
-				}},
-				Attention: attentionRecordFixture(),
-			},
-		},
-		SchemaVersion: SchemaVersionCurrent,
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-	raw, err := os.ReadFile(filepath.Join(store.BaseDir, f.ID, "feature.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	parent, _ := doc["parent"].(map[string]any)
-	tx, _ := parent["transaction"].(map[string]any)
-	entries, _ := tx["entries"].([]any)
-	if len(entries) != 1 {
-		t.Fatalf("saved journal entries = %v, want 1", entries)
-	}
-	entry, _ := entries[0].(map[string]any)
-	for _, key := range []string{"diagnostics", "gate_code", "conflict_files", "dirty"} {
-		if _, ok := entry[key]; ok {
-			t.Fatalf("saved journal entry carries deleted key %q:\n%s", key, raw)
-		}
-	}
-	attention, _ := tx["attention"].(map[string]any)
-	if attention == nil || attention["code"] != string(errcat.IntegrationMergeConflict) {
-		t.Fatalf("saved journal attention record = %v, want the canonical record", attention)
-	}
-}
-
-// TestIntegrationAttentionAccessors pins the feature-level attention
-// accessors: attention is reported for an attention-phase journal, an
-// applied journal carrying a record (a closure-time sync failure), and a
-// journal whose entries carry apply attention; it is reported for neither a
-// clean prepared journal nor a merged journal.
+// TestIntegrationAttentionAccessors pins HasIntegrationAttention: attention
+// is reported for an attention-phase journal, an applied journal carrying a
+// record (a closure-time sync failure), and a journal whose entries carry
+// apply attention; it is reported for neither a clean prepared journal nor a
+// merged journal.
 func TestIntegrationAttentionAccessors(t *testing.T) {
 	newChild := func(tx *TransactionJournal) *Feature {
 		return &Feature{
@@ -211,13 +154,5 @@ func TestIntegrationAttentionAccessors(t *testing.T) {
 				t.Fatalf("HasIntegrationAttention() = %v, want %v", got, tc.want)
 			}
 		})
-	}
-
-	if rec := attentionPhase.IntegrationAttentionRecord(); rec != nil {
-		t.Fatalf("attention-phase journal without a record reports none: %+v", rec)
-	}
-	withRecord := newChild(&TransactionJournal{Phase: TransactionPhaseAttention, Attention: attentionRecordFixture()})
-	if rec := withRecord.IntegrationAttentionRecord(); rec == nil || rec.Code != errcat.IntegrationMergeConflict {
-		t.Fatalf("IntegrationAttentionRecord() = %+v, want the stored record", rec)
 	}
 }

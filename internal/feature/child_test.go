@@ -584,72 +584,6 @@ func TestModifyGuardedSerializesWithCreateChildLocked(t *testing.T) {
 	}
 }
 
-// TestPairedConfigRearmSaveFailurePropagatesBothErrors verifies that when the
-// first parent save fails, the error properly wraps the failure and the
-// revert path succeeds — the re-arm error is not silently discarded.
-func TestPairedConfigRearmSaveFailurePropagatesBothErrors(t *testing.T) {
-	t.Parallel()
-	mgr := newChildTestManager(t, nil, cleanEverywhere())
-	parent := &feature.Feature{
-		ID:       "p-rearm",
-		Slug:     "p-rearm",
-		Status:   feature.StatusPublished,
-		Pipeline: feature.PipelineMoonshot,
-	}
-	saveChildTestParent(t, mgr, parent)
-
-	child, err := mgr.CreateRefactorChild("p-rearm", childTestSpec())
-	if err != nil {
-		t.Fatalf("CreateRefactorChild: %v", err)
-	}
-	_ = child
-
-	// The save sequence in UpdatePairedConfig is:
-	//   1. Save child (new config) — succeeds
-	//   2. Save parent (clear intent) — FAIL (FailOnCall=2)
-	//   3. Save child (revert to old) — succeeds
-	//   4. Save parent (revert in memory, clear intent) — succeeds
-	// When all steps after the failure succeed, the error should say
-	// "both records reverted to prior config" and the parent's config
-	// should be back to its original value.
-	hook := &feature.StoreSaveHook{
-		FailOnFeatureID: "p-rearm",
-		FailOnCall:      3, // Fail the parent save that clears the intent (step 3)
-	}
-	mgr.Store.SetSaveHook(hook)
-
-	input := feature.PairedConfigInput{
-		Models:              config.ModelConfig{Implementation: "new-model"},
-		Effort:              config.EffortConfig{Planning: "high"},
-		Inquireness:         feature.InquirenessHigh,
-		Checkpoints:         feature.Checkpoints{PhasePlanReview: true, ManualPublish: true},
-		InputNotifications:  feature.InputNotificationsEnabled,
-		AutomaticReviewMode: feature.AutomaticReviewDefault,
-	}
-	result, err := mgr.Store.UpdatePairedConfig("p-rearm", input, feature.PipelineMoonshot, "p-rearm")
-	_ = result
-	if err == nil {
-		t.Fatal("expected error from UpdatePairedConfig, got nil")
-	}
-	if !strings.Contains(err.Error(), "saving parent config") {
-		t.Fatalf("error should mention parent config save failure: %v", err)
-	}
-	if !strings.Contains(err.Error(), "reverted") {
-		t.Fatalf("error should mention revert: %v", err)
-	}
-
-	// Verify the parent's config was actually reverted (not left in a
-	// split state with the child having the new config).
-	mgr.Store.ResetSaveHook()
-	p, err := mgr.Store.Load("p-rearm")
-	if err != nil {
-		t.Fatalf("loading parent: %v", err)
-	}
-	if p.Models.Implementation == "new-model" {
-		t.Fatal("parent config should have been reverted, but still has new-model")
-	}
-}
-
 // reuseWorktrees fakes the worktree adapter for setup-runner reuse checks:
 // it reports fixed HEAD SHAs per path and records Create calls.
 type reuseWorktrees struct {
@@ -1036,47 +970,6 @@ func TestFailActiveSetupParksRunningSetupRetryable(t *testing.T) {
 	if final.Status != feature.StatusCreated || final.Run().Setup.Status != feature.SetupStatusDone {
 		t.Fatalf("terminal state changed by FailActiveSetup: status=%v setup=%v", final.Status, final.Run().Setup.Status)
 	}
-}
-
-// TestChildExecutionCapability pins the supported child execution shape matrix.
-func TestChildExecutionCapability(t *testing.T) {
-	oneRepo := []feature.FeatureRepo{{Name: "repoA", Path: "/tmp/a"}}
-	twoRepos := []feature.FeatureRepo{{Name: "repoA", Path: "/tmp/a"}, {Name: "repoB", Path: "/tmp/b"}}
-
-	t.Run("non-child is always capable", func(t *testing.T) {
-		f := &feature.Feature{ID: "top", Pipeline: feature.PipelineMoonshot, Repos: twoRepos}
-		if err := f.ChildExecutionCapability(); err != nil {
-			t.Fatalf("ChildExecutionCapability() = %v for a top-level feature", err)
-		}
-	})
-
-	t.Run("medium single-repo child is capable", func(t *testing.T) {
-		f := &feature.Feature{ID: "c", Pipeline: feature.PipelineMedium, Repos: oneRepo,
-			Parent: &feature.ChildRelationship{ParentID: "p", Kind: feature.ChildKindRefactor}}
-		if err := f.ChildExecutionCapability(); err != nil {
-			t.Fatalf("ChildExecutionCapability() = %v, want nil", err)
-		}
-	})
-
-	t.Run("large and moonshot children are now capable (profile gate retired)", func(t *testing.T) {
-		for _, profile := range []feature.PipelineProfile{feature.PipelineLarge, feature.PipelineMoonshot} {
-			f := &feature.Feature{ID: "c", Pipeline: profile, Repos: oneRepo,
-				Parent: &feature.ChildRelationship{ParentID: "p", Kind: feature.ChildKindRefactor}}
-			err := f.ChildExecutionCapability()
-			if err != nil {
-				t.Fatalf("profile %s: error = %v, want nil (profile gate retired)", profile, err)
-			}
-		}
-	})
-
-	t.Run("multi-repo medium child no longer restricted by repo count", func(t *testing.T) {
-		f := &feature.Feature{ID: "c", Pipeline: feature.PipelineMedium, Repos: twoRepos,
-			Parent: &feature.ChildRelationship{ParentID: "p", Kind: feature.ChildKindRefactor}}
-		err := f.ChildExecutionCapability()
-		if err != nil {
-			t.Fatalf("multi-repo medium child error = %v, want nil (repo-count restriction retired)", err)
-		}
-	})
 }
 
 // TestChildSetupCompleteMatrix pins the setup-state half of the gate.

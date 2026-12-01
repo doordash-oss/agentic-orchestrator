@@ -27,7 +27,6 @@ import (
 type blockingDetector struct {
 	enter   chan struct{}
 	release chan struct{}
-	calls   atomic.Int64
 }
 
 func newBlockingDetector() *blockingDetector {
@@ -35,7 +34,6 @@ func newBlockingDetector() *blockingDetector {
 }
 
 func (d *blockingDetector) Detect(context.Context) (Activity, error) {
-	d.calls.Add(1)
 	d.enter <- struct{}{}
 	<-d.release
 	return Activity{}, nil

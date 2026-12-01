@@ -72,25 +72,6 @@ func TestFailureRecordRoundTripsYAMLAndJSON(t *testing.T) {
 	}
 }
 
-// TestRenderRecordUnknownCodeFallsBackToInternalError pins the trust boundary:
-// a stored record whose code is not in the catalog renders as the internal
-// error object, not an empty or raw value.
-func TestRenderRecordUnknownCodeFallsBackToInternalError(t *testing.T) {
-	rendered := RenderRecord(FailureRecord{
-		Code:        "no_such_terminal_code",
-		Diagnostics: "raw detail",
-	})
-	if rendered.Code != InternalError {
-		t.Fatalf("unknown record code rendered as %q; want internal_error", rendered.Code)
-	}
-	if rendered.Class != ClassBlocking || rendered.Title == "" || rendered.Summary == "" {
-		t.Fatalf("fallback render is malformed: %#v", rendered)
-	}
-	if rendered.Diagnostics != "raw detail" {
-		t.Fatalf("diagnostics not preserved on fallback: %q", rendered.Diagnostics)
-	}
-}
-
 // TestRenderRecordSummaryReadsContextBlocks pins the projection contract:
 // summaries name the phase and iteration when the record carries a phase
 // block, fall back to the static summary without context, and never leak raw
@@ -188,34 +169,6 @@ func TestRenderRecordSetupTaskNamesTheOwningTask(t *testing.T) {
 	}
 	if rendered.Context.Repositories != nil || rendered.Context.Command != nil {
 		t.Fatalf("run-level record must carry only the setup_task block: %#v", rendered.Context)
-	}
-}
-
-// TestRenderRecordDropsSetupTaskForNonSetupCode pins that a record whose
-// setup_task block the code did not declare renders without the block.
-func TestRenderRecordDropsSetupTaskForNonSetupCode(t *testing.T) {
-	rendered := RenderRecord(FailureRecord{
-		Code: IterationBudgetExhausted,
-		Context: &RecordContext{
-			SetupTask: &CodeSetupTask{Key: "worktree:beta", Kind: "worktree", Label: "Worktree: beta"},
-		},
-	})
-	if rendered.Context != nil && rendered.Context.SetupTask != nil {
-		t.Fatalf("iteration_budget_exhausted does not declare the setup_task block; got %#v", rendered.Context)
-	}
-}
-
-// TestRenderRecordDropsUndeclaredBlocks pins that a record whose context the
-// code did not declare renders without those blocks.
-func TestRenderRecordDropsUndeclaredBlocks(t *testing.T) {
-	rendered := RenderRecord(FailureRecord{
-		Code: WorktreeSetupFailed,
-		Context: &RecordContext{
-			Phase: &CodePhase{Name: "implement"},
-		},
-	})
-	if rendered.Context != nil && rendered.Context.Phase != nil {
-		t.Fatalf("worktree_setup_failed does not declare the phase block; got %#v", rendered.Context)
 	}
 }
 

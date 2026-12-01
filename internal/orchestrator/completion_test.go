@@ -47,12 +47,10 @@ const (
 	agenticRepoName        = "agentic"
 	repoNameB              = "repo-b"
 	repoBPath              = "/tmp/repo-b"
-	repoNameC              = "repo-c"
 	finalStatusInterrupted = "interrupted"
 	reviewStatusPassed     = "review_passed"
 	finalStatusFailed      = "failed"
 	apiRepoWorkPath        = "/tmp/api"
-	repoAWorktreePath      = "/tmp/repo-a-worktree"
 )
 
 func installFakeGitHubAPI(t *testing.T) *testutil.FakeGitHubAPI {

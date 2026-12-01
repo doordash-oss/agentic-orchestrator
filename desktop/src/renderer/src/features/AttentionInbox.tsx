@@ -97,7 +97,7 @@ interface AttentionInboxProps {
   /**
    * Lifts the popover's open state to the toolbar, which enforces the
    * one-popover-at-a-time rule against the update popover. Omit both to let
-   * the inbox own its own state (harness scenes and focused tests).
+   * the inbox own its own state (focused tests).
    */
   open?: boolean;
   onOpenChange?(open: boolean): void;

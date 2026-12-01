@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   WORKLOAD_NAMES,
+  displaySessionEnv,
   electronExecutableForPlatform,
   failuresFor,
   memorySamplesSettled,
@@ -135,5 +136,27 @@ describe('performance-check workload contract', () => {
     expect(electronExecutableForPlatform('/repo', 'win32')).toBe(
       '/repo/node_modules/electron/dist/electron.exe',
     );
+  });
+
+  it('forwards only the display and session variables the parent has set', () => {
+    expect(
+      displaySessionEnv({
+        DISPLAY: ':99',
+        XAUTHORITY: '/tmp/xvfb-run.abc/Xauthority',
+        WAYLAND_DISPLAY: 'wayland-0',
+        XDG_RUNTIME_DIR: '/run/user/1000',
+        DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+        PATH: '/usr/local/bin:/usr/bin',
+        HOME: '/home/dev',
+      }),
+    ).toEqual({
+      DISPLAY: ':99',
+      XAUTHORITY: '/tmp/xvfb-run.abc/Xauthority',
+      WAYLAND_DISPLAY: 'wayland-0',
+      XDG_RUNTIME_DIR: '/run/user/1000',
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+    });
+    expect(displaySessionEnv({ DISPLAY: ':1', PATH: '/usr/bin' })).toEqual({ DISPLAY: ':1' });
+    expect(displaySessionEnv({})).toEqual({});
   });
 });

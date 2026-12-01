@@ -16,10 +16,10 @@ package git
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -60,7 +60,8 @@ func TestReadinessProberReportsHeadExecutionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity, hasHead, err := prober.Inspect(context.Background(), dir)
-	if err == nil || !strings.Contains(err.Error(), "Git execution failed") || hasHead || identity.Path != "" {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 69 || hasHead || identity.Path != "" {
 		t.Fatalf("failure must not become unborn: %+v %v %v", identity, hasHead, err)
 	}
 }

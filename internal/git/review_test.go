@@ -15,8 +15,11 @@
 package git
 
 import (
-	"strings"
+	"errors"
+	"net/http"
 	"testing"
+
+	"github.com/cli/go-gh/v2/pkg/api"
 
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil"
 )
@@ -157,8 +160,9 @@ func TestFetchPRCommentsSurfacesAPIErrors(t *testing.T) {
 	fake.HandleJSON("/repos/example/repo/pulls/7/comments", 500, `{"message":"synthetic API failure"}`)
 
 	_, err := FetchPRComments(t.TempDir(), "https://github.com/example/repo/pull/7")
-	if err == nil || !strings.Contains(err.Error(), "synthetic API failure") {
-		t.Fatalf("FetchPRComments() error = %v, want it to contain %q", err, "synthetic API failure")
+	var httpErr *api.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusInternalServerError || httpErr.Message != "synthetic API failure" {
+		t.Fatalf("FetchPRComments() error = %v, want the API's 500 HTTPError with its message", err)
 	}
 }
 

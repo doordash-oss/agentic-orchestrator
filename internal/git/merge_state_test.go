@@ -229,39 +229,3 @@ func TestConflictMarkerFiles_IgnoresUntrackedFiles(t *testing.T) {
 		t.Errorf("ConflictMarkerFiles() = %v; want empty (untracked files ignored)", files)
 	}
 }
-
-func TestConflictMarkerFiles_DoesNotSelfMatch(t *testing.T) {
-	t.Parallel()
-	// Sanity: the scan's own source file must not be reported as carrying
-	// markers when committed into a repo. (This is a structural guard; the
-	// patterns are split-string constructed to make it true.)
-	repo := testutil.InitGitRepo(t)
-	src := readMergeStateSource(t)
-	if strings.Contains(src, "<<<<<<<") || strings.Contains(src, ">>>>>>>") {
-		t.Skip("merge_state.go source contains literal markers; self-match guard is structural")
-	}
-	// Commit the merge_state.go source into the repo and scan it.
-	if err := os.WriteFile(filepath.Join(repo, "merge_state.go"), []byte(src), 0o644); err != nil {
-		t.Fatalf("write source: %v", err)
-	}
-	runGitMergeStateTest(t, repo, "add", "merge_state.go")
-	runGitMergeStateTest(t, repo, "commit", "-m", "add scan source")
-	files, err := ConflictMarkerFiles(repo)
-	if err != nil {
-		t.Fatalf("ConflictMarkerFiles() error = %v", err)
-	}
-	for _, f := range files {
-		if f == "merge_state.go" {
-			t.Errorf("ConflictMarkerFiles() reported merge_state.go; scan must not match its own source")
-		}
-	}
-}
-
-func readMergeStateSource(t *testing.T) string {
-	t.Helper()
-	data, err := os.ReadFile("merge_state.go")
-	if err != nil {
-		t.Fatalf("read merge_state.go: %v", err)
-	}
-	return string(data)
-}

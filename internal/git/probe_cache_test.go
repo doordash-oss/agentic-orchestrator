@@ -62,26 +62,6 @@ func TestProbeCacheCollapsesConcurrentColdReads(t *testing.T) {
 	}
 }
 
-// TestProbeCacheServesEntryWithoutProbing pins that a fresh entry is answered
-// from memory: no second probe runs.
-func TestProbeCacheServesEntryWithoutProbing(t *testing.T) {
-	t.Parallel()
-
-	var calls atomic.Int64
-	cache := newProbeCache(time.Minute, 0, func(string) string {
-		calls.Add(1)
-		return "in sync"
-	})
-	for i := 0; i < 5; i++ {
-		if got := cache.Get("/tmp/worktree"); got != "in sync" {
-			t.Fatalf("read %d = %q, want in sync", i, got)
-		}
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("probe ran %d times across 5 reads, want 1", got)
-	}
-}
-
 // TestProbeCacheServesStaleWhileRevalidating proves an expired entry is served
 // immediately from memory while the refresh runs in the background, so no read
 // path ever waits on git once a worktree is known.
@@ -130,24 +110,35 @@ func TestProbeCacheServesStaleWhileRevalidating(t *testing.T) {
 func TestProbeCacheEvictsLeastRecentlyUsed(t *testing.T) {
 	t.Parallel()
 
-	cache := newProbeCache(time.Minute, 2, func(key string) string { return key })
+	var mu sync.Mutex
+	probes := map[string]int{}
+	cache := newProbeCache(time.Minute, 2, func(key string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		probes[key]++
+		return key
+	})
+	probeCount := func(key string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return probes[key]
+	}
 	cache.Get("a")
 	cache.Get("b")
 	cache.Get("a") // keeps "a" hot so "b" is the eviction victim
 	cache.Get("c")
 
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	if len(cache.entries) != 2 {
-		t.Fatalf("cache holds %d entries, want the bound of 2", len(cache.entries))
-	}
-	if _, ok := cache.entries["b"]; ok {
-		t.Fatalf("cache kept least recently used entry %q", "b")
-	}
+	// The recently used entries are still served from memory.
 	for _, key := range []string{"a", "c"} {
-		if _, ok := cache.entries[key]; !ok {
-			t.Fatalf("cache evicted recently used entry %q", key)
+		cache.Get(key)
+		if got := probeCount(key); got != 1 {
+			t.Fatalf("probe for %q ran %d times, want 1: the recently used entry was evicted", key, got)
 		}
+	}
+	// The least recently used entry was evicted, so reading it probes again.
+	cache.Get("b")
+	if got := probeCount("b"); got != 2 {
+		t.Fatalf("probe for %q ran %d times, want 2: the least recently used entry was kept past the bound", "b", got)
 	}
 }
 

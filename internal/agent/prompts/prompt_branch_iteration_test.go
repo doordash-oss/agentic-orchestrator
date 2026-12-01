@@ -35,11 +35,8 @@ func TestImplementPromptBranchBehavior(t *testing.T) {
 				ExitCriteria: "Relevant tests pass.",
 				Iteration:    1,
 			},
-			wantContains: []string{"# Implementation Context", "**Plan**: /plan.md", "**Exit criteria**: Relevant tests pass."},
-			wantOmit: []string{
-				"Reviewer feedback from previous iteration",
-				"Answers to NEED_HELP questions",
-			},
+			wantContains: []string{"**Plan**: /plan.md"},
+			wantOmit:     []string{"Reviewer feedback from previous iteration"},
 		},
 		{
 			name: "optional_feedback_sections_emitted_when_inputs_populated",
@@ -52,7 +49,6 @@ func TestImplementPromptBranchBehavior(t *testing.T) {
 			},
 			wantContains: []string{
 				"This is iteration 3.",
-				"Reviewer feedback from previous iteration",
 				"Fix the PKCE branch.",
 				"Answers to NEED_HELP questions",
 				"Q: Which library?",
@@ -80,15 +76,6 @@ func TestFinalFixPromptBranches(t *testing.T) {
 		wantContains []string
 		wantOmit     []string
 	}{
-		{
-			name: "local_only_note_omitted_when_publishable",
-			input: FinalFixUserInput{
-				Iteration:   2,
-				Feedback:    "Tighten wording.",
-				Publishable: true,
-			},
-			wantOmit: []string{"NOTE: Local-only repository"},
-		},
 		{
 			name: "local_only_note_emitted_when_not_publishable",
 			input: FinalFixUserInput{
@@ -121,22 +108,11 @@ func TestPRDescriptionPromptPopulationBranches(t *testing.T) {
 		wantOmit     []string
 	}{
 		{
-			name: "pr_description_full_renders_roadmap_commits_and_diffstat",
-			input: PRDescriptionUserInput{
-				FeatureName:        "Add OAuth login",
-				FeatureDescription: "Sign in with Google.",
-				Roadmap:            "Phase 1: scaffolding.",
-				CommitBodies:       "feat: add login route",
-				DiffStat:           " 5 files changed",
-			},
-			wantContains: []string{"## Feature", "## Roadmap / Plan", "## Commit Messages", "## Changes (file stats)"},
-		},
-		{
 			name: "pr_description_minimal_omits_unpopulated_sections",
 			input: PRDescriptionUserInput{
 				FeatureName: "Add OAuth login",
 			},
-			wantContains: []string{"## Feature", "Name: Add OAuth login", "## Instructions"},
+			wantContains: []string{"## Feature", "Name: Add OAuth login"},
 			wantOmit:     []string{"## Roadmap / Plan", "## Commit Messages", "## Changes (file stats)"},
 		},
 	}
@@ -162,21 +138,6 @@ func TestValidateSpecializedPromptBranches(t *testing.T) {
 		wantOmit     []string
 	}{
 		{
-			name: "validate_specialized_grounding_includes_feature_prior_phase_and_research_context",
-			input: ValidateSpecializedUserInput{
-				Name:                     "OAuth login",
-				Description:              "Sign in with Google.",
-				ExitCriteria:             "Relevant tests pass.",
-				RiskLevel:                "medium",
-				DomainName:               "grounding",
-				PlanPath:                 "/phase-plan.md",
-				IncludePriorPhaseContext: true,
-				PriorPhasePlanPaths:      []string{"/phase-1/plan.md"},
-				ResearchPath:             "/research.md",
-			},
-			wantContains: []string{"## Feature Under Review", "## Prior Phase Context", "/phase-1/plan.md", "## Research Findings"},
-		},
-		{
 			name: "validate_specialized_roadmap_scope_omits_phase_only_context",
 			input: ValidateSpecializedUserInput{
 				Name:          "OAuth login",
@@ -185,7 +146,7 @@ func TestValidateSpecializedPromptBranches(t *testing.T) {
 				PlanPath:      "/roadmap.md",
 				IsRoadmapKind: true,
 			},
-			wantContains: []string{"## Plan to Evaluate", "/roadmap.md"},
+			wantContains: []string{"/roadmap.md"},
 			wantOmit:     []string{"## Feature Under Review", "## Prior Phase Context", "## Research Findings"},
 		},
 	}

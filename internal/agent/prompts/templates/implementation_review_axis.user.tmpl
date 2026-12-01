@@ -1,7 +1,7 @@
 {{- /*
   implementation_review_axis.user: prompt for a per-axis implementation review
-  helper. It intentionally carries the same context as review.user plus the
-  selected axis label.
+  helper: the shared review context (iteration, worktrees, grounding, roadmap,
+  plan, progress) plus the selected axis label.
 */ -}}
 {{- define "implementation_review_axis.user" -}}
 Axis under review: {{ .AxisLabel }}

@@ -73,44 +73,6 @@ func TestImplementPromptBranchBehavior(t *testing.T) {
 	}
 }
 
-func TestReviewPromptBranchBehavior(t *testing.T) {
-	base := ReviewUserInput{
-		Iteration:    2,
-		IterDir:      "/iter",
-		RoadmapPath:  "/roadmap.md",
-		PlanPath:     "/plan.md",
-		ExitCriteria: "Relevant tests pass.",
-		ProgressPath: "/iter/progress.md",
-		PhaseType:    "tdd-fill-in",
-	}
-
-	tests := []struct {
-		name         string
-		input        ReviewUserInput
-		wantContains []string
-		wantOmit     []string
-	}{
-		{
-			name:         "review_prompt_omits_removed_evidence_sections",
-			input:        base,
-			wantContains: []string{"## Progress", "## Phase Type"},
-			wantOmit:     []string{"## Behavioral Evidence From This Iteration", "## Visual Evidence From This Iteration"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := MustRender(templateReviewUser, tt.input)
-			for _, want := range tt.wantContains {
-				requireContains(t, got, want)
-			}
-			for _, unwanted := range tt.wantOmit {
-				requireNotContains(t, got, unwanted)
-			}
-		})
-	}
-}
-
 func TestFinalFixPromptBranches(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -271,8 +233,6 @@ func TestGoldenSnapshotsNoOrphanFiles(t *testing.T) {
 		"roadmap_user_multi_repo":                  true,
 		"roadmap_user_no_design":                   true,
 		"roadmap_user_refactor_pass":               true,
-		"scout_user":                               true,
-		"summary_user":                             true,
 		"supervisor_system":                        true,
 		"validate_specialized_grounding":           true,
 	}

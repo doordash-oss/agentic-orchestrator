@@ -532,15 +532,6 @@ func TestGoldenSnapshots(t *testing.T) {
 			},
 		},
 		{
-			name: "summary_user",
-			render: func() string {
-				return MustRender(templateSummaryUser, summaryUserInput{
-					Name:        "Add OAuth login",
-					Description: "Sign in with Google.",
-				})
-			},
-		},
-		{
 			name: "supervisor_system",
 			render: func() string {
 				return SupervisorSystemPrompt(supervisorSystemFixture)
@@ -776,17 +767,6 @@ func TestGoldenSnapshots(t *testing.T) {
 					Roadmap:            "Phase 1: scaffolding.\nPhase 2: PKCE.",
 					CommitBodies:       "feat: add login route\n---commit---\nfeat: wire PKCE",
 					DiffStat:           " 5 files changed, 100 insertions(+), 4 deletions(-)",
-				})
-			},
-		},
-		{
-			name: "scout_user",
-			render: func() string {
-				return MustRender(templateScoutUser, scoutUserInput{
-					Query: "How does the auth module wrap errors?",
-					Files: []scoutFile{
-						{Path: "auth/login.go", Purpose: "login flow", Content: "package auth\n\nfunc Login() error { ... }"},
-					},
 				})
 			},
 		},

@@ -15,6 +15,7 @@
 package orchestrator_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -271,13 +272,14 @@ func TestOrchestrator_RoundCommitHook_FailsWhenFeatureMissing(t *testing.T) {
 	if err == nil {
 		t.Fatal("round commit must fail when the feature cannot be loaded")
 	}
-	if !strings.Contains(err.Error(), "reading feature file") {
-		t.Errorf("error = %v, want load failure surfaced", err)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("error = %v, want the missing feature record surfaced", err)
 	}
 }
 
 // A clean round must cost neither a feature load nor a commit: the hook
-// resolves dirtiness first and short-circuits before any store access.
+// resolves dirtiness first and short-circuits before any store access, so a
+// feature that cannot be loaded does not fail a clean round.
 func TestOrchestrator_RoundCommitHook_CleanRoundSkipsFeatureLoad(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
@@ -288,28 +290,19 @@ func TestOrchestrator_RoundCommitHook_CleanRoundSkipsFeatureLoad(t *testing.T) {
 		t.Fatalf("repo head: %v", err)
 	}
 
-	f := roadmapFeature(t, repo)
-	pr := &agent.PhaseRunner{CommandRunner: agent.NewExecCommandRunner()}
-	store, lc := newStoredFeatureFixture(t, f)
-	orchestrator.New(orchestrator.Deps{
-		Manager:     lc,
-		Store:       store,
-		PhaseRunner: pr,
-		CmdRunner:   pr.CommandRunner,
-	}, orchestrator.Hooks{})
+	pr := &agent.PhaseRunner{}
+	store, lc := newStoredFeatureFixture(t)
+	orchestrator.New(orchestrator.Deps{Manager: lc, Store: store, PhaseRunner: pr}, orchestrator.Hooks{})
 
 	if err := pr.RoundCommitHook(agent.RoundCommitInput{
-		FeatureID: f.ID,
+		FeatureID: "feat-gone",
 		Iteration: 1,
 		Kind:      agent.RoundCommitImplement,
 		Repos:     map[string]string{"solo": repo},
 	}); err != nil {
-		t.Fatalf("clean round commit: %v", err)
+		t.Fatalf("clean round commit error = %v, want nil without loading the feature", err)
 	}
 
-	if stored := loadStoredFeature(t, store, f.ID); stored.Status != f.Status {
-		t.Errorf("clean round changed stored status to %q, want %q", stored.Status, f.Status)
-	}
 	headAfter, _ := git.CurrentHeadSHA(repo)
 	if headAfter != headBefore {
 		t.Errorf("clean round created a commit: %q -> %q", headBefore, headAfter)

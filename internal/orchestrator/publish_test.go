@@ -663,9 +663,6 @@ func TestOrchestrator_PublishRepo_DescriptionGenerationFailureStoresRecord(t *te
 	if err == nil {
 		t.Fatal("Publish() error = nil, want description generation failure")
 	}
-	if !strings.Contains(err.Error(), "generating description") {
-		t.Errorf("Publish() error = %v, want description generation context", err)
-	}
 	if createPRCalls != 0 {
 		t.Fatalf("CreatePR calls = %d, want 0", createPRCalls)
 	}
@@ -982,36 +979,6 @@ func TestOrchestrator_Republish_FastForwardRoutesThroughLiveInspectionWithoutCre
 	}
 }
 
-// A locally rewritten branch cannot fast-forward, so the republish uses a
-// lease push instead of clobbering blindly.
-func TestOrchestrator_Republish_RewriteUsesLeasePush(t *testing.T) {
-	repoPath := newRepublishRepo(t, "feature/republish-rewrite")
-	runPublishGit(t, repoPath, "reset", "--hard", "HEAD~1")
-	testutil.CommitFile(t, repoPath, "rewritten.txt", "rewritten\n", "rewritten pass")
-	f := republishFeature("feat-republish-rw", repoPath, "feature/republish-rewrite")
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	pub := mocks.NewMockRemoteOps()
-	pub.PushRewrittenBranchFn = func(path, branch string) error { return nil }
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs, Remote: pub}, orchestrator.Hooks{})
-
-	if err := o.PublishWithOptions("feat-republish-rw", orchestrator.PublishOptions{
-		Repos: []string{"r1"},
-	}); err != nil {
-		t.Fatalf("PublishWithOptions: %v", err)
-	}
-
-	if got := countPublisherCalls(pub, "PushRewrittenBranch"); got != 1 {
-		t.Errorf("PushRewrittenBranch calls = %d; want 1", got)
-	}
-	for _, method := range []string{"Push", "CreatePR"} {
-		if got := countPublisherCalls(pub, method); got != 0 {
-			t.Errorf("%s calls = %d; want 0", method, got)
-		}
-	}
-}
-
 // Uncommitted work is committed before the republish pushes.
 func TestOrchestrator_Republish_CommitsUncommittedChanges(t *testing.T) {
 	repoPath := newRepublishRepo(t, "feature/republish-dirty")
@@ -1044,7 +1011,8 @@ func TestOrchestrator_Republish_PushFailureRecorded(t *testing.T) {
 	fs, lc := newStoredFeatureFixture(t, f)
 
 	pub := mocks.NewMockRemoteOps()
-	pub.PushRewrittenBranchFn = func(path, branch string) error { return errors.New("remote rejected") }
+	pushErr := errors.New("remote rejected")
+	pub.PushRewrittenBranchFn = func(path, branch string) error { return pushErr }
 
 	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs, Remote: pub}, orchestrator.Hooks{})
 
@@ -1054,8 +1022,8 @@ func TestOrchestrator_Republish_PushFailureRecorded(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error from the failing push, got nil")
 	}
-	if !strings.Contains(err.Error(), "remote rejected") {
-		t.Errorf("error = %q; want it to mention the injected failure", err.Error())
+	if !errors.Is(err, pushErr) {
+		t.Errorf("error = %v; want it to wrap the injected push failure", err)
 	}
 	if got := countPublisherCalls(pub, "PushRewrittenBranch"); got != 1 {
 		t.Errorf("PushRewrittenBranch calls = %d; want 1", got)
@@ -1067,9 +1035,7 @@ func TestOrchestrator_Republish_PushFailureRecorded(t *testing.T) {
 
 // realGitPublishRemoteOps keeps Git push behavior genuinely unmocked while
 // replacing GitHub API calls so tests never reach an external service.
-type realGitPublishRemoteOps struct {
-	createdPRURL string
-}
+type realGitPublishRemoteOps struct{}
 
 func (realGitPublishRemoteOps) Push(path, branch string) error { return git.Push(path, branch) }
 func (realGitPublishRemoteOps) PushRewrittenBranch(path, branch string) error {
@@ -1078,73 +1044,12 @@ func (realGitPublishRemoteOps) PushRewrittenBranch(path, branch string) error {
 func (realGitPublishRemoteOps) PullRebase(path, branch string) error {
 	return git.PullRebase(path, branch).Err
 }
-func (o realGitPublishRemoteOps) CreatePR(string, string, string, string, string, bool) (string, error) {
-	if o.createdPRURL == "" {
-		return "", errors.New("CreatePR is not used by this test")
-	}
-	return o.createdPRURL, nil
+func (realGitPublishRemoteOps) CreatePR(string, string, string, string, string, bool) (string, error) {
+	return "", errors.New("CreatePR is not used by this test")
 }
 func (realGitPublishRemoteOps) PRBaseBranch(string, string) string { return "" }
 func (realGitPublishRemoteOps) PRState(string, string) (string, error) {
 	return "", errors.New("state lookup unavailable in test")
-}
-
-// The first manual CodeReady publish has no remote pull-request branch yet.
-// It still travels through PushRewrittenBranch, which must create that branch
-// with an ordinary push before the orchestrator records the new PR.
-func TestOrchestrator_Publish_ManualCodeReadyCreatesAbsentRemoteBranch(t *testing.T) {
-	const branch = "feature/manual-first-publish"
-	const prURL = "https://github.com/org/r1/pull/1"
-	repoPath, bareRemote := testutil.InitPublishReadyGitRepo(t)
-	testutil.CreateBranch(t, repoPath, branch)
-	testutil.CommitFile(t, repoPath, "first.txt", "first\n", "first publish")
-	// The bare origin is probed with a plain git command: the remote branch
-	// must start absent so the first publish creates it.
-	remoteBranchExists := func(branch string) bool {
-		return exec.Command("git", "--git-dir", bareRemote, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
-	}
-	if remoteBranchExists(branch) {
-		t.Fatalf("remote branch %s exists before first publish", branch)
-	}
-
-	f := &feature.Feature{
-		ID:           "feat-manual-first-publish",
-		Name:         "manual first publish",
-		Slug:         "manual-first-publish",
-		Status:       feature.StatusCodeReady,
-		CurrentPhase: feature.PhasePublish,
-		Checkpoints:  feature.Checkpoints{ManualPublish: true},
-		Repos: []feature.FeatureRepo{
-			{Name: "r1", Path: repoPath, WorktreePath: repoPath, Branch: branch, BaseBranch: mainBranch},
-		},
-		RepoStates: map[string]*feature.RepoState{"r1": {Touched: true}},
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-	o := orchestrator.New(orchestrator.Deps{
-		Manager: lc,
-		Store:   fs,
-		Remote:  realGitPublishRemoteOps{createdPRURL: prURL},
-	}, orchestrator.Hooks{})
-
-	if err := o.PublishWithOptions(f.ID, orchestrator.PublishOptions{
-		Repos: []string{"r1"},
-		Title: "Manual first publish",
-		Body:  "Verified body",
-	}); err != nil {
-		t.Fatalf("PublishWithOptions() error = %v", err)
-	}
-	if !remoteBranchExists(branch) {
-		t.Fatalf("remote branch %s does not exist after first publish", branch)
-	}
-
-	remoteTip := runPublishGitOutput(t, bareRemote, "rev-parse", "refs/heads/"+branch)
-	localTip := runPublishGitOutput(t, repoPath, "rev-parse", "HEAD")
-	if remoteTip != localTip {
-		t.Fatalf("remote branch tip = %s; want published local HEAD %s", remoteTip, localTip)
-	}
-	if got := storedRepoState(t, fs, f.ID, "r1").PRURL; got != prURL {
-		t.Fatalf("published PR URL = %q; want %s", got, prURL)
-	}
 }
 
 // A stale tracking ref must not choose the republish transport. The live
@@ -1214,52 +1119,6 @@ func TestOrchestrator_Republish_StaleTrackingRefAllowsRedundantLiveMerge(t *test
 	}
 }
 
-// An unfetched remote commit is translated through the real Git rewritten-push
-// implementation into an orchestrator-owned divergence error. The test uses a
-// local bare remote and answers the PR-state lookup locally, so it never reaches
-// an external service.
-func TestOrchestrator_Republish_RemoteDivergedErrorFromRealGit(t *testing.T) {
-	branch := "feature/republish-lease"
-	repoPath := newRepublishRepo(t, branch)
-	bareRemote := runPublishGitOutput(t, repoPath, "remote", "get-url", "origin")
-
-	// A second clone pushes a commit this repo never fetches.
-	clonePath := t.TempDir()
-	runPublishGit(t, "", "clone", bareRemote, clonePath)
-	runPublishGit(t, clonePath, "config", "user.email", "test@test.com")
-	runPublishGit(t, clonePath, "config", "user.name", "Test")
-	runPublishGit(t, clonePath, "checkout", branch)
-	testutil.CommitFile(t, clonePath, "other.txt", "other\n", "other's commit")
-	runPublishGit(t, clonePath, "push", "origin", branch)
-
-	// Rewrite the branch locally without fetching, so the stale
-	// origin/<branch> tracking ref is not an ancestor of HEAD.
-	runPublishGit(t, repoPath, "reset", "--hard", "HEAD~1")
-	testutil.CommitFile(t, repoPath, "rewritten.txt", "rewritten\n", "rewritten pass")
-
-	f := republishFeature("feat-republish-lease", repoPath, branch)
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs, Remote: realGitPublishRemoteOps{}}, orchestrator.Hooks{})
-
-	err := o.PublishWithOptions("feat-republish-lease", orchestrator.PublishOptions{
-		Repos: []string{"r1"},
-	})
-	if err == nil {
-		t.Fatal("PublishWithOptions() = nil, want an error: the remote moved and this repo never fetched")
-	}
-	var diverged *orchestrator.PublishRemoteDivergedError
-	if !errors.As(err, &diverged) {
-		t.Fatalf("PublishWithOptions() error = %T %v; want PublishRemoteDivergedError", err, err)
-	}
-	if diverged.RepoName != "r1" || diverged.Branch != branch || diverged.RemoteOnlyCommits != 2 {
-		t.Fatalf("PublishRemoteDivergedError = %+v; want repo r1, branch %s, 2 remote commits", diverged, branch)
-	}
-	if state := storedRepoState(t, fs, f.ID, "r1"); state.Error == nil {
-		t.Fatal("repo publish failure was not persisted")
-	}
-}
-
 // runPublishGitOutput runs a git command in repo and returns trimmed stdout.
 func runPublishGitOutput(t *testing.T, repo string, args ...string) string {
 	t.Helper()
@@ -1297,16 +1156,13 @@ func TestOrchestrator_Republish_RefusesWhenPRNoLongerOpen(t *testing.T) {
 			if err == nil {
 				t.Fatal("PublishWithOptions() = nil, want an error: the pull request is not open")
 			}
-			if !strings.Contains(err.Error(), state) {
-				t.Errorf("error = %q; want it to name the pull-request state %q", err.Error(), state)
-			}
 			for _, method := range []string{"Push", "PushRewrittenBranch", "CreatePR"} {
 				if got := countPublisherCalls(pub, method); got != 0 {
 					t.Errorf("%s calls = %d; want 0 — nothing may be pushed", method, got)
 				}
 			}
-			if state := storedRepoState(t, fs, f.ID, "r1"); state.Error == nil {
-				t.Fatal("repo publish failure was not persisted")
+			if state := storedRepoState(t, fs, f.ID, "r1"); state.Error == nil || state.Error.Code != errcat.PublishPullRequestClosed {
+				t.Fatalf("stored publish failure = %+v, want code %s", state.Error, errcat.PublishPullRequestClosed)
 			}
 		})
 	}

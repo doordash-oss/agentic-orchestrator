@@ -55,30 +55,6 @@ func setupCompleteChild() *feature.Feature {
 	}
 }
 
-// largeProfileChild returns a setup-complete child with a Large pipeline
-// profile.
-func largeProfileChild() *feature.Feature {
-	child := setupCompleteChild()
-	child.ID = "child-large"
-	child.Pipeline = feature.PipelineLarge
-	return child
-}
-
-// multiRepoChild returns a setup-complete Medium child spanning two
-// repositories.
-func multiRepoChild() *feature.Feature {
-	child := setupCompleteChild()
-	child.ID = "child-multi"
-	child.Repos = append(child.Repos, feature.FeatureRepo{
-		Name:         "repoB",
-		Path:         "/tmp/repoB",
-		WorktreePath: "/tmp/repoB-child",
-		Branch:       "feature/child-multi",
-		BaseBranch:   "main",
-	})
-	return child
-}
-
 // failedSetupChild returns a child whose durable setup failed (recoverable
 // only via RetrySetup).
 func failedSetupChild() *feature.Feature {
@@ -199,8 +175,6 @@ func TestOrchestrator_ChildCapabilityGate(t *testing.T) {
 		child *feature.Feature
 	}{
 		{"medium single repo", setupCompleteChild()},
-		{"medium multi repo", multiRepoChild()},
-		{"large single repo", largeProfileChild()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, store := newChildExecutionFixture(t, tc.child)

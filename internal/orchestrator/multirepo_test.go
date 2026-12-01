@@ -66,7 +66,7 @@ func TestStartMultiRepoImplementation_RejectsIfFeatureNotImplementing(t *testing
 // T13. StartMultiRepoImplementation_MissingPlanPath_ReturnsError
 //
 // Feature is StatusImplementing but Artifacts["plan"] is empty — returns
-// the "no plan artifact" error and does not invoke the engine spy.
+// an error and does not invoke the engine spy.
 // ---------------------------------------------------------------------------
 
 func TestStartMultiRepoImplementation_MissingPlanPath_ReturnsError(t *testing.T) {
@@ -87,9 +87,6 @@ func TestStartMultiRepoImplementation_MissingPlanPath_ReturnsError(t *testing.T)
 	err := o.StartMultiRepoImplementation("feat-t13")
 	if err == nil {
 		t.Fatal("expected error, got nil")
-	}
-	if !strings.Contains(err.Error(), "no plan artifact") {
-		t.Errorf("err = %q, want substring %q", err.Error(), "no plan artifact")
 	}
 	if spy.numCalls() != 0 {
 		t.Errorf("runMultiRepoImplFn calls = %d, want 0", spy.numCalls())

@@ -137,7 +137,8 @@ func TestOrchestrator_StartFeaturePersistsSetupFailureWithoutPhaseStart(t *testi
 	fs, lc := newStoredFeatureFixture(t, f)
 	worktreeKey := "worktree:" + repoName
 	worktrees := mocks.NewMockWorktreeOps()
-	worktrees.CreateFn = func(_, _, _, _ string) (string, error) { return "", errors.New("git worktree add failed") }
+	createErr := errors.New("git worktree add failed")
+	worktrees.CreateFn = func(_, _, _, _ string) (string, error) { return "", createErr }
 	lc.Worktrees = worktrees
 	o := orchestrator.New(orchestrator.Deps{
 		Manager:   lc,
@@ -146,7 +147,7 @@ func TestOrchestrator_StartFeaturePersistsSetupFailureWithoutPhaseStart(t *testi
 	}, orchestrator.Hooks{})
 
 	err := o.StartFeature(f.ID)
-	if err == nil || !strings.Contains(err.Error(), "git worktree add failed") {
+	if !errors.Is(err, createErr) {
 		t.Fatalf("StartFeature() error = %v, want setup failure", err)
 	}
 
@@ -194,49 +195,6 @@ func TestOrchestrator_StartFeature_MediumPipeline(t *testing.T) {
 	events := drainEvents(o)
 	if hasPhaseStarted(events, feature.PhasePlan) == nil {
 		t.Error("expected PhaseStarted event for PhasePlan")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// TestOrchestrator_StartFeature_ResumeInterrupted
-// ---------------------------------------------------------------------------
-
-func TestOrchestrator_StartFeature_ResumeInterrupted(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-resume",
-		Status:       feature.StatusInterrupted,
-		CurrentPhase: feature.PhaseImplement,
-		Artifacts:    map[string]string{"plan": "/tmp/does-not-exist-plan.md"},
-		Pipeline:     feature.PipelineLarge,
-	}
-	// Set up a plan that actually resolves — write to a real path.
-	planPath := writeTempFile(t, "plan-resume.md", "plan content")
-	f.Artifacts["plan"] = planPath
-	// Per SchemaVersionCurrent = 3, the orchestrator hard-fails if the
-	// per-phase execution-order.yaml is missing alongside the plan.
-	f.Repos = []feature.FeatureRepo{{Name: "test-repo", Path: "/tmp/test-repo"}}
-	writeExecOrderNextToPlan(t, planPath, f.Repos)
-
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{
-		Manager: lc,
-		Store:   fs,
-	}, orchestrator.Hooks{})
-	// No-op engine seam: the dispatch goroutine blocks on an empty channel.
-	o.SetRunMultiRepoImplFn(noopRunMultiRepoImplFn())
-
-	if err := o.StartFeature("feat-resume"); err != nil {
-		t.Fatalf("StartFeature: %v", err)
-	}
-
-	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusImplementing || stored.CurrentPhase != feature.PhaseImplement {
-		t.Errorf("stored state = %s/%s, want Implementing/Implement", stored.Status, stored.CurrentPhase)
-	}
-
-	events := drainEvents(o)
-	if hasPhaseStarted(events, feature.PhaseImplement) == nil {
-		t.Error("expected PhaseStarted event for PhaseImplement")
 	}
 }
 

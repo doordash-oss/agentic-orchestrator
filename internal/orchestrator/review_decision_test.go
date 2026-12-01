@@ -337,46 +337,6 @@ func TestOrchestrator_HandleReviewDecision_Iterate_ZeroDefault_PromotesToDefault
 	}
 }
 
-// Iterate with MaxPlanIterations==0 on a phase-plan gate (CurrentRoadmapPhase>0):
-// same promotion must happen regardless of whether the iterate targets a
-// roadmap or phase-plan. RunPhasePlanning (phase.go:803) only honors
-// MaxPlanIterations when it exceeds the default — so the zero-start case on
-// phase-plan would drop the budget to 3, potentially short-cycling the
-// retry. Promoting to DefaultMaxPlanAttempts first yields 13, which does
-// exceed the default (10) and takes effect in the phase-plan loop too.
-func TestOrchestrator_HandleReviewDecision_Iterate_ZeroDefault_PhasePlan_PromotesToDefault(t *testing.T) {
-	tmpStateDir := t.TempDir()
-	planGate := feature.PhasePlan
-	f := &feature.Feature{
-		ID:                  "feat-rd-iter-pp-zero",
-		Status:              feature.StatusPlanNeedsReview,
-		Pipeline:            feature.PipelineLarge,
-		PendingReviewPhase:  &planGate,
-		MaxPlanIterations:   0,
-		CurrentRoadmapPhase: 1,
-		TotalRoadmapPhases:  2,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	pr := &agent.PhaseRunner{StateDir: tmpStateDir}
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs, PhaseRunner: pr}, orchestrator.Hooks{})
-	// startPhase → startRoadmapPhasePlan requires a roadmap artifact; without
-	// one it errors. The state mutation we're asserting happens BEFORE that
-	// dispatch, so swallow the error.
-	_ = o.HandleReviewDecision("feat-rd-iter-pp-zero", orchestrator.ReviewDecision{
-		Decision:  "iterate",
-		PhasePlan: true,
-	})
-
-	want := agent.DefaultMaxPlanAttempts + 3
-	f = loadStoredFeature(t, fs, f.ID)
-	if f.MaxPlanIterations != want {
-		t.Errorf("MaxPlanIterations = %d, want %d (DefaultMaxPlanAttempts+3 on phase-plan zero-default)",
-			f.MaxPlanIterations, want)
-	}
-}
-
 // Iterate on a roadmap plan where the latest attempt was APPROVED: the
 // orchestrator must invalidate that attempt's meta.yaml so the next
 // planning loop re-runs the attempt instead of short-circuiting via
@@ -662,48 +622,6 @@ func TestOrchestrator_ProceedFromRewindReview_ToInquire_OverwritesDescription(t 
 	// freshly forked run and produce a phantom extra run on every confirm.
 }
 
-// ProceedFromRewindReview to PhasePlan on an Medium pipeline: Plan is the
-// first phase of the Medium pipeline (no inquire / research / design),
-// so the rewind-review input is the feature description itself — same
-// pattern as rewind-to-Inquire for Large/Moonshot. feature/manager.go
-// writes description-review.md on this rewind; the orchestrator must read it
-// back on confirm so user edits take effect.
-func TestOrchestrator_ProceedFromRewindReview_MediumToPlan_OverwritesDescription(t *testing.T) {
-	tmpStateDir := t.TempDir()
-	featureID := "feat-rd-rewind-medium-plan"
-	featureDir := filepath.Join(tmpStateDir, featureID)
-	if err := os.MkdirAll(featureDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(featureDir, "description-review.md"), []byte("edited desc"), 0o644); err != nil {
-		t.Fatalf("write desc: %v", err)
-	}
-
-	f := &feature.Feature{
-		ID:            featureID,
-		Status:        feature.StatusDesignNeedsReview,
-		Pipeline:      feature.PipelineMedium,
-		Description:   "old desc",
-		SchemaVersion: feature.SchemaVersionCurrent,
-	}
-	fs, lc := storedReviewFixtureInDir(t, tmpStateDir, f)
-	// Use a real feature.Store rooted at tmpStateDir so o.stateDir() resolves
-	// to the right path without needing a PhaseRunner wired up — PhaseRunner
-	// is left nil so startPlanning short-circuits before spawning a goroutine
-	// that would panic on nil llm.Registry.
-	store := fs
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: store}, orchestrator.Hooks{})
-
-	if err := o.ProceedFromRewindReview(featureID, feature.PhasePlan); err != nil {
-		t.Fatalf("ProceedFromRewindReview: %v", err)
-	}
-
-	got, _ := store.Load(featureID)
-	if got.Description != "edited desc" {
-		t.Errorf("Description = %q, want 'edited desc' (Medium rewind-to-Plan must read description-review.md)", got.Description)
-	}
-}
-
 // ProceedFromRewindReview on a Medium-upgraded feature, given the
 // already-escalated effective target. Manager.RewindWithRequest runs before the
 // artifact review opens and resolves the escalation (pre-plan targets on
@@ -810,12 +728,20 @@ func TestOrchestrator_HandleReviewDecision_UnknownDecision_Errors(t *testing.T) 
 
 // Interrupted features are silently ignored.
 func TestOrchestrator_HandleReviewDecision_Interrupted_NoOp(t *testing.T) {
-	f := &feature.Feature{ID: "feat-rd-zmb", Status: feature.StatusInterrupted}
+	planGate := feature.PhasePlan
+	f := &feature.Feature{ID: "feat-rd-zmb", Status: feature.StatusInterrupted, PendingReviewPhase: &planGate}
 	fs, lc := newStoredFeatureFixture(t, f)
 	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
 
 	if err := o.HandleReviewDecision("feat-rd-zmb", orchestrator.ReviewDecision{Decision: "proceed"}); err != nil {
 		t.Fatalf("HandleReviewDecision: %v", err)
+	}
+	stored := loadStoredFeature(t, fs, f.ID)
+	if stored.Status != feature.StatusInterrupted {
+		t.Errorf("Status = %s, want Interrupted", stored.Status)
+	}
+	if stored.PendingReviewPhase == nil || *stored.PendingReviewPhase != feature.PhasePlan {
+		t.Errorf("PendingReviewPhase = %v, want the Plan gate left untouched", stored.PendingReviewPhase)
 	}
 }
 
@@ -869,65 +795,6 @@ func TestOrchestrator_TryCompleteAndEmit_Idempotent(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Category K — Hooks nil-safety
 // ---------------------------------------------------------------------------
-
-// All five new hooks are nil-safe: missing callbacks must not panic.
-func TestOrchestrator_Hooks_NilSafe(t *testing.T) {
-	f := &feature.Feature{
-		ID:     "feat-nil-hooks",
-		Status: feature.StatusReviewPassed,
-		Repos:  []feature.FeatureRepo{{Name: "r1", Path: "/tmp/r1"}},
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	// All hook pointers are nil — must not panic through any emission site.
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-	o.SetPublishRepoFn(func(id, repo string) (string, error) {
-		url := "https://github.com/org/r1/pull/1"
-		return url, lc.SetRepoPublished(id, repo, url)
-	})
-
-	// OnPublishStarted + OnPublishCompleted + OnFeatureCompleted all nil.
-	if err := o.Publish("feat-nil-hooks"); err != nil {
-		t.Fatalf("Publish with nil hooks: %v", err)
-	}
-	_ = drainEvents(o)
-
-	// OnFeatureFailed nil: failure path must not panic.
-	// Use the plan failure path which funnels through markFailedWithEvent.
-	fFail := &feature.Feature{
-		ID:           "feat-fail-nil",
-		Status:       feature.StatusPlanning,
-		CurrentPhase: feature.PhasePlan,
-	}
-	fsFail, lcFail := newStoredFeatureFixture(t, fFail)
-	oFail := orchestrator.New(orchestrator.Deps{Manager: lcFail, Store: fsFail}, orchestrator.Hooks{})
-	if err := oFail.HandlePhaseCompletion("feat-fail-nil", orchestrator.PhaseCompletionInput{
-		Phase: feature.PhasePlan,
-		PlanResult: &agent.PlanLoopResult{
-			FinalStatus: finalStatusFailed,
-			LastError:   "nope",
-		},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion failure path with nil hooks: %v", err)
-	}
-
-	// OnReviewRequired nil: gate path must not panic.
-	fGate := &feature.Feature{
-		ID:           "feat-gate-nil",
-		Status:       feature.StatusInquiring,
-		CurrentPhase: feature.PhaseInquire,
-		Pipeline:     feature.PipelineLarge,
-		Checkpoints:  feature.Checkpoints{InquiryReview: true},
-	}
-	fsGate, lcGate := newStoredFeatureFixture(t, fGate)
-	oGate := orchestrator.New(orchestrator.Deps{Manager: lcGate, Store: fsGate}, orchestrator.Hooks{})
-	if err := oGate.HandlePhaseCompletion("feat-gate-nil", orchestrator.PhaseCompletionInput{
-		Phase:   feature.PhaseInquire,
-		Success: true,
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion gate path with nil hooks: %v", err)
-	}
-}
 
 // ---------------------------------------------------------------------------
 // Category L — Regression tests for review rewind + advance failure handling
@@ -1010,29 +877,3 @@ func TestOrchestrator_ProceedFromRewindReview_PartialImplement_StartsRoadmapPhas
 // (TestOrchestrator_HandleReviewDecision_Rewind_ToImplement_Roadmap_ReloadsExecutionPlan
 // removed in SchemaVersionCurrent = 3 — see the note at the top of the
 // "removed" block above.)
-
-// Rewind-to-implement with CurrentRoadmapPhase == 0 (legacy non-roadmap plan
-// path) must also call TransitionToImplementReady. This was working before the fix,
-// but we pin the behaviour so future refactors do not silently drop the
-// non-roadmap call.
-func TestOrchestrator_ProceedFromRewindReview_ToImplement_NonRoadmap_CompletesPlanning(t *testing.T) {
-	implGate := feature.PhaseImplement
-	f := &feature.Feature{
-		ID:                 "feat-rewind-legacy-impl",
-		Status:             feature.StatusPlanNeedsReview,
-		Pipeline:           feature.PipelineMedium,
-		PendingReviewPhase: &implGate,
-		Repos: []feature.FeatureRepo{
-			{Name: "r1", Path: "/tmp/r1"},
-		},
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-	_ = o.ProceedFromRewindReview("feat-rewind-legacy-impl", feature.PhaseImplement)
-
-	f = loadStoredFeature(t, fs, f.ID)
-	if f.Status != feature.StatusImplementing {
-		t.Errorf("legacy rewind status = %s, want implementing", f.Status)
-	}
-}

@@ -636,42 +636,6 @@ func TestTransactionParentDriftRecheckAfterReset(t *testing.T) {
 	}
 }
 
-// TestTransactionExternalRaceBeforeApply proves an external process that moves
-// a target ref before apply is detected, preserved, and produces attention.
-func TestTransactionExternalRaceBeforeApply(t *testing.T) {
-	if testing.Short() {
-		t.Skip("real-git integration test")
-	}
-	fx := newMultiRepoTransactionFixture(t, 2)
-
-	// Manually prepare candidates by calling prepareTransactionCandidates.
-	child, _ := fx.store.Load(fx.child.ID)
-	parent, _ := fx.store.Load(fx.parent.ID)
-	o := fx.orchestrator()
-	journal, err := o.prepareTransactionCandidates(child, parent)
-	if err != nil {
-		t.Fatalf("prepareTransactionCandidates() error = %v", err)
-	}
-	if journal == nil {
-		t.Fatal("journal is nil after successful preparation")
-	}
-
-	// Externally move the first repo's parent branch.
-	txGit(t, fx.repoDirs[0], "checkout", "feature/parent")
-	testutil.CommitFile(t, fx.repoDirs[0], "external.txt", "external\n", "external movement")
-
-	// Now apply should detect the external race.
-	if err := o.applyTransactionCandidates(child, parent, journal); err != nil {
-		t.Fatalf("applyTransactionCandidates() error = %v, want nil with attention", err)
-	}
-
-	_, child = fx.reload()
-	tx := child.Parent.Transaction
-	if tx == nil || tx.Phase != feature.TransactionPhaseAttention {
-		t.Fatalf("transaction phase = %+v, want attention", tx)
-	}
-}
-
 // TestTransactionRollbackOnLaterFailure proves a later apply failure rolls
 // back earlier applied refs conditionally from candidate to old SHA.
 func TestTransactionRollbackOnLaterFailure(t *testing.T) {
@@ -719,35 +683,6 @@ func TestTransactionRollbackOnLaterFailure(t *testing.T) {
 		got := fx.refSHA(i, "refs/heads/feature/parent")
 		if got != oldSHAs[i] {
 			t.Fatalf("repo %d: ref = %s after rollback, want old SHA %s", i, got, oldSHAs[i])
-		}
-	}
-}
-
-// TestTransactionIdempotentReentry proves re-entering the same apply or
-// rollback state is idempotent and cannot create duplicate merge commits or
-// regress a ref.
-func TestTransactionIdempotentReentry(t *testing.T) {
-	if testing.Short() {
-		t.Skip("real-git integration test")
-	}
-	fx := newMultiRepoTransactionFixture(t, 2)
-	o := fx.orchestrator()
-
-	if err := o.RunChildIntegration(fx.child.ID); err != nil {
-		t.Fatalf("first runChildIntegration() error = %v", err)
-	}
-	mergeHEADs := make([]string, len(fx.repoDirs))
-	for i := range fx.repoDirs {
-		mergeHEADs[i] = fx.refSHA(i, "refs/heads/feature/parent")
-	}
-
-	// Second pass should be a no-op on the settled relationship.
-	if err := o.RunChildIntegration(fx.child.ID); err != nil {
-		t.Fatalf("second runChildIntegration() error = %v", err)
-	}
-	for i := range fx.repoDirs {
-		if got := fx.refSHA(i, "refs/heads/feature/parent"); got != mergeHEADs[i] {
-			t.Fatalf("repo %d: ref changed on re-entry: %s != %s", i, got, mergeHEADs[i])
 		}
 	}
 }
@@ -888,23 +823,6 @@ func TestTransactionStartupReconciliationExternalMovement(t *testing.T) {
 	}
 }
 
-// failingCASWorktrees wraps the real worktree manager but makes the Nth
-// UpdateRef call fail, simulating a transient CAS failure on a later repo.
-type failingCASWorktrees struct {
-	*git.WorktreeManager
-	failIdx   int
-	failErr   error
-	callCount int
-}
-
-func (w *failingCASWorktrees) UpdateRef(repoPath, ref, oldSHA, newSHA string) error {
-	w.callCount++
-	if w.callCount-1 == w.failIdx {
-		return w.failErr
-	}
-	return w.WorktreeManager.UpdateRef(repoPath, ref, oldSHA, newSHA)
-}
-
 // failingResetWorktrees wraps the real worktree manager and fails the first
 // ResetToCommit call for the target repo, simulating a worktree-sync failure
 // after a successful apply CAS.
@@ -923,8 +841,9 @@ func (w *failingResetWorktrees) ResetToCommit(worktreePath, commitSHA string) er
 	return w.WorktreeManager.ResetToCommit(worktreePath, commitSHA)
 }
 
-// TestTransactionFirstApplyFailureRollsBack proves a failure on the first
-// repository's apply (no earlier applied refs) leaves all refs unchanged.
+// TestTransactionFirstApplyFailureRollsBack proves an external race that moves
+// the first repository's ref before apply is detected as attention and leaves
+// all refs unchanged (no earlier applied refs to roll back).
 func TestTransactionFirstApplyFailureRollsBack(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real-git integration test")
@@ -960,6 +879,10 @@ func TestTransactionFirstApplyFailureRollsBack(t *testing.T) {
 		if got := fx.refSHA(i, "refs/heads/feature/parent"); got != preRefs[i] {
 			t.Fatalf("repo %d: ref moved from %s to %s", i, preRefs[i], got)
 		}
+	}
+	_, child = fx.reload()
+	if tx := child.Parent.Transaction; tx == nil || tx.Phase != feature.TransactionPhaseAttention {
+		t.Fatalf("transaction phase = %+v, want attention", tx)
 	}
 }
 

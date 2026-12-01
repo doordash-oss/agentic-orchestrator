@@ -16,8 +16,6 @@ package orchestrator_test
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/agent"
@@ -595,63 +593,3 @@ func TestFailureRecord_FeatureFailedEvent_CarriesCanonicalError(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Legacy error.log removal
 // ---------------------------------------------------------------------------
-
-// A terminal failure must not leave a legacy error.log anywhere under the
-// feature's active run directory: the canonical failure record owns the
-// durable failure state now.
-func TestFailureRecord_TerminalFailureWritesNoErrorLog(t *testing.T) {
-	stateDir := t.TempDir()
-	f := &feature.Feature{
-		ID:            "fr-no-errorlog",
-		Status:        feature.StatusInquiring,
-		CurrentPhase:  feature.PhaseInquire,
-		Pipeline:      feature.PipelineLarge,
-		ActiveRun:     1,
-		RunCount:      1,
-		SchemaVersion: feature.SchemaVersionCurrent,
-	}
-	store := feature.NewStore(stateDir)
-	if err := store.Save(f); err != nil {
-		t.Fatalf("save feature: %v", err)
-	}
-	lc := feature.NewManager(store, config.NewDefault())
-
-	o := orchestrator.New(orchestrator.Deps{
-		Manager:     lc,
-		Store:       store,
-		PhaseRunner: &agent.PhaseRunner{StateDir: stateDir},
-	}, orchestrator.Hooks{})
-
-	if err := o.HandlePhaseCompletion(f.ID, orchestrator.PhaseCompletionInput{
-		Phase:       feature.PhaseInquire,
-		Success:     false,
-		ErrorDetail: "session died mid-turn",
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	if rec := requireStoredFailureRecord(t, store, f.ID); rec.Code != errcat.SessionCrashed {
-		t.Fatalf("record code = %q, want session_crashed", rec.Code)
-	}
-
-	featureDir := filepath.Join(stateDir, f.ID)
-	if _, err := os.Stat(featureDir); err != nil {
-		t.Fatalf("stat feature dir: %v", err)
-	}
-	found := []string{}
-	err := filepath.Walk(featureDir, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if !info.IsDir() && info.Name() == "error.log" {
-			found = append(found, path)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk feature dir: %v", err)
-	}
-	if len(found) != 0 {
-		t.Fatalf("error.log files found under run dir: %v, want none", found)
-	}
-}

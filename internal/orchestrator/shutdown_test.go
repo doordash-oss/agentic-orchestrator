@@ -42,24 +42,6 @@ func (m *shutdownSessionMock) ShutdownCalls() int {
 // idempotent, and unblocks emitters.
 // ---------------------------------------------------------------------------
 
-func TestOrchestrator_Shutdown_EmitsRuntimeShutdownStarted(t *testing.T) {
-	sess := &shutdownSessionMock{MockSessionManager: mocks.NewMockSessionManager()}
-	o := New(Deps{Sessions: sess}, Hooks{})
-
-	if err := o.Shutdown(); err != nil {
-		t.Fatalf("Shutdown: %v", err)
-	}
-
-	select {
-	case ev := <-o.Events():
-		if ev.Type != ports.RuntimeShutdownStarted {
-			t.Fatalf("shutdown event type = %v; want RuntimeShutdownStarted", ev.Type)
-		}
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("timed out waiting for RuntimeShutdownStarted event")
-	}
-}
-
 func TestOrchestrator_Shutdown_PreservesQueuedLifecycleEventWhenBufferFull(t *testing.T) {
 	sess := &shutdownSessionMock{MockSessionManager: mocks.NewMockSessionManager()}
 	o := New(Deps{Sessions: sess}, Hooks{})

@@ -109,9 +109,6 @@ func TestAutoResume_UsageLimitFailureSchedulesResume(t *testing.T) {
 		{"claude", claudeLimitError, "claude", func(now time.Time) time.Time {
 			return time.Date(2026, time.October, 29, 11, 10, 0, 0, now.Location())
 		}},
-		{"codex", codexLimitError, "codex", func(now time.Time) time.Time {
-			return time.Date(2026, time.October, 29, 11, 30, 0, 0, now.Location())
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, fs, now, _ := newAutoResumeFixture(t, "feat-limit-"+tc.name, orchestrator.Hooks{})

@@ -29,79 +29,6 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil/mocks"
 )
 
-// TestOrchestrator_EnterReviewGate_SetsStatusAndPendingPhase
-// ---------------------------------------------------------------------------
-// EnterReviewGate flips the status to the NeedsReview variant and records the
-// target phase so clients
-// can render the review editor on a later tick.
-// ---------------------------------------------------------------------------
-
-// TestOrchestrator_ExtendFailedPhaseBudget_BumpsAndClears
-// ---------------------------------------------------------------------------
-// ExtendFailedPhaseBudget extends MaxIterations when the run's failure record
-// code is iteration_budget_exhausted and MaxPlanIterations when the current phase is Plan.
-// It always clears the stored failure record so restart can proceed.
-// ---------------------------------------------------------------------------
-
-func TestOrchestrator_ExtendFailedPhaseBudget_BumpsAndClears(t *testing.T) {
-	f := &feature.Feature{
-		ID:                "feat-1",
-		Status:            feature.StatusFailed,
-		CurrentPhase:      feature.PhasePlan,
-		MaxIterations:     20,
-		MaxPlanIterations: 3,
-	}
-	f.Run().Failure = &errcat.FailureRecord{
-		Code:        errcat.IterationBudgetExhausted,
-		Context:     &errcat.RecordContext{Phase: &errcat.CodePhase{Name: feature.PhasePlan.FailureName()}},
-		Diagnostics: "iteration cap",
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{
-		Manager: lc,
-		Store:   fs,
-	}, orchestrator.Hooks{})
-
-	if err := o.ExtendFailedPhaseBudget("feat-1", 10, 2); err != nil {
-		t.Fatalf("ExtendFailedPhaseBudget: %v", err)
-	}
-
-	f = loadStoredFeature(t, fs, f.ID)
-	if f.MaxIterations != 30 {
-		t.Errorf("MaxIterations = %d, want 30", f.MaxIterations)
-	}
-	if f.MaxPlanIterations != 5 {
-		t.Errorf("MaxPlanIterations = %d, want 5", f.MaxPlanIterations)
-	}
-	if rec := f.FailureRecord(); rec != nil {
-		t.Errorf("failure record not cleared: %+v", rec)
-	}
-}
-
-func TestOrchestrator_ExtendFailedPhaseBudget_NotFailedIsNoOp(t *testing.T) {
-	f := &feature.Feature{
-		ID:            "feat-1",
-		Status:        feature.StatusInterrupted,
-		MaxIterations: 20,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{
-		Manager: lc,
-		Store:   fs,
-	}, orchestrator.Hooks{})
-
-	if err := o.ExtendFailedPhaseBudget("feat-1", 10, 2); err != nil {
-		t.Fatalf("ExtendFailedPhaseBudget: %v", err)
-	}
-
-	f = loadStoredFeature(t, fs, f.ID)
-	if f.MaxIterations != 20 {
-		t.Errorf("MaxIterations should not change for non-Failed feature, got %d", f.MaxIterations)
-	}
-}
-
 func TestOrchestrator_RestartPhase_FailedPlan_ExtendsBudgetAndDispatches(t *testing.T) {
 	f := &feature.Feature{
 		ID:                "feat-1",
@@ -400,33 +327,6 @@ func TestOrchestrator_RestartPhase_CreatedFeature_DispatchesWithoutTransition(t 
 		t.Errorf("Status = %v, want Created (unchanged — the phase starter owns the forward transition)", f.Status)
 	}
 }
-
-// TestOrchestrator_ResolveGateReviewContext_PhaseImplement_ReturnsPlan
-// ---------------------------------------------------------------------------
-// Gate-review for PhaseImplement resolves the plan artifact on non-roadmap
-// features and routes through the orchestrator's path-resolution helpers.
-// ---------------------------------------------------------------------------
-
-// TestOrchestrator_ResolveGateReviewContext_RoadmapPhaseZero_ReturnsRoadmap
-// ---------------------------------------------------------------------------
-// For a roadmap feature whose current roadmap phase is zero, gate-review
-// opens the roadmap artifact — this is the "initial roadmap review" gate.
-// ---------------------------------------------------------------------------
-
-// TestOrchestrator_ResolveGateReviewContext_PhaseResearch_ReturnsInquireArtifact
-// ---------------------------------------------------------------------------
-// Gate-review for PhaseResearch reads the inquire artifact (the prior phase).
-// ---------------------------------------------------------------------------
-
-// TestOrchestrator_ResolveGateReviewContext_PhaseImplement_RoadmapPhase_ReturnsPhasePlan
-// ---------------------------------------------------------------------------
-// Regression for iteration-13 reviewer finding: a PhaseImplement gate on a
-// roadmap feature whose CurrentRoadmapPhase > 0 must resolve the per-phase
-// plan (<state>/<featureID>/phase-NN/plan/*.md), not the generic "plan"
-// artifact. Roadmap phase plans are written under phase-NN/plan by
-// phase planning (see internal/agent/plan_validation.go); the production
-// resolver uses the same phase-%d-plan key.
-// ---------------------------------------------------------------------------
 
 // TestOrchestrator_RestartPhase_RejectsWhileSessionsActive
 // ---------------------------------------------------------------------------

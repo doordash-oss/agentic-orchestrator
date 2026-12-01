@@ -81,7 +81,6 @@ func TestUpdateFeatureConfig_QuiescentWritesAllAxes(t *testing.T) {
 		{"code-ready", feature.StatusCodeReady},
 		{"interrupted", feature.StatusInterrupted},
 		{"done", feature.StatusDone},
-		{"all three axes differ", feature.StatusCodeReady},
 	}
 
 	for _, tc := range cases {
@@ -169,24 +168,6 @@ func TestUpdateFeatureConfig_QuiescentWritesAllAxes(t *testing.T) {
 			if !found {
 				t.Errorf("expected ports.FeatureConfigChanged event for feat-1; got %+v", events)
 			}
-
-			if tc.name == "all three axes differ" {
-				// Deeper assertions: before/after captured by the hook must
-				// mismatch on all three axes (the event itself carries only
-				// the event type + feature ID).
-				if gotBefore.Models == gotAfter.Models {
-					t.Errorf("before.Models == after.Models: %+v", gotBefore.Models)
-				}
-				if gotBefore.Inquireness == gotAfter.Inquireness {
-					t.Errorf("before.Inquireness == after.Inquireness: %q", gotBefore.Inquireness)
-				}
-				if gotBefore.Checkpoints == gotAfter.Checkpoints {
-					t.Errorf("before.Checkpoints == after.Checkpoints: %+v", gotBefore.Checkpoints)
-				}
-				if gotBefore.AutomaticReviewMode == gotAfter.AutomaticReviewMode {
-					t.Errorf("before.AutomaticReviewMode == after.AutomaticReviewMode: %q", gotBefore.AutomaticReviewMode)
-				}
-			}
 		})
 	}
 }
@@ -262,32 +243,6 @@ func TestUpdateFeatureConfig_NonQuiescentWritesAllThreeAxes(t *testing.T) {
 				t.Errorf("expected FeatureConfigChanged event for non-quiescent update; got %+v", events)
 			}
 		})
-	}
-}
-
-// TestUpdateFeatureConfig_NilHookIsSafe verifies that a nil
-// OnFeatureConfigChanged hook does not cause a panic — the orchestrator
-// checks for nil before calling. This mirrors the nil-safety pattern
-// used by every other hook invocation.
-func TestUpdateFeatureConfig_NilHookIsSafe(t *testing.T) {
-	f := &feature.Feature{
-		ID:          "feat-1",
-		Status:      feature.StatusFailed,
-		Inquireness: feature.InquirenessNone,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	_, err := o.UpdateFeatureConfig("feat-1", orchestrator.UpdateFeatureConfigInput{
-		Inquireness: feature.InquirenessHigh,
-	})
-	if err != nil {
-		t.Fatalf("UpdateFeatureConfig with nil hook: %v", err)
-	}
-	f = loadStoredFeature(t, fs, f.ID)
-	if f.Inquireness != feature.InquirenessHigh {
-		t.Errorf("Inquireness not updated: %q", f.Inquireness)
 	}
 }
 

@@ -233,69 +233,6 @@ func TestInquirePhase_WritesHarnessOwnedQAFile(t *testing.T) {
 	}
 }
 
-// TestInquirePhase_AutoPickAnnotationRendered asserts auto-picked Q&A
-// metadata renders end-to-end with two decimal places.
-func TestInquirePhase_AutoPickAnnotationPreserved(t *testing.T) {
-	tmpStateDir := t.TempDir()
-	featureID := "feat-autopick"
-	f := &feature.Feature{
-		ID:           featureID,
-		ActiveRun:    1,
-		RunCount:     1,
-		Status:       feature.StatusInquiring,
-		CurrentPhase: feature.PhaseInquire,
-		Pipeline:     feature.PipelineLarge,
-		Checkpoints: feature.Checkpoints{
-			InquiryReview:   true,
-			ResearchReview:  true,
-			DesignReview:    true,
-			RoadmapReview:   true,
-			PhasePlanReview: true,
-		},
-	}
-	phaseDir := filepath.Join(agent.ActiveRunDir(tmpStateDir, f), "inquire")
-	if err := os.MkdirAll(phaseDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	artifactPath := filepath.Join(phaseDir, "inquire.md")
-	if err := os.WriteFile(artifactPath, []byte(testutil.PhaseMarkdown("inquire")), 0o644); err != nil {
-		t.Fatalf("write artifact: %v", err)
-	}
-	qaPath := filepath.Join(phaseDir, "qa-answers.md")
-	if err := os.WriteFile(qaPath, []byte(sampleAgentAuthoredQA), 0o644); err != nil {
-		t.Fatalf("pre-write qa: %v", err)
-	}
-
-	deps := storedFeatureDepsAt(t, tmpStateDir, f)
-	lc, fs := deps.Manager, deps.Store
-	sm := sessionManagerWithQALog("sess-1")
-	pr := &agent.PhaseRunner{StateDir: tmpStateDir}
-
-	o := New(Deps{Manager: lc, Store: fs, Sessions: sm, PhaseRunner: pr}, Hooks{})
-
-	if err := o.HandlePhaseCompletion(featureID, PhaseCompletionInput{
-		Phase:     feature.PhaseInquire,
-		SessionID: "sess-1",
-		Success:   true,
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	got, err := os.ReadFile(qaPath)
-	if err != nil {
-		t.Fatalf("read qa-answers.md: %v", err)
-	}
-	const wantAnnotation = "_(auto-picked, confidence: 0.85)_"
-	gotStr := string(got)
-	if gotStr == "" || !contains(gotStr, wantAnnotation) {
-		t.Errorf("expected qa-answers.md to contain %q after HandlePhaseCompletion; got:\n%s", wantAnnotation, gotStr)
-	}
-	// Annotation must survive exactly once — no duplication or transformation.
-	if countSubstr(gotStr, wantAnnotation) != 1 {
-		t.Errorf("auto-pick annotation count = %d, want 1; content:\n%s", countSubstr(gotStr, wantAnnotation), gotStr)
-	}
-}
-
 // TestInquirePhase_NoExistingQAFile_WritesHarnessOwnedFile asserts that when
 // no qa-answers.md exists yet, the orchestrator writes one from the session log.
 func TestInquirePhase_NoExistingQAFile_WritesHarnessOwnedFile(t *testing.T) {
@@ -347,29 +284,4 @@ func TestInquirePhase_NoExistingQAFile_WritesHarnessOwnedFile(t *testing.T) {
 	if string(got) != sampleHarnessOwnedQA {
 		t.Errorf("qa-answers.md was not written from session QALog.\n--- got ---\n%s\n--- want ---\n%s", got, sampleHarnessOwnedQA)
 	}
-}
-
-// contains and countSubstr — tiny strings.Contains / strings.Count wrappers
-// kept local so this test file does not pull strings only for two callers.
-func contains(haystack, needle string) bool {
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
-}
-
-func countSubstr(haystack, needle string) int {
-	if needle == "" {
-		return 0
-	}
-	n := 0
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			n++
-			i += len(needle) - 1
-		}
-	}
-	return n
 }

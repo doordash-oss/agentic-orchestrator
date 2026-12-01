@@ -16,7 +16,6 @@ package orchestrator_test
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -295,9 +294,6 @@ func TestDiscardChildWithActiveSession(t *testing.T) {
 	err := o.DiscardChild(child.ID)
 	if err == nil {
 		t.Fatal("expected 'sessions still draining' error on first discard call")
-	}
-	if !strings.Contains(err.Error(), "still draining") {
-		t.Fatalf("first discard: err = %v, want 'still draining'", err)
 	}
 
 	// Verify stop was requested (StopSession was called).

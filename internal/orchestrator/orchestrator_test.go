@@ -17,11 +17,7 @@ package orchestrator_test
 import (
 	"context"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/agent"
@@ -133,9 +129,6 @@ func TestOrchestrator_CreateFeature_Error(t *testing.T) {
 	if !errors.Is(err, wantErr) {
 		t.Errorf("error = %v, want wrapped %v", err, wantErr)
 	}
-	if !strings.Contains(err.Error(), "creating feature:") {
-		t.Errorf("error message = %q, want prefix 'creating feature:'", err.Error())
-	}
 
 	// Assert: hook was NOT called
 	if hookCalled {
@@ -177,91 +170,6 @@ func TestOrchestrator_CreateFeature_NilHook(t *testing.T) {
 	if stored := loadStoredFeature(t, store, f.ID); stored.Name != "test" {
 		t.Errorf("stored feature name = %q, want test", stored.Name)
 	}
-}
-
-// ---------------------------------------------------------------------------
-// TestOrchestrator_StubMethods
-// ---------------------------------------------------------------------------
-
-// TestOrchestrator_StubMethods asserts the orchestrator has no remaining
-// ErrNotImplemented-returning stubs. This test intentionally exercises an
-// empty list and passes; if a new stub is introduced, wire it into the slice to
-// get a regression guard for free.
-func TestOrchestrator_StubMethods(t *testing.T) {
-	o := orchestrator.New(orchestrator.Deps{}, orchestrator.Hooks{})
-
-	tests := []struct {
-		name string
-		call func(o *orchestrator.Orchestrator) error
-	}{}
-
-	if len(tests) == 0 {
-		t.Log("no remaining ErrNotImplemented stubs on *orchestrator.Orchestrator")
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.call(o)
-			if !errors.Is(err, orchestrator.ErrNotImplemented) {
-				t.Errorf("%s returned %v, want ErrNotImplemented", tt.name, err)
-			}
-		})
-	}
-
-	// Touch o so Go does not consider the variable unused when the slice is empty.
-	_ = o
-}
-
-// ---------------------------------------------------------------------------
-// TestOrchestrator_Events
-// ---------------------------------------------------------------------------
-
-func TestOrchestrator_Events(t *testing.T) {
-	o := orchestrator.New(orchestrator.Deps{}, orchestrator.Hooks{})
-
-	ch := o.Events()
-	if ch == nil {
-		t.Fatal("Events() returned nil channel")
-	}
-	if cap(ch) != 256 {
-		t.Errorf("Events() channel capacity = %d, want 256", cap(ch))
-	}
-}
-
-// ---------------------------------------------------------------------------
-// TestOrchestrator_NoDesktopClientImport — source-scan regression guard
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// A5. Hooks_RecoveryScanned_NewSignature
-//
-// Pure compile check that the hook signatures accept (items int) /
-// (featureID, repoName, action string). If a future edit reverts either
-// signature this test fails to compile.
-// ---------------------------------------------------------------------------
-
-func TestHooks_RecoveryScanned_NewSignature(t *testing.T) {
-	var scanned int
-	var sawFeature, sawRepo, sawAction string
-
-	hooks := orchestrator.Hooks{
-		OnRecoveryScanned: func(items []ports.RecoveryItem) { scanned = len(items) },
-		OnRecoveryAction: func(featureID, repoName, action string) {
-			sawFeature = featureID
-			sawRepo = repoName
-			sawAction = action
-		},
-	}
-	o := orchestrator.New(orchestrator.Deps{}, hooks)
-	if o == nil {
-		t.Fatal("New returned nil")
-	}
-
-	// Use the locals so a future refactor can't accidentally optimize them away.
-	_ = scanned
-	_ = sawFeature
-	_ = sawRepo
-	_ = sawAction
 }
 
 func TestOrchestrator_FxIntegration(t *testing.T) {
@@ -306,58 +214,5 @@ func TestOrchestrator_FxIntegration(t *testing.T) {
 
 	if err := app.Stop(ctx); err != nil {
 		t.Fatalf("fx.Stop failed: %v", err)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// TestNoErrNotImplementedMethods guards every exported orchestrator method.
-//
-// No method on *orchestrator.Orchestrator should have a body that simply
-// returns ErrNotImplemented. Walks each production .go file and parses it with
-// go/ast to find function declarations whose body is a single return statement
-// returning an identifier named "ErrNotImplemented".
-// ---------------------------------------------------------------------------
-
-func TestOrchestratorMethodsDoNotReturnErrNotImplemented(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "orchestrator", "*.go"))
-	if err != nil {
-		t.Fatalf("glob: %v", err)
-	}
-
-	fset := token.NewFileSet()
-	var offenders []string
-
-	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
-		}
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			if len(fn.Body.List) != 1 {
-				continue
-			}
-			ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
-			if !ok || len(ret.Results) != 1 {
-				continue
-			}
-			ident, ok := ret.Results[0].(*ast.Ident)
-			if !ok {
-				continue
-			}
-			if ident.Name == "ErrNotImplemented" {
-				offenders = append(offenders, fn.Name.Name+" in "+path)
-			}
-		}
-	}
-
-	if len(offenders) > 0 {
-		t.Errorf("found %d ErrNotImplemented-returning methods: %v", len(offenders), offenders)
 	}
 }

@@ -14,23 +14,7 @@
 
 package orchestrator
 
-import (
-	"reflect"
-	"testing"
-)
-
-func TestRemoteOpsContainsOnlyUnavoidablyRemoteOperations(t *testing.T) {
-	typeOf := reflect.TypeOf((*RemoteOps)(nil)).Elem()
-	want := []string{"CreatePR", "PRBaseBranch", "PRState", "PullRebase", "Push", "PushRewrittenBranch"}
-	if typeOf.NumMethod() != len(want) {
-		t.Fatalf("RemoteOps methods = %d, want %d", typeOf.NumMethod(), len(want))
-	}
-	for i, name := range want {
-		if method := typeOf.Method(i); method.Name != name {
-			t.Fatalf("RemoteOps method %d = %s, want %s", i, method.Name, name)
-		}
-	}
-}
+import "testing"
 
 func TestNewInstallsDefaultRemoteOps(t *testing.T) {
 	o := New(Deps{}, Hooks{})

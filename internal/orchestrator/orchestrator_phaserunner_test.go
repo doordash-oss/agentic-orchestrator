@@ -623,120 +623,14 @@ func TestOrchestrator_StartFeature_InterruptedWithMissingCurrentPhase_FallsBackT
 	}
 }
 
-// Companion: an interrupted feature with StartedAt set and CurrentPhase==0
-// (PhaseResearch) should honor the CurrentPhase — it was legitimately
-// interrupted mid-Research. Regression guard: a quit-during-Research feature
-// must not rewind back to Inquire on restart.
-func TestOrchestrator_StartFeature_InterruptedMidResearch_HonorsCurrentPhase(t *testing.T) {
-	cpr := newCapturingPhaseRunner(t)
-
-	started := time.Now().Add(-time.Hour)
-	f := &feature.Feature{
-		ID:           "feat-midresearch",
-		Status:       feature.StatusInterrupted,
-		CurrentPhase: feature.PhaseResearch, // iota==0, but the intent is real
-		Pipeline:     feature.PipelineLarge,
-		// StartedAt disambiguates legitimate-mid-Research from unset CurrentPhase.
-		StartedAt: &started,
-	}
-
-	// Seed an inquire artifact: startResearch demands the questions file
-	// Research is driven from. Without it, the legit-mid-Research resume
-	// would error out before we get a chance to assert StartResearch fired.
-	inquireDir := filepath.Join(cpr.stateDir, f.ID, "inquire")
-	if err := os.MkdirAll(inquireDir, 0o755); err != nil {
-		t.Fatalf("mkdir inquire dir: %v", err)
-	}
-	questionsPath := filepath.Join(inquireDir, "questions.md")
-	if err := os.WriteFile(questionsPath, []byte("# Questions\n"), 0o644); err != nil {
-		t.Fatalf("write questions: %v", err)
-	}
-	f.Artifacts = map[string]string{"inquire": questionsPath}
-
-	fs, lc := newStoredFeatureFixture(t, f)
-	cpr.pr.FeatureStore = fs
-
-	o := orchestrator.New(orchestrator.Deps{
-		Manager:     lc,
-		Store:       fs,
-		Sessions:    cpr.sm,
-		PhaseRunner: cpr.pr,
-		CmdRunner:   cpr.cmd,
-	}, orchestrator.Hooks{})
-	t.Cleanup(o.WaitForCycles)
-
-	if err := o.StartFeature(f.ID); err != nil {
-		t.Fatalf("StartFeature: %v", err)
-	}
-
-	if got := loadStoredFeature(t, fs, f.ID).Status; got != feature.StatusResearching {
-		t.Errorf("persisted status = %s, want Researching", got)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Item 7: Roadmap-phase plan — StartPlanning is conditional on status
 // ---------------------------------------------------------------------------
 //
-// startRoadmapPhasePlan (orchestrator.go:415-426) only calls
-// StartPlanning when the feature is not already StatusPlanning. Both cases
-// must be exercised with a real roadmap fixture so CurrentRoadmapPhase and
-// ParseRoadmap are actually consumed.
-
-func TestOrchestrator_StartPlan_RoadmapPhase_WhenPlanning_SkipsTransition(t *testing.T) {
-	cpr := newCapturingPhaseRunner(t)
-	cpr.sm.StartSessionFn = func(id, featureID string, phase feature.Phase,
-		command []string, workdir string, env []string,
-		opts ...*session.SessionOpts) (ports.SessionHandle, error) {
-		return nil, session.ErrShuttingDown
-	}
-
-	// Roadmap artifact at stateDir/featureID/roadmap/roadmap.md so
-	// resolveArtifactPath discovers it.
-	featureID := "feat-roadmap-planning"
-	roadmapDir := filepath.Join(cpr.stateDir, featureID, "roadmap")
-	if err := os.MkdirAll(roadmapDir, 0o755); err != nil {
-		t.Fatalf("mkdir roadmap dir: %v", err)
-	}
-	roadmapPath := filepath.Join(roadmapDir, "roadmap.md")
-	writeRoadmap(t, roadmapPath)
-
-	f := &feature.Feature{
-		ID:                  featureID,
-		Status:              feature.StatusPlanning, // ← already planning
-		CurrentPhase:        feature.PhasePlan,
-		CurrentRoadmapPhase: 2,
-		Pipeline:            feature.PipelineMoonshot,
-		Artifacts:           map[string]string{"roadmap": roadmapPath},
-		Repos:               []feature.FeatureRepo{{Name: "repo1", Path: cpr.stateDir}},
-	}
-
-	fs, lc := newStoredFeatureFixture(t, f)
-	cpr.pr.FeatureStore = fs
-	o := orchestrator.New(orchestrator.Deps{
-		Manager:     lc,
-		Store:       fs,
-		Sessions:    cpr.sm,
-		PhaseRunner: cpr.pr,
-		CmdRunner:   cpr.cmd,
-	}, orchestrator.Hooks{})
-	t.Cleanup(o.WaitForCycles)
-
-	if err := o.StartFeature(featureID); err != nil {
-		t.Fatalf("StartFeature: %v", err)
-	}
-
-	if got := loadStoredFeature(t, fs, f.ID).Status; got != feature.StatusPlanning {
-		t.Errorf("persisted status = %s, want Planning", got)
-	}
-
-	// RunPhasePlanning should still fire — verify a BuildSession capture
-	// arrived with Phase=PhasePlan.
-	captured := waitForCapturedPhase(t, cpr, feature.PhasePlan, 3*time.Second)
-	if len(captured) == 0 {
-		t.Fatalf("no BuildSession captured for Phase=PhasePlan; captures: %v", cpr.capturedOpts)
-	}
-}
+// startRoadmapPhasePlan only calls StartPlanning when the feature is not
+// already StatusPlanning. The already-Planning case is driven by
+// TestOrchestrator_StartRoadmapPhasePlanIncludesResearchDocument; this test
+// covers the transition from a non-Planning status.
 
 func TestOrchestrator_StartPlan_RoadmapPhase_WhenNotPlanning_Transitions(t *testing.T) {
 	cpr := newCapturingPhaseRunner(t)

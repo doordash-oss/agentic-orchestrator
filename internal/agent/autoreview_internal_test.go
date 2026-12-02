@@ -164,11 +164,9 @@ func TestDecoratorCancellationBeforeSideEffectsEmitsCanceledWithoutStatus(t *tes
 	}
 }
 
-// stubHandler returns a fixed decision/error for every request.
+// stubHandler defers (empty decision) with a fixed error for every request.
 type stubHandler struct {
-	decision ports.PermissionDecision
-	err      error
-	calls    int
+	err error
 }
 
 type deferHandler struct{}
@@ -204,8 +202,7 @@ func (c *observedContext) Err() error {
 }
 
 func (s *stubHandler) CanUseTool(req ports.ToolPermissionRequest) (ports.PermissionDecision, error) {
-	s.calls++
-	return s.decision, s.err
+	return ports.PermissionDecision{}, s.err
 }
 
 func bashReq(input string) ports.ToolPermissionRequest {

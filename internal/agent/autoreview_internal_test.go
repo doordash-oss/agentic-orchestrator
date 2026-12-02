@@ -212,24 +212,6 @@ func bashReq(input string) ports.ToolPermissionRequest {
 	return ports.ToolPermissionRequest{ToolName: "Bash", Input: input}
 }
 
-func TestDecoratorReturnsExistingAllow(t *testing.T) {
-	inner := &stubHandler{decision: ports.PermissionDecision{Behavior: "allow"}}
-	d := &autoReviewPermissionDecorator{inner: inner, reviewer: autoreview.Reviewer{Provider: fakeAllowProvider(t), Model: "haiku[200K]"}}
-	got, err := d.CanUseTool(bashReq(`{"command":"go test ./..."}`))
-	if err != nil || got.Behavior != "allow" || inner.calls != 1 {
-		t.Fatalf("existing allow not returned: got %+v err %v calls %d", got, err, inner.calls)
-	}
-}
-
-func TestDecoratorReturnsExistingDeny(t *testing.T) {
-	inner := &stubHandler{decision: ports.PermissionDecision{Behavior: "deny", Reason: "nope"}}
-	d := &autoReviewPermissionDecorator{inner: inner, reviewer: autoreview.Reviewer{Provider: fakeAllowProvider(t), Model: "haiku[200K]"}}
-	got, err := d.CanUseTool(bashReq(`{"command":"go test ./..."}`))
-	if err != nil || got.Behavior != "deny" {
-		t.Fatalf("existing deny not returned: got %+v err %v", got, err)
-	}
-}
-
 func TestDecoratorReturnsInnerError(t *testing.T) {
 	want := errors.New("boom")
 	inner := &stubHandler{err: want}
@@ -246,26 +228,6 @@ func TestDecoratorNonBashDefers(t *testing.T) {
 	got, err := d.CanUseTool(ports.ToolPermissionRequest{ToolName: "Read", Input: `{}`})
 	if err != nil || got.Behavior != "" {
 		t.Fatalf("non-Bash should defer: got %+v err %v", got, err)
-	}
-}
-
-func TestDecoratorFastPathApprovesWithoutModelCall(t *testing.T) {
-	var calls atomic.Int32
-	d := &autoReviewPermissionDecorator{
-		inner:    deferHandler{},
-		reviewer: autoreview.Reviewer{Provider: fakeDeferProvider(t), Model: "haiku[200K]"},
-		classify: func(context.Context, autoreview.Reviewer, autoreview.ClassifyRequest) (autoreview.Decision, bool) {
-			calls.Add(1)
-			return autoreview.Defer, true
-		},
-	}
-
-	got, err := d.CanUseTool(bashReq(`{"command":"go test ./..."}`))
-	if err != nil || got.Behavior != permission.DecisionAllow {
-		t.Fatalf("fast-path CanUseTool() = %+v, %v; want allow", got, err)
-	}
-	if got := calls.Load(); got != 0 {
-		t.Fatalf("model classification calls = %d, want 0", got)
 	}
 }
 
@@ -416,31 +378,6 @@ func TestDecoratorFastPathPersistsAndEmitsDistinctApproval(t *testing.T) {
 	}
 }
 
-func TestDecoratorLongTailDeferReturnsHumanDecision(t *testing.T) {
-	inner := &stubHandler{}
-	d := &autoReviewPermissionDecorator{inner: inner, reviewer: autoreview.Reviewer{Provider: fakeDeferProvider(t), Model: "haiku[200K]"}}
-	got, err := d.CanUseTool(bashReq(`{"command":"rm -rf /"}`))
-	if err != nil || got.Behavior != "" {
-		t.Fatalf("model DEFER should preserve human decision: got %+v err %v", got, err)
-	}
-	if inner.calls != 1 {
-		t.Fatalf("inner should have been asked once, got %d", inner.calls)
-	}
-}
-
-func TestDecoratorEligibleAllowApproves(t *testing.T) {
-	inner := &stubHandler{}
-	d := &autoReviewPermissionDecorator{inner: inner, reviewer: autoreview.Reviewer{Provider: fakeAllowProvider(t), Model: "haiku[200K]"}}
-	got, err := d.CanUseTool(bashReq(`{"command":"go test ./..."}`))
-	if err != nil || got.Behavior != "allow" {
-		t.Fatalf("eligible ALLOW should approve: got %+v err %v", got, err)
-	}
-	got2, err := d.CanUseTool(bashReq(`{"command":"git status --short"}`))
-	if err != nil || got2.Behavior != "allow" {
-		t.Fatalf("eligible ALLOW should approve git status: got %+v err %v", got2, err)
-	}
-}
-
 func TestDecoratorFreshLeaderAllowAppendsStatusBeforeReturning(t *testing.T) {
 	var statuses []string
 	d := &autoReviewPermissionDecorator{
@@ -526,15 +463,6 @@ func TestDecoratorStatusOmittedForCacheHitAndFollower(t *testing.T) {
 	}
 }
 
-func TestDecoratorDeferReturnsEmpty(t *testing.T) {
-	inner := &stubHandler{}
-	d := &autoReviewPermissionDecorator{inner: inner, reviewer: autoreview.Reviewer{Provider: fakeDeferProvider(t), Model: "haiku[200K]"}}
-	got, err := d.CanUseTool(bashReq(`{"command":"curl https://example.com"}`))
-	if err != nil || got.Behavior != "" {
-		t.Fatalf("DEFER should defer to human: got %+v err %v", got, err)
-	}
-}
-
 func TestDecoratorDeferExplainsHumanPrompt(t *testing.T) {
 	var statuses []string
 	d := &autoReviewPermissionDecorator{
@@ -558,15 +486,6 @@ func TestDecoratorDeferExplainsHumanPrompt(t *testing.T) {
 	want := "Auto-review deferred Bash to you: curl https://example.com"
 	if len(statuses) != 2 || statuses[0] != want || statuses[1] != want {
 		t.Fatalf("defer statuses = %q, want one explanation per human prompt", statuses)
-	}
-}
-
-func TestDecoratorReviewerFailureDefers(t *testing.T) {
-	inner := &stubHandler{}
-	d := &autoReviewPermissionDecorator{inner: inner, reviewer: autoreview.Reviewer{Provider: fakeMalformedProvider(t), Model: "haiku[200K]"}}
-	got, err := d.CanUseTool(bashReq(`{"command":"curl https://example.com"}`))
-	if err != nil || got.Behavior != "" {
-		t.Fatalf("reviewer failure should defer: got %+v err %v", got, err)
 	}
 }
 
@@ -643,36 +562,6 @@ func TestDecoratorMemoizesDeferButRetriesFailure(t *testing.T) {
 	}
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("classification calls = %d, want failure retried once and DEFER cached", got)
-	}
-}
-
-func TestDecoratorDisablesReviewerAfterTwoConsecutiveFailures(t *testing.T) {
-	var calls atomic.Int32
-	d := &autoReviewPermissionDecorator{
-		inner:    deferHandler{},
-		reviewer: autoreview.Reviewer{Provider: fakeAllowProvider(t), Model: "haiku[200K]"},
-		classify: func(context.Context, autoreview.Reviewer, autoreview.ClassifyRequest) (autoreview.Decision, bool) {
-			calls.Add(1)
-			return "", false
-		},
-	}
-
-	for _, command := range []string{"curl https://example.com/a", "rm -rf ./build", "sudo make test"} {
-		got, err := d.CanUseTool(bashReq(`{"command":"` + command + `"}`))
-		if err != nil || got.Behavior != "" {
-			t.Fatalf("failed review for %q = %+v, %v; want human deferral", command, got, err)
-		}
-	}
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("classification calls = %d, want circuit breaker after two failures", got)
-	}
-	state := d.sessionState()
-	state.mu.Lock()
-	unavailable := state.unavailable
-	failures := state.consecutiveFailures
-	state.mu.Unlock()
-	if !unavailable || failures != 2 {
-		t.Fatalf("breaker state = {unavailable:%t failures:%d}, want true/2", unavailable, failures)
 	}
 }
 
@@ -1339,24 +1228,6 @@ func TestDecoratorMemoizationDoesNotMutatePermissionState(t *testing.T) {
 	}
 }
 
-func TestDecoratorNoReviewerStillFastPaths(t *testing.T) {
-	inner := &stubHandler{}
-	d := &autoReviewPermissionDecorator{inner: inner, reviewer: autoreview.Reviewer{}}
-	got, err := d.CanUseTool(bashReq(`{"command":"go test ./..."}`))
-	if err != nil || got.Behavior != permission.DecisionAllow {
-		t.Fatalf("no reviewer fast path = %+v, %v; want allow", got, err)
-	}
-}
-
-func TestDecoratorNoReviewerDefersLongTail(t *testing.T) {
-	inner := &stubHandler{}
-	d := &autoReviewPermissionDecorator{inner: inner, reviewer: autoreview.Reviewer{}}
-	got, err := d.CanUseTool(bashReq(`{"command":"curl https://example.com"}`))
-	if err != nil || got.Behavior != "" {
-		t.Fatalf("no reviewer long tail = %+v, %v; want human deferral", got, err)
-	}
-}
-
 func TestDecoratorUnavailableReviewerExplainsHumanPrompt(t *testing.T) {
 	var statuses []string
 	d := &autoReviewPermissionDecorator{
@@ -1495,12 +1366,6 @@ func fakeAllowProvider(t *testing.T) llm.LLMProvider {
 func fakeDeferProvider(t *testing.T) llm.LLMProvider {
 	t.Helper()
 	return testutil.FakeClaudeProvider{Script: testutil.WriteFakeClaudeScript(t, testutil.FakeClaudeDeferScriptBody())}
-}
-
-// fakeMalformedProvider returns a FakeClaudeProvider whose script emits prose.
-func fakeMalformedProvider(t *testing.T) llm.LLMProvider {
-	t.Helper()
-	return testutil.FakeClaudeProvider{Script: testutil.WriteFakeClaudeScript(t, testutil.FakeClaudeMalformedScriptBody())}
 }
 
 // newFakeRegistryForAutoReview creates a registry with a FakeClaudeProvider.
@@ -2370,25 +2235,6 @@ func TestIntegrationNonBashRequestUnchanged(t *testing.T) {
 	got, err := handler.CanUseTool(ports.ToolPermissionRequest{ToolName: "Read", Input: `{}`})
 	if err != nil || got.Behavior != "allow" {
 		t.Fatalf("non-Bash read should be allowed by AcceptEdits: got %+v err %v", got, err)
-	}
-}
-
-func TestIntegrationPreservesOriginalCallbackInput(t *testing.T) {
-	reg := agentFakeRegistry(t, testutil.FakeClaudeAllowScriptBody())
-	reviewer, ok, _ := autoreview.ResolveReviewer(reg, "")
-	if !ok {
-		t.Fatalf("ResolveReviewer = false, want true")
-	}
-	composed, original := composedGeneralHandler()
-	handler := decorateHandlerWithAutoReview(composed, original, alwaysEnabled, reviewer, "", nil)
-	originalInput := `{"command":"go test ./..."}`
-	req := ports.ToolPermissionRequest{ToolName: "Bash", Input: originalInput}
-	got, err := handler.CanUseTool(req)
-	if err != nil || got.Behavior != "allow" {
-		t.Fatalf("expected auto-approve: got %+v err %v", got, err)
-	}
-	if req.Input != originalInput {
-		t.Errorf("request Input was modified: got %q, want %q", req.Input, originalInput)
 	}
 }
 

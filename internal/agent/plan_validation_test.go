@@ -311,9 +311,11 @@ func TestRoadmapPlanningLoopWritesFirstAttemptQALog(t *testing.T) {
 
 	planScript := testutil.WriteScript(t, scriptsDir, "plan-qa.sh",
 		testutil.JSONLInit+"\n"+
-			`read -r _agentic_init`+"\n"+
+			// Handshake writes initialize, then the initial prompt.
+			`read -r _initialize`+"\n"+
+			`read -r _prompt`+"\n"+
 			`echo '{"type":"control_request","request_id":"ask_1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Scope?","options":[{"label":"Roadmap only (Recommended)","confidence":0.91},{"label":"Everything","confidence":0.1}]}]}}}'`+"\n"+
-			`read -r _ask_response`+"\n"+
+			`while IFS= read -r -t 10 _line; do case "$_line" in *control_response*) break ;; esac; done`+"\n"+
 			writeRoadmapArtifactSnippet(planDir)+"\n"+
 			testutil.JSONLSuccess+"\n")
 
@@ -608,9 +610,11 @@ func TestPhasePlanningLoopWritesFirstAttemptQALog(t *testing.T) {
 
 	planScript := testutil.WriteScript(t, scriptsDir, "phase-plan-qa.sh",
 		testutil.JSONLInit+"\n"+
-			`read -r _agentic_init`+"\n"+
+			// Handshake writes initialize, then the initial prompt.
+			`read -r _initialize`+"\n"+
+			`read -r _prompt`+"\n"+
 			`echo '{"type":"control_request","request_id":"ask_1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Slice?","options":[{"label":"Tracer (Recommended)","confidence":0.83},{"label":"Full build","confidence":0.2}]}]}}}'`+"\n"+
-			`read -r _ask_response`+"\n"+
+			`while IFS= read -r -t 10 _line; do case "$_line" in *control_response*) break ;; esac; done`+"\n"+
 			testutil.WritePhasePlanSuccessArtifacts(phasePlanDir, validPhasePlanText())+"\n"+
 			testutil.JSONLSuccess+"\n")
 

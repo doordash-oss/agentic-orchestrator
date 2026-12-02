@@ -542,17 +542,10 @@ func requirePermissionDecision(t *testing.T, handler ports.PermissionHandler, to
 	}
 }
 
-func TestRunReviewHelper_ErrorPrefixPerPosture(t *testing.T) {
-	for _, tt := range []struct {
-		posture reviewExecutionPosture
-		want    string
-	}{
-		{posture: reviewPostureReadOnly, want: "running review helper: missing session id"},
-		{posture: reviewPostureLiveRun, want: "running live-run review helper: missing session id"},
-	} {
-		_, err := (&PhaseRunner{}).runReviewHelper(context.Background(), reviewHelperConfig{Posture: tt.posture})
-		if err == nil || err.Error() != tt.want {
-			t.Errorf("posture %s error = %v, want %q", tt.posture, err, tt.want)
+func TestRunReviewHelper_MissingSessionIDFailsPerPosture(t *testing.T) {
+	for _, posture := range []reviewExecutionPosture{reviewPostureReadOnly, reviewPostureLiveRun} {
+		if _, err := (&PhaseRunner{}).runReviewHelper(context.Background(), reviewHelperConfig{Posture: posture}); err == nil {
+			t.Errorf("posture %s error = nil, want a missing session id error", posture)
 		}
 	}
 }

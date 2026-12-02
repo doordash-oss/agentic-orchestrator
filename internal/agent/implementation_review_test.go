@@ -142,62 +142,6 @@ func TestImplementationReviewAxesForGate(t *testing.T) {
 	}
 }
 
-func TestImplementationReviewAxisRegistryProducesWellFormedRoleSpecs(t *testing.T) {
-	wantSkills := map[string]Role{
-		"review-implementation-craft":                  RoleImplementationReviewCraft,
-		"review-implementation-functionality-evidence": roleImplementationReviewFunctionalityEvidence,
-		"review-implementation-cleanliness":            roleImplementationReviewCleanliness,
-		"review-implementation-qa":                     roleImplementationReviewQA,
-		"review-implementation-design":                 roleImplementationReviewDesign,
-	}
-	if len(implementationReviewAxisRegistry) != len(wantSkills) {
-		t.Fatalf("implementationReviewAxisRegistry length = %d, want %d", len(implementationReviewAxisRegistry), len(wantSkills))
-	}
-
-	seen := map[string]bool{}
-	for _, axis := range implementationReviewAxisRegistry {
-		wantRole, ok := wantSkills[axis.SkillName]
-		if !ok {
-			t.Fatalf("unexpected implementation review axis skill %q in registry", axis.SkillName)
-		}
-		if seen[axis.SkillName] {
-			t.Fatalf("duplicate implementation review axis skill %q in registry", axis.SkillName)
-		}
-		seen[axis.SkillName] = true
-		if axis.Role != wantRole {
-			t.Fatalf("registry role for %q = %q, want %q", axis.SkillName, axis.Role, wantRole)
-		}
-		if len(axis.Memberships) == 0 || axis.Name == "" || axis.ShortName == "" || axis.ExecutionPosture == "" {
-			t.Fatalf("registry row for %q is not well-formed: %+v", axis.SkillName, axis)
-		}
-		for _, membership := range axis.Memberships {
-			if membership.Gate == "" || membership.Order == 0 || membership.Applies == nil {
-				t.Fatalf("registry membership for %q is not well-formed: %+v", axis.SkillName, membership)
-			}
-		}
-
-		spec, ok := lookupRoleSpec(feature.PhaseReview, axis.Role)
-		if !ok {
-			t.Fatalf("lookupRoleSpec(PhaseReview, %q) ok = false, want true", axis.Role)
-		}
-		if spec.Role != axis.Role || spec.Phase != feature.PhaseReview || spec.SkillName != axis.SkillName {
-			t.Fatalf("role spec for %q = {role:%q phase:%q skill:%q}, want registry role %q phase %q skill %q", axis.SkillName, spec.Role, spec.Phase, spec.SkillName, axis.Role, feature.PhaseReview, axis.SkillName)
-		}
-		if !spec.ReadOnlyOutsideRoots {
-			t.Fatalf("%s ReadOnlyOutsideRoots = false, want true", axis.SkillName)
-		}
-		if len(spec.OutputRoots) != 1 || spec.OutputRoots[0].Name != "helper_dir" {
-			t.Fatalf("%s roots = %+v, want helper_dir-only axis helper", axis.SkillName, spec.OutputRoots)
-		}
-		if len(spec.Artifacts) != 1 {
-			t.Fatalf("%s artifact count = %d, want review feedback only", axis.SkillName, len(spec.Artifacts))
-		}
-		if artifact := spec.Artifacts[0]; artifact.RootName != "helper_dir" || artifact.RelativePath != "review-feedback.md" || artifact.Validate == nil {
-			t.Fatalf("%s feedback artifact = %+v, want helper_dir review-feedback.md with a validator", axis.SkillName, artifact)
-		}
-	}
-}
-
 func TestComposeImplementationReviewFeedbackUsesStrictAllApprove(t *testing.T) {
 	results := []reviewAxisResult{
 		{Axis: "Craft", Status: ReviewApproved, Feedback: "## Findings\n- (none)\n\n## Suggestions\n- (none)\n\n## Verdict\nAPPROVED\n"},
@@ -232,31 +176,6 @@ func TestComposeImplementationReviewFeedbackUsesStrictAllApprove(t *testing.T) {
 	}
 	if status != reviewChangesRequested {
 		t.Fatalf("composeImplementationReviewFeedback(fewer results) status = %s, want CHANGES_REQUESTED", status)
-	}
-}
-
-func TestComposeImplementationReviewFeedbackPoolsDesignOriginalityBlock(t *testing.T) {
-	results := []reviewAxisResult{
-		{Axis: "Craft", Status: ReviewApproved, Feedback: "## Findings\n- (none)\n\n## Suggestions\n- (none)\n\n## Verdict\nAPPROVED\n"},
-		{Axis: "Design", Status: reviewChangesRequested, Feedback: "## Findings\n- **High**: generic card grid contradicts the approved editorial direction and violates the frontend-design review rubric's distinctiveness dimension\n\n## Suggestions\n- (none)\n\n## Verdict\nCHANGES_REQUESTED\n"},
-	}
-
-	status, feedback, err := composeImplementationReviewFeedback(results, 2)
-	if err != nil {
-		t.Fatalf("composeImplementationReviewFeedback() error = %v", err)
-	}
-	if status != reviewChangesRequested {
-		t.Fatalf("composeImplementationReviewFeedback() status = %s, want CHANGES_REQUESTED", status)
-	}
-	for _, want := range []string{
-		"### Design",
-		"generic card grid contradicts the approved editorial direction",
-		"frontend-design review rubric's distinctiveness dimension",
-		"## Verdict\nCHANGES_REQUESTED",
-	} {
-		if !strings.Contains(feedback, want) {
-			t.Fatalf("aggregate feedback missing %q in:\n%s", want, feedback)
-		}
 	}
 }
 

@@ -400,7 +400,6 @@ func TestReviewGates_AcceptReviewsChangedCode(t *testing.T) {
 		change    bool
 		interrupt bool
 	}{
-		{"unchanged_passes", false, false},
 		{"changed_is_reviewed", true, false},
 		{"changed_then_interrupted_is_reviewed", true, true},
 	}

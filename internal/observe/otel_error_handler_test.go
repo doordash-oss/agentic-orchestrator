@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -30,9 +29,8 @@ import (
 // is controlled by the test. Used to drive exporterWithSuccess through
 // the fail-then-succeed sequence we want to cover.
 type flakyExporter struct {
-	mu       sync.Mutex
-	err      error // returned from ExportSpans until cleared
-	exported atomic.Int64
+	mu  sync.Mutex
+	err error // returned from ExportSpans until cleared
 }
 
 func (f *flakyExporter) setError(err error) {
@@ -42,7 +40,6 @@ func (f *flakyExporter) setError(err error) {
 }
 
 func (f *flakyExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
-	f.exported.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.err
@@ -166,26 +163,28 @@ func TestOtelErrorHandler_MatchesAllKnownPatterns(t *testing.T) {
 func TestExporterWithSuccess_TracksFirstSuccess(t *testing.T) {
 	inner := &flakyExporter{err: errors.New("boom")}
 	wrapped := &exporterWithSuccess{inner: inner}
+	cap := &captureLogger{}
+	h := &otelErrorHandler{exporter: wrapped, logf: cap.Logf}
+	unreachable := errors.New("connection refused: dial tcp [::1]:4317")
 
-	// First call fails — first stays false.
+	h.Handle(unreachable) // opens the quiet window with one summary line
+
+	// A failed export passes its error through and keeps the window open.
 	if err := wrapped.ExportSpans(context.Background(), nil); err == nil {
 		t.Fatal("expected error from failing exporter")
 	}
-	if wrapped.first.Load() {
-		t.Error("first should not be set after failing export")
+	h.Handle(unreachable)
+	if got := len(cap.Snapshot()); got != 1 {
+		t.Fatalf("log lines after a failed export = %d, want 1 (still suppressed): %v", got, cap.Snapshot())
 	}
 
-	// Now succeed.
+	// A successful export closes it: the next matching error surfaces.
 	inner.setError(nil)
 	if err := wrapped.ExportSpans(context.Background(), nil); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !wrapped.first.Load() {
-		t.Error("first should be set after a successful export")
-	}
-
-	// Sanity: ExportSpans was actually called on the inner exporter.
-	if n := inner.exported.Load(); n != 2 {
-		t.Errorf("expected inner.exported=2, got %d", n)
+	h.Handle(unreachable)
+	if got := len(cap.Snapshot()); got != 2 {
+		t.Fatalf("log lines after a successful export = %d, want 2: %v", got, cap.Snapshot())
 	}
 }

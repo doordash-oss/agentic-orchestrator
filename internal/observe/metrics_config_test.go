@@ -88,7 +88,9 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-func runObserver(t *testing.T, endpoint string, cfg metricsConfig, hold time.Duration) {
+// runObserver emits two events through an OTel-only observer, runs hold (if
+// any) while the observer is still exporting, then shuts it down.
+func runObserver(t *testing.T, endpoint string, cfg metricsConfig, hold func()) {
 	t.Helper()
 	stateDir := filepath.Join(t.TempDir(), "features")
 	if err := os.MkdirAll(filepath.Join(stateDir, "f1"), 0o755); err != nil {
@@ -100,7 +102,9 @@ func runObserver(t *testing.T, endpoint string, cfg metricsConfig, hold time.Dur
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(hold)
+	if hold != nil {
+		hold()
+	}
 	if err := obs.shutdown(); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +121,19 @@ func TestMetricsExportConfiguration(t *testing.T) {
 		logs := captureOTelLogs(t)
 		t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "10")
 		traces, endpoint := startCollector(t, false)
-		runObserver(t, endpoint, metricsConfig{}, 150*time.Millisecond)
+		runObserver(t, endpoint, metricsConfig{}, func() {
+			// The first periodic export is answered Unimplemented and logs the
+			// notice. Keep exporting for a window after it so a repeated notice
+			// or a logged Unimplemented error would show.
+			deadline := time.Now().Add(5 * time.Second)
+			for !strings.Contains(logs(), "metric export disabled") {
+				if time.Now().After(deadline) {
+					t.Fatalf("metric export never disabled; logs:\n%s", logs())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(100 * time.Millisecond)
+		})
 		if spans, _ := traces.counts(); spans == 0 {
 			t.Fatal("trace export stopped working")
 		}
@@ -133,7 +149,7 @@ func TestMetricsExportConfiguration(t *testing.T) {
 	t.Run("opt-out exports traces only", func(t *testing.T) {
 		logs := captureOTelLogs(t)
 		collector, endpoint := startCollector(t, true)
-		runObserver(t, endpoint, metricsConfig{Disabled: true}, 0)
+		runObserver(t, endpoint, metricsConfig{Disabled: true}, nil)
 		spans, metrics := collector.counts()
 		if spans == 0 || metrics != 0 {
 			t.Fatalf("spans=%d metrics=%d, want spans and no metrics", spans, metrics)
@@ -147,7 +163,7 @@ func TestMetricsExportConfiguration(t *testing.T) {
 		captureOTelLogs(t)
 		traces, traceEndpoint := startCollector(t, false)
 		metricsCollector, metricsEndpoint := startCollector(t, true)
-		runObserver(t, traceEndpoint, metricsConfig{Endpoint: metricsEndpoint}, 0)
+		runObserver(t, traceEndpoint, metricsConfig{Endpoint: metricsEndpoint}, nil)
 		if spans, _ := traces.counts(); spans == 0 {
 			t.Fatal("no spans at the trace endpoint")
 		}
@@ -166,7 +182,7 @@ func TestMetricsExportConfiguration(t *testing.T) {
 		t.Run("counter temporality "+tt.temporality, func(t *testing.T) {
 			captureOTelLogs(t)
 			collector, endpoint := startCollector(t, true)
-			runObserver(t, endpoint, metricsConfig{Temporality: tt.temporality}, 0)
+			runObserver(t, endpoint, metricsConfig{Temporality: tt.temporality}, nil)
 			collector.mu.Lock()
 			defer collector.mu.Unlock()
 			found := false

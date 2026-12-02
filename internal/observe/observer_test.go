@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,17 +32,8 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/errcat"
 	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
 
-	"go.opentelemetry.io/otel/sdk/resource"
-	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
-
-// newTestOtelBridge builds an enabled bridge carrying a schemaless
-// service-name-only resource, mirroring the observer's production wiring
-// without environment-derived resource attributes.
-func newTestOtelBridge(serviceName string) *otelBridge {
-	return newOtelBridgeWithResource(true, "", false, serviceName,
-		resource.NewSchemaless(semconv.ServiceNameKey.String(serviceName)))
-}
 
 // readEvents reads all events from events.jsonl for the given featureID.
 func readEvents(t *testing.T, stateDir, featureID string) []Event {
@@ -167,17 +159,6 @@ func TestObserverPhaseLifecycle(t *testing.T) {
 		if _, err := os.Stat(eventsPath); !os.IsNotExist(err) {
 			t.Errorf("expected events.jsonl to NOT exist for disabled observer")
 		}
-	})
-
-	t.Run("nil_observer_no_panic", func(t *testing.T) {
-		var obs *Observer
-		sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: "test"}
-		// These should not panic
-		obs.PhaseStarted(sc, "research")
-		obs.PhaseCompleted(sc, "research", time.Second, nil)
-		obs.SessionStarted(sc, "research", "sess1", "claude", "opus", "", "", "")
-		obs.SessionEnded(sc, "research", "sess1", "", SessionUsage{}, time.Second, nil)
-		obs.shutdown()
 	})
 
 	t.Run("phase_failed", func(t *testing.T) {
@@ -319,71 +300,6 @@ func TestSpanContext(t *testing.T) {
 			}
 			ids[id] = true
 		}
-	})
-}
-
-func TestSessionUsageZeroValue(t *testing.T) {
-	var su SessionUsage
-	if su.TotalCostUSD != 0 {
-		t.Errorf("TotalCostUSD = %v, want 0", su.TotalCostUSD)
-	}
-	if su.InputTokens != 0 {
-		t.Errorf("InputTokens = %d, want 0", su.InputTokens)
-	}
-	if su.OutputTokens != 0 {
-		t.Errorf("OutputTokens = %d, want 0", su.OutputTokens)
-	}
-	if su.CacheReadInputTokens != 0 {
-		t.Errorf("CacheReadInputTokens = %d, want 0", su.CacheReadInputTokens)
-	}
-	if su.CacheCreationInputTokens != 0 {
-		t.Errorf("CacheCreationInputTokens = %d, want 0", su.CacheCreationInputTokens)
-	}
-}
-
-func TestSessionEndedAcceptsUsage(t *testing.T) {
-	sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: "test"}
-	usage := SessionUsage{TotalCostUSD: 1.5, InputTokens: 100}
-
-	t.Run("enabled_observer", func(t *testing.T) {
-		stateDir := t.TempDir()
-		featureID := "session_ended_feat"
-		os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-		obs := newObserver(true, stateDir, false, "", false, "agentic")
-		obs.SessionEnded(sc, "research", "sess1", "", usage, time.Second, nil)
-	})
-
-	t.Run("disabled_observer", func(t *testing.T) {
-		obs := newObserver(false, t.TempDir(), false, "", false, "agentic")
-		obs.SessionEnded(sc, "research", "sess1", "", usage, time.Second, nil)
-	})
-
-	t.Run("nil_observer", func(t *testing.T) {
-		var obs *Observer
-		obs.SessionEnded(sc, "research", "sess1", "", usage, time.Second, nil)
-	})
-}
-
-func TestIterationEndedAcceptsUsage(t *testing.T) {
-	sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: "test"}
-	usage := SessionUsage{TotalCostUSD: 0.5}
-
-	t.Run("enabled_observer", func(t *testing.T) {
-		stateDir := t.TempDir()
-		featureID := "iter_ended_feat"
-		os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-		obs := newObserver(true, stateDir, false, "", false, "agentic")
-		obs.IterationEnded(sc, 1, usage, time.Second, "completed")
-	})
-
-	t.Run("disabled_observer", func(t *testing.T) {
-		obs := newObserver(false, t.TempDir(), false, "", false, "agentic")
-		obs.IterationEnded(sc, 1, usage, time.Second, "completed")
-	})
-
-	t.Run("nil_observer", func(t *testing.T) {
-		var obs *Observer
-		obs.IterationEnded(sc, 1, usage, time.Second, "completed")
 	})
 }
 
@@ -838,39 +754,112 @@ func TestAgentTaskEndedEmitsEventWithStatus(t *testing.T) {
 	}
 }
 
-func TestNilObserverMethodsAreNoOps(t *testing.T) {
-	dir := t.TempDir()
-	var obs *Observer
-	sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: "test"}
+// nilObserverFeatureID is the feature every nil-observer check emits for.
+const nilObserverFeatureID = "nil_observer_feat"
+
+// assertNilObserverNoOp runs call twice. First on an enabled observer over a
+// fresh state dir, where it must append an eventType event to the feature's
+// events.jsonl. Then on a nil *Observer, which must return without panicking
+// and leave that events.jsonl unchanged.
+func assertNilObserverNoOp(t *testing.T, eventType string, call func(*Observer)) {
+	t.Helper()
+	stateDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(stateDir, nilObserverFeatureID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	call(newObserver(true, stateDir, false, "", false, "agentic"))
+	events := readEvents(t, stateDir, nilObserverFeatureID)
+	var types []string
+	for _, evt := range events {
+		types = append(types, evt.EventType)
+	}
+	if !slices.Contains(types, eventType) {
+		t.Fatalf("enabled observer events = %v, want a %q event", types, eventType)
+	}
+	want := len(events)
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		call(nil)
+	}()
+	if recovered != nil {
+		t.Fatalf("nil observer panicked: %v", recovered)
+	}
+	if got := len(readEvents(t, stateDir, nilObserverFeatureID)); got != want {
+		t.Errorf("events after nil call = %d, want %d", got, want)
+	}
+}
+
+func TestNilObserverIsNoOp(t *testing.T) {
+	sc := SpanContextForFeature(nilObserverFeatureID, "", "", "").Child()
 	usage := SessionUsage{TotalCostUSD: 1.0}
 
-	// None of these should panic
-	obs.SessionStarted(sc, "research", "sess1", "claude", "opus", "repo", "", "")
-	obs.SessionEnded(sc, "research", "sess1", "repo", usage, time.Second, nil)
-	obs.IterationStarted(sc, 1)
-	obs.IterationEnded(sc, 1, usage, time.Second, "done")
-	obs.ReviewStarted(sc, 1)
-	obs.ReviewCompleted(sc, 1, "APPROVED", time.Second)
-	obs.AgentTaskStarted(sc, "research", "s", "t", "u", "d", "local_agent")
-	obs.AgentTaskProgress(sc, "research", "s", "t", "u", "d", "Read", 1, 1, 1)
-	obs.AgentTaskEnded(sc, "research", "s", "t", "u", "completed", "ok", 1, 1, 1)
-	obs.FeatureRewound(sc, RewindEventInput{
-		TargetPhase:     feature.PhaseImplement,
-		EffectiveTarget: feature.PhaseImplement,
-		SourceRun:       1,
-		NewRun:          2,
-	})
-
-	// No events.jsonl should exist
-	eventsPath := filepath.Join(dir, "test", "events.jsonl")
-	if _, err := os.Stat(eventsPath); !os.IsNotExist(err) {
-		t.Errorf("events.jsonl should not exist for nil observer")
+	tests := []struct {
+		name      string
+		call      func(*Observer)
+		eventType string
+	}{
+		{"PhaseStarted", func(o *Observer) { o.PhaseStarted(sc, "research") }, "phase.started"},
+		{"PhaseCompleted", func(o *Observer) { o.PhaseCompleted(sc, "research", time.Second, nil) }, "phase.completed"},
+		{"SessionStarted", func(o *Observer) { o.SessionStarted(sc, "research", "sess1", "claude", "opus", "repo", "", "") }, "session.started"},
+		{"SessionEnded", func(o *Observer) { o.SessionEnded(sc, "research", "sess1", "repo", usage, time.Second, nil) }, "session.ended"},
+		{"IterationStarted", func(o *Observer) { o.IterationStarted(sc, 1) }, "iteration.started"},
+		{"IterationEnded", func(o *Observer) { o.IterationEnded(sc, 1, usage, time.Second, "done") }, "iteration.ended"},
+		{"ReviewStarted", func(o *Observer) { o.ReviewStarted(sc, 1) }, "review.started"},
+		{"ReviewCompleted", func(o *Observer) { o.ReviewCompleted(sc, 1, "APPROVED", time.Second) }, "review.completed"},
+		{"AgentTaskStarted", func(o *Observer) { o.AgentTaskStarted(sc, "research", "s", "t", "u", "d", "local_agent") }, "agent.task_started"},
+		{"AgentTaskProgress", func(o *Observer) { o.AgentTaskProgress(sc, "research", "s", "t", "u", "d", "Read", 1, 1, 1) }, "agent.task_progress"},
+		{"AgentTaskEnded", func(o *Observer) { o.AgentTaskEnded(sc, "research", "s", "t", "u", "completed", "ok", 1, 1, 1) }, "agent.task_ended"},
+		{"FeatureRewound", func(o *Observer) {
+			o.FeatureRewound(sc, RewindEventInput{
+				TargetPhase:     feature.PhaseImplement,
+				EffectiveTarget: feature.PhaseImplement,
+				SourceRun:       1,
+				NewRun:          2,
+			})
+		}, "feature.rewound"},
+		{"ValidationStarted", func(o *Observer) { o.ValidationStarted(sc, "plan", 3) }, "validation.started"},
+		{"ValidationCompleted", func(o *Observer) { o.ValidationCompleted(sc, "plan", "APPROVED", 5*time.Second, 3) }, "validation.completed"},
+		{"ValidatorStarted", func(o *Observer) { o.ValidatorStarted(sc, "Architecture") }, "validator.started"},
+		{"ValidatorCompleted", func(o *Observer) { o.ValidatorCompleted(sc, "Architecture", "APPROVED", 2*time.Second) }, "validator.completed"},
+		{"FeatureStarted", func(o *Observer) { o.FeatureStarted(sc, "feat", []string{"repo"}, "full") }, "feature.started"},
+		{"FeatureCompleted", func(o *Observer) { o.FeatureCompleted(sc, 1.0, time.Minute) }, "feature.completed"},
+		{"FeatureFailed", func(o *Observer) { o.FeatureFailed(sc, "session_crashed", "blocking", "error msg") }, "feature.failed"},
+		{"FeatureInterrupted", func(o *Observer) { o.FeatureInterrupted(sc, "implement") }, "feature.interrupted"},
+		{"PermissionRequested", func(o *Observer) { o.PermissionRequested(sc, "sess1", "repo", 1, "Bash", "input") }, "permission.requested"},
+		{"PermissionResolved", func(o *Observer) { o.PermissionResolved(sc, "sess1", "repo", 1, "Bash", "allow") }, "permission.resolved"},
+		{"AutomaticReviewCompleted", func(o *Observer) {
+			o.AutomaticReviewCompleted(sc, AutomaticReviewEventInput{
+				Phase:     "implement",
+				SessionID: "sess1",
+				RepoName:  "repo",
+				Iteration: 1,
+				Provider:  "claude",
+				Model:     "haiku",
+				Outcome:   autoreview.OutcomeAllow,
+				Duration:  time.Second,
+			})
+		}, "automatic_review.completed"},
+		{"QuestionAsked", func(o *Observer) { o.QuestionAsked(sc, "sess1", "repo", 1, "question?") }, "question.asked"},
+		{"QuestionAnswered", func(o *Observer) { o.QuestionAnswered(sc, "sess1", "repo", 1, "question?", "answer") }, "question.answered"},
+		{"RecoveryScanned", func(o *Observer) { o.RecoveryScanned(sc, 5, 3) }, "recovery.scanned"},
+		{"RecoveryAction", func(o *Observer) { o.RecoveryAction(sc, "restart", "plan", false) }, "recovery.action"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertNilObserverNoOp(t, tt.eventType, tt.call)
+		})
 	}
 }
 
 func TestDisabledObserverMethodsAreNoOps(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "disabled_feat"
+	if err := os.MkdirAll(filepath.Join(stateDir, featureID), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	obs := newObserver(false, stateDir, false, "", false, "agentic")
 	sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: featureID}
 	usage := SessionUsage{TotalCostUSD: 1.0}
@@ -1128,20 +1117,12 @@ func TestValidatorCompletedEmitsEvent(t *testing.T) {
 	}
 }
 
-func TestNilObserverLifecycleMethodsAreNoOps(t *testing.T) {
-	var obs *Observer
-	sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: "test"}
-
-	// None of these should panic
-	obs.ValidationStarted(sc, "plan", 3)
-	obs.ValidationCompleted(sc, "plan", "APPROVED", 5*time.Second, 3)
-	obs.ValidatorStarted(sc, "Architecture")
-	obs.ValidatorCompleted(sc, "Architecture", "APPROVED", 2*time.Second)
-}
-
 func TestDisabledObserverLifecycleMethodsAreNoOps(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "disabled_phase4_feat"
+	if err := os.MkdirAll(filepath.Join(stateDir, featureID), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	obs := newObserver(false, stateDir, false, "", false, "agentic")
 	sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: featureID}
 
@@ -1523,15 +1504,6 @@ func TestAutomaticReviewCompletedEmitsTypedBoundedEvent(t *testing.T) {
 	}
 }
 
-func TestAutomaticReviewCompletedNilAndDisabledAreNoOps(t *testing.T) {
-	t.Parallel()
-
-	var nilObserver *Observer
-	nilObserver.AutomaticReviewCompleted(SpanContext{}, AutomaticReviewEventInput{})
-	disabled := newObserver(false, t.TempDir(), false, "", false, "agentic")
-	disabled.AutomaticReviewCompleted(SpanContext{}, AutomaticReviewEventInput{})
-}
-
 func TestAutomaticReviewUnavailableEmitsBoundedOperatorEvent(t *testing.T) {
 	t.Parallel()
 
@@ -1713,26 +1685,12 @@ func TestRecoveryActionEmitsEvent(t *testing.T) {
 	}
 }
 
-func TestNilObserverPermissionMethodsAreNoOps(t *testing.T) {
-	var obs *Observer
-	sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: "test"}
-
-	// None of these should panic
-	obs.FeatureStarted(sc, "feat", []string{"repo"}, "full")
-	obs.FeatureCompleted(sc, 1.0, time.Minute)
-	obs.FeatureFailed(sc, "session_crashed", "blocking", "error msg")
-	obs.FeatureInterrupted(sc, "implement")
-	obs.PermissionRequested(sc, "sess1", "repo", 1, "Bash", "input")
-	obs.PermissionResolved(sc, "sess1", "repo", 1, "Bash", "allow")
-	obs.QuestionAsked(sc, "sess1", "repo", 1, "question?")
-	obs.QuestionAnswered(sc, "sess1", "repo", 1, "question?", "answer")
-	obs.RecoveryScanned(sc, 5, 3)
-	obs.RecoveryAction(sc, "restart", "plan", false)
-}
-
 func TestDisabledObserverPermissionMethodsAreNoOps(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "disabled_phase5_feat"
+	if err := os.MkdirAll(filepath.Join(stateDir, featureID), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	obs := newObserver(false, stateDir, false, "", false, "agentic")
 	sc := SpanContext{TraceID: "test", SpanID: "test", FeatureID: featureID}
 
@@ -1742,6 +1700,7 @@ func TestDisabledObserverPermissionMethodsAreNoOps(t *testing.T) {
 	obs.FeatureInterrupted(sc, "implement")
 	obs.PermissionRequested(sc, "sess1", "repo", 1, "Bash", "input")
 	obs.PermissionResolved(sc, "sess1", "repo", 1, "Bash", "allow")
+	obs.AutomaticReviewCompleted(sc, AutomaticReviewEventInput{Phase: "implement", SessionID: "sess1", RepoName: "repo", Iteration: 1, Provider: "claude", Model: "haiku", Outcome: autoreview.OutcomeAllow, Duration: time.Second})
 	obs.QuestionAsked(sc, "sess1", "repo", 1, "question?")
 	obs.QuestionAnswered(sc, "sess1", "repo", 1, "question?", "answer")
 	obs.RecoveryScanned(sc, 5, 3)
@@ -1850,186 +1809,119 @@ func TestActivePhaseSpanContextNilObserver(t *testing.T) {
 	}
 }
 
+// newRecordingObserver returns an enabled observer whose OTel bridge records
+// every span it starts and ends in memory.
+func newRecordingObserver(t *testing.T, stateDir string) (*Observer, *tracetest.SpanRecorder) {
+	t.Helper()
+	bridge, rec := newTestBridge(t)
+	return &Observer{emitter: newEmitter(stateDir), otel: bridge, enabled: true}, rec
+}
+
+func spanNames[S interface{ Name() string }](spans []S) []string {
+	names := make([]string, 0, len(spans))
+	for _, s := range spans {
+		names = append(names, s.Name())
+	}
+	return names
+}
+
+// assertOpenSpans fails unless the recorder has started exactly started spans
+// and ended exactly ended, by name and in order.
+func assertOpenSpans(t *testing.T, rec *tracetest.SpanRecorder, started, ended []string) {
+	t.Helper()
+	if got := spanNames(rec.Started()); !slices.Equal(got, started) {
+		t.Errorf("started spans = %v, want %v", got, started)
+	}
+	if got := spanNames(rec.Ended()); !slices.Equal(got, ended) {
+		t.Errorf("ended spans = %v, want %v", got, ended)
+	}
+}
+
 func TestSessionStartedCreatesOTelSpan(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "otel_session_feat"
 	os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-
-	obs := &Observer{
-		emitter: newEmitter(stateDir),
-		otel:    newTestOtelBridge("agentic-test"),
-		enabled: true,
-	}
+	obs, rec := newRecordingObserver(t, stateDir)
 
 	sc := SpanContextForFeature(featureID, "", "", "").Child()
 	obs.SessionStarted(sc, "implement", "sess-1", "claude", "opus", "my-repo", "", "")
-
-	obs.otel.mu.Lock()
-	spanCount := len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 1 {
-		t.Errorf("expected 1 active OTel span after SessionStarted, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"session.implement"}, []string{})
 
 	obs.SessionEnded(sc, "implement", "sess-1", "my-repo", SessionUsage{}, time.Second, nil)
-
-	obs.otel.mu.Lock()
-	spanCount = len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 0 {
-		t.Errorf("expected 0 active OTel spans after SessionEnded, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"session.implement"}, []string{"session.implement"})
 }
 
 func TestIterationStartedCreatesOTelSpan(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "otel_iter_feat"
 	os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-
-	obs := &Observer{
-		emitter: newEmitter(stateDir),
-		otel:    newTestOtelBridge("agentic-test"),
-		enabled: true,
-	}
+	obs, rec := newRecordingObserver(t, stateDir)
 
 	sc := SpanContextForFeature(featureID, "", "", "").Child()
 	obs.IterationStarted(sc, 1)
-
-	obs.otel.mu.Lock()
-	spanCount := len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 1 {
-		t.Errorf("expected 1 active OTel span after IterationStarted, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"iteration"}, []string{})
 
 	obs.IterationEnded(sc, 1, SessionUsage{}, time.Second, "completed")
-
-	obs.otel.mu.Lock()
-	spanCount = len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 0 {
-		t.Errorf("expected 0 active OTel spans after IterationEnded, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"iteration"}, []string{"iteration"})
 }
 
 func TestReviewStartedCreatesOTelSpan(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "otel_review_feat"
 	os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-
-	obs := &Observer{
-		emitter: newEmitter(stateDir),
-		otel:    newTestOtelBridge("agentic-test"),
-		enabled: true,
-	}
+	obs, rec := newRecordingObserver(t, stateDir)
 
 	sc := SpanContextForFeature(featureID, "", "", "").Child()
 	obs.ReviewStarted(sc, 1)
-
-	obs.otel.mu.Lock()
-	spanCount := len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 1 {
-		t.Errorf("expected 1 active OTel span after ReviewStarted, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"review"}, []string{})
 
 	obs.ReviewCompleted(sc, 1, "approved", 2*time.Second)
-
-	obs.otel.mu.Lock()
-	spanCount = len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 0 {
-		t.Errorf("expected 0 active OTel spans after ReviewCompleted, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"review"}, []string{"review"})
 }
 
 func TestFeatureStartedCreatesOTelSpan(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "otel_feature_feat"
 	os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-
-	obs := &Observer{
-		emitter: newEmitter(stateDir),
-		otel:    newTestOtelBridge("agentic-test"),
-		enabled: true,
-	}
+	obs, rec := newRecordingObserver(t, stateDir)
 
 	sc := SpanContextForFeature(featureID, "", "", "")
 	obs.FeatureStarted(sc, "my feature", []string{"repo-a"}, "large")
-
-	obs.otel.mu.Lock()
-	spanCount := len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 1 {
-		t.Errorf("expected 1 active OTel span after FeatureStarted, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"feature"}, []string{})
 
 	obs.FeatureCompleted(sc, 1.23, 5*time.Minute)
-
-	obs.otel.mu.Lock()
-	spanCount = len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 0 {
-		t.Errorf("expected 0 active OTel spans after FeatureCompleted, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"feature"}, []string{"feature"})
 }
 
 func TestFeatureFailedEndsOTelSpan(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "otel_feature_fail"
 	os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-
-	obs := &Observer{
-		emitter: newEmitter(stateDir),
-		otel:    newTestOtelBridge("agentic-test"),
-		enabled: true,
-	}
+	obs, rec := newRecordingObserver(t, stateDir)
 
 	sc := SpanContextForFeature(featureID, "", "", "")
 	obs.FeatureStarted(sc, "failing feature", []string{"repo-a"}, "large")
 	obs.FeatureFailed(sc, "infrastructure_failure", "blocking", "something broke")
-
-	obs.otel.mu.Lock()
-	spanCount := len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 0 {
-		t.Errorf("expected 0 active OTel spans after FeatureFailed, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"feature"}, []string{"feature"})
 }
 
 func TestFeatureInterruptedEndsOTelSpan(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "otel_feature_int"
 	os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-
-	obs := &Observer{
-		emitter: newEmitter(stateDir),
-		otel:    newTestOtelBridge("agentic-test"),
-		enabled: true,
-	}
+	obs, rec := newRecordingObserver(t, stateDir)
 
 	sc := SpanContextForFeature(featureID, "", "", "")
 	obs.FeatureStarted(sc, "interrupted feature", []string{"repo-a"}, "large")
 	obs.FeatureInterrupted(sc, "implement")
-
-	obs.otel.mu.Lock()
-	spanCount := len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 0 {
-		t.Errorf("expected 0 active OTel spans after FeatureInterrupted, got %d", spanCount)
-	}
+	assertOpenSpans(t, rec, []string{"feature"}, []string{"feature"})
 }
 
 func TestPermissionAddsOTelSpanEvent(t *testing.T) {
 	stateDir := t.TempDir()
 	featureID := "otel_perm_feat"
 	os.MkdirAll(filepath.Join(stateDir, featureID), 0755)
-
-	obs := &Observer{
-		emitter: newEmitter(stateDir),
-		otel:    newTestOtelBridge("agentic-test"),
-		enabled: true,
-	}
+	obs, rec := newRecordingObserver(t, stateDir)
 
 	featureCtx := SpanContextForFeature(featureID, "", "", "")
 	sessionCtx := featureCtx.Child()
@@ -2037,24 +1929,22 @@ func TestPermissionAddsOTelSpanEvent(t *testing.T) {
 	// Start a session span so AddSpanEvent has a target
 	obs.SessionStarted(sessionCtx, "implement", "sess-1", "claude", "opus", "", "", "")
 
-	// Permission events should add span events to the session span (no panic, no new span)
-	obs.otel.mu.Lock()
-	spanCount := len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 1 {
-		t.Fatalf("expected 1 span before permission, got %d", spanCount)
-	}
-
+	// Permission events annotate the parent session span instead of opening
+	// spans of their own.
 	permCtx := sessionCtx.Child()
 	obs.PermissionRequested(permCtx, "sess-1", "my-repo", 1, "Bash", "ls -la")
 	obs.PermissionResolved(permCtx, "sess-1", "my-repo", 1, "Bash", "allow")
+	obs.SessionEnded(sessionCtx, "implement", "sess-1", "", SessionUsage{}, time.Second, nil)
 
-	// No new spans should be created — events are added to the existing session span
-	obs.otel.mu.Lock()
-	spanCount = len(obs.otel.spans)
-	obs.otel.mu.Unlock()
-	if spanCount != 1 {
-		t.Errorf("expected still 1 span after permission events, got %d", spanCount)
+	assertOpenSpans(t, rec, []string{"session.implement"}, []string{"session.implement"})
+	if ended := rec.Ended(); len(ended) == 1 {
+		var names []string
+		for _, evt := range ended[0].Events() {
+			names = append(names, evt.Name)
+		}
+		if want := []string{"permission.requested", "permission.resolved"}; !slices.Equal(names, want) {
+			t.Errorf("session span events = %v, want %v", names, want)
+		}
 	}
 }
 
@@ -2309,15 +2199,17 @@ func TestObserver_ConfigChanged_WritesEventsJSONL(t *testing.T) {
 }
 
 func TestObserver_ConfigChanged_NilAndDisabled(t *testing.T) {
-	sc := SpanContext{TraceID: "t", SpanID: "s", FeatureID: "f"}
 	snap := feature.ConfigSnapshot{}
 
-	var nilObs *Observer
-	// Must not panic on nil receiver.
-	nilObs.ConfigChanged(sc, snap, snap)
+	nilSC := SpanContextForFeature(nilObserverFeatureID, "", "", "")
+	assertNilObserverNoOp(t, "feature.config_changed", func(o *Observer) { o.ConfigChanged(nilSC, snap, snap) })
 
 	stateDir := t.TempDir()
 	featureID := "cfg_changed_disabled"
+	if err := os.MkdirAll(filepath.Join(stateDir, featureID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sc := SpanContextForFeature(featureID, "", "", "")
 	disabled := newObserver(false, stateDir, false, "", false, "agentic")
 	disabled.ConfigChanged(sc, snap, snap)
 

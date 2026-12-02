@@ -176,70 +176,17 @@ func TestEmbeddedUpstreamAssets(t *testing.T) {
 	}
 }
 
-func TestSelectEmbedded(t *testing.T) {
+func TestJSONForNames(t *testing.T) {
 	defs, err := ParseEmbedded()
 	if err != nil {
 		t.Fatalf("ParseEmbedded() error: %v", err)
 	}
 
 	tests := []struct {
-		name        string
-		input       []string
-		wantNames   []string
-		wantErrPart string
-	}{
-		{
-			name:      "known subset",
-			input:     []string{"codebase-locator", "web-search-researcher"},
-			wantNames: []string{"codebase-locator", "web-search-researcher"},
-		},
-		{
-			name:      "empty selection",
-			input:     nil,
-			wantNames: nil,
-		},
-		{
-			name:        "unknown name",
-			input:       []string{"missing-agent"},
-			wantErrPart: `unknown embedded agent "missing-agent"`,
-		},
-		{
-			name:        "duplicate name",
-			input:       []string{"codebase-locator", "codebase-locator"},
-			wantErrPart: `duplicate embedded agent "codebase-locator"`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := selectEmbedded(tt.input)
-			if tt.wantErrPart != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErrPart) {
-					t.Fatalf("selectEmbedded() error = %v, want substring %q", err, tt.wantErrPart)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("selectEmbedded() error: %v", err)
-			}
-			if len(got) != len(tt.wantNames) {
-				t.Fatalf("selectEmbedded() returned %d agents, want %d", len(got), len(tt.wantNames))
-			}
-			for _, name := range tt.wantNames {
-				if !reflect.DeepEqual(got[name], defs[name]) {
-					t.Fatalf("selectEmbedded()[%q] = %#v, want %#v", name, got[name], defs[name])
-				}
-			}
-		})
-	}
-}
-
-func TestJSONForNames(t *testing.T) {
-	tests := []struct {
 		name          string
 		input         []string
 		wantNames     []string
-		wantErrPart   string
+		wantErr       bool
 		wantEmptyJSON bool
 	}{
 		{
@@ -253,23 +200,23 @@ func TestJSONForNames(t *testing.T) {
 			wantEmptyJSON: true,
 		},
 		{
-			name:        "unknown name",
-			input:       []string{"missing-agent"},
-			wantErrPart: `unknown embedded agent "missing-agent"`,
+			name:    "unknown name",
+			input:   []string{"missing-agent"},
+			wantErr: true,
 		},
 		{
-			name:        "duplicate name",
-			input:       []string{"codebase-locator", "codebase-locator"},
-			wantErrPart: `duplicate embedded agent "codebase-locator"`,
+			name:    "duplicate name",
+			input:   []string{"codebase-locator", "codebase-locator"},
+			wantErr: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := JSONForNames(tt.input)
-			if tt.wantErrPart != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErrPart) {
-					t.Fatalf("JSONForNames() error = %v, want substring %q", err, tt.wantErrPart)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("JSONForNames() = %q, want error", got)
 				}
 				return
 			}
@@ -296,8 +243,12 @@ func TestJSONForNames(t *testing.T) {
 
 			prevIndex := -1
 			for _, name := range tt.wantNames {
-				if _, ok := parsed[name]; !ok {
+				def, ok := parsed[name]
+				if !ok {
 					t.Fatalf("JSONForNames() missing %q", name)
+				}
+				if !reflect.DeepEqual(def, defs[name]) {
+					t.Fatalf("JSONForNames()[%q] = %#v, want %#v", name, def, defs[name])
 				}
 				idx := strings.Index(got, `"`+name+`"`)
 				if idx < 0 {

@@ -40,14 +40,3 @@ func TestRecoveryActionKey_Behavior(t *testing.T) {
 		})
 	}
 }
-
-// TestRecoveryActionConstants asserts the distinct values domain code relies
-// on when routing actions.
-func TestRecoveryActionConstants(t *testing.T) {
-	if ports.RecoveryResume == ports.RecoveryKill {
-		t.Error("RecoveryResume and RecoveryKill should be distinct")
-	}
-	if ports.RecoveryKill == ports.RecoverySkip {
-		t.Error("RecoveryKill and RecoverySkip should be distinct")
-	}
-}

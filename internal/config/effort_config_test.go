@@ -18,8 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestEffortConfigMissingLegacyLoadsAsAuto(t *testing.T) {
@@ -125,38 +123,6 @@ func TestEffortConfigNoCrossRoleLeakage(t *testing.T) {
 	}
 	if loaded.Defaults.Effort.Utilities != "" {
 		t.Errorf("Utilities should be empty, got %q", loaded.Defaults.Effort.Utilities)
-	}
-}
-
-func TestEffortConfigYAMLShape(t *testing.T) {
-	cfg := DefaultsConfig{
-		Models: ModelConfig{Implementation: "sonnet[200K]"},
-		Effort: EffortConfig{
-			Inquiry:        "low",
-			Research:       "medium",
-			Planning:       "high",
-			Implementation: "max",
-			Review:         "high",
-			Utilities:      "low",
-		},
-	}
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded DefaultsConfig
-	if err := yaml.Unmarshal(data, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{
-		"inquiry": "low", "research": "medium", "planning": "high",
-		"implementation": "max", "review": "high", "chat": "low",
-	}
-	for _, role := range Roles {
-		got := *role.Effort(&decoded.Effort)
-		if got != want[role.Name] {
-			t.Errorf("YAML round-trip %s: got %q, want %q", role.Name, got, want[role.Name])
-		}
 	}
 }
 

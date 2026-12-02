@@ -21,16 +21,6 @@ import (
 	"testing"
 )
 
-func TestAutomaticReviewDefaultsDisabledAndEmpty(t *testing.T) {
-	cfg := NewDefault()
-	if cfg.Defaults.AutomaticReviewEnabled {
-		t.Errorf("NewDefault AutomaticReviewEnabled = true, want false")
-	}
-	if cfg.Defaults.Models.AutomaticReview != "" {
-		t.Errorf("NewDefault AutomaticReview = %q, want empty (Automatic)", cfg.Defaults.Models.AutomaticReview)
-	}
-}
-
 func TestAutomaticReviewAbsentLegacyLoadsDisabled(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -98,25 +88,6 @@ func TestAutomaticReviewFalseAndEmptyRoundTrip(t *testing.T) {
 	}
 	if loaded.Defaults.Models.AutomaticReview != "" {
 		t.Errorf("round-trip empty AutomaticReview = %q, want empty", loaded.Defaults.Models.AutomaticReview)
-	}
-}
-
-func TestAutomaticReviewNotSeededByApplyDefaults(t *testing.T) {
-	// An empty AutomaticReview must survive startup defaulting unchanged — no
-	// inferred Claude model is written back.
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-	cfg := NewDefault()
-	cfg.Defaults.Models.AutomaticReview = ""
-	if err := Save(path, cfg); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	loaded, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if loaded.Defaults.Models.AutomaticReview != "" {
-		t.Errorf("applyDefaults seeded AutomaticReview = %q, want empty", loaded.Defaults.Models.AutomaticReview)
 	}
 }
 

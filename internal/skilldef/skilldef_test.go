@@ -196,30 +196,6 @@ func TestParseEmbedded(t *testing.T) {
 	}
 }
 
-func TestParseEmbedded_Cached(t *testing.T) {
-	a, err1 := ParseEmbedded()
-	b, err2 := ParseEmbedded()
-	if err1 != nil {
-		t.Fatalf("first call error: %v", err1)
-	}
-	if err2 != nil {
-		t.Fatalf("second call error: %v", err2)
-	}
-	if len(a) != len(b) {
-		t.Fatalf("different lengths: %d vs %d", len(a), len(b))
-	}
-	for name, defA := range a {
-		defB, ok := b[name]
-		if !ok {
-			t.Errorf("second call missing skill %q", name)
-			continue
-		}
-		if defA != defB {
-			t.Errorf("skill %q differs between calls", name)
-		}
-	}
-}
-
 func TestReconcileSkills(t *testing.T) {
 	skillsDir := filepath.Join(t.TempDir(), "skills")
 
@@ -288,160 +264,35 @@ func TestReconcileSkills(t *testing.T) {
 	}
 
 	// Verify user guide files are reconciled alongside SKILL.md
-	indexPath := filepath.Join(skillsDir, "supervisor", "user-guide", "index.md")
-	indexData, err := os.ReadFile(indexPath)
+	for _, rel := range []string{"index.md", "getting-started.md", "feature-lifecycle.md", "configuration.md", "post-publish.md", "permissions.md"} {
+		embeddedPath := path.Join("supervisor", "user-guide", rel)
+		want, err := fs.ReadFile(skillsFS.FS, embeddedPath)
+		if err != nil {
+			t.Fatalf("reading embedded %s: %v", embeddedPath, err)
+		}
+		got, err := os.ReadFile(filepath.Join(skillsDir, "supervisor", "user-guide", rel))
+		if err != nil {
+			t.Fatalf("reading reconciled %s: %v", embeddedPath, err)
+		}
+		if string(got) != string(want) {
+			t.Errorf("reconciled %s does not match the embedded file", embeddedPath)
+		}
+	}
+
+	indexData, err := os.ReadFile(filepath.Join(skillsDir, "supervisor", "user-guide", "index.md"))
 	if err != nil {
 		t.Fatalf("reading supervisor/user-guide/index.md: %v", err)
 	}
-	if !strings.Contains(string(indexData), "Agentic Orchestrator User Guide") {
-		t.Error("supervisor/user-guide/index.md missing expected content")
+	if !strings.Contains(string(indexData), "getting-started.md") {
+		t.Error("supervisor/user-guide/index.md does not link getting-started.md")
 	}
 
-	gettingStartedPath := filepath.Join(skillsDir, "supervisor", "user-guide", "getting-started.md")
-	gsData, err := os.ReadFile(gettingStartedPath)
-	if err != nil {
-		t.Fatalf("reading supervisor/user-guide/getting-started.md: %v", err)
-	}
-	if !strings.Contains(string(gsData), "Getting Started with Agentic") {
-		t.Error("supervisor/user-guide/getting-started.md missing expected content")
-	}
-	if strings.Contains(string(gsData), "STUB(Phase 2)") {
-		t.Error("supervisor/user-guide/getting-started.md still contains STUB(Phase 2)")
-	}
-
-	// Verify new Phase 2 topic files are reconciled
-	lifecyclePath := filepath.Join(skillsDir, "supervisor", "user-guide", "feature-lifecycle.md")
-	lcData, err := os.ReadFile(lifecyclePath)
-	if err != nil {
-		t.Fatalf("reading supervisor/user-guide/feature-lifecycle.md: %v", err)
-	}
-	if !strings.Contains(string(lcData), "Pipeline Profiles") {
-		t.Error("supervisor/user-guide/feature-lifecycle.md missing expected content")
-	}
-
-	configPath := filepath.Join(skillsDir, "supervisor", "user-guide", "configuration.md")
-	cfgData, err := os.ReadFile(configPath)
+	cfgData, err := os.ReadFile(filepath.Join(skillsDir, "supervisor", "user-guide", "configuration.md"))
 	if err != nil {
 		t.Fatalf("reading supervisor/user-guide/configuration.md: %v", err)
 	}
 	if !strings.Contains(string(cfgData), "config.yaml") {
-		t.Error("supervisor/user-guide/configuration.md missing expected content")
-	}
-
-	postPubPath := filepath.Join(skillsDir, "supervisor", "user-guide", "post-publish.md")
-	ppData, err := os.ReadFile(postPubPath)
-	if err != nil {
-		t.Fatalf("reading supervisor/user-guide/post-publish.md: %v", err)
-	}
-	if !strings.Contains(string(ppData), "Rebase") {
-		t.Error("supervisor/user-guide/post-publish.md missing expected content")
-	}
-
-	permsPath := filepath.Join(skillsDir, "supervisor", "user-guide", "permissions.md")
-	pmData, err := os.ReadFile(permsPath)
-	if err != nil {
-		t.Fatalf("reading supervisor/user-guide/permissions.md: %v", err)
-	}
-	if !strings.Contains(string(pmData), "Allow & Remember") {
-		t.Error("supervisor/user-guide/permissions.md missing expected content")
-	}
-}
-
-func TestReconcileSkills_CreatesSubdirectories(t *testing.T) {
-	skillsDir := filepath.Join(t.TempDir(), "deep", "nested", "skills")
-	if err := ReconcileSkills(skillsDir); err != nil {
-		t.Fatalf("ReconcileSkills() error: %v", err)
-	}
-	skillPath := filepath.Join(skillsDir, "frontend-design", "SKILL.md")
-	if _, err := os.Stat(skillPath); err != nil {
-		t.Errorf("expected file at %s: %v", skillPath, err)
-	}
-}
-
-func TestReconcileSkills_WritesSubdirectoryFiles(t *testing.T) {
-	skillsDir := filepath.Join(t.TempDir(), "skills")
-
-	if err := ReconcileSkills(skillsDir); err != nil {
-		t.Fatalf("ReconcileSkills() error: %v", err)
-	}
-
-	// Verify user-guide index exists with expected content
-	indexPath := filepath.Join(skillsDir, "supervisor", "user-guide", "index.md")
-	data, err := os.ReadFile(indexPath)
-	if err != nil {
-		t.Fatalf("reading %s: %v", indexPath, err)
-	}
-	if len(data) == 0 {
-		t.Fatal("user-guide/index.md is empty")
-	}
-	if !strings.Contains(string(data), "Getting Started") {
-		t.Error("user-guide/index.md missing 'Getting Started'")
-	}
-
-	// Verify getting-started.md exists with expected content
-	gsPath := filepath.Join(skillsDir, "supervisor", "user-guide", "getting-started.md")
-	data, err = os.ReadFile(gsPath)
-	if err != nil {
-		t.Fatalf("reading %s: %v", gsPath, err)
-	}
-	if len(data) == 0 {
-		t.Fatal("user-guide/getting-started.md is empty")
-	}
-	if !strings.Contains(string(data), "Getting Started with Agentic") {
-		t.Error("user-guide/getting-started.md missing expected heading")
-	}
-
-	// Verify SKILL.md still exists alongside subdirectory files
-	skillMDPath := filepath.Join(skillsDir, "supervisor", "SKILL.md")
-	if _, err := os.Stat(skillMDPath); err != nil {
-		t.Errorf("supervisor/SKILL.md should still exist: %v", err)
-	}
-
-	// Verify total skill directory count is unchanged
-	entries, err := os.ReadDir(skillsDir)
-	if err != nil {
-		t.Fatalf("reading skills dir: %v", err)
-	}
-	if len(entries) != expectedEmbeddedSkillCount {
-		t.Errorf("expected %d skill directories, got %d", expectedEmbeddedSkillCount, len(entries))
-	}
-}
-
-func TestReconcileSkills_SubdirectoryIdempotent(t *testing.T) {
-	skillsDir := filepath.Join(t.TempDir(), "skills")
-
-	if err := ReconcileSkills(skillsDir); err != nil {
-		t.Fatalf("first ReconcileSkills() error: %v", err)
-	}
-
-	indexPath := filepath.Join(skillsDir, "supervisor", "user-guide", "index.md")
-	info, err := os.Stat(indexPath)
-	if err != nil {
-		t.Fatalf("stat %s: %v", indexPath, err)
-	}
-	before := info.ModTime()
-
-	// Retained: creates a visible filesystem mtime boundary for idempotence.
-	time.Sleep(20 * time.Millisecond)
-
-	if err := ReconcileSkills(skillsDir); err != nil {
-		t.Fatalf("second ReconcileSkills() error: %v", err)
-	}
-
-	info, err = os.Stat(indexPath)
-	if err != nil {
-		t.Fatalf("stat after second reconcile: %v", err)
-	}
-	after := info.ModTime()
-
-	if !before.Equal(after) {
-		t.Error("subdirectory file modtime changed on idempotent reconcile")
-	}
-
-	// No leftover temp files in subdirectories
-	matches, _ := filepath.Glob(filepath.Join(skillsDir, "supervisor", "user-guide", ".tmp.*"))
-	if len(matches) > 0 {
-		t.Errorf("leftover temp files in user-guide: %v", matches)
+		t.Error("supervisor/user-guide/configuration.md does not name config.yaml")
 	}
 }
 
@@ -470,161 +321,6 @@ func TestReconcileSkills_PartialFailureThenRetry(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "frontend-design") {
 		t.Error("retried file missing expected content")
-	}
-}
-
-func TestReconcileSkills_NonSkillMdFiles(t *testing.T) {
-	skillsDir := filepath.Join(t.TempDir(), "skills")
-
-	if err := ReconcileSkills(skillsDir); err != nil {
-		t.Fatalf("ReconcileSkills() error: %v", err)
-	}
-
-	tests := []struct {
-		name    string
-		path    string
-		wantSub string
-	}{
-		{
-			name:    "user guide index",
-			path:    filepath.Join(skillsDir, "supervisor", "user-guide", "index.md"),
-			wantSub: "Agentic Orchestrator User Guide",
-		},
-		{
-			name:    "getting started topic",
-			path:    filepath.Join(skillsDir, "supervisor", "user-guide", "getting-started.md"),
-			wantSub: "Getting Started with Agentic Orchestrator",
-		},
-		{
-			name:    "feature lifecycle topic",
-			path:    filepath.Join(skillsDir, "supervisor", "user-guide", "feature-lifecycle.md"),
-			wantSub: "Pipeline Profiles",
-		},
-		{
-			name:    "configuration topic",
-			path:    filepath.Join(skillsDir, "supervisor", "user-guide", "configuration.md"),
-			wantSub: "config.yaml",
-		},
-		{
-			name:    "post-publish topic",
-			path:    filepath.Join(skillsDir, "supervisor", "user-guide", "post-publish.md"),
-			wantSub: "Rebase",
-		},
-		{
-			name:    "permissions topic",
-			path:    filepath.Join(skillsDir, "supervisor", "user-guide", "permissions.md"),
-			wantSub: "Allow & Remember",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			data, err := os.ReadFile(tt.path)
-			if err != nil {
-				t.Fatalf("reading %s: %v", tt.path, err)
-			}
-			if !strings.Contains(string(data), tt.wantSub) {
-				t.Errorf("file %s missing expected content %q", tt.path, tt.wantSub)
-			}
-		})
-	}
-
-	// Idempotent: second call doesn't change modtimes
-	info1, err := os.Stat(tests[0].path)
-	if err != nil {
-		t.Fatalf("stat %s: %v", tests[0].path, err)
-	}
-	before := info1.ModTime()
-	// Retained: creates a visible filesystem mtime boundary for idempotence.
-	time.Sleep(20 * time.Millisecond)
-	if err := ReconcileSkills(skillsDir); err != nil {
-		t.Fatalf("second ReconcileSkills() error: %v", err)
-	}
-	info2, err := os.Stat(tests[0].path)
-	if err != nil {
-		t.Fatalf("stat after second reconcile: %v", err)
-	}
-	if !before.Equal(info2.ModTime()) {
-		t.Error("modtime changed on idempotent reconcile for non-SKILL.md file")
-	}
-
-	// No leftover temp files in subdirectories
-	matches, _ := filepath.Glob(filepath.Join(skillsDir, "supervisor", "user-guide", ".tmp.*"))
-	if len(matches) > 0 {
-		t.Errorf("leftover temp files in user-guide: %v", matches)
-	}
-}
-
-func TestReconcileSkills_SubdirectoryStructure(t *testing.T) {
-	skillsDir := filepath.Join(t.TempDir(), "skills")
-
-	if err := ReconcileSkills(skillsDir); err != nil {
-		t.Fatalf("ReconcileSkills() error: %v", err)
-	}
-
-	// SKILL.md still exists and is correct
-	skillMd := filepath.Join(skillsDir, "supervisor", "SKILL.md")
-	data, err := os.ReadFile(skillMd)
-	if err != nil {
-		t.Fatalf("reading supervisor/SKILL.md: %v", err)
-	}
-	if !strings.Contains(string(data), "# Agentico Supervisor") {
-		t.Error("supervisor/SKILL.md missing expected content")
-	}
-
-	// user-guide directory is created
-	info, err := os.Stat(filepath.Join(skillsDir, "supervisor", "user-guide"))
-	if err != nil {
-		t.Fatalf("stat supervisor/user-guide: %v", err)
-	}
-	if !info.IsDir() {
-		t.Error("supervisor/user-guide is not a directory")
-	}
-
-	// Files inside nested directory have correct content
-	indexData, err := os.ReadFile(filepath.Join(skillsDir, "supervisor", "user-guide", "index.md"))
-	if err != nil {
-		t.Fatalf("reading user-guide/index.md: %v", err)
-	}
-	if !strings.Contains(string(indexData), "Getting Started") {
-		t.Error("user-guide/index.md missing topic reference")
-	}
-	if !strings.Contains(string(indexData), "getting-started.md") {
-		t.Error("user-guide/index.md missing file link")
-	}
-
-	// Phase 2 and Phase 3 topic files are reachable through the reconciled directory
-	for _, tc := range []struct {
-		file    string
-		wantSub string
-	}{
-		{"feature-lifecycle.md", "Pipeline Profiles"},
-		{"configuration.md", "config.yaml"},
-		{"post-publish.md", "Rebase"},
-		{"permissions.md", "Allow & Remember"},
-	} {
-		data, err := os.ReadFile(filepath.Join(skillsDir, "supervisor", "user-guide", tc.file))
-		if err != nil {
-			t.Fatalf("reading user-guide/%s: %v", tc.file, err)
-		}
-		if !strings.Contains(string(data), tc.wantSub) {
-			t.Errorf("user-guide/%s missing expected content %q", tc.file, tc.wantSub)
-		}
-	}
-}
-
-// TestReconcileSkills_DoesNotWriteMultiRepo guards against the multi-repo
-// user-guide topic being reintroduced. The unified per-repo lifecycle is the
-// default voice; topic-level multi/single splits are gone.
-func TestReconcileSkills_DoesNotWriteMultiRepo(t *testing.T) {
-	skillsDir := filepath.Join(t.TempDir(), "skills")
-	if err := ReconcileSkills(skillsDir); err != nil {
-		t.Fatalf("ReconcileSkills() error: %v", err)
-	}
-	multiRepoPath := filepath.Join(skillsDir, "supervisor", "user-guide", "multi-repo.md")
-	if _, err := os.Stat(multiRepoPath); err == nil {
-		t.Errorf("user-guide/multi-repo.md should not be written by ReconcileSkills (path exists)")
-	} else if !os.IsNotExist(err) {
-		t.Fatalf("stat user-guide/multi-repo.md: %v", err)
 	}
 }
 

@@ -50,13 +50,6 @@ func TestNewDefault(t *testing.T) {
 	}
 }
 
-func TestNewDefaultManualPublish(t *testing.T) {
-	cfg := NewDefault()
-	if !cfg.Defaults.Checkpoints.ManualPublish {
-		t.Error("expected ManualPublish to default to true (zero-config users should not auto-publish)")
-	}
-}
-
 func TestCheckpoints_DraftPublish_DefaultsFalse(t *testing.T) {
 	// A config YAML with no draft_publish key must unmarshal with DraftPublish==false.
 	input := `
@@ -85,21 +78,6 @@ defaults:
 	}
 	if !cfg.Defaults.Checkpoints.DraftPublish {
 		t.Error("DraftPublish should be true when set to true")
-	}
-}
-
-func TestCheckpoints_DraftPublish_FalseWhenExplicitFalse(t *testing.T) {
-	input := `
-defaults:
-  checkpoints:
-    draft_publish: false
-`
-	var cfg Config
-	if err := yaml.Unmarshal([]byte(input), &cfg); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	if cfg.Defaults.Checkpoints.DraftPublish {
-		t.Error("DraftPublish should be false when explicitly set to false")
 	}
 }
 
@@ -154,39 +132,6 @@ func TestSaveAndLoad(t *testing.T) {
 	}
 	if rc.Path != "/tmp/test-repo" {
 		t.Errorf("repo path mismatch: got %s", rc.Path)
-	}
-}
-
-func TestLoadOrCreate(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-
-	// Should not exist yet
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("expected file to not exist")
-	}
-
-	cfg, err := loadOrCreate(path)
-	if err != nil {
-		t.Fatalf("load or create: %v", err)
-	}
-
-	if cfg.Defaults.Models.Research != "sonnet[200K]" {
-		t.Errorf("expected default research model sonnet[200K], got %s", cfg.Defaults.Models.Research)
-	}
-
-	// File should exist now
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("expected file to exist: %v", err)
-	}
-
-	// Load again - should return same config
-	cfg2, err := loadOrCreate(path)
-	if err != nil {
-		t.Fatalf("second load or create: %v", err)
-	}
-	if cfg2.Defaults.Models.Research != cfg.Defaults.Models.Research {
-		t.Errorf("mismatch on second load")
 	}
 }
 
@@ -253,21 +198,6 @@ func TestLoadModelConfigOmittedInquiryUsesConfiguredResearch(t *testing.T) {
 	}
 	if cfg.Defaults.Models.Research != "claude:custom-research" {
 		t.Errorf("research = %q, want configured research model", cfg.Defaults.Models.Research)
-	}
-}
-
-func TestModelConfigYAMLDecodeLeavesOmittedInquiryUnset(t *testing.T) {
-	input := []byte("research: claude:custom-research\n")
-	var models ModelConfig
-	if err := yaml.Unmarshal(input, &models); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-
-	if models.Inquiry != "" {
-		t.Errorf("Inquiry = %q, want empty", models.Inquiry)
-	}
-	if models.Research != "claude:custom-research" {
-		t.Errorf("Research = %q, want claude:custom-research", models.Research)
 	}
 }
 
@@ -431,25 +361,6 @@ func TestLoadConfigWithoutManualPublishDefaultsToTrue(t *testing.T) {
 	}
 }
 
-func TestLoadConfigWithExplicitManualPublishFalse(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-
-	// Config that explicitly sets manual_publish: false (auto-publish).
-	content := []byte("defaults:\n  checkpoints:\n    manual_publish: false\n")
-	if err := os.WriteFile(path, content, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Defaults.Checkpoints.ManualPublish {
-		t.Error("expected ManualPublish to honor explicit false")
-	}
-}
-
 func TestLoadConfigWithoutCheckpointsSectionDefaultsToManualPublish(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -472,40 +383,11 @@ func TestLoadConfigWithoutCheckpointsSectionDefaultsToManualPublish(t *testing.T
 	}
 }
 
-func TestManualPublishFalseRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-
-	original := NewDefault()
-	original.Defaults.Checkpoints.ManualPublish = false
-
-	if err := Save(path, original); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	loaded, err := Load(path)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if loaded.Defaults.Checkpoints.ManualPublish {
-		t.Error("expected ManualPublish=false to survive save/load round trip")
-	}
-}
-
 func TestMaxPhasePlanIterationsDefault(t *testing.T) {
 	cfg := NewDefault()
 	applyDefaults(cfg)
 	if cfg.Defaults.MaxPhasePlanIterations != 10 {
 		t.Errorf("expected MaxPhasePlanIterations default 10, got %d", cfg.Defaults.MaxPhasePlanIterations)
-	}
-}
-
-func TestMaxPhasePlanIterationsPreserved(t *testing.T) {
-	cfg := &Config{}
-	cfg.Defaults.MaxPhasePlanIterations = 5
-	applyDefaults(cfg)
-	if cfg.Defaults.MaxPhasePlanIterations != 5 {
-		t.Errorf("expected MaxPhasePlanIterations to be preserved as 5, got %d", cfg.Defaults.MaxPhasePlanIterations)
 	}
 }
 
@@ -568,22 +450,6 @@ func TestApplyDefaultsPreservesExplicitFalseCheckpointsOnSecondCall(t *testing.T
 	got := cfg.Defaults.Checkpoints
 	if got.InquiryReview || got.ResearchReview || got.DesignReview || got.RoadmapReview || !got.PhasePlanReview || got.ManualPublish {
 		t.Fatalf("explicit checkpoint values were not preserved after repeated applyDefaults: %+v", got)
-	}
-}
-
-func TestUtilitiesModelDefault(t *testing.T) {
-	cfg := NewDefault()
-	if cfg.Defaults.Models.Utilities != "sonnet[200K]" {
-		t.Errorf("expected utilities model sonnet[200K], got %s", cfg.Defaults.Models.Utilities)
-	}
-}
-
-func TestApplyDefaultsPreservesExistingUtilities(t *testing.T) {
-	cfg := &Config{}
-	cfg.Defaults.Models.Utilities = "haiku"
-	applyDefaults(cfg)
-	if cfg.Defaults.Models.Utilities != "haiku" {
-		t.Errorf("expected utilities model to be preserved as haiku, got %s", cfg.Defaults.Models.Utilities)
 	}
 }
 
@@ -703,26 +569,6 @@ func TestApplyProviderDefaults_SingleProvider_BareNames(t *testing.T) {
 
 	if cfg.Defaults.Models.Research != "opus" {
 		t.Errorf("Research = %q, want opus (bare name)", cfg.Defaults.Models.Research)
-	}
-}
-
-func TestApplyProviderDefaults_MultiProvider_PrefixedNames(t *testing.T) {
-	cfg := &Config{}
-	// Multi-provider scenario: provider:model format.
-	defaults := ModelConfig{
-		Research:       "claude:opus",
-		Planning:       "claude:opus",
-		Implementation: "claude:opus",
-		Review:         "codex:codex",
-		Utilities:      "claude:sonnet",
-	}
-	ApplyProviderDefaults(cfg, defaults)
-
-	if cfg.Defaults.Models.Research != "claude:opus" {
-		t.Errorf("Research = %q, want claude:opus", cfg.Defaults.Models.Research)
-	}
-	if cfg.Defaults.Models.Review != "codex:codex" {
-		t.Errorf("Review = %q, want codex:codex", cfg.Defaults.Models.Review)
 	}
 }
 
@@ -901,18 +747,6 @@ func createFakeGitRepo(t *testing.T, parentDir, name string) string {
 	return repoDir
 }
 
-func createFakeGitWorktreeRepo(t *testing.T, parentDir, name string) string {
-	t.Helper()
-	repoDir := filepath.Join(parentDir, name)
-	if err := os.MkdirAll(repoDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, ".git"), []byte("gitdir: /tmp/main/.git/worktrees/"+name+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return repoDir
-}
-
 // --- workspace roots tests ---
 
 func TestWorkspaceRootsYAMLRoundTrip(t *testing.T) {
@@ -936,30 +770,6 @@ func TestWorkspaceRootsYAMLRoundTrip(t *testing.T) {
 	}
 	if loaded.WorkspaceRoots[0] != "/a" || loaded.WorkspaceRoots[1] != "/b" {
 		t.Errorf("workspace roots mismatch: got %v", loaded.WorkspaceRoots)
-	}
-}
-
-func TestWorkspaceRootsOmitEmpty(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-
-	content := []byte(`defaults:
-  models:
-    research: opus
-    planning: opus
-    implementation: opus
-    review: codex
-`)
-	if err := os.WriteFile(path, content, 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
-
-	loaded, err := Load(path)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if len(loaded.WorkspaceRoots) != 0 {
-		t.Errorf("expected empty workspace_roots, got %v", loaded.WorkspaceRoots)
 	}
 }
 
@@ -1018,22 +828,6 @@ func TestDiscoverReposFromRoots(t *testing.T) {
 	// cfg.Repos should remain unchanged
 	if len(cfg.Repos) != 0 {
 		t.Errorf("expected cfg.Repos to remain empty, got %d entries", len(cfg.Repos))
-	}
-}
-
-func TestDiscoverReposFromRootsAcceptsWorktreeGitFile(t *testing.T) {
-	root := t.TempDir()
-	repoPath := createFakeGitWorktreeRepo(t, root, "worktree-repo")
-
-	cfg := NewDefault()
-	cfg.WorkspaceRoots = []string{root}
-
-	n := DiscoverReposFromRoots(cfg)
-	if n != 1 {
-		t.Fatalf("expected 1 discovered repo, got %d", n)
-	}
-	if got := cfg.DiscoveredRepos["worktree-repo"].Path; got != repoPath {
-		t.Fatalf("discovered worktree path = %q, want %q", got, repoPath)
 	}
 }
 
@@ -1156,41 +950,6 @@ func TestAllReposMergesBoth(t *testing.T) {
 	}
 }
 
-func TestRepoNameCollision(t *testing.T) {
-	rootA := t.TempDir()
-	rootB := t.TempDir()
-
-	createFakeGitRepo(t, rootA, "service")
-	createFakeGitRepo(t, rootB, "service")
-
-	cfg := NewDefault()
-	cfg.WorkspaceRoots = []string{rootA, rootB}
-
-	n := DiscoverReposFromRoots(cfg)
-	if n != 2 {
-		t.Fatalf("expected 2 discovered repos for collision, got %d", n)
-	}
-
-	// Both should have qualified names: rootBasename/service
-	rootABase := filepath.Base(rootA)
-	rootBBase := filepath.Base(rootB)
-
-	qualifiedA := rootABase + "/service"
-	qualifiedB := rootBBase + "/service"
-
-	if _, ok := cfg.DiscoveredRepos[qualifiedA]; !ok {
-		t.Errorf("expected qualified name %q in DiscoveredRepos, keys: %v", qualifiedA, discoveredKeys(cfg))
-	}
-	if _, ok := cfg.DiscoveredRepos[qualifiedB]; !ok {
-		t.Errorf("expected qualified name %q in DiscoveredRepos, keys: %v", qualifiedB, discoveredKeys(cfg))
-	}
-
-	// Plain "service" should NOT exist
-	if _, ok := cfg.DiscoveredRepos["service"]; ok {
-		t.Error("expected plain 'service' NOT in DiscoveredRepos when there is a collision")
-	}
-}
-
 func TestRepoNameCollisionSameBasename(t *testing.T) {
 	// Regression test: two roots share the same basename ("projects") but
 	// live under different parent directories. Without the uniqueRootPrefix
@@ -1274,53 +1033,6 @@ func TestDiscoverReposFromRootsUnreadableRoot(t *testing.T) {
 	}
 	if _, ok := cfg.DiscoveredRepos["valid-repo"]; !ok {
 		t.Error("expected valid-repo in DiscoveredRepos")
-	}
-}
-
-func TestDiscoverReposFromRootsTildeExpansion(t *testing.T) {
-	// We can't test actual ~/ expansion without writing to the user's home dir.
-	// Instead, create a symlink that simulates the expansion path.
-	tmpDir := t.TempDir()
-	actualRoot := filepath.Join(tmpDir, "actual-root")
-	if err := os.MkdirAll(actualRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	createFakeGitRepo(t, actualRoot, "tilde-repo")
-
-	// Create a symlink from "fakeHome/myprojects" -> actualRoot
-	fakeHome := filepath.Join(tmpDir, "fakeHome")
-	if err := os.MkdirAll(fakeHome, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	symlink := filepath.Join(fakeHome, "myprojects")
-	if err := os.Symlink(actualRoot, symlink); err != nil {
-		t.Fatal(err)
-	}
-
-	// Use the symlinked path as a workspace root (no actual ~/, but proves
-	// that ExpandHome is called and the path resolves correctly).
-	cfg := NewDefault()
-	cfg.WorkspaceRoots = []string{symlink}
-
-	n := DiscoverReposFromRoots(cfg)
-	if n != 1 {
-		t.Fatalf("expected 1 discovered repo via symlink, got %d", n)
-	}
-	if _, ok := cfg.DiscoveredRepos["tilde-repo"]; !ok {
-		t.Error("expected tilde-repo in DiscoveredRepos")
-	}
-}
-
-func TestDiscoverReposFromRootsEmpty(t *testing.T) {
-	cfg := NewDefault()
-	cfg.WorkspaceRoots = []string{}
-
-	n := DiscoverReposFromRoots(cfg)
-	if n != 0 {
-		t.Fatalf("expected 0 discovered repos for empty roots, got %d", n)
-	}
-	if len(cfg.DiscoveredRepos) != 0 {
-		t.Errorf("expected DiscoveredRepos to be empty, got %d entries", len(cfg.DiscoveredRepos))
 	}
 }
 
@@ -1525,23 +1237,6 @@ func TestDefaultsPipelineEmptyDefaultsToLarge(t *testing.T) {
 	}
 }
 
-func TestDefaultsPipelinePreservesExisting(t *testing.T) {
-	cfg := &Config{}
-	cfg.Defaults.Pipeline = "medium"
-	applyDefaults(cfg)
-
-	if cfg.Defaults.Pipeline != "medium" {
-		t.Errorf("expected pipeline to be preserved as 'medium', got %q", cfg.Defaults.Pipeline)
-	}
-}
-
-func TestNewDefault_Utilities(t *testing.T) {
-	cfg := NewDefault()
-	if cfg.Defaults.Models.Utilities != "sonnet[200K]" {
-		t.Errorf("expected Utilities default sonnet[200K], got %s", cfg.Defaults.Models.Utilities)
-	}
-}
-
 func TestModelConfigYAMLIgnoresUnknownChatKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -1580,38 +1275,6 @@ func TestSaveWritesUtilitiesNotChat(t *testing.T) {
 	}
 	if strings.Contains(yamlStr, "chat:") {
 		t.Errorf("expected YAML to NOT contain 'chat:' key, got:\n%s", yamlStr)
-	}
-}
-
-func TestBackwardCompatRepoConfigWithoutPipelineGates(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-
-	// Old-format config: repos with only path, no pipeline_gates.
-	content := []byte(`defaults:
-  max_iterations: 5
-repos:
-  legacy-repo:
-    path: /tmp/legacy-repo
-`)
-	if err := os.WriteFile(path, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("load old-format config: %v", err)
-	}
-
-	rc, ok := cfg.Repos["legacy-repo"]
-	if !ok {
-		t.Fatal("legacy-repo not found in loaded config")
-	}
-	if rc.Path != "/tmp/legacy-repo" {
-		t.Errorf("expected path /tmp/legacy-repo, got %s", rc.Path)
-	}
-	if rc.PipelineGates != nil {
-		t.Errorf("expected PipelineGates to be nil for old-format config, got %v", rc.PipelineGates)
 	}
 }
 

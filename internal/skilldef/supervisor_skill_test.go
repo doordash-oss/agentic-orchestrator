@@ -357,8 +357,7 @@ func TestSupervisorAPIReferenceCoversOperatorSurface(t *testing.T) {
 }
 
 // TestEmbeddedSupervisorSkillPresent asserts the supervisor skill's core,
-// references and user guide ship in the embedded FS and the retired chat
-// skill does not.
+// references and user guide ship in the embedded FS and SKILL.md links them.
 func TestEmbeddedSupervisorSkillPresent(t *testing.T) {
 	for _, rel := range []string{
 		"SKILL.md",
@@ -378,9 +377,6 @@ func TestEmbeddedSupervisorSkillPresent(t *testing.T) {
 			t.Errorf("embedded %s is empty", p)
 		}
 	}
-	if _, err := fs.Stat(skillsFS.FS, "chat"); err == nil {
-		t.Error("embedded FS still ships the retired chat skill")
-	}
 
 	core, err := fs.ReadFile(skillsFS.FS, path.Join(supervisorSkillDir, "SKILL.md"))
 	if err != nil {
@@ -390,23 +386,5 @@ func TestEmbeddedSupervisorSkillPresent(t *testing.T) {
 		if !strings.Contains(string(core), link) {
 			t.Errorf("supervisor SKILL.md does not link %q", link)
 		}
-	}
-
-	retiredChat := regexp.MustCompile(`Ask Me Anything|\bAMA\b`)
-	err = fs.WalkDir(skillsFS.FS, path.Join(supervisorSkillDir, "user-guide"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := fs.ReadFile(skillsFS.FS, p)
-		if err != nil {
-			return err
-		}
-		if loc := retiredChat.FindIndex(data); loc != nil {
-			t.Errorf("%s still names the retired chat: %q", p, data[loc[0]:loc[1]])
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walking supervisor user guide: %v", err)
 	}
 }

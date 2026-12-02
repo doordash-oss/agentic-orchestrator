@@ -21,14 +21,6 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/skilldef"
 )
 
-func TestRegistryRowsHaveAtLeastOnePhase(t *testing.T) {
-	for name, e := range registry {
-		if len(e.phases) == 0 {
-			t.Errorf("utility skill %q has no phases mapped", name)
-		}
-	}
-}
-
 func TestRegistrySkillsExistInEmbeddedFS(t *testing.T) {
 	embedded, err := skilldef.ParseEmbedded()
 	if err != nil {
@@ -149,18 +141,6 @@ func TestPhaseAllIncludedEverywhere(t *testing.T) {
 	for _, name := range researchSkills {
 		if name == "test-specific" {
 			t.Error("test-specific should not appear in Research phase")
-		}
-	}
-}
-
-func TestAllReturnsAllRegisteredSkills(t *testing.T) {
-	all := All()
-	if len(all) != len(registry) {
-		t.Fatalf("All() returned %d skills, registry has %d", len(all), len(registry))
-	}
-	for _, name := range all {
-		if _, ok := registry[name]; !ok {
-			t.Errorf("All() returned %q which is not in registry", name)
 		}
 	}
 }

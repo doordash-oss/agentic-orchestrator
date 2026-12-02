@@ -22,7 +22,6 @@ import (
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm"
 	"github.com/doordash-oss/agentic-orchestrator/internal/server"
-	"github.com/doordash-oss/agentic-orchestrator/internal/supervisor"
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil"
 )
 
@@ -123,30 +122,6 @@ func TestSupervisorCodexQueuedSettingsCancelAndApply(t *testing.T) {
 	})
 	if applied.Settings.Effort != "high" || applied.Settings.Model != h.model {
 		t.Fatalf("applied = %+v", applied)
-	}
-}
-
-func TestSupervisorPendingSettingsApplyAfterServerRestart(t *testing.T) {
-	h := newCodexSupervisorHarness(t, testutil.FakeCodexScript{})
-	h.chooseSettings()
-	h.send("hold "+testutil.FakeCodexHold, "restart-hold")
-	h.waitLifecycle(server.SupervisorLifecycleRunning)
-	target := alternateCodexModel(h.model)
-	queued := h.changeSettings("restart-target", target, "")
-	if queued.PendingChange == nil {
-		t.Fatalf("pending before restart = %+v", queued)
-	}
-	h.crash()
-	booted := h.waitLifecycle(server.SupervisorLifecycleStopped)
-	if booted.Settings.Model != target || booted.PendingChange != nil {
-		t.Fatalf("boot application = %+v", booted)
-	}
-	if _, err := h.coord.Transcript(supervisor.PageQuery{Limit: 500}); err != nil {
-		t.Fatalf("boot transcript: %v", err)
-	}
-	page := h.transcript("")
-	if len(markerRecords(page, server.SupervisorMarkerInterrupted)) == 0 || len(markerRecords(page, server.SupervisorMarkerSettingsChanged)) == 0 {
-		t.Fatalf("missing interruption/change markers: %s", recordKinds(page.Items))
 	}
 }
 

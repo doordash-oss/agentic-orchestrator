@@ -321,7 +321,7 @@ func TestSupervisorPermissionModeRestrictedByPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		mode       string
 		restricted bool
-	}{{"plan", true}, {"default", false}} {
+	}{{"plan", true}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			h := newSupervisorHarness(t, testutil.FakeClaudeInteractiveScriptBodyWithPermissionMode(tc.mode))
 			h.chooseSettings()

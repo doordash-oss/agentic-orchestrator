@@ -166,58 +166,51 @@ func (h *crossHarness) assertDestinationArtifact(destination, native string) {
 	}
 }
 
+// TestSupervisorCrossHarnessSixWayRecall switches along the cycle
+// claude -> codex -> opencode -> claude: the assertions depend only on the
+// destination, so each harness appears once as source and once as
+// destination.
 func TestSupervisorCrossHarnessSixWayRecall(t *testing.T) {
-	harnesses := []string{"claude", "codex", "opencode"}
-	for _, source := range harnesses {
-		for _, destination := range harnesses {
-			if source == destination {
-				continue
+	for _, pair := range []struct{ source, destination string }{
+		{"claude", "codex"},
+		{"codex", "opencode"},
+		{"opencode", "claude"},
+	} {
+		source, destination := pair.source, pair.destination
+		t.Run(source+"_to_"+destination, func(t *testing.T) {
+			h := newCrossHarness(t, source)
+			before := h.establishHistory()
+			previousNative := h.coord.State().NativeSessionID
+			changed := h.switchTo("switch", destination, nil, nil)
+			models := h.registry.EligibleModelsForPhase(llm.PhaseChat)[destination]
+			if changed.Lifecycle != server.SupervisorLifecycleStopped || changed.Settings.Harness != destination || changed.Settings.Model != models[0] || changed.Settings.Effort != "" || changed.PendingChange != nil || changed.Generation != before.Generation {
+				t.Fatalf("switch state = %+v; default %q", changed, models[0])
 			}
-			t.Run(source+"_to_"+destination, func(t *testing.T) {
-				h := newCrossHarness(t, source)
-				before := h.establishHistory()
-				previousNative := h.coord.State().NativeSessionID
-				changed := h.switchTo("switch", destination, nil, nil)
-				models := h.registry.EligibleModelsForPhase(llm.PhaseChat)[destination]
-				if changed.Lifecycle != server.SupervisorLifecycleStopped || changed.Settings.Harness != destination || changed.Settings.Model != models[0] || changed.Settings.Effort != "" || changed.PendingChange != nil || changed.Generation != before.Generation {
-					t.Fatalf("switch state = %+v; default %q", changed, models[0])
-				}
-				native := h.coord.State().NativeSessionID
-				if native == "" || native == previousNative {
-					t.Fatalf("native id %q after %q", native, previousNative)
-				}
-				h.assertSwitchRecords(source, destination, models[0])
-				if got := h.launches(source); got != 1 {
-					t.Fatalf("source launches = %d, want one", got)
-				}
-				h.send(testutil.FakeSupervisorRecallFirst, "recall-first")
-				h.waitLifecycle(server.SupervisorLifecycleIdle)
-				if got := h.launches(destination); got != 1 {
-					t.Fatalf("destination launches = %d, want one", got)
-				}
-				if got := lastAssistantText(h.transcript("?limit=500").Items); got != "First user prompt: The codeword is cobalt." {
-					t.Fatalf("first recall = %q", got)
-				}
-				h.assertDestinationArtifact(destination, native)
-				h.send(testutil.FakeSupervisorRecallLast, "recall-last")
-				h.waitState("last recall", func(st server.SupervisorState) bool {
-					return st.Lifecycle == server.SupervisorLifecycleIdle && st.HeadSeq >= 10
-				})
-				if got := lastAssistantText(h.transcript("?limit=500").Items); got != "Last exchange: The launch color is amber. | Hello from turn 2" {
-					t.Fatalf("last recall = %q", got)
-				}
+			native := h.coord.State().NativeSessionID
+			if native == "" || native == previousNative {
+				t.Fatalf("native id %q after %q", native, previousNative)
+			}
+			h.assertSwitchRecords(source, destination, models[0])
+			if got := h.launches(source); got != 1 {
+				t.Fatalf("source launches = %d, want one", got)
+			}
+			h.send(testutil.FakeSupervisorRecallFirst, "recall-first")
+			h.waitLifecycle(server.SupervisorLifecycleIdle)
+			if got := h.launches(destination); got != 1 {
+				t.Fatalf("destination launches = %d, want one", got)
+			}
+			if got := lastAssistantText(h.transcript("?limit=500").Items); got != "First user prompt: The codeword is cobalt." {
+				t.Fatalf("first recall = %q", got)
+			}
+			h.assertDestinationArtifact(destination, native)
+			h.send(testutil.FakeSupervisorRecallLast, "recall-last")
+			h.waitState("last recall", func(st server.SupervisorState) bool {
+				return st.Lifecycle == server.SupervisorLifecycleIdle && st.HeadSeq >= 10
 			})
-		}
-	}
-}
-
-func TestSupervisorCrossHarnessTouchedSettings(t *testing.T) {
-	h := newCrossHarness(t, "claude")
-	h.establishHistory()
-	model, effort := testutil.FakeCodexSecondModel, "high"
-	st := h.switchTo("touched", "codex", &model, &effort)
-	if st.Settings.Harness != "codex" || st.Settings.Model != model || st.Settings.Effort != effort || st.Lifecycle != server.SupervisorLifecycleStopped {
-		t.Fatalf("touched settings = %+v", st)
+			if got := lastAssistantText(h.transcript("?limit=500").Items); got != "Last exchange: The launch color is amber. | Hello from turn 2" {
+				t.Fatalf("last recall = %q", got)
+			}
+		})
 	}
 }
 

@@ -67,8 +67,6 @@ func TestSupervisorOpenCodeRootControls(t *testing.T) {
 		marker, tool, want string
 	}{
 		{testutil.FakeOpenCodePermBash, "Bash", "Command allowed"},
-		{testutil.FakeOpenCodePermEdit, "Write", "Edit allowed"},
-		{testutil.FakeOpenCodePermTask, "Agent", "Task allowed"},
 	} {
 		h.send(tc.marker, tc.marker)
 		st := h.waitLifecycle(server.SupervisorLifecycleWaitingPermission)

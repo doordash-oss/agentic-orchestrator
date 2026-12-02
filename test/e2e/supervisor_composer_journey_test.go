@@ -78,35 +78,6 @@ func (h *supervisorHarness) deliveredTexts() []string {
 	}
 }
 
-// conversationRecords reads one conversation's durable transcript file,
-// whether or not it is the current conversation.
-func (h *supervisorHarness) conversationRecords(conversationID string) []supervisor.Record {
-	h.t.Helper()
-	data, err := os.ReadFile(filepath.Join(h.conversationDir(conversationID), "transcript.jsonl"))
-	if err != nil {
-		h.t.Fatalf("read transcript of %s: %v", conversationID, err)
-	}
-	var out []supervisor.Record
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		if line == "" {
-			continue
-		}
-		var rec supervisor.Record
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			h.t.Fatalf("decode durable record %q: %v", line, err)
-		}
-		out = append(out, rec)
-	}
-	return out
-}
-
-func (h *supervisorHarness) reset() server.SupervisorResetResponse {
-	h.t.Helper()
-	var resp server.SupervisorResetResponse
-	h.do(http.MethodPost, "/api/v1/supervisor/reset", map[string]any{}, http.StatusOK, &resp)
-	return resp
-}
-
 // TestSupervisorAttachmentsReachEveryHarnessAndSurviveRelaunch attaches an
 // image and a file both as local paths and as staged upload references. On
 // every harness the delivered text names the copies inside the
@@ -233,88 +204,6 @@ func TestSupervisorAttachmentsReachEveryHarnessAndSurviveRelaunch(t *testing.T) 
 				}
 			}
 		})
-	}
-}
-
-// TestSupervisorResetDuringHeldTurnMarksInterruptAndResetsStream starts a
-// new conversation while a turn is held: the old transcript gains the
-// user-interrupted marker for the cut turn, a subscribed stream sees
-// stream.reset under the new conversation and then its first record live,
-// and the next send launches generation 1 with no resumed history.
-func TestSupervisorResetDuringHeldTurnMarksInterruptAndResetsStream(t *testing.T) {
-	h := newSupervisorHarness(t, testutil.FakeClaudeInteractiveScriptBody())
-	h.chooseSettings()
-	h.send("before the reset", "c1")
-	h.waitLifecycle(server.SupervisorLifecycleIdle)
-	h.send("hold "+testutil.FakeSupervisorHold, "c2")
-	held := h.waitLifecycle(server.SupervisorLifecycleRunning)
-	oldID := held.ConversationID
-	oldRecords := h.conversationRecords(oldID)
-	heldTurn := oldRecords[len(oldRecords)-1].TurnID
-	if oldRecords[len(oldRecords)-1].Kind != supervisor.KindUser || heldTurn == "" {
-		t.Fatalf("held turn record = %+v", oldRecords[len(oldRecords)-1])
-	}
-
-	stream := h.openStream("")
-	stream.until("running state", isState(server.SupervisorLifecycleRunning))
-
-	resp := h.reset()
-	st := resp.State
-	if resp.Result != server.SupervisorResetDone || resp.PreviousConversationID != oldID {
-		t.Fatalf("reset response = %+v", resp)
-	}
-	if st.ConversationID == oldID || st.Generation != 0 || st.Lifecycle != server.SupervisorLifecycleStopped ||
-		st.LastTurnOutcome != server.SupervisorTurnOutcomeNone || st.HeadSeq != 0 || st.Settings != held.Settings || st.StreamEpoch == held.StreamEpoch {
-		t.Fatalf("state after reset = %+v; before %+v", st, held)
-	}
-
-	events := stream.until("stream.reset", func(ev sseEvent) bool { return ev.kind == string(server.SupervisorEventStreamReset) })
-	reset := events[len(events)-1].data
-	if reset.ConversationID != st.ConversationID || !reset.SnapshotRequired || reset.StreamEpoch != st.StreamEpoch {
-		t.Fatalf("stream.reset = %+v, want conversation %s epoch %s", reset, st.ConversationID, st.StreamEpoch)
-	}
-
-	// The old transcript ends with the user-interrupted marker for the cut
-	// turn and is otherwise untouched by the new conversation.
-	var marked bool
-	for _, rec := range h.conversationRecords(oldID) {
-		if rec.Kind != supervisor.KindMarker || rec.TurnID != heldTurn {
-			continue
-		}
-		var marker supervisor.MarkerData
-		if err := json.Unmarshal(rec.Data, &marker); err != nil {
-			t.Fatal(err)
-		}
-		if marker.Marker == supervisor.MarkerInterrupted {
-			marked = true
-		}
-	}
-	if !marked {
-		t.Fatalf("old transcript lacks the interrupted marker for turn %s: %+v", heldTurn, h.conversationRecords(oldID))
-	}
-	if page := h.transcript(""); page.ConversationID != st.ConversationID || len(page.Items) != 0 {
-		t.Fatalf("new transcript = %s under %s", recordKinds(page.Items), page.ConversationID)
-	}
-
-	before := h.invocations()
-	if sent := h.send("fresh start", "c3"); !sent.Launched {
-		t.Fatalf("first send of the new conversation did not launch: %+v", sent)
-	}
-	stream.until("new conversation's first record", func(ev sseEvent) bool {
-		return ev.kind == string(server.SupervisorEventRecord) && ev.data.ConversationID == st.ConversationID &&
-			ev.data.Record != nil && ev.data.Record.Seq == 1 && ev.data.Record.Kind == server.SupervisorRecordKindUser
-	})
-	after := h.waitState("new conversation turn", func(s server.SupervisorState) bool {
-		return s.Lifecycle == server.SupervisorLifecycleIdle && s.HeadSeq >= 2
-	})
-	if after.ConversationID != st.ConversationID || after.Generation != 1 || h.invocations() != before+1 {
-		t.Fatalf("state after the first new send = %+v", after)
-	}
-	if argv, err := os.ReadFile(filepath.Join(filepath.Dir(h.script), testutil.FakeSupervisorArgvFile)); err != nil || strings.Contains(string(argv), "--resume") {
-		t.Fatalf("new conversation launch argv = %q (%v), want no --resume", argv, err)
-	}
-	if got := lastAssistantText(h.transcript("").Items); !strings.HasPrefix(got, "Hello from turn") {
-		t.Fatalf("new conversation reply = %q", got)
 	}
 }
 

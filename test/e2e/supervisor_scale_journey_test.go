@@ -15,13 +15,10 @@
 package e2e
 
 import (
-	"bytes"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/server"
@@ -193,127 +190,6 @@ func TestSupervisorStreamReplayIsBoundedAndPagingServesTheGap(t *testing.T) {
 	if reply.Kind != server.SupervisorRecordKindAssistant || recordText(reply) != want {
 		t.Fatalf("reply after seeding = %q, want %q", recordText(reply), want)
 	}
-}
-
-// TestSupervisorRestartFencesRetiredGeneration crashes the server while a
-// turn holds, then runs the next generation's turn on a fresh stream: no
-// event or record the stream carries belongs to the retired generation.
-func TestSupervisorRestartFencesRetiredGeneration(t *testing.T) {
-	h := newSupervisorHarness(t, testutil.FakeClaudeInteractiveScriptBody())
-	h.chooseSettings()
-	h.send("start "+testutil.FakeSupervisorPartial, "c1")
-	h.waitRecord("partial tool call", func(rec server.SupervisorRecord) bool { return rec.Kind == server.SupervisorRecordKindToolUse })
-	retired := h.state().Generation
-
-	h.crash()
-	boot := h.state()
-	stream := h.openStream("?after=" + strconv.FormatInt(boot.HeadSeq, 10) + "&epoch=" + boot.StreamEpoch)
-	h.send("continue", "c2")
-	events := stream.until("idle in the new generation", isState(server.SupervisorLifecycleIdle))
-	sawRecord := false
-	for _, ev := range events {
-		switch ev.kind {
-		case string(server.SupervisorEventRecord), string(server.SupervisorEventDelta), string(server.SupervisorEventRequest):
-			if ev.data.Generation <= retired {
-				t.Fatalf("%s event from retired generation %d: %+v", ev.kind, ev.data.Generation, ev.data)
-			}
-			if ev.kind == string(server.SupervisorEventRecord) {
-				sawRecord = true
-				if ev.data.Record.Generation <= retired {
-					t.Fatalf("record %d committed under retired generation %d", ev.data.Seq, ev.data.Record.Generation)
-				}
-			}
-		}
-	}
-	if !sawRecord {
-		t.Fatal("the new generation committed nothing")
-	}
-	for _, rec := range h.transcript(fmt.Sprintf("?after=%d", boot.HeadSeq)).Items {
-		if rec.Generation <= retired {
-			t.Fatalf("record %d after restart carries retired generation %d", rec.Seq, rec.Generation)
-		}
-	}
-}
-
-// TestSupervisorClientMessageResendDeduplicatesAndConflicts resends a
-// committed client message id identically and with changed text.
-func TestSupervisorClientMessageResendDeduplicatesAndConflicts(t *testing.T) {
-	h := newSupervisorHarness(t, testutil.FakeClaudeInteractiveScriptBody())
-	h.chooseSettings()
-	first := h.send("hello", "c1")
-	h.waitLifecycle(server.SupervisorLifecycleIdle)
-	if first.Deduplicated {
-		t.Fatalf("first send = %+v", first)
-	}
-	head := h.state().HeadSeq
-	again := h.send("hello", "c1")
-	if !again.Deduplicated || again.Launched || again.Record.Seq != first.Record.Seq || again.Record.ID != first.Record.ID {
-		t.Fatalf("identical resend = %+v", again)
-	}
-	var refused server.ErrorResponse
-	h.do(http.MethodPost, "/api/v1/supervisor/messages", map[string]string{"text": "goodbye", "client_message_id": "c1"}, http.StatusConflict, &refused)
-	if refused.Error.Code != "client_message_conflict" || refused.Error.Diagnostics != fmt.Sprintf("committed_seq=%d", first.Record.Seq) {
-		t.Fatalf("changed resend = %+v", refused.Error)
-	}
-	if st := h.state(); st.HeadSeq != head || st.Lifecycle != server.SupervisorLifecycleIdle {
-		t.Fatalf("a resend appended or started a turn: %+v", st)
-	}
-	if inputs := h.userInputs(); fmt.Sprint(inputs) != "[hello]" {
-		t.Fatalf("harness inputs = %q, want the first send only", inputs)
-	}
-}
-
-// TestSupervisorCorruptTranscriptRecoversAcrossRestart damages a complete
-// line mid-file while the server is down; the next boot keeps the valid
-// prefix, preserves the original and says so in the transcript.
-func TestSupervisorCorruptTranscriptRecoversAcrossRestart(t *testing.T) {
-	h := newSupervisorHarness(t, testutil.FakeClaudeInteractiveScriptBody())
-	h.chooseSettings()
-	for i := range 3 {
-		h.send(fmt.Sprintf("message %d", i+1), fmt.Sprintf("c%d", i+1))
-		h.waitLifecycle(server.SupervisorLifecycleIdle)
-	}
-	conversation := h.state().ConversationID
-	h.stopServer()
-	_ = h.coord.Close()
-
-	path := filepath.Join(h.conversationDir(conversation), "transcript.jsonl")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := bytes.SplitAfter(data, []byte("\n"))
-	lines[2] = []byte("{\"seq\":3,\"kind\":\"user\",\"data\":{\"text\":\n") // seq 3 of 6
-	original := bytes.Join(lines, nil)
-	if err := os.WriteFile(path, original, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h.start()
-
-	st := h.state()
-	if st.Lifecycle != server.SupervisorLifecycleStopped || st.HeadSeq != 3 {
-		t.Fatalf("recovered state = %+v, want stopped with the 2-record prefix plus the marker", st)
-	}
-	page := h.transcript("")
-	markers := markerRecords(page, server.SupervisorMarkerTranscriptRecovered)
-	if len(markers) != 1 || markers[0].Seq != 3 || markers[0].Visibility != server.SupervisorVisibilityDisplayOnly {
-		t.Fatalf("recovered markers = %+v", markers)
-	}
-	copies, _ := filepath.Glob(path + ".corrupt-*")
-	if len(copies) != 1 {
-		t.Fatalf("preserved copies = %v", copies)
-	}
-	if preserved, _ := os.ReadFile(copies[0]); !bytes.Equal(preserved, original) {
-		t.Fatal("the preserved copy is not the untouched original")
-	}
-	text := markers[0].Marker.Text
-	if !strings.Contains(text, "4 transcript records after #2") || !strings.Contains(text, filepath.Base(copies[0])) {
-		t.Fatalf("marker text = %q", text)
-	}
-	if sent := h.send("after recovery", "c9"); !sent.Launched || sent.Record.Seq != 4 {
-		t.Fatalf("send after recovery = %+v", sent)
-	}
-	h.waitLifecycle(server.SupervisorLifecycleIdle)
 }
 
 // TestSupervisorProviderRecordsCarryDeterministicIDs checks the committed

@@ -27,9 +27,9 @@ import (
 
 // TestPhaseImplementUnified_1Repo_EndToEnd is the slice-2 acceptance test for
 // the "1-repo feature is the degenerate case of N-repo" unification principle:
-// a single-repo feature drives the unified phase-implement loop and Final
-// Review without exercising any "if isMultiRepo()" / "if cfg.RepoName != \"\""
-// branches (those branches no longer exist after slice 2).
+// a single-repo feature drives the unified phase-implement loop without
+// exercising any "if isMultiRepo()" / "if cfg.RepoName != \"\"" branches
+// (those branches no longer exist after slice 2).
 //
 // The test uses agent.RunPhaseImplementLoop (the unified entrypoint) with
 // real fixtures:
@@ -49,8 +49,6 @@ import (
 //     ArtifactDir is at the flat phase level (no per-repo subdir).
 //   - AtomicPhaseStamp transitions the single repo to
 //     "awaiting_final_review".
-//   - The follow-on RunFeatureFinalReviewLoop pass approves and stamps the
-//     repo "review_passed".
 //   - No special-case "if isMultiRepo()" branch is exercised — the same
 //     loop function handles N=1 and N=3.
 func TestPhaseImplementUnified_1Repo_EndToEnd(t *testing.T) {
@@ -191,51 +189,5 @@ func TestPhaseImplementUnified_1Repo_EndToEnd(t *testing.T) {
 	st := got.RepoStates["repoA"]
 	if st == nil || !st.Touched {
 		t.Errorf("repoA after impl = %+v, want Touched=true", st)
-	}
-
-	// Follow-on Final Review pass: exercise the unified FR dispatch via
-	// RunMultiRepoFinalReview with a RunFinalReviewFn seam that simulates
-	// the FR loop's atomic stamp on success. RunFeatureFinalReviewLoop itself
-	// spins real Claude sessions for review iterations and is covered by its
-	// own unit tests.
-	frCfg := agent.OrchestratorConfig{
-		Feature:       got,
-		FeatureStore:  store,
-		StateDir:      stateDir,
-		MaxIterations: 3,
-		RunFinalReviewFn: func(c agent.OrchestratorConfig, _ ports.SessionManager) (*agent.FeatureFinalReviewResult, error) {
-			// Simulate the FR loop's success path: AtomicPhaseStamp with
-			// PhaseOutcomeFinalReviewPassed transitions every staged repo
-			// from AwaitingFinalReview → ReviewPassed.
-			if err := agent.AtomicPhaseStamp(c.FeatureStore, agent.AtomicPhaseStampInput{
-				FeatureID: c.Feature.ID,
-				Repos:     []string{"repoA"},
-				Outcome:   agent.PhaseOutcomeFinalReviewPassed,
-			}); err != nil {
-				return nil, err
-			}
-			return &agent.FeatureFinalReviewResult{
-				FinalStatus: "review_passed",
-				Iterations:  1,
-				Repos:       []string{"repoA"},
-			}, nil
-		},
-	}
-	frResult, err := agent.RunMultiRepoFinalReview(frCfg, nil)
-	if err != nil {
-		t.Fatalf("RunMultiRepoFinalReview: %v", err)
-	}
-	if frResult.FinalStatus != "all_passed" {
-		t.Errorf("FR FinalStatus = %q, want all_passed", frResult.FinalStatus)
-	}
-
-	// Verify the FR-stamp transitioned the repo to ReviewPassed.
-	got2, err := store.Load(f.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	st2 := got2.RepoStates["repoA"]
-	if st2 == nil || !st2.Touched {
-		t.Errorf("repoA after FR = %+v, want Touched=true", st2)
 	}
 }

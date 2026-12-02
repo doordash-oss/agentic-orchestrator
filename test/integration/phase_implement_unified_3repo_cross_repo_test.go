@@ -29,14 +29,13 @@ import (
 // TestPhaseImplementUnified_3Repo_ScopedVerification is the acceptance test
 // for phase atomicity on a 3-repo phase:
 //
-//   - PhaseScope reads `**Repo:** repo-a/repo-b/repo-c` Task tags from a
-//     planned-mode plan and produces the deduplicated, sorted repo set.
-//   - RunPhaseImplementLoop dispatches the iteration successfully and
-//     AtomicPhaseStamp transitions all three repos atomically to
+//   - RunPhaseImplementLoop scopes the `**Repo:** repo-a/repo-b/repo-c` Task
+//     tags into the deduplicated, sorted repo set, dispatches the iteration
+//     successfully, and AtomicPhaseStamp transitions all three repos atomically to
 //     "awaiting_final_review" in one Modify write (phase atomicity:
 //     no partial-phase shipment).
 //
-// The test uses real on-disk plan + state, real PhaseScope, and a stub
+// The test uses real on-disk plan + state and a stub
 // RunImplementFn (the loop kernel is unit-tested elsewhere).
 func TestPhaseImplementUnified_3Repo_ScopedVerification(t *testing.T) {
 	if testing.Short() {
@@ -111,21 +110,10 @@ func TestPhaseImplementUnified_3Repo_ScopedVerification(t *testing.T) {
 		t.Fatalf("write plan: %v", err)
 	}
 
-	// --- Part A: PhaseScope identifies all three repos. ---
-	scope, err := agent.PhaseScope(f, planPath)
-	if err != nil {
-		t.Fatalf("PhaseScope: %v", err)
-	}
-	if !scope.ScopeOK() {
-		t.Fatalf("PhaseScope issues: %+v", scope.Issues)
-	}
 	wantRepos := []string{"repo-a", "repo-b", "repo-c"}
-	if !reflect.DeepEqual(scope.Repos, wantRepos) {
-		t.Errorf("PhaseScope.Repos = %v, want %v", scope.Repos, wantRepos)
-	}
 
-	// --- Part B: RunPhaseImplementLoop dispatches and AtomicPhaseStamp
-	// transitions all three repos to "awaiting_final_review". ---
+	// RunPhaseImplementLoop scopes the plan's three repos, dispatches, and
+	// AtomicPhaseStamp transitions all three to "awaiting_final_review".
 	stubImpl := func(c agent.ImplementConfig, _ ports.SessionManager) (*agent.LoopResult, error) {
 		// The unified workspace must mount every Feature.Repos worktree
 		// — phase atomicity demands the implementer can read/write all

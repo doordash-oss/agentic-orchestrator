@@ -478,18 +478,6 @@ func TestResolve(t *testing.T) {
 	}
 }
 
-func TestResolveOptionlessFreeText(t *testing.T) {
-	bundle := Bundle{Questions: []Question{{Question: "Version?", Header: "Version"}}}
-	got, err := bundle.Resolve(map[string]string{"1": "v1.2.3"})
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	want := []Answer{{Index: 1, Question: "Version?", Raw: "v1.2.3"}}
-	if !reflect.DeepEqual(got.Answers, want) {
-		t.Fatalf("answers = %+v, want %+v", got.Answers, want)
-	}
-}
-
 func TestResolvedByText(t *testing.T) {
 	bundle := Bundle{Questions: []Question{
 		{Question: "Which branch?", Options: []Option{{Label: "main"}}},

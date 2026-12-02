@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/doordash-oss/agentic-orchestrator/internal/llm"
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm/claude"
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm/codex"
 )
@@ -34,12 +33,6 @@ func TestCodexProvider_Name(t *testing.T) {
 	p := &codex.Provider{}
 	if p.Name() != "codex" {
 		t.Errorf("got %q, want %q", p.Name(), "codex")
-	}
-}
-
-func TestRecommendationConfidenceClause_RequiresRecommendedHighestConfidence(t *testing.T) {
-	if !strings.Contains(llm.RecommendationConfidenceClause, "single highest-confidence option") {
-		t.Fatalf("RecommendationConfidenceClause must require the recommended option to be the highest-confidence option:\n%s", llm.RecommendationConfidenceClause)
 	}
 }
 

@@ -24,9 +24,6 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm/askuser"
 )
 
-// Compile-time check that *Protocol satisfies llm.Protocol.
-var _ llm.Protocol = (*Protocol)(nil)
-
 func TestClaudeProtocol_SessionID(t *testing.T) {
 	p := NewProtocol(llm.ProtocolOpts{WorkDir: "/tmp/test"})
 

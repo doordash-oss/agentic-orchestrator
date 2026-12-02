@@ -69,9 +69,7 @@ const (
 	TemplateValidateSpecializedUser      templateKey = "validate_specialized.user"
 
 	// Partials rendered directly from Go.
-	TemplateAutonomousInquireness templateKey = "autonomous_inquireness"
-	TemplateGrillMeInquireness    templateKey = "grillme_inquireness"
-	TemplateVisualReferences      templateKey = "visual_references"
+	TemplateVisualReferences templateKey = "visual_references"
 )
 
 // render executes the keyed template against data and returns the result.

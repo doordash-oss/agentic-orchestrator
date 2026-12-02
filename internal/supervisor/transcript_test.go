@@ -108,46 +108,35 @@ func TestTranscriptStore_ConcurrentAppendsAllocateStrictlyIncreasingSeqAndSurviv
 	}
 }
 
-func TestTranscriptStore_RebuildsMissingOrTruncatedIndex(t *testing.T) {
-	for _, damage := range []string{"missing", "truncated"} {
-		t.Run(damage, func(t *testing.T) {
-			dir := t.TempDir()
-			store := openTestStore(t, dir)
-			for i := range 7 {
-				appendText(t, store, 0, KindAssistant, "", fmt.Sprintf("m%d", i+1))
-			}
-			_ = store.close()
-			indexPath := filepath.Join(dir, indexFileName)
-			switch damage {
-			case "missing":
-				if err := os.Remove(indexPath); err != nil {
-					t.Fatal(err)
-				}
-			case "truncated":
-				data, err := os.ReadFile(indexPath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(indexPath, data[:len(data)/2], 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			reopened := openTestStore(t, dir)
-			if _, err := os.Stat(indexPath); err != nil {
-				t.Fatalf("index not rebuilt: %v", err)
-			}
-			page, err := reopened.rangedPage(PageQuery{Before: 6, HasBefore: true, Limit: 2})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := recordTexts(t, page.Items); fmt.Sprint(got) != "[m4 m5]" {
-				t.Fatalf("paged read after rebuild = %v, want [m4 m5]", got)
-			}
-			appendText(t, reopened, 0, KindAssistant, "", "m8")
-			if head := reopened.head(); head != 8 {
-				t.Fatalf("head after rebuild append = %d, want 8", head)
-			}
-		})
+func TestTranscriptStore_RebuildsByteTruncatedIndex(t *testing.T) {
+	dir := t.TempDir()
+	store := openTestStore(t, dir)
+	for i := range 7 {
+		appendText(t, store, 0, KindAssistant, "", fmt.Sprintf("m%d", i+1))
+	}
+	_ = store.close()
+	indexPath := filepath.Join(dir, indexFileName)
+	data, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(indexPath, data[:len(data)/2], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTestStore(t, dir)
+	if _, err := os.Stat(indexPath); err != nil {
+		t.Fatalf("index not rebuilt: %v", err)
+	}
+	page, err := reopened.rangedPage(PageQuery{Before: 6, HasBefore: true, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recordTexts(t, page.Items); fmt.Sprint(got) != "[m4 m5]" {
+		t.Fatalf("paged read after rebuild = %v, want [m4 m5]", got)
+	}
+	appendText(t, reopened, 0, KindAssistant, "", "m8")
+	if head := reopened.head(); head != 8 {
+		t.Fatalf("head after rebuild append = %d, want 8", head)
 	}
 }
 

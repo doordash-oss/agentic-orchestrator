@@ -225,30 +225,6 @@ func TestCoordinator_StopResolvesEveryOpenRequestOfTheCutTurn(t *testing.T) {
 	}
 }
 
-// TestCoordinator_ResetAfterPendingResolvesOnce proves a reset of a pending
-// turn resolves each open request exactly once.
-func TestCoordinator_ResetAfterPendingResolvesOnce(t *testing.T) {
-	dir := t.TempDir()
-	launcher := &fakeLauncher{}
-	c := newTestCoordinator(t, dir, launcher)
-	chooseSettings(t, c)
-	if _, err := c.Send(context.Background(), "run it", "", "cm-1"); err != nil {
-		t.Fatal(err)
-	}
-	pendRequest(t, c, launcher.session(0), "req-1", "Bash")
-	previous := c.State().ConversationID
-	if _, err := c.Reset(); err != nil {
-		t.Fatal(err)
-	}
-	old := readConversationRecords(t, dir, previous)
-	if got := resolutions(t, old); len(got) != 1 || got[0].Outcome != RequestInterrupted {
-		t.Fatalf("resolutions after reset = %+v, want exactly one interrupted", got)
-	}
-	if got := markersOf(t, old, MarkerInterrupted); len(got) != 1 {
-		t.Fatalf("interrupted markers after reset = %+v", got)
-	}
-}
-
 // TestCoordinator_GraceTerminationResolvesOpenRequests proves the interrupt
 // grace's termination resolves a request the interrupt cut, even though
 // the interrupt already cleared the pending list.

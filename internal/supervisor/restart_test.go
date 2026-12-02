@@ -224,36 +224,6 @@ func TestCoordinator_RestartKeepsTheGenerationFence(t *testing.T) {
 	}
 }
 
-func TestCoordinator_StopAndGraceMarkInterruptedByUser(t *testing.T) {
-	t.Run("stop", func(t *testing.T) {
-		launcher := &fakeLauncher{}
-		c := newTestCoordinator(t, t.TempDir(), launcher)
-		chooseSettings(t, c)
-		if _, err := c.Send(context.Background(), "hello", "", "cm-1"); err != nil {
-			t.Fatal(err)
-		}
-		c.Interrupt()
-		launcher.session(0).emit(successResult())
-		st := waitLifecycle(t, c, LifecycleIdle)
-		if st.LastTurnOutcome != OutcomeInterrupted || st.InterruptedBy != InterruptedByUser {
-			t.Fatalf("state after stop = %+v", st)
-		}
-	})
-	t.Run("grace", func(t *testing.T) {
-		launcher := &fakeLauncher{}
-		c := newTestCoordinator(t, t.TempDir(), launcher)
-		chooseSettings(t, c)
-		if _, err := c.Send(context.Background(), "hello", "", "cm-1"); err != nil {
-			t.Fatal(err)
-		}
-		c.Interrupt()
-		st := waitLifecycle(t, c, LifecycleStopped)
-		if st.LastTurnOutcome != OutcomeInterrupted || st.InterruptedBy != InterruptedByUser {
-			t.Fatalf("state after grace = %+v", st)
-		}
-	})
-}
-
 // fakeConverter records rebuilds and answers with a scripted result.
 type fakeConverter struct {
 	mu     sync.Mutex

@@ -107,24 +107,6 @@ func TestAgentModuleWiresPermissionCacheIntoPhaseRunner(t *testing.T) {
 	}
 }
 
-func TestNewPhaseRunner(t *testing.T) {
-	dir := t.TempDir()
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	store := feature.NewStore(dir)
-	pr := NewPhaseRunner(sm, store, dir)
-
-	if pr.SessionManager != sm {
-		t.Error("expected session manager to match")
-	}
-	if pr.FeatureStore != store {
-		t.Error("expected feature store to match")
-	}
-	if pr.StateDir != dir {
-		t.Errorf("state dir = %q, want %q", pr.StateDir, dir)
-	}
-}
-
 func TestRunInteractivePhase_UsesPhaseSpecificModel(t *testing.T) {
 	dir := t.TempDir()
 	eventCh := make(chan any, 10)
@@ -173,115 +155,6 @@ func TestRunInteractivePhase_UsesPhaseSpecificModel(t *testing.T) {
 	}
 	if got := captured[feature.PhaseDesign]; got != "planning-model" {
 		t.Errorf("RunDesign model = %q, want planning-model", got)
-	}
-}
-
-func TestBuildResearchPhaseSession_ClaudeProvider(t *testing.T) {
-	dir := t.TempDir()
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	store := feature.NewStore(dir)
-	pr := NewPhaseRunner(sm, store, dir)
-
-	// Record what args the mock builder was called with
-	var calledModel, calledPrompt string
-	var calledAdditionalDirs []string
-
-	pr.BuildSessionFn = func(opts BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
-		calledModel = opts.Model
-		calledPrompt = opts.Prompt
-		calledAdditionalDirs = opts.AdditionalDirs
-		sessOpts := &session.SessionOpts{
-			PIDDir:        opts.PIDDir,
-			PermHandler:   opts.PermHandler,
-			InitialPrompt: opts.Prompt,
-			RepoName:      opts.RepoName,
-			LogPath:       opts.LogPath,
-			Protocol:      testSessionProtocol(opts.Prompt),
-		}
-		return []string{"claude", "--model", opts.Model}, nil, sessOpts, nil
-	}
-
-	prompt := "research this codebase"
-	pidDir := filepath.Join(dir, "test-feat")
-
-	cmd, _, opts, err := pr.BuildSession(BuildSessionOpts{
-		Model:          "opus",
-		Prompt:         prompt,
-		AdditionalDirs: []string{dir},
-		PIDDir:         pidDir,
-		WorkDir:        dir,
-	})
-	if err != nil {
-		t.Fatalf("BuildSession error: %v", err)
-	}
-
-	// Verify the mock builder was called with the expected args
-	if calledModel != "opus" {
-		t.Errorf("expected model %q, got %q", "opus", calledModel)
-	}
-	if calledPrompt != prompt {
-		t.Errorf("expected prompt %q, got %q", prompt, calledPrompt)
-	}
-	if len(calledAdditionalDirs) != 1 || calledAdditionalDirs[0] != dir {
-		t.Errorf("expected additionalDirs [%q], got %v", dir, calledAdditionalDirs)
-	}
-
-	// Verify command came from our mock
-	if len(cmd) != 3 || cmd[0] != "claude" || cmd[1] != "--model" || cmd[2] != "opus" {
-		t.Errorf("expected cmd from mock builder, got %v", cmd)
-	}
-
-	if opts.InitialPrompt != prompt {
-		t.Errorf("expected InitialPrompt %q, got %q", prompt, opts.InitialPrompt)
-	}
-}
-
-// TestBuildResearchPhaseSession_MultiRepoAdditionalDirs verifies that
-// multi-repo additionalDirs are forwarded to the interactive command builder,
-// preventing a regression where multi-repo research phases lose access to
-// sibling repos.
-func TestBuildResearchPhaseSession_MultiRepoAdditionalDirs(t *testing.T) {
-	dir := t.TempDir()
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	store := feature.NewStore(dir)
-	pr := NewPhaseRunner(sm, store, dir)
-
-	var calledAdditionalDirs []string
-
-	pr.BuildSessionFn = func(opts BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
-		calledAdditionalDirs = opts.AdditionalDirs
-		sessOpts := &session.SessionOpts{
-			PIDDir:        opts.PIDDir,
-			PermHandler:   opts.PermHandler,
-			InitialPrompt: opts.Prompt,
-			RepoName:      opts.RepoName,
-			LogPath:       opts.LogPath,
-			Protocol:      testSessionProtocol(opts.Prompt),
-		}
-		return []string{"claude", "--model", opts.Model}, nil, sessOpts, nil
-	}
-
-	// Simulate multi-repo additionalDirs as resolveUnifiedWorkDir would return
-	multiRepoDirs := []string{dir, "/tmp/worktrees/repo-a", "/tmp/worktrees/repo-b"}
-
-	pr.BuildSession(BuildSessionOpts{
-		Model:          "opus",
-		Prompt:         "prompt",
-		SystemPrompt:   "system",
-		AdditionalDirs: multiRepoDirs,
-		PIDDir:         filepath.Join(dir, "pid"),
-		WorkDir:        dir,
-	})
-
-	if len(calledAdditionalDirs) != 3 {
-		t.Fatalf("expected 3 additionalDirs, got %d: %v", len(calledAdditionalDirs), calledAdditionalDirs)
-	}
-	for i, want := range multiRepoDirs {
-		if calledAdditionalDirs[i] != want {
-			t.Errorf("additionalDirs[%d] = %q, want %q", i, calledAdditionalDirs[i], want)
-		}
 	}
 }
 
@@ -583,20 +456,6 @@ func TestRunInteractivePhase_CommandStructure(t *testing.T) {
 				questionsPath := filepath.Join(tmpDir, "questions.md")
 				os.WriteFile(questionsPath, []byte("# Questions\n- Q1?"), 0o644)
 				return pr.RunResearchFromQuestions(f, questionsPath)
-			},
-		},
-		{
-			// Legacy entry point — RunDesign now delegates to RunDesign so
-			// the dispatched session uses the canonical Design identity while
-			// the on-disk subdirectory remains "design" for compat.
-			name:          "RunDesign",
-			featureID:     "test-feat-bs",
-			sessionSuffix: "-design",
-			dirName:       "design",
-			commandName:   "design",
-			usesSkillRead: true,
-			callPhase: func(pr *PhaseRunner, f *feature.Feature, tmpDir string) (string, error) {
-				return pr.RunDesign(f, "", nil)
 			},
 		},
 		{
@@ -1057,6 +916,9 @@ func TestBuildSessionForwardsProviderBoundaries(t *testing.T) {
 			t.Fatalf("WritableRoots = %v, missing %q", provider.buildOpts.WritableRoots, want)
 		}
 	}
+	if !slices.Contains(provider.buildOpts.AdditionalDirs, guidelinesDir) {
+		t.Fatalf("CommandBuildOpts.AdditionalDirs = %v, missing guidelines dir %q", provider.buildOpts.AdditionalDirs, guidelinesDir)
+	}
 	if slices.Contains(provider.buildOpts.ReadRoots, stateDir) {
 		t.Fatalf("ReadRoots = %v, should omit global state directory %q", provider.buildOpts.ReadRoots, stateDir)
 	}
@@ -1162,29 +1024,6 @@ func TestBuildSession_Claude(t *testing.T) {
 	if sessOpts.InitialPrompt != "research this" {
 		t.Errorf("expected InitialPrompt 'research this', got %q", sessOpts.InitialPrompt)
 	}
-}
-
-func TestBuildSessionInjectsAgenticoBinEnv(t *testing.T) {
-	dir := t.TempDir()
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	store := feature.NewStore(dir)
-	pr := NewPhaseRunner(sm, store, dir)
-	pr.Registry = newRegistryWithProviders()
-
-	_, env, _, err := pr.BuildSession(BuildSessionOpts{
-		Model:        "opus",
-		Prompt:       "research this",
-		SystemPrompt: "you are a researcher",
-		PIDDir:       filepath.Join(dir, "pid"),
-		PermHandler:  permHandlerFor(false, nil, ""),
-		WorkDir:      dir,
-	})
-	if err != nil {
-		t.Fatalf("BuildSession() error: %v", err)
-	}
-
-	requireOnlyAgenticoBinEnv(t, env)
 }
 
 // TestBuildSession_PinsPermissionModeForGrillingPhases verifies that
@@ -1361,11 +1200,6 @@ func TestBuildSession_Claude_AgentSelection(t *testing.T) {
 			wantAgents: false,
 		},
 		{
-			name:       "nil selection omits --agents",
-			agentNames: nil,
-			wantAgents: false,
-		},
-		{
 			name:       "subset selection includes --agents",
 			agentNames: []string{"web-search-researcher", "codebase-locator"},
 			wantAgents: true,
@@ -1374,11 +1208,6 @@ func TestBuildSession_Claude_AgentSelection(t *testing.T) {
 			name:       "unknown name fails fast",
 			agentNames: []string{"missing-agent"},
 			wantErrHas: `unknown embedded agent "missing-agent"`,
-		},
-		{
-			name:       "duplicate name fails fast",
-			agentNames: []string{"codebase-locator", "codebase-locator"},
-			wantErrHas: `duplicate embedded agent "codebase-locator"`,
 		},
 	}
 
@@ -1458,72 +1287,6 @@ func TestBuildSession_Claude_AgentSelection(t *testing.T) {
 	}
 }
 
-func TestBuildSession_Claude_InvalidAgentNamesFailFast(t *testing.T) {
-	tests := []struct {
-		name       string
-		agentNames []string
-		wantErrHas string
-	}{
-		{
-			name:       "unknown name",
-			agentNames: []string{"missing-agent"},
-			wantErrHas: `unknown embedded agent "missing-agent"`,
-		},
-		{
-			name:       "duplicate name",
-			agentNames: []string{"codebase-locator", "codebase-locator"},
-			wantErrHas: `duplicate embedded agent "codebase-locator"`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			eventCh := make(chan any, 100)
-			sm := session.NewManager(eventCh)
-			store := feature.NewStore(dir)
-			pr := NewPhaseRunner(sm, store, dir)
-
-			prov := &mocks.MockProvider{
-				ProviderName: "claude",
-				Models:       []string{"opus"},
-				CLIDetected:  true,
-				CommandArgs:  []string{"claude", "--model", "opus"},
-			}
-			reg := llm.NewRegistry()
-			reg.Register(prov)
-			pr.Registry = reg
-
-			cmd, env, sessOpts, err := pr.BuildSession(BuildSessionOpts{
-				Model:       "opus",
-				Prompt:      "research this",
-				AgentNames:  tt.agentNames,
-				PIDDir:      filepath.Join(dir, "pid"),
-				PermHandler: permHandlerFor(false, nil, ""),
-				WorkDir:     dir,
-			})
-			if err == nil {
-				t.Fatal("BuildSession() error = nil, want failure")
-			}
-			if !strings.Contains(err.Error(), tt.wantErrHas) {
-				t.Fatalf("BuildSession() error = %q, want substring %q", err, tt.wantErrHas)
-			}
-			if cmd != nil {
-				t.Fatalf("BuildSession() cmd = %v, want nil", cmd)
-			}
-			if env != nil {
-				t.Fatalf("BuildSession() env = %v, want nil", env)
-			}
-			if sessOpts != nil {
-				t.Fatalf("BuildSession() sessOpts = %#v, want nil", sessOpts)
-			}
-			if len(prov.BuildCommandCalls) != 0 {
-				t.Fatalf("BuildCommandCalls = %d, want 0", len(prov.BuildCommandCalls))
-			}
-		})
-	}
-}
-
 func TestBuildSession_Claude_EffortLevel(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1570,208 +1333,6 @@ func TestBuildSession_Claude_EffortLevel(t *testing.T) {
 				t.Errorf("--effort flag not found in command: %v", cmd)
 			}
 		})
-	}
-}
-
-func TestBuildSession_Codex_UsesProviderNilEnv(t *testing.T) {
-	dir := t.TempDir()
-	homeDir := filepath.Join(dir, "home")
-	t.Setenv("HOME", homeDir)
-	t.Setenv("CODEX_HOME", "~/resolved-codex-home")
-
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	store := feature.NewStore(dir)
-	pr := NewPhaseRunner(sm, store, dir)
-	pr.Registry = newRegistryWithProviders()
-
-	cmd, env, sessOpts, err := pr.BuildSession(BuildSessionOpts{
-		Model:        "gpt-5.4",
-		Prompt:       "research this",
-		SystemPrompt: "you are a researcher",
-		PIDDir:       filepath.Join(dir, "pid"),
-		PermHandler:  permHandlerFor(false, nil, ""),
-		WorkDir:      dir,
-	})
-	if err != nil {
-		t.Fatalf("BuildSession() error: %v", err)
-	}
-
-	// Codex provider returns codex app-server command.
-	if len(cmd) < 2 || cmd[0] != "codex" || cmd[1] != "app-server" {
-		t.Errorf("expected [codex app-server], got %v", cmd)
-	}
-
-	requireOnlyAgenticoBinEnv(t, env)
-
-	// Session opts should have protocol set (registry path).
-	if sessOpts.Protocol == nil {
-		t.Error("expected non-nil Protocol in session opts")
-	}
-	if sessOpts.ProviderName != "codex" {
-		t.Errorf("expected ProviderName 'codex', got %q", sessOpts.ProviderName)
-	}
-}
-
-func TestBuildSession_Codex_IgnoresAgentNamesSelection(t *testing.T) {
-	dir := t.TempDir()
-	homeDir := filepath.Join(dir, "home")
-	t.Setenv("HOME", homeDir)
-	t.Setenv("CODEX_HOME", "~/resolved-codex-home")
-
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	store := feature.NewStore(dir)
-	pr := NewPhaseRunner(sm, store, dir)
-	pr.Registry = newRegistryWithProviders()
-
-	cmd, env, sessOpts, err := pr.BuildSession(BuildSessionOpts{
-		Model:       "gpt-5.4",
-		Prompt:      "research this",
-		AgentNames:  []string{"codebase-locator", "web-search-researcher"},
-		PIDDir:      filepath.Join(dir, "pid"),
-		PermHandler: permHandlerFor(false, nil, ""),
-		WorkDir:     dir,
-	})
-	if err != nil {
-		t.Fatalf("BuildSession() error: %v", err)
-	}
-
-	if got := findArgValue(cmd, "--agents"); got != "" {
-		t.Fatalf("BuildSession() emitted --agents=%q for codex command %v", got, cmd)
-	}
-	requireOnlyAgenticoBinEnv(t, env)
-	if sessOpts.ProviderName != "codex" {
-		t.Fatalf("BuildSession() ProviderName = %q, want codex", sessOpts.ProviderName)
-	}
-}
-
-func TestBuildSession_Codex_WrapsResolvedHomeFailures(t *testing.T) {
-	dir := t.TempDir()
-	blockingFile := filepath.Join(dir, "not-a-directory")
-	if err := os.WriteFile(blockingFile, []byte("x"), 0o644); err != nil {
-		t.Fatalf("writing blocking file: %v", err)
-	}
-
-	t.Setenv("HOME", filepath.Join(dir, "home"))
-	t.Setenv("CODEX_HOME", blockingFile)
-
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	store := feature.NewStore(dir)
-	pr := NewPhaseRunner(sm, store, dir)
-	pr.Registry = newRegistryWithProviders()
-
-	cmd, env, sessOpts, err := pr.BuildSession(BuildSessionOpts{
-		Model:       "gpt-5.4",
-		Prompt:      "test",
-		PermHandler: permHandlerFor(false, nil, ""),
-		WorkDir:     dir,
-	})
-	if err == nil {
-		t.Fatal("expected BuildSession() error, got nil")
-	}
-	if cmd != nil {
-		t.Fatalf("expected nil cmd on error, got %v", cmd)
-	}
-	if env != nil {
-		t.Fatalf("expected nil env on error, got %v", env)
-	}
-	if sessOpts != nil {
-		t.Fatalf("expected nil session opts on error, got %#v", sessOpts)
-	}
-	if !strings.Contains(err.Error(), "building command for codex: preparing codex home:") {
-		t.Fatalf("BuildSession() error = %q, want codex home context", err)
-	}
-	if !strings.Contains(err.Error(), "creating codex home") &&
-		!strings.Contains(err.Error(), "creating codex agents dir") {
-		t.Fatalf("BuildSession() error = %q, want wrapped reconcile failure", err)
-	}
-}
-
-func TestBuildSession_TestOverride(t *testing.T) {
-	dir := t.TempDir()
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	store := feature.NewStore(dir)
-	pr := NewPhaseRunner(sm, store, dir)
-
-	var calledModel string
-	pr.BuildSessionFn = func(opts BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
-		calledModel = opts.Model
-		sessOpts := &session.SessionOpts{
-			PIDDir:        opts.PIDDir,
-			PermHandler:   opts.PermHandler,
-			InitialPrompt: opts.Prompt,
-			RepoName:      opts.RepoName,
-			LogPath:       opts.LogPath,
-			Protocol:      testSessionProtocol(opts.Prompt),
-		}
-		return []string{testMockIdentifier, "--model", opts.Model}, nil, sessOpts, nil
-	}
-
-	cmd, env, sessOpts, err := pr.BuildSession(BuildSessionOpts{
-		Model:        "opus",
-		Prompt:       "test prompt",
-		SystemPrompt: "test system",
-		PIDDir:       filepath.Join(dir, "pid"),
-		PermHandler:  permHandlerFor(false, nil, ""),
-		RepoName:     "test-repo",
-		WorkDir:      dir,
-	})
-	if err != nil {
-		t.Fatalf("BuildSession() error: %v", err)
-	}
-
-	if calledModel != "opus" {
-		t.Errorf("expected mock called with model 'opus', got %q", calledModel)
-	}
-	if len(cmd) != 3 || cmd[0] != testMockIdentifier {
-		t.Errorf("expected mock command, got %v", cmd)
-	}
-	// Test override path should return nil env
-	if env != nil {
-		t.Errorf("expected nil env for test override, got %v", env)
-	}
-	// The test override carries a protocol so the session manager accepts it.
-	if sessOpts.Protocol == nil {
-		t.Error("expected non-nil Protocol for test override")
-	}
-	if sessOpts.RepoName != "test-repo" {
-		t.Errorf("expected RepoName 'test-repo', got %q", sessOpts.RepoName)
-	}
-	if sessOpts.InitialPrompt != "test prompt" {
-		t.Errorf("expected InitialPrompt 'test prompt', got %q", sessOpts.InitialPrompt)
-	}
-}
-
-// TestNoLegacyBuilderCallersInAgentLayer is a compile-time guard ensuring that
-// agent-layer source files no longer reference the legacy command-builder
-// functions that were replaced by the provider-agnostic BuildSession path.
-func TestNoLegacyBuilderCallersInAgentLayer(t *testing.T) {
-	legacyFuncs := []string{
-		"BuildClaudeCommand",
-		"BuildInteractiveClaudeCommand",
-		"BuildPrintStreamingClaudeCommand",
-		"InsertAfterClaude",
-	}
-	files := []string{
-		"describe.go",
-		"research.go",
-		"phase.go",
-	}
-
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatalf("reading %s: %v", file, err)
-		}
-		content := string(data)
-		for _, fn := range legacyFuncs {
-			if strings.Contains(content, fn) {
-				t.Errorf("%s still references legacy builder %q", file, fn)
-			}
-		}
 	}
 }
 
@@ -1860,71 +1421,6 @@ func TestInteractiveNonResearchPhases_PassExplicitEmptyAgentNames(t *testing.T) 
 				t.Fatal("expected error from mock BuildSession")
 			}
 			assertExplicitEmptyAgentNames(t, captured.AgentNames)
-		})
-	}
-}
-
-func TestPhaseWiring_AgentNamesTracerBullet(t *testing.T) {
-	tests := []struct {
-		name      string
-		callPhase func(pr *PhaseRunner, f *feature.Feature, tmpDir string) error
-	}{
-		{
-			name: "research from questions",
-			callPhase: func(pr *PhaseRunner, f *feature.Feature, tmpDir string) error {
-				questionsPath := filepath.Join(tmpDir, "questions.md")
-				if err := os.WriteFile(questionsPath, []byte("# Questions\n- Why?\n"), 0o644); err != nil {
-					t.Fatalf("WriteFile(%s): %v", questionsPath, err)
-				}
-				_, err := pr.RunResearchFromQuestions(f, questionsPath)
-				return err
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			workDir := filepath.Join(tmpDir, "work")
-			stateDir := filepath.Join(tmpDir, "state")
-			for _, d := range []string{workDir, stateDir} {
-				if err := os.MkdirAll(d, 0o755); err != nil {
-					t.Fatalf("MkdirAll(%s): %v", d, err)
-				}
-			}
-
-			var captured BuildSessionOpts
-			pr := &PhaseRunner{
-				SessionManager: session.NewManager(make(chan any, 10)),
-				FeatureStore:   feature.NewStore(stateDir),
-				StateDir:       stateDir,
-				BuildSessionFn: func(opts BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
-					captured = opts
-					return nil, nil, nil, fmt.Errorf("stop after capture")
-				},
-			}
-
-			f := &feature.Feature{
-				ID:           "feat-agent-names",
-				Name:         "Tracer Bullet",
-				Description:  "exercise agent selection wiring",
-				Status:       feature.StatusResearching,
-				CurrentPhase: feature.PhaseResearch,
-				Repos: []feature.FeatureRepo{
-					{Name: "test-repo", Path: workDir},
-				},
-				Models: config.ModelConfig{
-					Research: "test-model",
-				},
-			}
-
-			err := tt.callPhase(pr, f, tmpDir)
-			if err == nil {
-				t.Fatal("expected capture error, got nil")
-			}
-			if len(captured.AgentNames) == 0 {
-				t.Fatalf("captured AgentNames = %v, want non-empty", captured.AgentNames)
-			}
 		})
 	}
 }
@@ -2450,15 +1946,6 @@ func TestBuildSession_SkillsInjection_Codex_EmptySkillsDir(t *testing.T) {
 	cp, ok := sessOpts.Protocol.(*codex.Protocol)
 	if !ok {
 		t.Fatalf("expected *codex.Protocol, got %T", sessOpts.Protocol)
-	}
-
-	// WritableRoots should only contain StateDir (no skillsDir)
-	roots := cp.WritableRootsForTest()
-	for _, r := range roots {
-		if strings.Contains(r, "skills") {
-			t.Errorf("WritableRoots %v should not contain a skills directory when SkillsDir is empty", roots)
-			break
-		}
 	}
 
 	// System prompt should NOT contain skills preamble

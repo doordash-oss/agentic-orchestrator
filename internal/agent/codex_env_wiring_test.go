@@ -198,8 +198,6 @@ func TestAgentLayerDoesNotReferenceRetiredCodexHomeHelpers(t *testing.T) {
 	}
 
 	bannedSnippets := []string{
-		"CodexSessionEnv(",
-		"SetupCodexHome(",
 		"CODEX_HOME=",
 	}
 

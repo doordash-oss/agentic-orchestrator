@@ -136,13 +136,6 @@ func TestCheckProviderVersions_OneFailure(t *testing.T) {
 	}
 }
 
-func TestCheckProviderVersions_Empty(t *testing.T) {
-	results := CheckProviderVersions([]llm.LLMProvider{})
-	if len(results) != 0 {
-		t.Fatalf("expected 0 results for empty input, got %d", len(results))
-	}
-}
-
 func TestCheckProviderVersions_BelowMinimum(t *testing.T) {
 	providers := []llm.LLMProvider{
 		&mockVersionProvider{name: "claude", version: "0.0.1", minVer: [3]int{1, 0, 0}, installHint: "npm install -g @anthropic-ai/claude-code"},

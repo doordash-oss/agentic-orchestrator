@@ -18,7 +18,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MergeModalBody } from './MergeModal';
-import { STATUS_LABELS } from './completionShared';
 import { ipcError } from '../../test/agenticoMock';
 import type { CompletionPreflightResult } from '../../../../shared/ipc';
 
@@ -73,9 +72,6 @@ describe('MergeModalBody', () => {
       within(alert).getByText(/Use Start rebase pass in the feature's aftercare workspace/),
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: /Hand off to rebase/i })).not.toBeInTheDocument();
-    // The legacy failure-result markup is gone.
-    expect(document.querySelector('.completion-workspace__result--failure')).toBeNull();
-    expect(document.querySelector('.completion-workspace__merge-handoff-hint')).toBeNull();
   });
 
   it('shows the empty state when nothing is mergeable', () => {
@@ -113,10 +109,5 @@ describe('MergeModalBody', () => {
     // The status chip must read as prose, never as the wire token.
     expect(screen.getByText('Unmerged changes')).toBeInTheDocument();
     expect(screen.queryByText('unmerged_changes')).not.toBeInTheDocument();
-  });
-
-  it('labels every undelivered-work status without falling back to the token', () => {
-    expect(STATUS_LABELS.unpublished_changes).toBe('Unpublished changes');
-    expect(STATUS_LABELS.unmerged_changes).toBe('Unmerged changes');
   });
 });

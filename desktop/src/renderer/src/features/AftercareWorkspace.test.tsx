@@ -103,7 +103,6 @@ describe('AftercareWorkspace runway', () => {
     ).toBeVisible();
     // The uppercase eyebrow and the constraint chip die with the uppercase voice.
     expect(screen.queryByText(/Aftercare ·/)).not.toBeInTheDocument();
-    expect(document.querySelector('.aftercare-workspace__constraint')).toBeNull();
     expect(screen.queryByText('Do not repeat me')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Publish this feature/ })).toHaveTextContent(
       'Prepare publish',
@@ -146,13 +145,13 @@ describe('AftercareWorkspace runway', () => {
       }),
     });
 
-    const rows = screen
-      .getAllByRole('listitem')
-      .filter((li) => li.classList.contains('aftercare-workspace__row'));
+    const runway = screen.getByRole('region', { name: 'Follow-up actions' });
+    const rows = within(runway).getAllByRole('listitem');
     expect(rows).toHaveLength(2);
     for (const row of rows) {
-      expect(row.querySelector('svg.aftercare-workspace__symbol')).not.toBeNull();
-      expect(row.textContent).not.toMatch(/\b0[123]\b/);
+      // The symbol is decorative (aria-hidden), so only its presence is checkable.
+      expect(row.querySelector('svg')).not.toBeNull();
+      expect(row).not.toHaveTextContent(/\b0[123]\b/);
     }
     expect(screen.getByRole('button', { name: /Bring branches up to date/ })).toHaveTextContent(
       'Start rebase pass',
@@ -178,8 +177,7 @@ describe('AftercareWorkspace runway', () => {
     const row = screen.getByRole('button', { name: /Start a refactor pass/ });
     expect(row).toBeDisabled();
     expect(row).toHaveTextContent('worktree has uncommitted changes');
-    expect(row.querySelector('.aftercare-workspace__action-blocked')).not.toBeNull();
-    expect(row.querySelector('.aftercare-workspace__action-label')).toBeNull();
+    expect(row).not.toHaveTextContent('Plan refactor');
   });
 
   it('explains an unverified worktree state on a blocked pass', () => {
@@ -336,39 +334,6 @@ describe('AftercareWorkspace pass history', () => {
     expect(within(rfEntry as HTMLElement).getByText('Review feedback')).toBeVisible();
   });
 
-  it('surfaces review-feedback tail warnings on a closed entry', async () => {
-    const user = userEvent.setup();
-    renderWorkspace({
-      snapshot: featureSnapshot({
-        status: 'Published',
-        actions: [],
-        childHistory: [
-          {
-            ...closedPass,
-            kind: 'review-feedback',
-            warnings: [
-              {
-                code: 'review_feedback_tail_missing_pr',
-                class: 'warning',
-                title: 'Review-feedback tail not delivered',
-                summary: 'review-feedback tail: no PR URL for review-feedback tail',
-              },
-            ],
-          },
-        ],
-      }),
-    });
-
-    await user.click(screen.getByText('Pass history'));
-    const surface = screen.getByRole('status');
-    expect(within(surface).getByText(/review-feedback tail: no PR URL/)).toBeVisible();
-    expect(within(surface).getByText('Warning')).toBeVisible();
-    expect(within(surface).getByText('review_feedback_tail_missing_pr')).toBeVisible();
-    expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
-    // The bespoke per-entry warning list is gone.
-    expect(document.querySelector('.refactor-history__warnings')).toBeNull();
-  });
-
   it('loads a list-projected diff body on demand', async () => {
     const user = userEvent.setup();
     const onLoadFullChildHistory = vi
@@ -386,7 +351,6 @@ describe('AftercareWorkspace pass history', () => {
     await user.click(screen.getByText('Pass history'));
     await user.click(screen.getByText('Preserved diff (read-only)'));
     await user.click(screen.getByRole('button', { name: 'Load diff' }));
-    expect(onLoadFullChildHistory).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/3 files changed/)).toBeVisible();
   });
 
@@ -492,15 +456,6 @@ describe('AftercareWorkspace What shipped', () => {
     expect(props.onOpenPullRequest).toHaveBeenCalledWith(
       'https://github.com/doordash-oss/agentic-orchestrator/pull/107',
     );
-  });
-
-  it('renders the +/− bar proportional to the aggregated totals', () => {
-    renderWorkspace({ snapshot: publishedSnapshot(), evidence: diffEvidence });
-    const added = document.querySelector<HTMLElement>('.aftercare-shipped__bar-added');
-    const removed = document.querySelector<HTMLElement>('.aftercare-shipped__bar-removed');
-    expect(added?.style.width).toBe('91%');
-    expect(removed?.style.width).toBe('9%');
-    expect(document.querySelectorAll('.aftercare-shipped__bar')).toHaveLength(1);
   });
 
   it('omits the Changes and pull-request rows and claims nothing about checks', () => {

@@ -54,6 +54,15 @@ const diff: RepositoryDiffResult = {
   files: [{ path: 'src/foo.go', operation: 'modify', addedLines: 3, removedLines: 1 }],
 };
 
+/** A diff double whose files name the repository requested. */
+function diffPerRepo(featureId: string, repo: string): Promise<RepositoryDiffResult> {
+  return Promise.resolve({
+    featureId,
+    repo,
+    files: [{ path: `${repo}/main.go`, operation: 'modify', addedLines: 1, removedLines: 0 }],
+  });
+}
+
 function props(over?: Partial<Parameters<typeof ChangesSurface>[0]>) {
   return {
     featureId: 'f',
@@ -77,14 +86,15 @@ describe('ChangesSurface', () => {
   });
 
   it('presents a change manifest and loads the first repository immediately', async () => {
-    const getRepositoryDiff = vi.fn(() => Promise.resolve(diff));
-    render(<ChangesSurface {...props({ getRepositoryDiff })} />);
+    render(<ChangesSurface {...props({ getRepositoryDiff: diffPerRepo })} />);
     expect(screen.getByRole('heading', { name: 'Change manifest' })).toBeVisible();
     expect(screen.getByRole('tab', { name: /repo-a/ })).toBeInTheDocument();
-    await waitFor(() => expect(getRepositoryDiff).toHaveBeenCalledWith('f', 'repo-a'));
+    const files = await screen.findByRole('complementary', { name: 'Changed files' });
+    expect(within(files).getByText('repo-a/main.go')).toBeVisible();
   });
 
   it('loads a repo diff on selection', async () => {
+    const user = userEvent.setup();
     const multiRepoPreflight: CompletionPreflightResult = {
       ...preflight,
       repos: [
@@ -92,11 +102,20 @@ describe('ChangesSurface', () => {
         { repo: 'repo-b', publishable: true, touched: true, status: 'eligible' },
       ],
     };
-    const getRepositoryDiff = vi.fn(() => Promise.resolve(diff));
-    render(<ChangesSurface {...props({ preflight: multiRepoPreflight, getRepositoryDiff })} />);
-    fireEvent.click(screen.getByRole('tab', { name: /repo-b/ }));
-    await waitFor(() => expect(getRepositoryDiff).toHaveBeenCalledWith('f', 'repo-b'));
-    expect(await screen.findByText('src/foo.go')).toBeInTheDocument();
+    render(
+      <ChangesSurface
+        {...props({ preflight: multiRepoPreflight, getRepositoryDiff: diffPerRepo })}
+      />,
+    );
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Changed files' })).getByText(
+        'repo-a/main.go',
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: /repo-b/ }));
+    const files = await screen.findByRole('complementary', { name: 'Changed files' });
+    expect(within(files).getByText('repo-b/main.go')).toBeVisible();
+    expect(within(files).queryByText('repo-a/main.go')).not.toBeInTheDocument();
   });
 
   it('uses a stable manifest skeleton while repository data is loading', () => {
@@ -119,8 +138,6 @@ describe('ChangesSurface', () => {
     expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     await user.click(within(alert).getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalled();
-    // The legacy hand-rolled preflight error markup is gone.
-    expect(document.querySelector('.completion-workspace__error')).toBeNull();
   });
 
   it('renders the diff warning as a status surface the no-changes message yields to', async () => {
@@ -145,10 +162,8 @@ describe('ChangesSurface', () => {
     expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     expect(within(surface).getByText('Worktree unavailable')).toBeVisible();
 
-    // The no-changes message yields to the warning, and the old
-    // partial-failure span is gone.
+    // The no-changes message yields to the warning.
     expect(screen.queryByText('No local changes in this repository.')).not.toBeInTheDocument();
-    expect(document.querySelector('.completion-workspace__partial-failure')).toBeNull();
   });
 });
 

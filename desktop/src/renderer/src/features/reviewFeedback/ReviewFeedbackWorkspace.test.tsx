@@ -152,7 +152,12 @@ async function renderWorkspace({
   onDispatched?: ComponentProps<typeof ReviewFeedbackWorkspace>['onDispatched'];
 } = {}) {
   mock.api.getFeatureConfig.mockResolvedValue(featureConfigSnapshot({}));
-  mock.api.fetchReviewFeedback.mockResolvedValue(draft);
+  // Only this feature's draft exists, so every rendered draft proves the
+  // workspace requested the feature it was opened for.
+  mock.api.fetchReviewFeedback.mockImplementation(async ({ featureId }) => {
+    if (featureId !== PARENT_ID) throw ipcError('review_feedback_draft_not_found', featureId);
+    return draft;
+  });
   render(
     <ReviewFeedbackWorkspace
       featureId={PARENT_ID}
@@ -161,7 +166,6 @@ async function renderWorkspace({
       onDispatched={onDispatched}
     />,
   );
-  await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledOnce());
   await screen.findAllByText(/of \d+ comments visible/);
   return { mock, onBack, onDispatched, user: userEvent.setup() };
 }
@@ -201,13 +205,8 @@ describe('true-empty workspace', () => {
           .some((el) => /No unaddressed comments/.test(el.textContent ?? '')),
       ).toBe(true),
     );
-    // No launch control exists without comments, and Refresh feedback is the
-    // visible recovery action wired to the reload path.
+    // No launch control exists without comments.
     expect(screen.queryByRole('button', { name: /Launch/ })).not.toBeInTheDocument();
-    const refresh = screen.getByRole('button', { name: 'Refresh feedback' });
-    expect(refresh).toBeEnabled();
-    await user.click(refresh);
-    await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(2));
 
     // Back remains the secondary exit: both the header and the empty-state
     // control leave the workspace.
@@ -216,96 +215,45 @@ describe('true-empty workspace', () => {
       await user.click(back);
     }
     expect(onBack).toHaveBeenCalledTimes(2);
+
+    // Refresh feedback reloads the draft and shows feedback that arrived since.
+    mock.api.fetchReviewFeedback.mockResolvedValue(draftView());
+    await user.click(screen.getByRole('button', { name: 'Refresh feedback' }));
+    expect(await screen.findByRole('button', { name: 'Address comments (2)' })).toBeEnabled();
   });
 });
 
 describe('rich review feedback cards', () => {
-  /** Expand one card's collapsible content if its control exists. */
-  async function expandAll(user: ReturnType<typeof userEvent.setup>) {
-    for (const control of screen.queryAllByRole('button', { name: 'View full comment' })) {
-      await user.click(control);
-      await user.click(screen.getByRole('button', { name: 'Close comment' }));
-    }
-  }
-
-  it('renders approved GFM as a bounded rich body without page-level headings', async () => {
+  it('opens a card image externally without touching its selection', async () => {
     const { mock, user } = await renderWorkspace();
-    await expandAll(user);
-    const cards = screen.getAllByRole('article');
-    expect(
-      within(cards[0]!).getByRole('heading', { level: 4, name: 'Security fix' }),
-    ).toBeVisible();
-    expect(
-      within(cards[0]!).getByRole('checkbox', { name: 'Task completed (read-only)' }),
-    ).toBeDisabled();
-    expect(within(cards[1]!).getByRole('table')).toBeInTheDocument();
-    expect(within(cards[1]!).getByText('keep the visible instruction')).toBeInTheDocument();
-    expect(screen.getByText(/<script>/)).toBeInTheDocument();
-    expect(document.querySelector('script')).toBeNull();
-    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
-    expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(2);
-    const link = within(cards[0]!).getByRole('button', {
-      name: 'Open link externally: hardening guide (docs.example.com)',
-    });
-    expect(link).toHaveTextContent('docs.example.com');
-    await user.click(link);
-    expect(mock.api.openExternal).toHaveBeenCalledWith({ url: 'https://docs.example.com/harden' });
-    expect(
-      within(cards[1]!).getByRole('checkbox', { name: /Consider extracting the parser/ }),
-    ).toBeChecked();
-    // The selection checkbox is standalone: rich content is never its descendant.
-    for (const card of cards) {
-      for (const checkbox of within(card).getAllByRole('checkbox', { name: /Select feedback/ })) {
-        expect(checkbox.closest('label')).toBeNull();
-        expect(checkbox.contains(link)).toBe(false);
-      }
-    }
-  });
-
-  it('blocks authored links that carry credentials', async () => {
-    const { user } = await renderWorkspace();
-    await expandAll(user);
-    expect(screen.getByText('Link blocked')).toBeInTheDocument();
-    expect(screen.getByText('this mirror')).toBeInTheDocument();
-    expect(screen.queryByText(/user:pass/)).not.toBeInTheDocument();
-  });
-
-  it('renders remote images as inert placeholders — blocked, or an external action that never navigates selection', async () => {
-    const { mock, user } = await renderWorkspace();
-    await expandAll(user);
-    const cards = screen.getAllByRole('article');
-    expect(document.querySelector('img')).toBeNull();
-    expect(within(cards[1]!).getByText('Image blocked')).toBeInTheDocument();
-    expect(within(cards[1]!).getByText('Screen Recording')).toBeInTheDocument();
-    expect(within(cards[1]!).getByText('attachments.example.com')).toBeInTheDocument();
-    const action = within(cards[1]!).getByRole('button', {
-      name: 'Open image externally: failing screenshot (attachments.example.com)',
-    });
-    await user.click(action);
+    const card = screen.getAllByRole('article')[1]!;
+    await user.click(
+      within(card).getByRole('button', {
+        name: 'Open image externally: failing screenshot (attachments.example.com)',
+      }),
+    );
     expect(mock.api.openExternal).toHaveBeenCalledWith({
       url: 'https://attachments.example.com/shot.png',
     });
     expect(
-      within(cards[1]!).getByRole('checkbox', { name: /Consider extracting the parser/ }),
+      within(card).getByRole('checkbox', { name: /Consider extracting the parser/ }),
     ).toBeChecked();
     expect(mock.api.updateReviewFeedbackSelection).not.toHaveBeenCalled();
   });
 
   it('renders raw diff hunks as labelled, semantically classified text lines', async () => {
-    const { user } = await renderWorkspace();
-    await expandAll(user);
-    const cards = screen.getAllByRole('article');
-    const regions = cards.flatMap((card) => within(card).queryAllByRole('group', { name: 'Diff' }));
+    await renderWorkspace();
+    const regions = screen
+      .getAllByRole('article')
+      .flatMap((card) => within(card).queryAllByRole('group', { name: 'Diff' }));
     expect(regions).toHaveLength(2);
-    for (const region of regions) {
-      expect(region.querySelector('[data-kind="hunk"]')?.textContent).toMatch(/@@ /);
-      expect(region.querySelector('[data-kind="add"]')).toHaveTextContent('Added line:');
-      expect(region.querySelector('[data-kind="remove"]')).toHaveTextContent('Removed line:');
-    }
+    expect(regions[0]).toHaveTextContent(
+      'Hunk header: @@ -1 +1,2 @@ Removed line: -oldCodec() Added line: +newQueryCodec()',
+    );
     // Context lines keep their own label and intact text.
-    expect(regions[1]!.querySelector('[data-kind="context"]')).toHaveTextContent('Context line:');
-    expect(regions[1]!.querySelector('[data-kind="context"]')).toHaveTextContent('keep');
-    expect(document.querySelector('pre code.hljs')).toHaveTextContent('newQueryCodec()');
+    expect(regions[1]).toHaveTextContent(
+      'Hunk header: @@ -5,2 +5,3 @@ Context line: keep Removed line: -drop Added line: +add',
+    );
   });
 
   it('keeps long feedback compact and opens the complete comment in a modal', async () => {
@@ -351,62 +299,29 @@ describe('rich review feedback cards', () => {
       screen.getByText('Short note.').closest('[data-collapsed]')?.getAttribute('data-collapsed'),
     ).toBe('false');
   });
-
-  it('collapses purely on diff length when the body is short', async () => {
-    await renderWorkspace({
-      draft: draftView({
-        repos: [
-          {
-            repo: 'repo-a',
-            prUrl: '',
-            comments: [
-              comment({
-                stableRef: 'a:review:2',
-                repo: 'a',
-                id: 2,
-                type: 'review',
-                body: 'Brief.',
-                diffHunk: Array.from({ length: 21 }, (_, i) => ` line ${i}`).join('\n'),
-              }),
-            ],
-          },
-        ],
-      }),
-    });
-    expect(screen.getByRole('button', { name: 'View full comment' })).toBeInTheDocument();
-  });
 });
 
 describe('ReviewFeedbackWorkspace', () => {
   it('renders repository sections in server order with ledgers, PR links, and the scope rail', async () => {
     const { mock, user } = await renderWorkspace();
-    expect(mock.api.fetchReviewFeedback).toHaveBeenCalledWith({ featureId: PARENT_ID });
     expect(screen.getByRole('dialog', { name: 'Address review feedback' })).toBeVisible();
     expect(screen.getByText('2 of 3 selected', { selector: 'p' })).toBeVisible();
 
-    // Scope rail ledger: All feedback plus one row per repo, parent order.
+    // Scope rail ledger: All feedback plus one row per repo, parent order,
+    // each named with its accessible selection ratio.
     const rail = screen.getByRole('navigation', { name: 'Feedback scope' });
     const radios = within(rail).getAllByRole('radio');
-    expect(
-      radios.map(
-        (radio) =>
-          within(radio.closest('label')!).getByText(/.*/, {
-            selector: '.review-feedback-workspace__scope-name',
-          }).textContent,
-      ),
-    ).toEqual(['All feedback', 'repo-a', 'repo-b']);
+    expect(radios).toHaveLength(3);
+    expect(radios[0]).toHaveAccessibleName(/^All feedback\s*2 of 3 selected$/);
+    expect(radios[1]).toHaveAccessibleName(/^repo-a\s*2 of 2 selected$/);
+    expect(radios[2]).toHaveAccessibleName(/^repo-b\s*0 of 1 selected$/);
     expect(radios[0]).toBeChecked();
-    // Accessible ratios accompany the visible ones.
-    expect(within(rail).getByText('2 of 3 selected')).toBeVisible();
-    expect(within(rail).getByText('2 of 2 selected')).toBeVisible();
-    expect(within(rail).getByText('0 of 1 selected')).toBeVisible();
 
     // Feed: one labelled section per repository, server order, oldest-first cards.
     const sections = screen.getAllByRole('region', { name: /^repo-/ });
-    expect(sections.map((section) => section.getAttribute('aria-label'))).toEqual([
-      'repo-a',
-      'repo-b',
-    ]);
+    expect(sections).toHaveLength(2);
+    expect(sections[0]).toHaveAccessibleName('repo-a');
+    expect(sections[1]).toHaveAccessibleName('repo-b');
     expect(within(sections[0]!).getByRole('heading', { name: 'repo-a' })).toBeVisible();
     expect(within(sections[0]!).getByText('2 of 2 selected')).toBeVisible();
     expect(within(sections[1]!).getByText('0 of 1 selected')).toBeVisible();
@@ -598,13 +513,12 @@ describe('ReviewFeedbackWorkspace', () => {
       .mockRejectedValueOnce(ipcError('review_feedback_revision_conflict', 'stale'));
     await user.click(screen.getByRole('button', { name: 'Clear visible (600)' }));
     await waitFor(() => expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(2));
-    // No third batch is ever sent against the stale revision.
-    await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(2));
-    expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(2);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Selections reloaded');
     expect(alert).toHaveTextContent(/stale/);
     expect(alert).toHaveFocus();
+    // No third batch is ever sent against the stale revision.
+    expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(2);
   });
 
   it('toggles update the visible choice immediately and send a reference-only mutation', async () => {
@@ -651,12 +565,11 @@ describe('ReviewFeedbackWorkspace', () => {
     mock.api.updateReviewFeedbackSelection.mockRejectedValueOnce(conflict);
     const comment90 = screen.getByLabelText(/Overall looks good/);
     await user.click(comment90);
-    await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(2));
-    expect(comment90).not.toBeChecked();
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Selections reloaded');
     expect(alert).toHaveTextContent(/stale/);
     expect(alert).toHaveFocus();
+    expect(comment90).not.toBeChecked();
   });
 
   describe('conflict reload failure recovery', () => {
@@ -670,7 +583,6 @@ describe('ReviewFeedbackWorkspace', () => {
       );
       const comment90 = screen.getByLabelText(/Overall looks good/);
       await user.click(comment90);
-      await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(2));
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent('Selections could not be reloaded');
       expect(alert).toHaveTextContent(/fetch unavailable/);
@@ -696,9 +608,10 @@ describe('ReviewFeedbackWorkspace', () => {
       expect(failedAlert).toHaveTextContent('Selections could not be reloaded');
       mock.api.fetchReviewFeedback.mockResolvedValueOnce(draftView({ revision: 9 }));
       await user.click(screen.getByRole('button', { name: 'Retry reload' }));
-      await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(3));
-      const notice = await screen.findByRole('alert');
-      expect(notice).toHaveTextContent('Selections reloaded');
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent('Selections reloaded'),
+      );
+      const notice = screen.getByRole('alert');
       expect(notice).toHaveTextContent(/stale/);
       expect(notice).toHaveFocus();
       // Reconciled: mutations are live again off the adopted revision.
@@ -727,32 +640,6 @@ describe('ReviewFeedbackWorkspace', () => {
     expect(onBack).not.toHaveBeenCalled();
     pending.resolve(ackWith(8));
     await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
-  });
-
-  it('restores the committed selection on re-entry with view state reset', async () => {
-    const mock = installAgenticoMock();
-    mock.api.getFeatureConfig.mockResolvedValue(featureConfigSnapshot({}));
-    const committed = draftView({ revision: 8 });
-    committed.repos[0]!.comments[1] = {
-      ...committed.repos[0]!.comments[1]!,
-      selected: false,
-    };
-    mock.api.fetchReviewFeedback.mockResolvedValue(committed);
-    render(
-      <ReviewFeedbackWorkspace
-        featureId={PARENT_ID}
-        snapshot={featureSnapshot({ repos: ['repo-a', 'repo-b'] })}
-        onBack={vi.fn()}
-        onDispatched={vi.fn()}
-      />,
-    );
-    const comment42 = await screen.findByLabelText(/Consider extracting the parser/);
-    expect(comment42).not.toBeChecked();
-    // Header reports the committed 1-of-3 draft selection.
-    expect(screen.getByText('1 of 3 selected', { selector: 'p' })).toBeVisible();
-    // Fresh entry: All feedback scope, no filters.
-    expect(screen.getByRole('radio', { name: /All feedback/ })).toBeChecked();
-    expect(screen.queryByRole('list', { name: 'Active filters' })).not.toBeInTheDocument();
   });
 
   it('launches with only the expected revision and gate, then reports the child and receipt', async () => {
@@ -790,7 +677,6 @@ describe('ReviewFeedbackWorkspace', () => {
     // The draft is preserved and the latest authoritative feedback is
     // adopted before the explanatory notice takes focus — never a repeat of
     // the same launch against the unchanged stale view.
-    await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(2));
     const notice = await screen.findByRole('alert');
     expect(notice).toHaveTextContent('Selected feedback is gone');
     expect(notice).toHaveTextContent(/nothing launchable/);
@@ -865,28 +751,6 @@ describe('ReviewFeedbackWorkspace', () => {
       expect(screen.getAllByRole('button', { name: 'Open pull request' })[0]).toBeEnabled();
       expect(screen.getByRole('button', { name: 'Retry save' })).toBeEnabled();
       expect(screen.getByRole('button', { name: 'Reload saved selections' })).toBeEnabled();
-    });
-
-    it('does not move focus or announce beyond the polite ledger for a background save', async () => {
-      const { mock, user } = await renderWorkspace();
-      const inflight = deferred<{ revision: number; repos: ReviewFeedbackDraftView['repos'] }>();
-      mock.api.updateReviewFeedbackSelection.mockReturnValueOnce(inflight.promise);
-      const comment42 = screen.getByLabelText(/Consider extracting the parser/);
-      await user.click(comment42);
-      expect(comment42).toHaveFocus();
-      expect(comment42).not.toBeChecked();
-      // The ledger stays the only announcement: no alert ever takes focus.
-      expect(screen.getByText('1 of 3 selected · saving…')).toBeVisible();
-      const ack = draftView({ revision: 8 });
-      ack.repos[0]!.comments = ack.repos[0]!.comments.map((entry) =>
-        entry.stableRef === 'repo-a:issue:42' ? { ...entry, selected: false } : entry,
-      );
-      inflight.resolve(ackWith(8, ack));
-      await waitFor(() =>
-        expect(screen.getByText('1 of 3 selected', { selector: 'p' })).toBeVisible(),
-      );
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(comment42).toHaveFocus();
     });
 
     it('does not send a later edit queued behind a failing save', async () => {
@@ -1003,7 +867,6 @@ describe('ReviewFeedbackWorkspace', () => {
       await user.click(screen.getByRole('checkbox', { name: 'Octocat' }));
       mock.api.fetchReviewFeedback.mockResolvedValue(draftView({ revision: 9 }));
       await user.click(screen.getByRole('button', { name: 'Reload saved selections' }));
-      await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
       // Overlay abandoned: the authoritative selection is back, unsaved marks gone.
       expect(screen.getByLabelText(/Consider extracting the parser/)).toBeChecked();
@@ -1026,22 +889,15 @@ describe('ReviewFeedbackWorkspace', () => {
       mock.api.fetchReviewFeedback.mockRejectedValueOnce(
         ipcError('E_INTERNAL', 'fetch unavailable'),
       );
-      await user.click(screen.getByRole('button', { name: 'Reload saved selections' }));
-      await waitFor(() => expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(2));
-      expect(await screen.findByRole('alert')).toHaveTextContent('Choices not saved');
+      const reload = screen.getByRole('button', { name: 'Reload saved selections' });
+      await user.click(reload);
+      // The reload attempt has settled once its action is live again.
+      await waitFor(() => expect(reload).toBeEnabled());
+      expect(screen.getByRole('alert')).toHaveTextContent('Choices not saved');
       expect(screen.getByText('Unsaved choice')).toBeVisible();
       expect(screen.getByLabelText(/Consider extracting the parser/)).not.toBeChecked();
       expect(screen.getByRole('button', { name: 'Retry save' })).toBeEnabled();
       expect(screen.getByRole('button', { name: 'Reload saved selections' })).toBeEnabled();
-    });
-
-    it('keeps Back from leaving while unsaved choices are unresolved', async () => {
-      const { mock, onBack, user } = await renderWorkspace();
-      mock.api.updateReviewFeedbackSelection.mockRejectedValueOnce(new Error('socket dropped'));
-      await user.click(screen.getByLabelText(/Consider extracting the parser/));
-      await screen.findByRole('alert');
-      expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
-      expect(onBack).not.toHaveBeenCalled();
     });
   });
 

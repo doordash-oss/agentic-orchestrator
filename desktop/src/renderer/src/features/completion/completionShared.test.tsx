@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { describe, it, expect } from 'vitest';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { isEligibleForPublish, DiffViewer } from './completionShared';
 
 describe('isEligibleForPublish', () => {
@@ -36,14 +36,15 @@ describe('isEligibleForPublish', () => {
 });
 
 describe('DiffViewer', () => {
-  it('splits into two panes when side-by-side', () => {
-    const { container } = render(
-      <DiffViewer diffText={'@@ -1 +1 @@\n-old\n+new'} renderSideBySide />,
-    );
-    expect(container.querySelectorAll('.completion-workspace__diff-pane')).toHaveLength(2);
+  it('splits into original and modified panes when side-by-side', () => {
+    render(<DiffViewer diffText={'@@ -1 +1 @@\n-old\n+new'} renderSideBySide />);
+    expect(screen.getByText('Original')).toBeVisible();
+    expect(screen.getByText('Modified')).toBeVisible();
   });
-  it('renders one pre when unified', () => {
-    const { container } = render(<DiffViewer diffText={'-old\n+new'} renderSideBySide={false} />);
-    expect(container.querySelectorAll('.completion-workspace__diff-pane')).toHaveLength(0);
+  it('renders one signed listing when unified', () => {
+    render(<DiffViewer diffText={'-old\n+new'} renderSideBySide={false} />);
+    expect(screen.queryByText('Original')).not.toBeInTheDocument();
+    expect(screen.getByText('- old')).toBeVisible();
+    expect(screen.getByText('+ new')).toBeVisible();
   });
 });

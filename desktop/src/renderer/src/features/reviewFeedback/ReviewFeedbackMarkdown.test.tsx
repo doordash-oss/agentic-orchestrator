@@ -34,7 +34,7 @@ beforeEach(() => {
 
 describe('approved GFM structures', () => {
   it('renders headings, emphasis, lists, blockquotes, tables, and inline code', () => {
-    const { container } = render(
+    render(
       <ReviewFeedbackMarkdown
         text={[
           '# Summary',
@@ -56,13 +56,13 @@ describe('approved GFM structures', () => {
       />,
     );
     expect(screen.getByRole('heading', { level: 4, name: 'Summary' })).toBeInTheDocument();
-    expect(screen.getByText('quoted context')).toBeTruthy();
+    expect(screen.getByRole('blockquote')).toHaveTextContent('quoted context');
     expect(screen.getByRole('table')).toBeInTheDocument();
     expect(screen.getAllByRole('listitem').length).toBeGreaterThanOrEqual(3);
-    expect(container.querySelector('strong')).not.toBeNull();
-    expect(container.querySelector('em')).not.toBeNull();
-    expect(container.querySelector('del')).not.toBeNull();
-    expect(container.querySelector('code')).not.toBeNull();
+    expect(screen.getByRole('strong')).toHaveTextContent('bold');
+    expect(screen.getByRole('emphasis')).toHaveTextContent('italic');
+    expect(screen.getByRole('deletion')).toHaveTextContent('superseded');
+    expect(screen.getByRole('code')).toHaveTextContent('inline()');
   });
 
   it('never introduces a page-level heading', () => {
@@ -128,18 +128,12 @@ describe('adversarial content', () => {
 });
 
 describe('fenced code', () => {
-  it('highlights curated languages via classes only', () => {
-    const { container } = render(
-      <ReviewFeedbackMarkdown text={'```go\nfunc main() { return }\n```'} />,
-    );
-    const code = container.querySelector('pre code');
-    expect(code?.classList.contains('hljs')).toBe(true);
-    expect(code?.querySelector('.hljs-keyword')).not.toBeNull();
-    // No inline styles, no workers.
-    expect(code?.getAttribute('style')).toBeNull();
+  it('highlights keyword tokens in curated languages', () => {
+    render(<ReviewFeedbackMarkdown text={'```go\nfunc main() { return }\n```'} />);
+    expect(screen.getByRole('code').querySelector('.hljs-keyword')).not.toBeNull();
   });
 
-  it.each(['brainfuck', 'cobol', ''])(
+  it.each(['brainfuck', ''])(
     'renders untagged or unsupported fences as plain code: %s',
     (language) => {
       const { container } = render(

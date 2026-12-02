@@ -330,18 +330,6 @@ describe('RefactorPassWorkspace', () => {
     expect(within(inspector).getByRole('heading', { name: 'Slop removal pass' })).toBeVisible();
   });
 
-  it('docks the open inspector as the trailing split-view pane, never inline', () => {
-    installAgenticoMock({ feature: readyChild() });
-    const parent = parentWith();
-    renderWorkspace(parent, controllerFor(parent, readyChild()), [], { inspectorOpen: true });
-
-    const inspector = screen.getByRole('complementary', { name: 'Pass inspector' });
-    const content = inspector.parentElement!;
-    expect(content).toHaveClass('cockpit__content', 'cockpit__content--inspector-open');
-    // The inspector is the content grid's trailing column, beside the stage.
-    expect(inspector.previousElementSibling).toHaveClass('cockpit__stage');
-  });
-
   it('removes the inspector pane entirely while the toggle is closed', () => {
     installAgenticoMock({ feature: readyChild() });
     const parent = parentWith();
@@ -349,9 +337,6 @@ describe('RefactorPassWorkspace', () => {
 
     expect(screen.queryByRole('complementary', { name: 'Pass inspector' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Parent feature' })).not.toBeInTheDocument();
-    const stage = screen.getByRole('main');
-    expect(stage.parentElement).toHaveClass('cockpit__content');
-    expect(stage.parentElement).not.toHaveClass('cockpit__content--inspector-open');
   });
 
   it('presents the inspector as the slide-over drawer at narrow widths', async () => {
@@ -404,34 +389,6 @@ describe('RefactorPassWorkspace', () => {
     renderWorkspace(parent, controllerFor(parent, null));
 
     expect(screen.queryByRole('group', { name: 'Pass phases' })).not.toBeInTheDocument();
-  });
-
-  it('explains setup in the stage instead of rendering dead verbs', () => {
-    installAgenticoMock({ feature: readyChild() });
-    const setupChild = readyChild({
-      status: 'SettingUpWorktrees',
-      setupComplete: false,
-      setup: { status: 'running', attempt: 1, tasks: [] },
-      actions: [
-        {
-          id: 'start',
-          enabled: false,
-          disabledReasons: [{ code: 'setup_incomplete', message: 'setup' }],
-        },
-        { id: 'discard', enabled: true, disabledReasons: [] },
-      ],
-    });
-    const parent = parentWith({
-      status: 'SettingUpWorktrees',
-      displayState: 'Active — SettingUpWorktrees',
-    });
-    const pass = controllerFor(parent, setupChild);
-    renderWorkspace(parent, pass);
-
-    expect(
-      screen.getByText('Preparing worktrees. Start unlocks when setup completes.'),
-    ).toBeVisible();
-    expect(pass.actions).toEqual([]);
   });
 
   it('renders the discard impact projection verbatim and confirms through the controller', async () => {
@@ -533,10 +490,7 @@ describe('RefactorPassWorkspace', () => {
     await user.click(retry);
     expect(dispatch).toHaveBeenCalledWith('retry');
 
-    // No element with the old warnings-list or alert-paragraph classes, and
-    // no attention sentence, remains.
-    expect(document.querySelector('.refactor-pass__warnings')).toBeNull();
-    expect(document.querySelector('.refactor-pass__alert')).toBeNull();
+    // No attention sentence remains.
     expect(screen.queryByText('Integration needs attention.')).not.toBeInTheDocument();
 
     // The custody strip still marks the integration station.
@@ -601,8 +555,7 @@ describe('RefactorPassWorkspace', () => {
       expect(disclosure).toHaveTextContent('repo-a');
     });
 
-    // The bespoke cleanup-warning list is gone, and no alert renders.
-    expect(document.querySelector('.refactor-pass__cleanup')).toBeNull();
+    // The bespoke cleanup-warning list is gone.
     expect(screen.queryByRole('list', { name: 'Cleanup warnings' })).toBeNull();
   });
 

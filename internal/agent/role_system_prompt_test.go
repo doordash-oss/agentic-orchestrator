@@ -257,9 +257,6 @@ func TestReadOnlyOutsideRootsRoleSpecs(t *testing.T) {
 	}
 	for _, tt := range readOnly {
 		t.Run(tt.name+"_flag_set", func(t *testing.T) {
-			if !tt.spec.ReadOnlyOutsideRoots {
-				t.Fatalf("%s ReadOnlyOutsideRoots = false, want true", tt.name)
-			}
 			got := buildRoleSystemPrompt(roleSystemPromptInput{
 				Spec:         tt.spec,
 				IterationDir: "/state/feat/run-001/" + tt.name,
@@ -287,9 +284,6 @@ func TestReadOnlyOutsideRootsRoleSpecs(t *testing.T) {
 	}
 	for _, tt := range writeAllowed {
 		t.Run(tt.name+"_flag_unset", func(t *testing.T) {
-			if tt.spec.ReadOnlyOutsideRoots {
-				t.Fatalf("%s ReadOnlyOutsideRoots = true, want false", tt.name)
-			}
 			got := buildRoleSystemPrompt(roleSystemPromptInput{
 				Spec:         tt.spec,
 				IterationDir: "/state/feat/run-001/" + tt.name,

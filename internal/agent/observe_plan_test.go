@@ -234,12 +234,6 @@ func TestPhasePlanningLoopEmitsEvents(t *testing.T) {
 	}
 }
 
-// TestMultiValidatorEmitsValidatorSessionParentage verifies that each validator's
-// review session is a child of that validator's span (validator -> session hierarchy).
-
-// TestFailedValidatorSessionEmitsErrorStatus verifies that when a validator/critic
-// session fails (process exit 1), session.ended is emitted with a non-empty Error field.
-
 // defaultTestPlanModels returns a ModelConfig suitable for plan loop tests.
 func defaultTestPlanModels() config.ModelConfig {
 	return config.ModelConfig{

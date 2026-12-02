@@ -71,12 +71,6 @@ func TestBuildRoadmapPrompt_EmitsVisualReferences(t *testing.T) {
 	}
 }
 
-// TestBuildRoadmapPrompt_SuppressesVisualReferencesWhenDesignDocPresent
-// asserts the inverse path: when a design/design artifact exists,
-// the design doc is the authoritative spec and already incorporates the
-// user's visual references. Re-injecting them in the roadmap prompt
-// would create two competing sources of truth, so the prompt suppresses
-// the block and points the planner at the design doc instead.
 func TestBuildFinalFixPrompt_EmitsVisualReferences(t *testing.T) {
 	prompt := buildFinalFixPrompt(finalFixPromptOpts{
 		Feedback:     "fix this",

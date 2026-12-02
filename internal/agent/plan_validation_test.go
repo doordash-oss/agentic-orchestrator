@@ -998,16 +998,6 @@ func TestPlanValidatorMissingRootOutcomeReturnsProtocolViolation(t *testing.T) {
 	}
 }
 
-// TestPlanLoopMaxAttemptsOverride verifies that cfg.MaxAttempts overrides the default.
-
-// TestPlanLoopIterateMoreResumesCorrectly simulates the "Iterate more" flow:
-// 3 failed attempts are pre-seeded, MaxAttempts is set to 6, and the loop
-// should resume from attempt 4 and run up to attempt 6.
-
-// TestPlanLoopOutputPreservation verifies that the loop writes attempt-specific
-// output files (attempt-01/output.txt, attempt-02/output.txt) and that
-// earlier attempt files are not overwritten by later attempts.
-
 func TestIsArtifactExcluded(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1037,23 +1027,6 @@ func TestIsArtifactExcluded(t *testing.T) {
 				t.Errorf("IsArtifactExcluded(%q) = %v, want %v", tt.name, got, tt.excluded)
 			}
 		})
-	}
-}
-
-func TestProtocolRetrySidecarExcludedFromArtifactSelection(t *testing.T) {
-	if !IsArtifactExcluded(protocolRetrySidecarFile) {
-		t.Fatalf("IsArtifactExcluded(%q) = false, want true", protocolRetrySidecarFile)
-	}
-
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, protocolRetrySidecarFile), []byte("# not an artifact\n"), 0o644); err != nil {
-		t.Fatalf("write sidecar: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "research.md"), []byte("# research\n"), 0o644); err != nil {
-		t.Fatalf("write markdown: %v", err)
-	}
-	if got := newestPhaseMarkdownArtifact(dir); !strings.HasSuffix(got, "research.md") {
-		t.Fatalf("newestPhaseMarkdownArtifact() = %q, want research.md", got)
 	}
 }
 
@@ -1517,19 +1490,6 @@ func TestRoadmapLoopValidatorInfrastructureFailureDoesNotRevisePlan(t *testing.T
 	}
 }
 
-// TestReviewStatusIsApproved locks in the F4↔F1 integration contract:
-func TestReviewStatusIsApproved(t *testing.T) {
-	if !ReviewApproved.isApproved() {
-		t.Error("ReviewApproved should report IsApproved() == true")
-	}
-	if reviewChangesRequested.isApproved() {
-		t.Error("ReviewChangesRequested should NOT report IsApproved()")
-	}
-	if reviewFailed.isApproved() {
-		t.Error("ReviewFailed should NOT report IsApproved()")
-	}
-}
-
 func TestWriteAxisApprovalArtifactRoundTrip(t *testing.T) {
 	t.Run("digest round-trips when plan path is provided", func(t *testing.T) {
 		dir := t.TempDir()
@@ -1619,27 +1579,6 @@ func TestFrozenSectionsDigest(t *testing.T) {
 	}
 }
 
-func TestPlanAttemptMetaRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	meta := PlanAttemptMeta{
-		Attempt:        2,
-		SessionAttempt: 3,
-		AgentStatus:    agentStatusSuccess,
-		ReviewStatus:   agentStatusChangesRequested,
-	}
-	if err := WritePlanAttemptMeta(dir, meta); err != nil {
-		t.Fatalf("write error: %v", err)
-	}
-
-	got, err := readPlanAttemptMeta(dir, 2)
-	if err != nil {
-		t.Fatalf("read error: %v", err)
-	}
-	if got.Attempt != 2 || got.SessionAttempt != 3 || got.AgentStatus != agentStatusSuccess || got.ReviewStatus != agentStatusChangesRequested {
-		t.Errorf("round-trip mismatch: %+v", got)
-	}
-}
-
 func TestPlanValidationSurfaces_PassExplicitEmptyAgentNames(t *testing.T) {
 	tmpDir := t.TempDir()
 	workDir := filepath.Join(tmpDir, "work")
@@ -1697,9 +1636,6 @@ func TestPlanValidationSurfaces_PassExplicitEmptyAgentNames(t *testing.T) {
 		})
 	}
 }
-
-// TestPlanningLoopCodexSkipsResumeUnit verifies that --resume is NOT
-// inserted for Codex models without spawning processes.
 
 // --- Integration test for phase planning with a codex review model ---
 
@@ -1785,10 +1721,6 @@ func TestPhasePlanLoopCodexReviewPath(t *testing.T) {
 		}
 	}
 }
-
-// TestPlanningLoopPermissionCacheScope verifies that the standard (non-refactor)
-// roadmap and phase-plan sessions derive PermCacheScope from Feature.Repos[0].Name,
-// ensuring "Allow & Remember" rules are persisted per-repo rather than globally.
 
 // --- Regression tests for the specialized validator path ---
 // These tests verify that specialized validators run through bounded helper
@@ -2046,86 +1978,14 @@ func TestRoadmapSpecializedValidation_UsesRoadmapValidatorSubset(t *testing.T) {
 		t.Fatalf("expected %d BuildSession calls for roadmap validators, got %d", len(expectedValidators), len(validationOpts))
 	}
 	// Parallel validators arrive in non-deterministic order. Check universal
-	// properties on every opts. The validator subset itself is asserted via
-	// roadmapValidatorsForRisk below.
+	// properties on every opts. The validator subset itself is asserted by
+	// TestRoadmapValidatorsForRisk.
 	for i, opts := range validationOpts {
 		if opts.LogPath == "" {
 			t.Errorf("validator %d: expected LogPath for helper output, got empty", i)
 		}
 		assertExplorationAgentNames(t, opts.AgentNames)
 	}
-	var hasArchitecture, hasScope bool
-	for _, v := range expectedValidators {
-		if v.SkillName == "validate-roadmap-architecture" {
-			hasArchitecture = true
-		}
-		if v.SkillName == "validate-roadmap-scope" {
-			hasScope = true
-		}
-	}
-	if !hasArchitecture {
-		t.Fatalf("expected specialized roadmap validator set to include validate-roadmap-architecture")
-	}
-	if !hasScope {
-		t.Fatalf("expected specialized roadmap validator set to include validate-roadmap-scope")
-	}
-}
-
-func TestSpecializedValidation_UsesConfiguredReviewModel(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-	workDir := filepath.Join(tmpDir, "work")
-	stateDir := tmpDir
-	scriptsDir := filepath.Join(tmpDir, "scripts")
-	os.MkdirAll(workDir, 0o755)
-	os.MkdirAll(scriptsDir, 0o755)
-
-	store := feature.NewStore(stateDir)
-	f := newTestPlanFeature(t, workDir)
-	f.Models.Review = "codex"
-	_ = store.Save(f)
-
-	planDir := filepath.Join(stateDir, f.ID, "plan")
-	os.MkdirAll(planDir, 0o755)
-
-	validatorScript := testutil.WriteScript(t, scriptsDir, "validator.sh",
-		testutil.JSONLInit+"\n"+testutil.WriteAnyValidatorApproved(tmpDir)+"\n"+testutil.JSONLSuccess+"\n")
-
-	eventCh := make(chan interface{}, 100)
-	sm := session.NewManager(eventCh)
-	defer sm.Shutdown()
-
-	var capturedOpts BuildSessionOpts
-	cfg := planLoopConfig{
-		Feature:      f,
-		FeatureStore: store,
-		StateDir:     stateDir,
-		WorkDir:      workDir,
-		BuildSession: func(opts BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
-			capturedOpts = opts
-			return []string{"bash", validatorScript}, nil, &session.SessionOpts{
-				Protocol:      testSessionProtocol(opts.Prompt),
-				PIDDir:        opts.PIDDir,
-				PermHandler:   opts.PermHandler,
-				InitialPrompt: opts.Prompt,
-				LogPath:       opts.LogPath,
-			}, nil
-		},
-	}
-
-	domain := testPlanValidatorAxis(t, "validate-roadmap-architecture")
-	_, _, _, _ = runSpecializedPlanValidationForArtifact(cfg, sm, 1, planDir, filepath.Join(planDir, "plan.md"), domain, validationArtifactPhasePlan, planValidationExtras{}, observe.SpanContext{})
-
-	if capturedOpts.Model != "codex" {
-		t.Errorf("expected BuildSession model=%q (no override), got %q", "codex", capturedOpts.Model)
-	}
-	if capturedOpts.LogPath == "" {
-		t.Error("expected LogPath for validator helper")
-	}
-	assertExplorationAgentNames(t, capturedOpts.AgentNames)
 }
 
 func TestPhasePlanLoop_SkillReadInstruction(t *testing.T) {

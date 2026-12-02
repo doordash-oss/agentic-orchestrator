@@ -541,6 +541,21 @@ func readAutomaticReviewEvents(t *testing.T, stateDir, featureID string) string 
 	return string(data)
 }
 
+// unavailableReviewFakeClaude wraps FakeClaudeProvider but does not attest to
+// isolated tool-less review support.
+type unavailableReviewFakeClaude struct {
+	testutil.FakeClaudeProvider
+}
+
+func (unavailableReviewFakeClaude) SupportsNativeToollessReview() bool { return false }
+
+// fakeRegistry creates a Registry with a single FakeClaudeProvider running a
+// script built from the given body.
+func fakeRegistry(t *testing.T, scriptBody string) *llm.Registry {
+	t.Helper()
+	return testutil.NewFakeClaudeRegistry(t, testutil.WriteFakeClaudeScript(t, scriptBody))
+}
+
 func automaticReviewEventCount(t *testing.T, stateDir string) int {
 	t.Helper()
 	return strings.Count(

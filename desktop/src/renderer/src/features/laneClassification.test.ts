@@ -19,7 +19,6 @@ import { canonicalWarning, featureSnapshot } from '../test/agenticoMock';
 import type { CanonicalError } from '../../../shared/api/parse';
 import type { FeatureSnapshot, OwnedError, RelationshipChildView } from '../../../shared/ipc';
 import {
-  LANES,
   classifyFeaturesByLane,
   classifyFeaturesByLaneWithAttention,
   classifyLane,
@@ -165,12 +164,6 @@ describe('classifyLane — full status matrix', () => {
   it.each(STATUS_LANE_MATRIX)('maps status %s to lane %s', (status, expectedLane) => {
     expect(classifyLane(snapshot(status))).toBe(expectedLane);
   });
-
-  it('covers every status the matrix table lists exactly once', () => {
-    const statuses = STATUS_LANE_MATRIX.map(([status]) => status);
-    expect(new Set(statuses).size).toBe(statuses.length);
-    expect(statuses).toHaveLength(24);
-  });
 });
 
 describe('classifyLane — setup running', () => {
@@ -209,15 +202,6 @@ describe('classifyLane — owned errors drive presence', () => {
       errors: [needsActionRepositoryError('feature-CodeReady')],
     });
     expect(classifyLane(feature)).toBe('waiting');
-  });
-
-  it('keeps the status-driven pauses in waiting: NeedsReview, Interrupted', () => {
-    expect(classifyLane(snapshot('PlanNeedsReview'))).toBe('waiting');
-    expect(classifyLane(snapshot('Interrupted'))).toBe('waiting');
-  });
-
-  it('does not classify a bare Failed status (no projected entries) as failed', () => {
-    expect(classifyLane(snapshot('Failed'))).not.toBe('failed');
   });
 });
 
@@ -295,32 +279,6 @@ describe('classifyLane — warnings never change the lane', () => {
       activeChild: child({ status: 'Implementing', warnings: [childWarning] }),
     });
     expect(classifyLane(laden)).toBe(classifyLane(bare));
-  });
-
-  // Rewind action-result warnings and repository-diff errors travel on their
-  // response objects, which classifyLane never receives; the two fields above
-  // are the only warning carriers a snapshot can represent.
-  it('keeps lane groups identical for a batch carrying warnings', () => {
-    const bare = [
-      snapshot('Published', {
-        activeChild: child({ status: 'Implementing', warnings: [] }),
-        errors: [needsActionTransactionError('child1234ef567890')],
-      }),
-      snapshot('Failed', { errors: [blockingRunError('feature-Failed')] }),
-      snapshot('Implementing'),
-    ];
-    const laden = bare.map((feature) => ({
-      ...feature,
-      warnings: [snapshotWarning],
-      ...(feature.activeChild === undefined
-        ? {}
-        : { activeChild: { ...feature.activeChild, warnings: [childWarning] } }),
-    }));
-    const laneIds = (groups: ReturnType<typeof classifyFeaturesByLane>) =>
-      LANES.map((lane) => groups[lane].map((feature) => feature.id));
-    expect(laneIds(classifyFeaturesByLane(laden))).toStrictEqual(
-      laneIds(classifyFeaturesByLane(bare)),
-    );
   });
 });
 

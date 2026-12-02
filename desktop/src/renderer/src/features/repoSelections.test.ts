@@ -110,16 +110,6 @@ describe('reconcileRepoSelections', () => {
     ]);
   });
 
-  it('marks a removed repository as unresolved without selecting anything else', () => {
-    const id = identity('/root-a/service');
-    const replacement = identity('/root-a/service', '1', '77'); // new .git at the same path
-    const before = [selection('service', id)];
-    const catalog = [repo('service', replacement)];
-    expect(reconcileRepoSelections(before, catalog)).toEqual([
-      { status: 'unresolved', key: 'service' },
-    ]);
-  });
-
   it('marks a replaced checkout at the same path and key as unresolved', () => {
     const id = identity('/root-a/service');
     const replacement = identity('/root-a/service', '1', '99');

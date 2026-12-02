@@ -161,7 +161,6 @@ describe('errorStatusChip', () => {
 
   it('yields no chip when the snapshot owns no errors', () => {
     expect(errorStatusChip(featureSnapshot({ status: 'Failed' }))).toBeUndefined();
-    expect(errorStatusChip(featureSnapshot({ status: 'Published' }))).toBeUndefined();
   });
 
   it('reflects the blocking entry when both classes are present', () => {

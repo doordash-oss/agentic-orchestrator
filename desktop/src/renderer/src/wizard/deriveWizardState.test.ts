@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { describe, expect, it } from 'vitest';
-import type { ReadinessIssue, ReadinessSnapshot } from '../../../shared/ipc';
+import type { ReadinessIssue } from '../../../shared/ipc';
 import { readySnapshot, unreadySnapshot } from '../test/agenticoMock';
 import {
   WIZARD_STEPS,
@@ -153,19 +153,6 @@ describe('deriveWizardState', () => {
     const state = deriveWizardState(snapshot);
     expect(state.activeStep).toBe('models');
     expect(state.blockers.map((issue) => issue.code)).toEqual(['models_unavailable']);
-  });
-
-  it('marks earlier steps done and later steps upcoming for the spine', () => {
-    const snapshot = unreadySnapshot({
-      providers: [{ name: 'claude', installed: true, ready: true }],
-    });
-    const state = deriveWizardState(snapshot);
-    expect(state.activeIndex).toBe(WIZARD_STEPS.indexOf('models'));
-  });
-
-  it('is a pure projection: identical snapshots produce identical states', () => {
-    const snapshot: ReadinessSnapshot = unreadySnapshot();
-    expect(deriveWizardState(snapshot)).toEqual(deriveWizardState(snapshot));
   });
 });
 

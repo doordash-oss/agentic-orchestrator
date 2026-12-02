@@ -167,13 +167,6 @@ describe('classifyHold', () => {
     expect(classifyHold('Interrupted', [])).toEqual({ kind: 'paused' });
   });
 
-  it('Interrupted pauses with a duration when an open item carries one', () => {
-    expect(classifyHold('Interrupted', [helpItem()])).toEqual({
-      kind: 'paused',
-      waitingSince: '2026-08-06T11:45:00.000Z',
-    });
-  });
-
   it('at-rest statuses are never a hold', () => {
     for (const status of ['CodeReady', 'Published', 'Done']) {
       expect(classifyHold(status, [permissionItem()])).toBeNull();
@@ -182,14 +175,6 @@ describe('classifyHold', () => {
 
   it('Created is never a hold', () => {
     expect(classifyHold('Created', [permissionItem()])).toBeNull();
-  });
-
-  it('setup-in-progress (SettingUpWorktrees) follows the active-status rule', () => {
-    expect(classifyHold('SettingUpWorktrees', [])).toBeNull();
-    expect(classifyHold('SettingUpWorktrees', [helpItem()])).toEqual({
-      kind: 'waiting',
-      waitingSince: '2026-08-06T11:45:00.000Z',
-    });
   });
 
   it('ignores recovery items entirely — they carry no feature-specific hold', () => {

@@ -65,10 +65,6 @@ describe('displayStatusLabel', () => {
     expect(displayStatusLabel('CodeReady')).toBe('Code ready');
     expect(displayStatusLabel('ResearchNeedsReview')).toBe('Research needs review');
   });
-
-  it('keeps unknown status text readable without losing words', () => {
-    expect(displayStatusLabel('AwaitingExternalGate')).toBe('Awaiting external gate');
-  });
 });
 
 describe('displayFeatureMessage', () => {

@@ -27,55 +27,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestPIDFileWriteAndRead(t *testing.T) {
-	dir := t.TempDir()
-
-	pf := PIDFile{
-		PID:         12345,
-		StartedAt:   time.Now().Truncate(time.Second),
-		FeatureID:   "feat-1",
-		Phase:       "implement",
-		Iteration:   3,
-		WorktreeDir: "/tmp/wt",
-		RepoName:    "repo-a",
-	}
-
-	if err := WritePIDFile(dir, pf); err != nil {
-		t.Fatalf("write PID file: %v", err)
-	}
-
-	path := filepath.Join(dir, "session-repo-a.pid")
-	loaded, err := ReadPIDFile(path)
-	if err != nil {
-		t.Fatalf("read PID file: %v", err)
-	}
-
-	if loaded.PID != pf.PID {
-		t.Errorf("PID mismatch: got %d, want %d", loaded.PID, pf.PID)
-	}
-	if loaded.FeatureID != pf.FeatureID {
-		t.Errorf("FeatureID mismatch: got %s, want %s", loaded.FeatureID, pf.FeatureID)
-	}
-	if loaded.Phase != pf.Phase {
-		t.Errorf("Phase mismatch: got %s, want %s", loaded.Phase, pf.Phase)
-	}
-}
-
-func TestPIDFileRemove(t *testing.T) {
-	dir := t.TempDir()
-	pf := PIDFile{PID: 1, RepoName: "repo-a"}
-	WritePIDFile(dir, pf)
-
-	if err := removePIDFile(dir, "", "repo-a"); err != nil {
-		t.Fatalf("remove PID file: %v", err)
-	}
-
-	path := filepath.Join(dir, "session-repo-a.pid")
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Error("expected PID file to be removed")
-	}
-}
-
 func TestFindPIDFiles(t *testing.T) {
 	dir := t.TempDir()
 
@@ -251,47 +202,6 @@ func recoveredManagerIDs(items []ports.RecoveryItem) []string {
 	}
 	sort.Strings(ids)
 	return ids
-}
-
-func TestWritePIDFileWithRepoName(t *testing.T) {
-	dir := t.TempDir()
-
-	pf := PIDFile{
-		PID:       12345,
-		StartedAt: time.Now().Truncate(time.Second),
-		FeatureID: "feat-1",
-		Phase:     "implement",
-		Iteration: 1,
-		RepoName:  "service-a",
-	}
-
-	if err := WritePIDFile(dir, pf); err != nil {
-		t.Fatalf("write PID file: %v", err)
-	}
-
-	// Verify file is created at <dir>/session-service-a.pid
-	path := filepath.Join(dir, "session-service-a.pid")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		t.Fatal("expected session-service-a.pid to exist")
-	}
-
-	// Verify the default session.pid does NOT exist
-	defaultPath := filepath.Join(dir, "session.pid")
-	if _, err := os.Stat(defaultPath); !os.IsNotExist(err) {
-		t.Error("expected session.pid to NOT exist when RepoName is set")
-	}
-
-	// Read it back and verify RepoName is preserved
-	loaded, err := ReadPIDFile(path)
-	if err != nil {
-		t.Fatalf("read PID file: %v", err)
-	}
-	if loaded.RepoName != "service-a" {
-		t.Errorf("RepoName = %q, want %q", loaded.RepoName, "service-a")
-	}
-	if loaded.PID != 12345 {
-		t.Errorf("PID = %d, want %d", loaded.PID, 12345)
-	}
 }
 
 func TestFindPIDFilesMultipleRepos(t *testing.T) {

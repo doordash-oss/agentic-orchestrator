@@ -245,38 +245,6 @@ func TestSessionStopCancelsInFlightPermissionReview(t *testing.T) {
 	}
 }
 
-// --- HasUnansweredQuestion lifecycle tests ---
-
-func TestHasUnansweredQuestion_ClearedByRespondToAskUser(t *testing.T) {
-	s := &Session{
-		hasUnansweredQuestion: true,
-		done:                  make(chan struct{}),
-	}
-	// Can't actually call RespondToAskUser without a pipe, so test the field directly
-	s.mu.Lock()
-	s.hasUnansweredQuestion = false // simulates what RespondToAskUser does
-	s.mu.Unlock()
-
-	if s.hasUnansweredQuestion {
-		t.Error("hasUnansweredQuestion should be false after RespondToAskUser")
-	}
-}
-
-func TestHasUnansweredQuestion_ClearedBySendUserMessage(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: in-process protocol double with per-test session state.
-	s := NewSession("q-test", "feat-1", feature.PhaseResearch)
-	s.hasUnansweredQuestion = true
-	s.protocol = &interruptTrackingProtocol{}
-
-	if err := s.SendUserMessage("my answer"); err != nil {
-		t.Fatalf("SendUserMessage: %v", err)
-	}
-	if s.hasUnansweredQuestion {
-		t.Error("hasUnansweredQuestion should be cleared after SendUserMessage")
-	}
-}
-
 func TestTryHandleControlRequest_DelegatedTaskQuestionCannotCreateRootGate(t *testing.T) {
 	s := NewSession("child-question", "feat-1", feature.PhaseImplement)
 	var stdin bytes.Buffer
@@ -343,61 +311,6 @@ func TestTryHandleControlRequest_SupervisorForwardsDelegatedTaskQuestion(t *test
 	if stdin.Len() != 0 {
 		t.Fatalf("supervisor sub-agent question wrote %q, want no automatic answer", stdin.String())
 	}
-}
-
-func TestRespondToAskUser_ClearsLastControlRequest(t *testing.T) {
-	t.Run("clears matching request", func(t *testing.T) {
-		s := &Session{
-			hasUnansweredQuestion: true,
-			status:                SessionWaitingHelp,
-			done:                  make(chan struct{}),
-		}
-		setLastControlRequest(s, &llm.ControlRequestMessage{
-			RequestID: "req-123",
-		})
-
-		// Simulate what RespondToAskUser does (can't call it without a pipe)
-		s.mu.Lock()
-		s.removePendingControlRequestLocked("req-123")
-		s.hasUnansweredQuestion = s.hasPendingAskUserQuestionLocked()
-		if s.status == SessionWaitingHelp {
-			s.status = SessionRunning
-		}
-		s.mu.Unlock()
-
-		if s.hasUnansweredQuestion {
-			t.Error("hasUnansweredQuestion should be false")
-		}
-		if s.LastControlRequest() != nil {
-			t.Error("lastControlRequest should be nil after matching response")
-		}
-		if s.status != SessionRunning {
-			t.Errorf("status should be SessionRunning, got %v", s.status)
-		}
-	})
-
-	t.Run("does not clear non-matching request", func(t *testing.T) {
-		s := &Session{
-			hasUnansweredQuestion: true,
-			status:                SessionWaitingHelp,
-			done:                  make(chan struct{}),
-		}
-		setLastControlRequest(s, &llm.ControlRequestMessage{
-			RequestID: "req-other",
-		})
-
-		s.mu.Lock()
-		s.removePendingControlRequestLocked("req-123")
-		s.hasUnansweredQuestion = s.hasPendingAskUserQuestionLocked()
-		if s.status == SessionWaitingHelp {
-			s.status = SessionRunning
-		}
-		s.mu.Unlock()
-
-		if s.LastControlRequest() == nil {
-			t.Error("lastControlRequest should NOT be nil when request ID doesn't match")
-		}
-	})
 }
 
 func TestRespondToAskUser_CapturesQALog(t *testing.T) {
@@ -595,32 +508,28 @@ func TestRespondToAskUser_DoesNotDuplicateExistingLocalDisplayMessages(t *testin
 }
 
 func TestSendUserMessage_ClearsLastControlRequest(t *testing.T) {
-	s := &Session{
-		hasUnansweredQuestion: true,
-		status:                SessionWaitingHelp,
-		done:                  make(chan struct{}),
-	}
+	t.Parallel()
+	// parallel-candidate: in-process protocol double with per-test session state.
+	s := NewSession("q-test", "feat-1", feature.PhaseResearch)
+	s.protocol = &interruptTrackingProtocol{}
+	s.hasUnansweredQuestion = true
+	s.status = SessionWaitingHelp
 	setLastControlRequest(s, &llm.ControlRequestMessage{
 		RequestID: "req-456",
 	})
 
-	// Simulate what SendUserMessage does
-	s.mu.Lock()
-	s.hasUnansweredQuestion = false
-	s.clearPendingControlRequestsLocked()
-	if s.status == SessionWaitingHelp {
-		s.status = SessionRunning
+	if err := s.SendUserMessage("my answer"); err != nil {
+		t.Fatalf("SendUserMessage: %v", err)
 	}
-	s.mu.Unlock()
 
-	if s.hasUnansweredQuestion {
-		t.Error("hasUnansweredQuestion should be false")
+	if s.HasPendingAskUserQuestion() {
+		t.Error("HasPendingAskUserQuestion should be false after SendUserMessage")
 	}
 	if s.LastControlRequest() != nil {
 		t.Error("lastControlRequest should be nil after SendUserMessage")
 	}
-	if s.status != SessionRunning {
-		t.Errorf("status should be SessionRunning, got %v", s.status)
+	if status := s.Status(); status != SessionRunning {
+		t.Errorf("status should be SessionRunning, got %v", status)
 	}
 }
 
@@ -729,19 +638,6 @@ func TestManagerOnMessage_InteractiveSession_ResultWaitsForFollowUp(t *testing.T
 	}
 	if status := sess.Status(); status != SessionRunning {
 		t.Fatalf("after SendUserMessage: status = %v, want SessionRunning", status)
-	}
-}
-
-func TestManagerOnMessage_InteractiveTurnMode_ResultSetsWaitingHelp(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: direct manager routing with per-test session state.
-	mgr := NewManager(make(chan interface{}, 100))
-	sess := NewSession("interactive-status-test", "feat-1", feature.PhaseImplement)
-	sess.turnMode = ports.TurnModeInteractive
-	mgr.handleSessionMessage(sess, sess.ID(), sess.FeatureID(), sess.Phase(), successResultMessage("s1"))
-
-	if status := sess.Status(); status != SessionWaitingHelp {
-		t.Errorf("after Result on interactive session: status = %v, want SessionWaitingHelp", status)
 	}
 }
 

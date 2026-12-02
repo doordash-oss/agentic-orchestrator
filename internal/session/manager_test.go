@@ -161,6 +161,9 @@ sleep 30
 	if err != nil {
 		t.Fatalf("starting live session: %v", err)
 	}
+	if got := sess.LogFilePath(); got != logPath {
+		t.Fatalf("LogFilePath() = %q, want the configured log path %q", got, logPath)
+	}
 	waitForMessageCount(t, sess, 2)
 	pidFile, err := ReadPIDFile(filepath.Join(stateDir, pidfileName("feature-1-implement", "")))
 	if err != nil {

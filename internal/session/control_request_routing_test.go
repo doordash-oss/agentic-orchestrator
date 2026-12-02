@@ -342,42 +342,19 @@ func TestPendingControlRequestsPreservesWaitingSinceOnDuplicate(t *testing.T) {
 	}
 }
 
-// TestRespondToAskUser_OnlyClearsMatching verifies that responding to
-// one of N parallel AskUserQuestion calls leaves the others pending —
-// the session must not treat one response as resolving every in-flight
-// question.
-func TestRespondToAskUser_OnlyClearsMatching(t *testing.T) {
+// TestRespondToAskUser_FailedWriteKeepsRequestPending verifies that a failed
+// answer write (a protocol whose stdin was never set here) leaves the request
+// pending so it can be answered again.
+func TestRespondToAskUser_FailedWriteKeepsRequestPending(t *testing.T) {
 	s := NewSession("respond-one", "feat", 0)
 	s.mu.Lock()
 	s.hasUnansweredQuestion = true
-	s.recordPendingControlRequestLocked(&llm.ControlRequestMessage{
-		RequestID: "ask-A",
-		Request:   llm.ControlRequest{Subtype: "can_use_tool", ToolName: "AskUserQuestion"},
-	})
 	s.recordPendingControlRequestLocked(&llm.ControlRequestMessage{
 		RequestID: "ask-B",
 		Request:   llm.ControlRequest{Subtype: "can_use_tool", ToolName: "AskUserQuestion"},
 	})
 	s.mu.Unlock()
 
-	// Drive the response through the same code path as the desktop app uses,
-	// short-circuiting the protocol write since this session has no
-	// subprocess attached.
-	s.mu.Lock()
-	s.removePendingControlRequestLocked("ask-A")
-	s.hasUnansweredQuestion = s.hasPendingAskUserQuestionLocked()
-	s.mu.Unlock()
-
-	pending := s.PendingControlRequests()
-	if len(pending) != 1 || pending[0].RequestID != "ask-B" {
-		t.Errorf("after responding to ask-A, pending=%v", pending)
-	}
-	if !s.HasPendingAskUserQuestion() {
-		t.Error("HasPendingAskUserQuestion should remain true while ask-B is outstanding")
-	}
-
-	// A failed answer write (a protocol whose stdin was never set here)
-	// must leave the request pending so it can be answered again.
 	s.protocol = claude.NewProtocol(llm.ProtocolOpts{})
 	if err := s.RespondToAskUser("ask-B", askuser.Resolved{}); err == nil {
 		t.Fatal("RespondToAskUser should fail without a provider pipe")

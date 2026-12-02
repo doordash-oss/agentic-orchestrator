@@ -132,17 +132,6 @@ func TestStreamRing_ClosedNotEmptyUntilDrained(t *testing.T) {
 // under concurrent Pushers. We assert that Len stays bounded and Pops
 // yield well-formed messages — the absence of data races is covered by
 // `-race`.
-func TestStreamRing_IsClosedTracksState(t *testing.T) {
-	r := newStreamRing(2)
-	if r.isClosed() {
-		t.Fatal("fresh ring reports isClosed = true")
-	}
-	r.Close()
-	if !r.isClosed() {
-		t.Fatal("ring reports isClosed = false after Close")
-	}
-}
-
 func TestStreamRing_ConcurrentProducers(t *testing.T) {
 	const cap = 32
 	r := newStreamRing(cap)

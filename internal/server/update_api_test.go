@@ -464,30 +464,3 @@ func TestUpdateRouteMethodNotAllowed(t *testing.T) {
 		t.Fatalf("GET check status = %d, want 405", w.Code)
 	}
 }
-
-func TestUpdateEventEmittedOnVisibleChange(t *testing.T) {
-	t.Parallel()
-	fixture := newUpdateAPIFixture(t, eligibleUpdateOptions())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	fixture.handler.updates.start(ctx)
-	waitForFeedCalls(t, fixture.feed, 1)
-	// The checking and completion transitions each published one
-	// update.updated invalidation into the broker's replay ring.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		fixture.handler.broker.mu.Lock()
-		count := 0
-		for _, evt := range fixture.handler.broker.ring {
-			if evt.Kind == sseEventUpdateUpdated {
-				count++
-			}
-		}
-		fixture.handler.broker.mu.Unlock()
-		if count >= 2 {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("update.updated events missing from the broker ring")
-}

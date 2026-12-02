@@ -414,9 +414,9 @@ func TestUpdateInstallStopBlockersAfterStagingAbortCleanly(t *testing.T) {
 		snapshot.Error.Code != string(errcat.UpdateBlockedActiveWork) {
 		t.Fatalf("snapshot = %s err = %+v, want failed update_blocked_active_work", snapshot.Status, snapshot.Error)
 	}
-	if !findObservedSnapshot(recorder, "install_blocked_active_work") {
-		t.Fatalf("observed = %v, want the blocked result", recorderObserved(recorder))
-	}
+	// The worker clears the operation before publishing its observation.
+	waitInstallCond(t, 5*time.Second, func() bool { return findObservedSnapshot(recorder, "install_blocked_active_work") },
+		"blocked result never observed")
 }
 
 func recorderObserved(recorder *transitionRecorder) []observedUpdate {
@@ -488,9 +488,9 @@ func TestUpdateInstallStopClosedRecheckBlockerAborts(t *testing.T) {
 	if admission.Closed() {
 		t.Fatal("the gate must be released after the closed-admission recheck aborts")
 	}
-	if !findObservedSnapshot(recorder, "install_blocked_active_work") {
-		t.Fatalf("observed = %v, want the blocked result", recorderObserved(recorder))
-	}
+	// The worker clears the operation before publishing its observation.
+	waitInstallCond(t, 5*time.Second, func() bool { return findObservedSnapshot(recorder, "install_blocked_active_work") },
+		"blocked result never observed")
 }
 
 // --- Task 2: authorized stopping before guarded replacement ---
@@ -637,9 +637,8 @@ func TestUpdateInstallStopUnidentifiableWorkBlocks(t *testing.T) {
 	if got := stager.cleanupCalls(); got < 1 {
 		t.Fatalf("cleanup calls = %d, want owned staging cleaned", got)
 	}
-	if admission.Closed() {
-		t.Fatal("the gate must be released after the abort")
-	}
+	// The worker clears the operation before reopening admission.
+	waitInstallCond(t, 5*time.Second, func() bool { return !admission.Closed() }, "the gate must be released after the abort")
 	snapshot := coordinator.snapshot()
 	if snapshot.Status != UpdateSnapshotStatusFailed || snapshot.Error == nil ||
 		snapshot.Error.Code != string(errcat.UpdateBlockedActiveWork) {
@@ -761,9 +760,9 @@ func TestUpdateInstallStopFailureAbortsReplacement(t *testing.T) {
 	if got := stager.cleanupCalls(); got < 1 {
 		t.Fatalf("cleanup calls = %d, want owned staging cleaned", got)
 	}
-	if admission.Closed() {
-		t.Fatal("the gate must be released after the abort")
-	}
+	// The worker clears the operation before reopening admission and
+	// publishing its observation.
+	waitInstallCond(t, 5*time.Second, func() bool { return !admission.Closed() }, "the gate must be released after the abort")
 	snapshot := coordinator.snapshot()
 	if snapshot.Status != UpdateSnapshotStatusFailed || snapshot.Error == nil ||
 		snapshot.Error.Code != string(errcat.UpdateBlockedActiveWork) {
@@ -776,9 +775,8 @@ func TestUpdateInstallStopFailureAbortsReplacement(t *testing.T) {
 	if len(diagnostics) > 512 {
 		t.Fatalf("diagnostics = %q, want the bounded sanitized stop context", diagnostics)
 	}
-	if !findObservedSnapshot(recorder, "install_stop_failed") {
-		t.Fatalf("observed = %v, want the stop-failure result", recorderObserved(recorder))
-	}
+	waitInstallCond(t, 5*time.Second, func() bool { return findObservedSnapshot(recorder, "install_stop_failed") },
+		"stop-failure result never observed")
 	// A fresh consented request can retry after the failure settles.
 	coordinator.performCheck(context.Background(), "explicit")
 	if refusal := requestStopInstall(t, coordinator, true); refusal != nil {
@@ -1019,10 +1017,10 @@ func TestRestartAfterStopFailureIsNotStoppedByStaleWork(t *testing.T) {
 		t.Fatalf("stop install refused: %v", refusal)
 	}
 	waitInstallCond(t, 5*time.Second, func() bool { return installOpCleared(coordinator) }, "failed operation never settled")
-	// The gate is released; fresh work is admitted again.
-	if got := admission.openCallsN(); got < 1 {
-		t.Fatalf("open calls = %d, want the gate released after the failure", got)
-	}
+	// The gate is released (after the operation clears); fresh work is
+	// admitted again.
+	waitInstallCond(t, 5*time.Second, func() bool { return admission.openCallsN() >= 1 },
+		"the gate was never released after the failure")
 	// A supervisor started after the gate release must not be ended: the
 	// settled worker made its last dispatch before failing, and nothing
 	// dispatches afterwards.

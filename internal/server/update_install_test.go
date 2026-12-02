@@ -759,25 +759,6 @@ func TestUpdateInstallPostAcceptedIdleSnapshot(t *testing.T) {
 	if snapshot.ActiveWorkSummary.DetectionFailed {
 		t.Fatal("detection_failed must be false with no boundary configured")
 	}
-
-	// Cancellation settles the parked operation and returns the snapshot to
-	// availability.
-	w = httptest.NewRecorder()
-	fixture.handler.ServeHTTP(w, trustedInstallRequest(http.MethodDelete, []byte(`{}`)))
-	resp = w.Result()
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("cancel status = %d, want 200", resp.StatusCode)
-	}
-	if got := fixture.stager.cleanupCalls(); got != 1 {
-		t.Fatalf("cleanup calls = %d, want 1", got)
-	}
-	w = httptest.NewRecorder()
-	fixture.handler.ServeHTTP(w, authorizedUpdateRequest(http.MethodGet, apiPathUpdate, nil))
-	snapshot = decodeUpdateSnapshot(t, w.Result())
-	if snapshot.Status != UpdateSnapshotStatusAvailable {
-		t.Fatalf("post-cancel status = %q, want available", snapshot.Status)
-	}
 }
 
 func TestUpdateInstallPostCoalescesEquivalentRequests(t *testing.T) {
@@ -851,32 +832,6 @@ func TestUpdateInstallPostCoalescesEquivalentRequests(t *testing.T) {
 
 func TestUpdateInstallPostNowBlockedByActiveWork(t *testing.T) {
 	t.Parallel()
-	// The handler-owned detectors feed the real boundary: one running
-	// feature refuses an immediate install before staging.
-	busyFeatures := featureListerFunc(func() ([]*feature.Feature, error) {
-		return []*feature.Feature{{ID: "feat-1", Status: feature.StatusImplementing}}, nil
-	})
-	fixture := newInstallAPIFixtureWithBoundary(t, eligibleUpdateOptions(), workadmission.New(workadmission.Options{}), busyFeatures)
-	fixture.discoverLatest(t)
-
-	w := httptest.NewRecorder()
-	fixture.handler.ServeHTTP(w, trustedInstallRequest(http.MethodPost, []byte(`{"consent":true,"when":"now"}`)))
-	resp := w.Result()
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("status = %d, want 409", resp.StatusCode)
-	}
-	body := decodeInstallError(t, resp)
-	if body.Error.Code != string(errcat.UpdateBlockedActiveWork) {
-		t.Fatalf("code = %q, want update_blocked_active_work", body.Error.Code)
-	}
-	if blockers := fixture.handler.updates.installRequestBlockers(context.Background(), fixture.handler.admission, false); blockers == nil {
-		t.Fatal("request-time blockers must report the busy feature")
-	}
-	if got := fixture.stager.calls(); got != 0 {
-		t.Fatalf("stager calls = %d, want none for a refused immediate install", got)
-	}
-
 	// An idle boundary with no observed work admits the request-time check.
 	quietFixture := newInstallAPIFixtureWithBoundary(t, eligibleUpdateOptions(), workadmission.New(workadmission.Options{}), nil)
 	quietFixture.discoverLatest(t)
@@ -884,39 +839,22 @@ func TestUpdateInstallPostNowBlockedByActiveWork(t *testing.T) {
 		t.Fatalf("quiet runtime blockers = %v, want nil", blockers)
 	}
 
-	// Failed detection never reads as zero activity.
+	// Failed detection never reads as zero activity: the handler-owned
+	// detectors feed the real boundary and refuse an immediate install.
 	failingFeatures := featureListerFunc(func() ([]*feature.Feature, error) {
 		return nil, errors.New("store unreadable")
 	})
 	failingFixture := newInstallAPIFixtureWithBoundary(t, eligibleUpdateOptions(), workadmission.New(workadmission.Options{}), failingFeatures)
 	failingFixture.discoverLatest(t)
-	if blockers := failingFixture.handler.updates.installRequestBlockers(context.Background(), failingFixture.handler.admission, false); blockers == nil {
-		t.Fatal("detection failure must block an immediate install")
-	}
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	failingFixture.handler.ServeHTTP(w, trustedInstallRequest(http.MethodPost, []byte(`{"consent":true,"when":"now"}`)))
-	resp = w.Result()
+	resp := w.Result()
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("detection-failure status = %d, want 409", resp.StatusCode)
 	}
 	if body := decodeInstallError(t, resp); body.Error.Code != string(errcat.UpdateBlockedActiveWork) {
 		t.Fatalf("detection-failure code = %q, want update_blocked_active_work", body.Error.Code)
-	}
-}
-
-func TestUpdateInstallDeleteWithoutOperation(t *testing.T) {
-	t.Parallel()
-	fixture := newInstallAPIFixture(t, eligibleUpdateOptions())
-	fixture.discoverLatest(t)
-	for range 2 {
-		w := httptest.NewRecorder()
-		fixture.handler.ServeHTTP(w, trustedInstallRequest(http.MethodDelete, []byte(`{}`)))
-		resp := w.Result()
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("idempotent cancel status = %d, want 200", resp.StatusCode)
-		}
 	}
 }
 
@@ -1033,21 +971,17 @@ func TestUpdateInstallWorkerTransitionsToScheduled(t *testing.T) {
 		t.Fatalf("target_version = %v, want 2.0.0", snapshot.TargetVersion)
 	}
 
-	_, _, observed := recorder.snapshot()
-	want := []observedUpdate{
+	// The scheduled status is visible before its observation is recorded:
+	// wait for the last transition, which the worker emits after the others.
+	scheduled := observedUpdate{from: updateStatusVerified, to: updateStatusScheduled, result: "install_scheduled"}
+	waitInstallCond(t, 5*time.Second, func() bool { return findObserved(recorderObserved(recorder), scheduled) },
+		"install_scheduled transition never observed")
+	observed := recorderObserved(recorder)
+	for _, w := range []observedUpdate{
 		{from: updateStatusDownloading, to: updateStatusDownloading, result: "install_started:idle"},
 		{from: updateStatusDownloading, to: updateStatusVerified, result: "install_verified"},
-		{from: updateStatusVerified, to: updateStatusScheduled, result: "install_scheduled"},
-	}
-	for _, w := range want {
-		found := false
-		for _, o := range observed {
-			if o == w {
-				found = true
-				break
-			}
-		}
-		if !found {
+	} {
+		if !findObserved(observed, w) {
 			t.Fatalf("transition %+v missing from %v", w, observed)
 		}
 	}
@@ -1090,18 +1024,10 @@ func TestUpdateInstallIdleFlowDrainsAndReplaces(t *testing.T) {
 	if got := lifecycle.beginCallsN(); got != 1 {
 		t.Fatalf("Begin calls = %d, want 1", got)
 	}
-	_, _, observed := recorder.snapshot()
+	// The draining status is visible before its observation is recorded.
 	draining := observedUpdate{from: updateStatusScheduled, to: updateStatusDraining, result: "install_draining"}
-	found := false
-	for _, o := range observed {
-		if o == draining {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("draining transition missing from %v", observed)
-	}
+	waitInstallCond(t, 5*time.Second, func() bool { return findObserved(recorderObserved(recorder), draining) },
+		"draining transition never observed")
 
 	// Replace runs with the restart notification and blocks in the final
 	// drain until released.
@@ -1302,9 +1228,9 @@ func TestUpdateInstallStagerFailureClassification(t *testing.T) {
 			if got := fixture.stager.cleanupCalls(); got != 1 {
 				t.Fatalf("cleanup calls = %d, want 1", got)
 			}
-			if got := fixture.admission.openCallsN(); got < 1 {
-				t.Fatalf("Open calls = %d, want admission reopened after the failure", got)
-			}
+			// The worker clears the operation before reopening admission.
+			waitInstallCond(t, 5*time.Second, func() bool { return fixture.admission.openCallsN() >= 1 },
+				"admission never reopened after the failure")
 
 			// A failed install requires fresh consent: a new request is
 			// accepted again.

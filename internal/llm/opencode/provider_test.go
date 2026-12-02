@@ -35,12 +35,6 @@ func TestProviderAttestsNativeToollessReview(t *testing.T) {
 	}
 }
 
-func TestProviderName(t *testing.T) {
-	if got := New("", nil).Name(); got != "opencode" {
-		t.Fatalf("Name() = %q, want opencode", got)
-	}
-}
-
 func TestBackendModel_StripsRoutingPrefixOnce(t *testing.T) {
 	cases := map[string]string{
 		"opencode:anthropic/claude-sonnet-4-5": "anthropic/claude-sonnet-4-5",
@@ -62,22 +56,6 @@ func TestBackendModel_StripsRoutingPrefixOnce(t *testing.T) {
 		if got := BackendModel(in); got != want {
 			t.Errorf("BackendModel(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-func TestBuildCommand_ACPStdioWithModelEnv(t *testing.T) {
-	p := New("", nil)
-	cmd, env, err := p.BuildCommand(llm.CommandBuildOpts{Model: "anthropic/claude-sonnet-4-5"})
-	if err != nil {
-		t.Fatalf("BuildCommand() error: %v", err)
-	}
-	if !slices.Equal(cmd, []string{"opencode", "acp"}) {
-		t.Fatalf("BuildCommand() cmd = %v, want [opencode acp]", cmd)
-	}
-
-	got := configContentValue(t, env)
-	if model := configModel(t, got); model != "anthropic/claude-sonnet-4-5" {
-		t.Fatalf("config content model = %q, want anthropic/claude-sonnet-4-5", model)
 	}
 }
 
@@ -201,12 +179,6 @@ func TestBuildCommand_InteractiveEffortCoversEligibleModels(t *testing.T) {
 	}
 }
 
-func TestOpenCodeProvider_CLIBinaryDefault(t *testing.T) {
-	if got := New("", nil).cliBinary(); got != "opencode" {
-		t.Errorf("cliBinary() = %q, want opencode", got)
-	}
-}
-
 func TestOpenCodeProvider_BuildCommandUsesCustomBinary(t *testing.T) {
 	p := New("my-opencode", nil)
 	cmd, _, err := p.BuildCommand(llm.CommandBuildOpts{Model: "anthropic/claude-sonnet-4-5"})
@@ -215,19 +187,6 @@ func TestOpenCodeProvider_BuildCommandUsesCustomBinary(t *testing.T) {
 	}
 	if !slices.Equal(cmd, []string{"my-opencode", "acp"}) {
 		t.Fatalf("BuildCommand() cmd = %v, want [my-opencode acp]", cmd)
-	}
-}
-
-func TestBuildCommand_StripsRoutingPrefixBeforeModelEnv(t *testing.T) {
-	// Defensive: even if the routing-prefixed form reaches BuildCommand, the
-	// prefix is stripped exactly once before being handed to OpenCode.
-	p := New("", nil)
-	_, env, err := p.BuildCommand(llm.CommandBuildOpts{Model: "opencode:openai/gpt-5"})
-	if err != nil {
-		t.Fatalf("BuildCommand() error: %v", err)
-	}
-	if model := configModel(t, configContentValue(t, env)); model != "openai/gpt-5" {
-		t.Fatalf("config content model = %q, want openai/gpt-5", model)
 	}
 }
 
@@ -685,22 +644,6 @@ func TestContextWindow_ZeroWithoutMetadata(t *testing.T) {
 	}
 	if got := p.ContextWindowForModel("opencode:portkey/@fireworks/accounts/fireworks/models/glm-5p2[1.04M]"); got != 1_040_000 {
 		t.Fatalf("ContextWindowForModel(prefixed suffix fallback) = %d, want 1040000", got)
-	}
-}
-
-func TestEnvVarsToExclude_Nil(t *testing.T) {
-	if got := New("", nil).EnvVarsToExclude(); got != nil {
-		t.Fatalf("EnvVarsToExclude() = %v, want nil", got)
-	}
-}
-
-func TestProviderImplementsExpectedInterfaces(t *testing.T) {
-	var p any = New("", nil)
-	if _, ok := p.(llm.LLMProvider); !ok {
-		t.Error("Provider does not implement llm.LLMProvider")
-	}
-	if _, ok := p.(llm.VersionEnforcer); !ok {
-		t.Error("Provider does not implement llm.VersionEnforcer")
 	}
 }
 

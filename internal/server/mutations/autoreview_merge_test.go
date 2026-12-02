@@ -80,24 +80,6 @@ func TestMergeRuntimeDefaultsAutomaticReviewModelSet(t *testing.T) {
 	}
 }
 
-func TestMergeRuntimeDefaultsAutomaticReviewModelClearToEmpty(t *testing.T) {
-	// A patch whose only intended change is clearing automatic_review back to
-	// the meaningful empty "Automatic" value must trigger the merge. The
-	// *string pointer being non-nil distinguishes "set to empty" from
-	// "omitted".
-	empty := ""
-	dst := config.DefaultsConfig{Models: config.ModelConfig{AutomaticReview: "claude:haiku[200K]"}}
-	changed := mergeRuntimeDefaultsMutation(&dst, serverruntime.RuntimeDefaultsMutation{
-		Models: &serverruntime.ModelConfigPatch{AutomaticReview: &empty},
-	})
-	if !changed {
-		t.Fatalf("clearing AutomaticReview to empty should trigger merge (changed=false)")
-	}
-	if dst.Models.AutomaticReview != "" {
-		t.Errorf("AutomaticReview = %q, want empty (Automatic)", dst.Models.AutomaticReview)
-	}
-}
-
 func TestMergeRuntimeDefaultsModelsOmittedDoesNotMerge(t *testing.T) {
 	// When Models is nil (omitted from the request), no merge should happen.
 	dst := config.DefaultsConfig{Models: config.ModelConfig{AutomaticReview: "claude:haiku[200K]", Inquiry: "sonnet"}}

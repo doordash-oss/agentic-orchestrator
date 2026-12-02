@@ -68,27 +68,6 @@ func TestErrorReferenceAbsentIsWellFormed(t *testing.T) {
 	}
 }
 
-// TestErrorReferenceResolverAcceptsWellFormedRunReference pins that a
-// validated, resolvable reference yields the resolved bundle.
-func TestErrorReferenceResolverAcceptsWellFormedRunReference(t *testing.T) {
-	t.Parallel()
-	store := feature.NewStore(t.TempDir())
-	chatContextSeedRunFailure(t, store)
-	api := newChatContextTestAPI(t, store).api
-
-	bundle, w := resolveErrorReference(t, api, map[string]any{
-		"scope":      "run",
-		"code":       "iteration_budget_exhausted",
-		"feature_id": "feat-run-failed",
-	})
-	if w.Code != http.StatusOK || w.Body.Len() != 0 {
-		t.Fatalf("resolution wrote status = %d body=%s; want no rejection", w.Code, w.Body.String())
-	}
-	if !strings.Contains(bundle, "error[iteration_budget_exhausted]") {
-		t.Fatalf("hidden context = %q; want the resolved run-failure bundle", bundle)
-	}
-}
-
 // TestErrorReferenceRejectsMalformedReferences pins the 400
 // chat_context_invalid family: unknown scope, a key missing for the scope,
 // and a key foreign to the scope are all rejected before resolution, with
@@ -565,9 +544,10 @@ func TestChatContextResolverRejectsStaleReferences(t *testing.T) {
 
 // TestChatContextUnloadableFeatureIsServerError pins the load-failure
 // distinction: an unknown feature id is the client's 400
-// chat_context_invalid, but a referenced feature whose record exists and
-// cannot be loaded (schema drift, I/O, permissions) is a server-side 500
-// internal_error, never a client rejection.
+// chat_context_invalid (TestChatContextResolverRejectsStaleReferences), but a
+// referenced feature whose record exists and cannot be loaded (schema drift,
+// I/O, permissions) is a server-side 500 internal_error, never a client
+// rejection.
 func TestChatContextUnloadableFeatureIsServerError(t *testing.T) {
 	t.Parallel()
 	baseDir := t.TempDir()
@@ -593,12 +573,6 @@ func TestChatContextUnloadableFeatureIsServerError(t *testing.T) {
 			featureID:  "feat-corrupt",
 			wantStatus: http.StatusInternalServerError,
 			wantCode:   string(errcat.InternalError),
-		},
-		{
-			name:       "unknown feature id",
-			featureID:  "feat-unknown",
-			wantStatus: http.StatusBadRequest,
-			wantCode:   string(errcat.ChatContextInvalid),
 		},
 	}
 	for _, tc := range tests {

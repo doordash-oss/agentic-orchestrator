@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,24 +106,27 @@ func TestSessionOutputStreamReincludesMutatingTailRow(t *testing.T) {
 		DisableHostValidation: true,
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1/output/stream?from=0", nil)
-	w := httptest.NewRecorder()
-
+	rec := newStreamRecorder()
 	done := make(chan struct{})
 	go func() {
-		handler.ServeHTTP(w, req)
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1/output/stream?from=0", nil))
 		close(done)
 	}()
 
-	// Give the handler time to emit the first (partial) row, then mutate the
-	// tail in place (the production path: a final assistant message replaces
-	// the in-flight streaming partial) and mark the session finished so the
-	// handler terminates.
-	time.Sleep(300 * time.Millisecond)
+	// Once the first (partial) row is on the wire, mutate the tail in place
+	// (the production path: a final assistant message replaces the in-flight
+	// streaming partial) and mark the session finished so the handler
+	// terminates.
+	waitForStreamBody(t, rec, "initial partial row", func(body string) bool {
+		return strings.Contains(body, `"text":"partial"`)
+	})
 	log.UpdateLastAssistantPartial(llm.SDKMessage{Type: roleAssistant, Assistant: &llm.AssistantMessage{
 		Type:    roleAssistant,
 		Message: llm.ConversationMsg{Role: roleAssistant, Content: []llm.ContentBlock{{Type: blockTypeText, Text: "final"}}},
 	}})
+	waitForStreamBody(t, rec, "re-sent mutated tail row (index re-included on tick)", func(body string) bool {
+		return strings.Contains(body, `"text":"final"`)
+	})
 	sess.active.Store(false)
 
 	select {
@@ -131,13 +135,7 @@ func TestSessionOutputStreamReincludesMutatingTailRow(t *testing.T) {
 		t.Fatal("handler did not terminate after session finished")
 	}
 
-	got := w.Body.String()
-	if !strings.Contains(got, `"text":"partial"`) {
-		t.Fatalf("stream missing initial partial row:\n%s", got)
-	}
-	if !strings.Contains(got, `"text":"final"`) {
-		t.Fatalf("stream missing re-sent mutated tail row (index re-included on tick):\n%s", got)
-	}
+	got := rec.body()
 	if !strings.Contains(got, "event: session.output.done") {
 		t.Fatalf("stream missing terminal event:\n%s", got)
 	}
@@ -152,28 +150,82 @@ func newActiveStreamSession(log *session.MessageLog) *raceSafeActiveSessionView 
 	return sess
 }
 
+// streamRecorder is a ResponseRecorder whose body can be read while the
+// handler is still writing to it, so a test can poll for SSE frames.
+type streamRecorder struct {
+	mu     sync.Mutex
+	header http.Header
+	buf    strings.Builder
+}
+
+func newStreamRecorder() *streamRecorder { return &streamRecorder{header: http.Header{}} }
+
+func (r *streamRecorder) Header() http.Header { return r.header }
+
+func (r *streamRecorder) WriteHeader(int) {}
+
+func (r *streamRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.Write(p)
+}
+
+func (r *streamRecorder) Flush() {}
+
+func (r *streamRecorder) body() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.String()
+}
+
+// waitForStreamBody polls the live stream body until cond holds.
+func waitForStreamBody(t *testing.T, rec *streamRecorder, what string, cond func(body string) bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond(rec.body()) {
+		if time.Now().After(deadline) {
+			t.Fatalf("stream never showed %s:\n%s", what, rec.body())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+const keepaliveComment = ": keepalive\n\n"
+
+// waitForIdleTicks waits until the stream has written n keepalive comments
+// after marker. With heartbeat_ms at its floor every idle poll tick writes
+// one, so this proves n ticks passed without a resend. It returns early if
+// marker is sent again, leaving the caller's frame counts to report it.
+func waitForIdleTicks(t *testing.T, rec *streamRecorder, marker string, n int) {
+	t.Helper()
+	waitForStreamBody(t, rec, fmt.Sprintf("%d keepalive comments after %s", n, marker), func(body string) bool {
+		at := strings.Index(body, marker)
+		return at >= 0 && (strings.Count(body[at:], keepaliveComment) >= n || strings.Count(body, marker) > 1)
+	})
+}
+
 // runOutputStream serves path against sess, calls during while the stream is
 // live, then ends the session and returns the full body.
-func runOutputStream(t *testing.T, sess *raceSafeActiveSessionView, path string, during func()) string {
+func runOutputStream(t *testing.T, sess *raceSafeActiveSessionView, path string, during func(rec *streamRecorder)) string {
 	t.Helper()
 	handler := NewHandler(HandlerOptions{
 		Sessions:              fakeSessionManager{views: []ports.SessionView{sess}},
 		DisableHostValidation: true,
 	})
-	w := httptest.NewRecorder()
+	rec := newStreamRecorder()
 	done := make(chan struct{})
 	go func() {
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		close(done)
 	}()
-	during()
+	during(rec)
 	sess.active.Store(false)
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("handler did not terminate after session finished")
 	}
-	return w.Body.String()
+	return rec.body()
 }
 
 func outputFrameCount(body string, index int) int {
@@ -200,8 +252,9 @@ func TestSessionOutputStreamSendsIdleRowsOnce(t *testing.T) {
 				log.Append(assistantText(text))
 			}
 			sess := newActiveStreamSession(log)
-			body := runOutputStream(t, sess, fmt.Sprintf("/api/v1/sessions/sess-1/output/stream?from=%d", tc.from), func() {
-				time.Sleep(time.Second)
+			path := fmt.Sprintf("/api/v1/sessions/sess-1/output/stream?from=%d&heartbeat_ms=10", tc.from)
+			body := runOutputStream(t, sess, path, func(rec *streamRecorder) {
+				waitForIdleTicks(t, rec, `"text":"c"`, 2)
 			})
 			for index, want := range tc.want {
 				if got := outputFrameCount(body, index); got != want {
@@ -226,14 +279,20 @@ func TestSessionOutputStreamResendsTailOncePerChange(t *testing.T) {
 	}
 	log.Append(partial("one"))
 	sess := newActiveStreamSession(log)
-	body := runOutputStream(t, sess, "/api/v1/sessions/sess-1/output/stream?from=0", func() {
-		time.Sleep(600 * time.Millisecond)
+	body := runOutputStream(t, sess, "/api/v1/sessions/sess-1/output/stream?from=0&heartbeat_ms=10", func(rec *streamRecorder) {
+		sent := func(text string) {
+			t.Helper()
+			waitForStreamBody(t, rec, fmt.Sprintf("row text %q", text), func(body string) bool {
+				return strings.Contains(body, fmt.Sprintf(`"text":%q`, text))
+			})
+		}
+		sent("one")
 		log.UpdateLastAssistantPartial(partial("two"))
-		time.Sleep(600 * time.Millisecond)
+		sent("two")
 		log.UpdateLastAssistantPartial(assistantText("three"))
-		time.Sleep(600 * time.Millisecond)
+		sent("three")
 		log.Append(assistantText("four"))
-		time.Sleep(600 * time.Millisecond)
+		waitForIdleTicks(t, rec, `"text":"four"`, 1)
 	})
 	if got := outputFrameCount(body, 0); got != 3 {
 		t.Errorf("row 0 sent %d times; want 3 (initial + two changes)\n%s", got, body)
@@ -245,23 +304,6 @@ func TestSessionOutputStreamResendsTailOncePerChange(t *testing.T) {
 		if got := strings.Count(body, fmt.Sprintf(`"text":%q`, text)); got != 1 {
 			t.Errorf("text %q sent %d times; want 1\n%s", text, got, body)
 		}
-	}
-}
-
-func TestSessionOutputStreamSendsKeepaliveWhenIdle(t *testing.T) {
-	t.Parallel()
-
-	log := session.NewMessageLog()
-	log.Append(assistantText("a"))
-	sess := newActiveStreamSession(log)
-	body := runOutputStream(t, sess, "/api/v1/sessions/sess-1/output/stream?from=0&heartbeat_ms=100", func() {
-		time.Sleep(700 * time.Millisecond)
-	})
-	if !strings.Contains(body, ": keepalive\n\n") {
-		t.Fatalf("idle stream missing keepalive comment:\n%s", body)
-	}
-	if got := outputFrameCount(body, 0); got != 1 {
-		t.Errorf("row 0 sent %d times; want 1\n%s", got, body)
 	}
 }
 

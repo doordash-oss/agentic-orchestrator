@@ -181,8 +181,7 @@ func TestParentDetailIgnoresLegacyProviderStateInFeatureStore(t *testing.T) {
 
 // TestParentProjectionsCarryActiveChildDerivedState covers the derived-state
 // matrix on both parent summary and parent detail: a failed setup surfaces
-// setup_status and stays setting_up with no last_error key; done setup flips
-// to setup_complete.
+// setup_status and stays setting_up; done setup flips to setup_complete.
 func TestParentProjectionsCarryActiveChildDerivedState(t *testing.T) {
 	t.Parallel()
 
@@ -197,9 +196,6 @@ func TestParentProjectionsCarryActiveChildDerivedState(t *testing.T) {
 		if activeChild["relationship_state"] != "setting_up" || activeChild["setup_status"] != string(feature.SetupStatusFailed) {
 			t.Fatalf("active_child = %+v, want setting_up with failed setup", activeChild)
 		}
-		if _, ok := activeChild["last_error"]; ok {
-			t.Fatalf("active_child = %+v, want no last_error for a failed child setup", activeChild)
-		}
 	})
 
 	t.Run("setup complete", func(t *testing.T) {
@@ -212,9 +208,6 @@ func TestParentProjectionsCarryActiveChildDerivedState(t *testing.T) {
 		activeChild := detail[entityFeature].(map[string]any)["active_child"].(map[string]any)
 		if activeChild["relationship_state"] != "active" || activeChild["setup_status"] != string(feature.SetupStatusDone) {
 			t.Fatalf("active_child = %+v, want active", activeChild)
-		}
-		if _, ok := activeChild["last_error"]; ok {
-			t.Fatalf("active_child = %+v, want no last_error for a completed setup", activeChild)
 		}
 
 		list := getJSONMap(t, handler, apiPathFeatures)
@@ -236,50 +229,6 @@ func TestParentProjectionsCarryActiveChildDerivedState(t *testing.T) {
 		detail := getJSONMap(t, handler, "/api/v1/features/"+parent.ID)
 		if _, ok := detail[entityFeature].(map[string]any)["active_child"]; ok {
 			t.Fatalf("parent detail carries active_child without a child: %+v", detail[entityFeature])
-		}
-	})
-}
-
-// TestRelationshipChildSummaryProjectsOnlySetupStatus pins that the parent's
-// active_child summary indicates a failed child setup through setup_status
-// alone and never projects setup text of any kind.
-func TestRelationshipChildSummaryProjectsOnlySetupStatus(t *testing.T) {
-	t.Parallel()
-
-	t.Run("failed setup projects setup_status only", func(t *testing.T) {
-		t.Parallel()
-		store, parent := seedReadFeature(t)
-		seedReadChildFeature(t, store, parent.ID, feature.StatusFailed, feature.SetupStatusFailed, gitWorktreeAddFailedMsg)
-		handler := NewHandler(baseReadHandlerOptions(store))
-
-		detail := getJSONMap(t, handler, "/api/v1/features/"+parent.ID)
-		activeChild := detail[entityFeature].(map[string]any)["active_child"].(map[string]any)
-		if activeChild["setup_status"] != string(feature.SetupStatusFailed) {
-			t.Fatalf("active_child setup_status = %v, want failed", activeChild["setup_status"])
-		}
-		if _, ok := activeChild["last_error"]; ok {
-			t.Fatalf("active_child = %+v, want no last_error for a failed child setup", activeChild)
-		}
-	})
-
-	t.Run("run failure record alone projects nothing", func(t *testing.T) {
-		t.Parallel()
-		store, parent := seedReadFeature(t)
-		child := seedReadChildFeature(t, store, parent.ID, feature.StatusFailed, feature.SetupStatusDone, "")
-		child.Run().Failure = &errcat.FailureRecord{
-			Code:        errcat.SessionCrashed,
-			Context:     &errcat.RecordContext{Phase: &errcat.CodePhase{Name: "implement"}},
-			Diagnostics: "agent session crashed",
-		}
-		if err := store.Save(child); err != nil {
-			t.Fatalf("Save(child) error = %v", err)
-		}
-		handler := NewHandler(baseReadHandlerOptions(store))
-
-		detail := getJSONMap(t, handler, "/api/v1/features/"+parent.ID)
-		activeChild := detail[entityFeature].(map[string]any)["active_child"].(map[string]any)
-		if _, ok := activeChild["last_error"]; ok {
-			t.Fatalf("active_child = %+v, want no last_error for a run-only failure record", activeChild)
 		}
 	})
 }

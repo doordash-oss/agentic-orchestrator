@@ -14,18 +14,25 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { useCallback, useRef, useState } from 'react';
 import type { SupervisorBackgroundTask } from '../../../../shared/ipc';
+import { ChevronDownIcon } from '../../components/icons';
+import { ToolbarPopover, ToolbarPopoverAnchor } from '../../components/ToolbarPopover';
+
+type BackgroundState = SupervisorBackgroundTask['state'];
 
 function backgroundTaskActive(task: SupervisorBackgroundTask): boolean {
   return task.state === 'watching' || task.state === 'running';
 }
 
+function needsAttention(task: SupervisorBackgroundTask): boolean {
+  return task.state === 'interrupted' || task.state === 'failed';
+}
+
 export function backgroundWorkSummary(tasks: readonly SupervisorBackgroundTask[] = []): string {
   const watching = tasks.filter((task) => task.state === 'watching').length;
   const running = tasks.filter((task) => task.state === 'running').length;
-  const attention = tasks.filter(
-    (task) => task.state === 'interrupted' || task.state === 'failed',
-  ).length;
+  const attention = tasks.filter(needsAttention).length;
   return [
     watching === 0 ? '' : `${watching} monitor${watching === 1 ? '' : 's'} watching`,
     running === 0 ? '' : `${running} task${running === 1 ? '' : 's'} running`,
@@ -35,7 +42,21 @@ export function backgroundWorkSummary(tasks: readonly SupervisorBackgroundTask[]
     .join(' · ');
 }
 
-const LABELS: Record<SupervisorBackgroundTask['state'], string> = {
+/** The chip's short form of the summary. */
+function chipLabel(tasks: readonly SupervisorBackgroundTask[]): string {
+  const watching = tasks.filter((task) => task.state === 'watching').length;
+  const running = tasks.filter((task) => task.state === 'running').length;
+  const attention = tasks.filter(needsAttention).length;
+  return [
+    watching === 0 ? '' : `${watching} watching`,
+    running === 0 ? '' : `${running} running`,
+    attention === 0 ? '' : `${attention} need${attention === 1 ? 's' : ''} attention`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+const LABELS: Record<BackgroundState, string> = {
   watching: 'Watching',
   running: 'Running',
   completed: 'Completed',
@@ -44,12 +65,35 @@ const LABELS: Record<SupervisorBackgroundTask['state'], string> = {
   interrupted: 'Interrupted',
 };
 
+/** The conversation task tree's marks; watching holds still between events. */
+const MARKS: Record<BackgroundState, string> = {
+  watching: '●',
+  running: '●',
+  completed: '✓',
+  failed: '✕',
+  stopped: '‖',
+  interrupted: '?',
+};
+
+/** The state that most needs the reader's eye leads the chip. */
+const LEAD_ORDER: readonly BackgroundState[] = [
+  'failed',
+  'interrupted',
+  'running',
+  'watching',
+  'completed',
+  'stopped',
+];
+
 function timestamp(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-/** Lives in the dock, independent of transcript pagination and turn completion. */
+/**
+ * A composer-footer chip that opens the background-work popover; it stays
+ * independent of transcript pagination and turn completion.
+ */
 export function SupervisorBackgroundWork({
   tasks = [],
   onStop,
@@ -59,17 +103,22 @@ export function SupervisorBackgroundWork({
   onStop(task: SupervisorBackgroundTask): void;
   stopDisabled: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dismiss = useCallback(() => setOpen(false), []);
   if (tasks.length === 0) return null;
-  const current = tasks.filter(
-    (task) => backgroundTaskActive(task) || task.state === 'interrupted' || task.state === 'failed',
-  );
+  const current = tasks.filter((task) => backgroundTaskActive(task) || needsAttention(task));
   const recent = tasks.filter((task) => !current.includes(task));
+  const lead = LEAD_ORDER.find((state) => tasks.some((task) => task.state === state)) ?? 'stopped';
   const row = (task: SupervisorBackgroundTask) => (
     <li key={task.id} data-state={task.state} className="supervisor-background__task">
       <details>
         <summary>
-          <span className="supervisor-background__state">{LABELS[task.state]}</span>
+          <span className="supervisor-background__mark" data-state={task.state} aria-hidden="true">
+            {MARKS[task.state]}
+          </span>
           <span className="supervisor-background__title">{task.title}</span>
+          <span className="supervisor-background__state">{LABELS[task.state]}</span>
         </summary>
         <div className="supervisor-background__activity">
           <p>{task.detail}</p>
@@ -94,22 +143,53 @@ export function SupervisorBackgroundWork({
               ))}
             </ol>
           ) : null}
-          {backgroundTaskActive(task) ? (
-            <button type="button" disabled={stopDisabled} onClick={() => onStop(task)}>
-              Ask to stop
-            </button>
-          ) : null}
         </div>
       </details>
+      {backgroundTaskActive(task) ? (
+        <button
+          type="button"
+          className="supervisor-background__stop"
+          aria-label={`Ask to stop ${task.title}`}
+          disabled={stopDisabled}
+          onClick={() => onStop(task)}
+        >
+          Ask to stop
+        </button>
+      ) : null}
     </li>
   );
   return (
-    <section className="supervisor-background" aria-label="Background work">
-      <header>
-        <strong>Background work</strong>
-        <span role="status">{backgroundWorkSummary(tasks) || 'Recent activity'}</span>
-      </header>
-      <div className="supervisor-background__body">
+    <ToolbarPopoverAnchor className="supervisor-background">
+      <button
+        ref={trigger}
+        type="button"
+        className="supervisor-chip__trigger supervisor-background__chip"
+        data-testid="supervisor-background-chip"
+        data-state={lead}
+        data-quiet={current.length === 0}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="supervisor-background-popover"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="sr-only">Background work:</span>{' '}
+        <span className="supervisor-background__mark" data-state={lead} aria-hidden="true">
+          {MARKS[lead]}
+        </span>
+        <span className="supervisor-chip__label">
+          {current.length === 0 ? `${recent.length} finished` : chipLabel(current)}
+        </span>
+        <ChevronDownIcon className="supervisor-chip__chevron" />
+      </button>
+      <ToolbarPopover
+        open={open}
+        id="supervisor-background-popover"
+        className="supervisor-background__popover"
+        label="Background work"
+        anchorRef={trigger}
+        onDismiss={dismiss}
+      >
+        <h2 className="supervisor-chip__heading">Background work</h2>
         {current.length === 0 ? null : <ul>{current.map(row)}</ul>}
         {recent.length === 0 ? null : (
           <details className="supervisor-background__recent">
@@ -117,7 +197,7 @@ export function SupervisorBackgroundWork({
             <ul>{recent.map(row)}</ul>
           </details>
         )}
-      </div>
-    </section>
+      </ToolbarPopover>
+    </ToolbarPopoverAnchor>
   );
 }

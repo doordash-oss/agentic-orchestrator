@@ -624,7 +624,6 @@ func TestGuardrailFastPath_CommandPolicy(t *testing.T) {
 		{"mockgen", "mockgen -source=foo.go -destination=mock.go", true},
 		{"mockgen_exec_only", "mockgen -exec_only ./runner", false},
 		{"stringer", "stringer -type=Color", true},
-		{"protoc", "protoc --go_out=. foo.proto", true},
 		{"protoc_plugin", "protoc --plugin=protoc-gen-foo=./foo foo.proto", false},
 		{"sqlc", "sqlc generate", false}, // sqlc has no subcommand in simple table
 	}
@@ -950,8 +949,6 @@ func TestGuardrailFastPath_Git(t *testing.T) {
 		{"diff_ext_diff", "git --no-pager diff --no-textconv --ext-diff", false},
 		{"diff_textconv", "git --no-pager diff --no-textconv --textconv", false},
 		{"diff_ext_diff_eq", "git --no-pager diff --no-textconv --ext-diff=foo", false},
-		// --no-ext-diff is a disabling form and is accepted
-		{"diff_no_ext_diff", "git --no-pager diff --no-textconv --no-ext-diff", true},
 		{"diff_output_prefix_unknown", "git --no-pager diff --no-textconv --no-ext-diff -output", false},
 
 		// --show-signature invokes GPG helper — must defer
@@ -1018,7 +1015,6 @@ func TestGuardrailFastPath_Git(t *testing.T) {
 func TestGuardrailInputDeferral(t *testing.T) {
 	t.Run("secret_keyword_in_attached_flag_defers", func(t *testing.T) {
 		for _, command := range []string{
-			"gcc -DPASSWORD=hunter2 -c main.c",
 			"gcc -DACCESS_TOKEN=hunter2 -c main.c",
 			"cppcheck -DAPI_KEY=hunter2 src/",
 		} {

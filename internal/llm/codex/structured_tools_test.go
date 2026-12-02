@@ -310,26 +310,13 @@ func TestThreadContractWriteFailureReleasesHandshake(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "codex-contracts"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := NewProtocol(llm.ProtocolOpts{StructuredCompletion: true, StateDir: dir})
-	var buf bytes.Buffer
-	p.SetStdin(&buf)
-	if err := p.sendInitialize(); err != nil {
-		t.Fatal(err)
-	}
-	msg, emit, handled := p.handleResponse(2, json.RawMessage(`{"thread":{"id":"fresh-thread"}}`), nil)
-	if !emit || !handled || msg.Result == nil || !msg.Result.IsError {
-		t.Fatalf("contract write failure not reported: emit=%v handled=%v msg=%+v", emit, handled, msg)
-	}
-	select {
-	case <-p.threadReady:
-	default:
-		t.Fatal("threadReady still blocks Handshake after the contract write failed")
-	}
-	p.mu.Lock()
-	err := p.threadErr
-	p.mu.Unlock()
+	// handshake fails the test if Handshake stays blocked on the thread.
+	_, _, msgs, err := handshake(t, llm.ProtocolOpts{StructuredCompletion: true, StateDir: dir}, threadOK("fresh-thread", ""))
 	if err == nil || !strings.Contains(err.Error(), "record Codex phase contract") {
-		t.Fatalf("threadErr=%v, want contract write error", err)
+		t.Fatalf("Handshake error = %v, want contract write error", err)
+	}
+	if len(msgs) != 1 || msgs[0].Result == nil || !msgs[0].Result.IsError {
+		t.Fatalf("contract write failure not reported: %+v", msgs)
 	}
 }
 
@@ -342,7 +329,8 @@ func TestFreshThreadPersistsContractOnlyForStructuredPhases(t *testing.T) {
 			t.Fatalf("thread response emit=%v handled=%v", emit, handled)
 		}
 		resumed := NewProtocol(llm.ProtocolOpts{StructuredCompletion: true, StateDir: dir, ResumeSessionID: "fresh-thread"})
-		err := resumed.checkResumableContract()
+		resumed.SetStdin(&bytes.Buffer{})
+		err := resumed.startThread()
 		if structured && err != nil {
 			t.Fatalf("structured thread did not persist tools contract: %v", err)
 		}
@@ -386,11 +374,13 @@ func TestResponseReleasesPendingStateBeforeNextServerRequest(t *testing.T) {
 				if err != nil || len(first) != 1 {
 					t.Fatalf("first request: %+v %v", first, err)
 				}
+				var next []llm.SDKMessage
 				writer := &responseBoundaryWriter{onWrite: func() {
 					messages, err := p.ParseLine(dynamicRequest(t, 92, nextTool, args(nextTool), "thread-1"))
 					if err != nil || len(messages) != 1 {
 						t.Fatalf("immediate next request rejected: %+v %v", messages, err)
 					}
+					next = messages
 				}}
 				p.SetStdin(writer)
 				if firstTool == "ask_user" {
@@ -401,12 +391,15 @@ func TestResponseReleasesPendingStateBeforeNextServerRequest(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				var buf bytes.Buffer
+				p.SetStdin(&buf)
 				if nextTool == "ask_user" {
-					if _, ok := p.pendingQuestions["92"]; !ok {
-						t.Fatal("new pending question erased after response")
-					}
-				} else if p.pendingCompletion != "92" {
-					t.Fatal("new pending completion erased after response")
+					err = p.RespondToAskUser("92", resolveAnswers(t, next[0].ControlRequest.Request.Input, map[string]string{"1": "Source"}))
+				} else {
+					err = p.RespondToCompletion("92", false, "Revise artifacts")
+				}
+				if err != nil || !strings.Contains(buf.String(), `"id":92`) {
+					t.Fatalf("new pending %s erased after response: err=%v wire=%s", nextTool, err, buf.Bytes())
 				}
 			})
 		}
@@ -435,12 +428,15 @@ func TestResponseWriteFailureRestoresPendingRequest(t *testing.T) {
 			if err == nil {
 				t.Fatal("write error ignored")
 			}
+			var buf bytes.Buffer
+			p.SetStdin(&buf)
 			if tool == "ask_user" {
-				if _, ok := p.pendingQuestions["93"]; !ok {
-					t.Fatal("failed answer lost pending state")
-				}
-			} else if p.pendingCompletion != "93" {
-				t.Fatal("failed completion response lost pending state")
+				err = p.RespondToAskUser("93", resolveAnswers(t, messages[0].ControlRequest.Request.Input, map[string]string{"1": "Source"}))
+			} else {
+				err = p.RespondToCompletion("93", false, "Revise artifacts")
+			}
+			if err != nil || !strings.Contains(buf.String(), `"id":93`) {
+				t.Fatalf("failed %s response lost pending state: err=%v wire=%s", tool, err, buf.Bytes())
 			}
 		})
 	}
@@ -509,9 +505,11 @@ func TestAnswerAfterTurnEndedWriteFailureKeepsQuestionPending(t *testing.T) {
 	if err := p.RespondToAskUser("62", resolveAnswers(t, input, map[string]string{"1": "Source"})); err == nil {
 		t.Fatal("write error ignored")
 	}
-	pending, ok := p.pendingQuestions["62"]
-	if !ok || !pending.TurnEnded {
-		t.Fatalf("failed follow-up lost pending state: %+v", pending)
+	var buf bytes.Buffer
+	p.SetStdin(&buf)
+	if err := p.RespondToAskUser("62", resolveAnswers(t, input, map[string]string{"1": "Source"})); err != nil ||
+		!strings.Contains(buf.String(), `"method":"turn/start"`) {
+		t.Fatalf("failed follow-up lost pending state: err=%v wire=%s", err, buf.Bytes())
 	}
 }
 

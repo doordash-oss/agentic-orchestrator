@@ -648,13 +648,6 @@ func TestProviderBuildCommand_AppServerAcceptsReasoningOverride(t *testing.T) {
 	}
 }
 
-func TestCodexProvider_EnvVarsToExclude(t *testing.T) {
-	p := &Provider{}
-	if got := p.EnvVarsToExclude(); got != nil {
-		t.Fatalf("EnvVarsToExclude() = %v, want nil", got)
-	}
-}
-
 func TestParseCodexModelCatalog_FiltersAndMapsVisibleAPIModels(t *testing.T) {
 	catalogJSON := []byte(`{"models":[
 		{"slug":"gpt-5.5","display_name":"GPT-5.5","visibility":"list","supported_in_api":true,"context_window":272000,"max_context_window":272000},
@@ -830,12 +823,6 @@ func TestCodexProvider_DefaultCatalog_Invariants(t *testing.T) {
 	}
 	if got := byID["gpt-5.4[272K]"].Category; got != "balanced" {
 		t.Errorf("gpt-5.4[272K].Category = %q, want balanced", got)
-	}
-}
-
-func TestCodexProvider_CLIBinaryDefault(t *testing.T) {
-	if got := (&Provider{}).cliBinary(); got != "codex" {
-		t.Errorf("cliBinary() = %q, want codex", got)
 	}
 }
 

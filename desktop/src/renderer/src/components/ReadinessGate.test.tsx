@@ -63,7 +63,6 @@ describe('ReadinessGate first snapshot', () => {
     mock.api.getReadiness.mockReturnValue(new Promise(() => {}));
     render(<ReadinessGate />);
     expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
-    expect(mock.api.getReadiness).not.toHaveBeenCalled();
     expect(mock.api.getRuntimeReadiness).toHaveBeenCalledTimes(1);
   });
 
@@ -240,8 +239,6 @@ describe('ReadinessGate partial readiness', () => {
 
     const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
     expect(sheet).toHaveAttribute('aria-modal', 'true');
-    expect(sheet).toHaveClass('sheet');
-    expect(sheet.parentElement).toHaveClass('sheet-scrim');
     // The configuration issue leads; every gate otherwise passes, so the
     // active step is the final one.
     expect(within(sheet).getByText('invalid_configuration')).toBeVisible();

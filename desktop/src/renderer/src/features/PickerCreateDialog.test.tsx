@@ -247,10 +247,8 @@ describe('the picker create view', () => {
     mock.emitAppEvent({ type: 'invalidated', kind: 'config.updated' });
     await new Promise((resolve) => setTimeout(resolve, 50));
     // Visible guidance, never a selection by key or path.
+    expect(screen.getByRole('checkbox', { name: /^widget\b/ })).not.toBeChecked();
     expect(screen.getByText(/select it from the list once it appears/i)).toBeVisible();
-    expect(screen.queryByRole('checkbox', { name: /^widget\b/ })?.textContent).toBeDefined();
-    const widgetCheckbox = screen.getByRole('checkbox', { name: /^widget\b/ }) as HTMLInputElement;
-    expect(widgetCheckbox.checked).toBe(false);
   });
 
   it('Escape closes only the create view and restores focus without discarding the draft', async () => {

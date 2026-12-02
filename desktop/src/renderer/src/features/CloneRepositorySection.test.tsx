@@ -241,14 +241,20 @@ describe('CloneRepositorySection operations list', () => {
   it('reloads on clone invalidations and on resync', async () => {
     renderSection();
     await screen.findByText('widget');
-    expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(1);
+    mock.api.listCloneOperations.mockResolvedValueOnce({
+      operations: [cloneOperation({ destination: 'after-update' })],
+    });
     mock.emitAppEvent({ type: 'invalidated', kind: 'clone.updated' });
-    await waitFor(() => expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('after-update')).toBeInTheDocument();
+    mock.api.listCloneOperations.mockResolvedValueOnce({
+      operations: [cloneOperation({ destination: 'after-resync' })],
+    });
     mock.emitAppEvent({ type: 'invalidated', kind: 'resync' });
-    await waitFor(() => expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText('after-resync')).toBeInTheDocument();
   });
 
   it('a failed list request never erases known work and stays recoverable', async () => {
+    const user = userEvent.setup();
     renderSection();
     await screen.findByText('widget');
     mock.api.listCloneOperations.mockRejectedValueOnce(
@@ -265,11 +271,12 @@ describe('CloneRepositorySection operations list', () => {
     // Known work stays visible next to the recoverable error.
     expect(await screen.findByText('widget')).toBeInTheDocument();
     expect(screen.getByText('Request timed out')).toBeInTheDocument();
-    const callsBefore = mock.api.listCloneOperations.mock.calls.length;
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() =>
-      expect(mock.api.listCloneOperations.mock.calls.length).toBeGreaterThan(callsBefore),
-    );
+    mock.api.listCloneOperations.mockResolvedValueOnce({
+      operations: [cloneOperation({ destination: 'recovered' })],
+    });
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('recovered')).toBeInTheDocument();
+    expect(screen.queryByText('Request timed out')).not.toBeInTheDocument();
   });
 
   it('replaces the list when the connected server changes', async () => {
@@ -278,15 +285,17 @@ describe('CloneRepositorySection operations list', () => {
       readyConnection('server-a'),
     );
     await screen.findByText('widget');
-    mock.api.listCloneOperations.mockResolvedValueOnce({ operations: [] });
+    mock.api.listCloneOperations.mockResolvedValueOnce({
+      operations: [cloneOperation({ destination: 'server-b-work' })],
+    });
     rerender(
       <CloneRepositorySection
         readiness={readinessWithRoots(eligibleRoots)}
         connection={readyConnection('server-b')}
       />,
     );
-    await waitFor(() => expect(screen.queryByText('widget')).not.toBeInTheDocument());
-    expect(mock.api.listCloneOperations.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(await screen.findByText('server-b-work')).toBeInTheDocument();
+    expect(screen.queryByText('widget')).not.toBeInTheDocument();
   });
 
   it('announces success including the empty-remote explanation', async () => {

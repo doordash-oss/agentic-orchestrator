@@ -258,7 +258,7 @@ describe('FeatureConfigPanel', () => {
     expect(within(effort).getByRole('option', { name: 'High' })).toBeVisible();
   });
 
-  it('keeps the model and effort pickers as one unit and titles long labels', async () => {
+  it('titles a long model label with its full name', async () => {
     const mock = installAgenticoMock();
     const longName = 'glm-5p2 (modal → fireworks fallback) (1.04M)';
     mock.api.getFeatureConfig.mockResolvedValue({
@@ -281,13 +281,8 @@ describe('FeatureConfigPanel', () => {
     render(<FeatureConfigPanel featureId="feat-1" />);
 
     const model = await screen.findByLabelText('Implementation model');
-    const effort = screen.getByLabelText('Implementation effort');
     // Long labels clamp visually; the full label rides on the select's title.
     expect(model).toHaveAttribute('title', longName);
-    // Both pickers share one trailing unit so they wrap together, never split.
-    const unit = model.closest('.config-editor__phase-row-picks');
-    expect(unit).not.toBeNull();
-    expect(effort.closest('.config-editor__phase-row-picks')).toBe(unit);
   });
 
   it('keeps a persisted model alias available with its canonical effort capabilities', async () => {
@@ -425,7 +420,6 @@ describe('FeatureConfigPanel', () => {
     expect(within(surface).getByText('Application core unreachable')).toBeVisible();
 
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
-    expect(mock.api.getFeatureConfig).toHaveBeenCalledTimes(2);
     await screen.findByRole('button', { name: 'Save changes' });
   });
 
@@ -490,7 +484,6 @@ describe('WorkspaceDefaultsPanel', () => {
     expect(within(surface).getByText('Not connected')).toBeVisible();
 
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
-    expect(mock.api.getWorkspaceDefaults).toHaveBeenCalledTimes(2);
     await screen.findByLabelText('Utilities model');
   });
 

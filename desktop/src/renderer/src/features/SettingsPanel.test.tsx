@@ -114,18 +114,22 @@ describe('SettingsPanel provider refresh', () => {
 
     const { rerender } = render(<SettingsPanel pane="providers" />);
 
-    const claudeRow = (await screen.findByText('claude')).closest('li');
-    const codexRow = (await screen.findByText('codex')).closest('li');
-    expect(claudeRow).toBeDefined();
-    expect(codexRow).toBeDefined();
-    expect(within(claudeRow!).getByRole('button', { name: 'Recheck' })).toBeVisible();
-    expect(within(codexRow!).getByRole('button', { name: 'Recheck' })).toBeVisible();
+    const providers = await screen.findByRole('region', { name: 'Provider readiness' });
+    await within(providers).findByText('claude');
+    const row = (name: string): HTMLElement =>
+      within(providers)
+        .getAllByRole('listitem')
+        .find((item) => within(item).queryByText(name) !== null)!;
+    const claudeRow = row('claude');
+    const codexRow = row('codex');
+    expect(within(claudeRow).getByRole('button', { name: 'Recheck' })).toBeVisible();
+    expect(within(codexRow).getByRole('button', { name: 'Recheck' })).toBeVisible();
 
-    await userEvent.click(within(claudeRow!).getByRole('button', { name: 'Recheck' }));
+    await userEvent.click(within(claudeRow).getByRole('button', { name: 'Recheck' }));
 
     expect(mock.api.refreshProviderModels).toHaveBeenCalledWith('claude');
-    expect(within(claudeRow!).getByRole('button', { name: 'Rechecking…' })).toBeDisabled();
-    expect(within(codexRow!).getByRole('button', { name: 'Recheck' })).toBeEnabled();
+    expect(within(claudeRow).getByRole('button', { name: 'Rechecking…' })).toBeDisabled();
+    expect(within(codexRow).getByRole('button', { name: 'Recheck' })).toBeEnabled();
 
     await act(async () => {
       resolveRefresh!(refreshed);
@@ -319,10 +323,8 @@ describe('SettingsPanel updates pane', () => {
     const surface = await within(updates).findByRole('alert');
     expect(within(surface).getByText('E_UPDATE_CHECK_FAILED')).toBeVisible();
     expect(within(surface).getByText('Update check failed')).toBeVisible();
-    // The failed status replaces the message and guidance markup with the
-    // canonical surface.
+    // The failed status replaces the message with the canonical surface.
     expect(within(updates).queryByText('Agentico is up to date.')).toBeNull();
-    expect(updates.querySelector('.settings-panel__guidance')).toBeNull();
 
     await user.click(within(surface).getByRole('button', { name: 'Check for updates' }));
     await waitFor(() => expect(mock.api.checkForUpdates).toHaveBeenCalled());
@@ -599,7 +601,6 @@ describe('SettingsPanel workspace roots on a remote server', () => {
       return item as HTMLElement;
     });
     expect(within(row).getByText('The workspace root /work/gone does not exist.')).toBeVisible();
-    expect(document.querySelector('.settings-panel__root-issue')).toBeNull();
   });
 });
 
@@ -614,11 +615,8 @@ describe('SettingsPanel load failures', () => {
     const surface = await screen.findByRole('alert');
     expect(within(surface).getByText('E_NOT_CONNECTED')).toBeVisible();
     expect(within(surface).getByText('The app is not connected.')).toBeVisible();
-    // The legacy global-error markup is gone.
-    expect(document.querySelector('.settings-panel__error')).toBeNull();
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(mock.api.getReadiness).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 });

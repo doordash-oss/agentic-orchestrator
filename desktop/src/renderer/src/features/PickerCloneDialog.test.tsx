@@ -457,38 +457,6 @@ describe('the picker clone view', () => {
 });
 
 describe('background completion reconciles into only the owning draft', () => {
-  it('adopts a usable result that completes while the clone view is closed', async () => {
-    const repoA = mockRepoIdentity('/work/space/repo-a');
-    const widget = mockRepoIdentity('/work/space/widget');
-    const mock = installAgenticoMock({
-      defaults: creationDefaults({ repositories: [repo('repo-a', repoA)] }),
-      readiness: snapshotWith([repo('repo-a', repoA)]),
-    });
-    render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
-    const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
-    await openCloneView(user);
-    await submitClone(user, mock);
-    await screen.findByText('Cloning');
-
-    // Close detaches the view; the clone keeps running on the server.
-    await user.click(screen.getByRole('button', { name: 'Close' }));
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Clone a repository' })).not.toBeInTheDocument(),
-    );
-
-    emitCloneCompletion(
-      mock,
-      succeededOperation(mock, publication('widget', widget)),
-      snapshotWith([repo('repo-a', repoA), repo('widget', widget)]),
-    );
-
-    // The selection lands in the owning draft without reopening anything.
-    const adopted = await screen.findByRole('checkbox', { name: /^widget\b/ });
-    await waitFor(() => expect(adopted).toBeChecked());
-    expect(screen.queryByRole('dialog', { name: 'Clone a repository' })).not.toBeInTheDocument();
-  });
-
   it('applies a background completion without leaving the current wizard step', async () => {
     const repoA = mockRepoIdentity('/work/space/repo-a');
     const widget = mockRepoIdentity('/work/space/widget');

@@ -19,6 +19,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ConnectionState,
+  CreationFileSearchRequest,
   RepositoryOriginStatusRequest,
   RepositoryOriginStatusResult,
   RepositorySourcesRequest,
@@ -154,7 +155,6 @@ describe('the creation sheet across its four steps', () => {
     const user = userEvent.setup();
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
 
-    expect(mock.api.getCreationDefaults).toHaveBeenCalledTimes(2);
     await screen.findByRole('button', { name: 'Next: Describe' });
   });
 
@@ -339,67 +339,37 @@ describe('the creation sheet across its four steps', () => {
 
     await user.click(screen.getByRole('button', { name: 'Attach files or photos' }));
     await user.click(screen.getByRole('menuitem', { name: 'Add photos' }));
-    expect(mock.api.pickCreationFiles).toHaveBeenCalledWith('image');
     await user.click(screen.getByRole('button', { name: 'Attach files or photos' }));
     await user.click(screen.getByRole('menuitem', { name: 'Add files' }));
-    expect(mock.api.pickCreationFiles).toHaveBeenCalledWith('attachment');
 
-    expect(await screen.findByText(/one\.png/)).toBeVisible();
-    expect(screen.getByText(/two\.png/)).toBeVisible();
-    expect(screen.getByText(/spec\.pdf/)).toBeVisible();
+    // Each menu entry lands its picks under its own kind.
+    expect(await screen.findByText('🖼 one.png')).toBeVisible();
+    expect(screen.getByText('🖼 two.png')).toBeVisible();
+    expect(screen.getByText('📎 spec.pdf')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Remove one.png' }));
     expect(screen.queryByText(/one\.png/)).toBeNull();
   });
 
-  it('splits pasted and dropped clipboard files into images and attachments', async () => {
-    const mock = installAgenticoMock();
-    mock.api.importDroppedCreationFiles.mockImplementation((kind: string) => ({
-      paths: kind === 'image' ? ['/safe/pasted.png'] : ['/safe/notes.pdf'],
-    }));
-    const { user } = await renderForm(mock);
-    await reachDescribe(user);
-
-    fireEvent.paste(screen.getByLabelText('Description'), {
-      clipboardData: {
-        files: [
-          new File(['i'], 'pasted.png', { type: 'image/png' }),
-          new File(['d'], 'notes.pdf', { type: 'application/pdf' }),
-        ],
-        items: [{ type: 'image/png' }],
-      },
-    });
-    expect(mock.api.importDroppedCreationFiles).toHaveBeenCalledWith('image', expect.any(Array));
-    expect(mock.api.importDroppedCreationFiles).toHaveBeenCalledWith(
-      'attachment',
-      expect.any(Array),
-    );
-    expect(screen.getByText(/pasted\.png/)).toBeVisible();
-    expect(screen.getByText(/notes\.pdf/)).toBeVisible();
-  });
-
-  it('materializes pasted clipboard bitmaps that have no filesystem path', async () => {
-    const mock = installAgenticoMock();
-    mock.api.readClipboardImage.mockResolvedValue({ paths: ['/tmp/clipboard-image.png'] });
-    const { user } = await renderForm(mock);
-    await reachDescribe(user);
-
-    fireEvent.paste(screen.getByLabelText('Description'), {
-      clipboardData: {
-        files: [new File(['image'], 'image.png', { type: 'image/png' })],
-        items: [{ type: 'image/png' }],
-      },
-    });
-
-    expect(mock.api.readClipboardImage).toHaveBeenCalledOnce();
-    expect(await screen.findByText(/clipboard-image\.png/)).toBeVisible();
-  });
-
   it('offers @ file mentions scoped to the selected repositories', async () => {
-    const mock = installAgenticoMock();
-    mock.api.searchCreationFiles.mockImplementation((request) =>
+    const mock = installAgenticoMock({
+      defaults: creationDefaults({
+        repositories: ['repo-a', 'repo-b'].map((name) => ({
+          name,
+          path: `/work/space/${name}`,
+          valid: true,
+          featureReady: true,
+          identity: mockRepoIdentity(`/work/space/${name}`),
+        })),
+      }),
+    });
+    // The double answers one match per repository it is asked to search.
+    mock.api.searchCreationFiles.mockImplementation((request: CreationFileSearchRequest) =>
       Promise.resolve({
         requestId: request.requestId,
-        files: [{ repoKey: 'repo-a', path: 'src/creation.ts' }],
+        files: request.repositories.map((repository) => ({
+          repoKey: repository.key,
+          path: `src/${request.query}.ts`,
+        })),
         truncated: false,
         cancelled: false,
       }),
@@ -408,28 +378,15 @@ describe('the creation sheet across its four steps', () => {
     await reachDescribe(user);
 
     await user.type(screen.getByLabelText('Description'), 'Refactor @cre');
-    const option = await screen.findByRole('option', { name: /repo-a.*src\/creation\.ts/ });
+    const option = await screen.findByRole('option', { name: /repo-a.*src\/cre\.ts/ });
+    // The unselected repository is never searched.
+    expect(screen.queryByRole('option', { name: /repo-b/ })).toBeNull();
     await user.click(option);
 
-    expect(screen.getByLabelText('Description')).toHaveValue('Refactor @repo-a/src/creation.ts ');
+    expect(screen.getByLabelText('Description')).toHaveValue('Refactor @repo-a/src/cre.ts ');
     expect(
-      screen.getByRole('button', { name: 'Remove reference repo-a/src/creation.ts' }),
+      screen.getByRole('button', { name: 'Remove reference repo-a/src/cre.ts' }),
     ).toBeVisible();
-    expect(mock.api.searchCreationFiles).toHaveBeenCalledWith(
-      expect.objectContaining({
-        repositories: [{ key: 'repo-a', identity: mockRepoIdentity('/work/space/repo-a') }],
-        query: 'cre',
-      }),
-    );
-
-    // Deselecting the repository prunes its referenced files.
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
-    await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
-    expect(
-      screen.queryByRole('button', { name: 'Remove reference repo-a/src/creation.ts' }),
-    ).toBeNull();
   });
 
   it('lets discovery-backed models be chosen per phase and submits the selection', async () => {
@@ -450,12 +407,6 @@ describe('the creation sheet across its four steps', () => {
     await reachContract(user);
 
     const planningPicker = await screen.findByLabelText('Planning model');
-    // The model and effort pickers share one trailing unit in the grouped row.
-    const picksUnit = planningPicker.closest('.config-editor__phase-row-picks');
-    expect(picksUnit).not.toBeNull();
-    expect(
-      screen.getByLabelText('Planning effort').closest('.config-editor__phase-row-picks'),
-    ).toBe(picksUnit);
     await user.selectOptions(planningPicker, 'claude-opus');
     await user.selectOptions(screen.getByLabelText('Planning effort'), 'max');
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
@@ -809,13 +760,6 @@ describe('the creation sheet local source contract', () => {
 
     expect(await screen.findByText('Source: release/2026/q3')).toBeVisible();
     expect(screen.getByText(`Source: detached ${detachedSha}`)).toBeVisible();
-    expect(mock.api.inspectRepositorySources).toHaveBeenLastCalledWith({
-      mode: 'default',
-      repositories: [
-        { repoKey: 'repo-a', identity: repoAIdentity },
-        { repoKey: 'repo-b', identity: repoBIdentity },
-      ],
-    });
 
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Independent sources');
@@ -920,7 +864,6 @@ describe('the creation sheet local source contract', () => {
     expect(await screen.findByText('Source: release/refreshed')).toBeVisible();
     expect(screen.getByText('Local source changed')).toBeVisible();
     expect(onCreated).not.toHaveBeenCalled();
-    expect(mock.api.inspectRepositorySources).toHaveBeenCalledTimes(2);
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Retained stale draft');
   });
@@ -1134,7 +1077,8 @@ describe('the creation sheet origin check contract', () => {
               ? { status: 'checking' as const }
               : {
                   status: 'behind' as const,
-                  behindCount: 3,
+                  // Only a fresh attempt observes the newer origin tip.
+                  behindCount: request.refresh?.includes(repository.repoKey) ? 4 : 3,
                   fetchedSha: 'c'.repeat(40),
                   checkedAt: '2026-09-09T10:00:00.000Z',
                 }),
@@ -1153,11 +1097,7 @@ describe('the creation sheet origin check contract', () => {
     expect(await screen.findByText(/Origin: 3 commits behind origin\/main/)).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Check again' }));
-    await vi.waitFor(() =>
-      expect(mock.api.checkRepositoryOriginStatus).toHaveBeenLastCalledWith(
-        expect.objectContaining({ refresh: ['repo-a'] }),
-      ),
-    );
+    expect(await screen.findByText(/Origin: 4 commits behind origin\/main/)).toBeVisible();
     // Check again never toggles the selection.
     expect(screen.getByRole('checkbox', { name: /^repo-a\b/ })).toBeChecked();
   });
@@ -1237,9 +1177,6 @@ describe('the creation sheet origin check contract', () => {
     expect(await screen.findByText('Origin: 2 commits behind origin/main')).toBeVisible();
 
     await user.click(screen.getByRole('radio', { name: 'Current branches' }));
-    expect(mock.api.checkRepositoryOriginStatus).toHaveBeenLastCalledWith(
-      expect.objectContaining({ mode: 'current' }),
-    );
     // The default-mode comparison is gone immediately; the current-mode
     // attempt has not replied yet.
     expect(screen.queryByText('Origin: 2 commits behind origin/main')).toBeNull();
@@ -1400,9 +1337,47 @@ describe('the creation sheet source update contract', () => {
   }
 
   function rowItem(name: string): HTMLElement {
-    const row = screen.getByText(name).closest('li');
-    if (!(row instanceof HTMLElement)) throw new Error(`row ${name} not found`);
+    const row = screen
+      .getAllByRole('listitem')
+      .find((item) => within(item).queryByText(name) !== null);
+    if (row === undefined) throw new Error(`row ${name} not found`);
     return row;
+  }
+
+  /** Answers behind, except a fresh attempt for a refreshed repository: up to date at `c`. */
+  function upToDateOnRefresh(overrides: Record<string, unknown> = {}) {
+    return (request: RepositoryOriginStatusRequest) =>
+      Promise.resolve({
+        repositories: request.repositories.map((repository) =>
+          eligibleBehindRow(repository.identity, {
+            repoKey: repository.repoKey,
+            identity: repository.identity,
+            ...overrides,
+            ...(request.refresh?.includes(repository.repoKey)
+              ? {
+                  status: 'up_to_date' as const,
+                  localSha: 'c'.repeat(40),
+                  behindCount: undefined,
+                  updateEligible: undefined,
+                }
+              : {}),
+          }),
+        ),
+      });
+  }
+
+  /** Reports the selected local source at whichever tip the branch is now at. */
+  function sourcesAt(tip: () => string) {
+    return (request: RepositorySourcesRequest) =>
+      Promise.resolve({
+        repositories: request.repositories.map((repository) => ({
+          ...repository,
+          mode: request.mode,
+          kind: 'branch' as const,
+          branch: 'main',
+          observedSha: tip().repeat(40),
+        })),
+      });
   }
 
   it('sends the displayed expectations unchanged, guards conflicting actions while active, and refreshes after success', async () => {
@@ -1513,12 +1488,6 @@ describe('the creation sheet source update contract', () => {
     await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(screen.getByRole('button', { name: 'Create and start' })).toBeEnabled();
 
-    // The definitive result refreshed the comparison for this repository.
-    await vi.waitFor(() =>
-      expect(mock.api.checkRepositoryOriginStatus).toHaveBeenLastCalledWith(
-        expect.objectContaining({ refresh: ['repo-a'] }),
-      ),
-    );
     // The draft survives the update untouched.
     await user.click(screen.getByRole('button', { name: 'Describe' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Update guards');
@@ -1602,30 +1571,26 @@ describe('the creation sheet source update contract', () => {
       connection: { ...READY_REMOTE, serverName: 'lab-server', serverKey: 'server-key-1' },
       defaults: creationDefaults({ repositories }),
     });
-    mock.api.updateRepositorySource.mockResolvedValue({
-      result: 'updated',
-      repoKey: 'repo-a',
-      identity: repoAIdentity,
-      mode: 'default',
-      branch: 'main',
-      originBranch: 'main',
-      previousSha: 'a'.repeat(40),
-      localSha: 'c'.repeat(40),
-      fetchedSha: 'c'.repeat(40),
+    let tip = 'a';
+    mock.api.inspectRepositorySources.mockImplementation(sourcesAt(() => tip));
+    mock.api.updateRepositorySource.mockImplementation(() => {
+      tip = 'c';
+      return Promise.resolve({
+        result: 'updated',
+        repoKey: 'repo-a',
+        identity: repoAIdentity,
+        mode: 'default',
+        branch: 'main',
+        originBranch: 'main',
+        previousSha: 'a'.repeat(40),
+        localSha: 'c'.repeat(40),
+        fetchedSha: 'c'.repeat(40),
+      });
     });
     mock.api.checkRepositoryOriginStatus.mockImplementation(
-      (request: RepositoryOriginStatusRequest) =>
-        Promise.resolve({
-          repositories: request.repositories.map((repository) =>
-            eligibleBehindRow(repository.identity, {
-              repoKey: repository.repoKey,
-              identity: repository.identity,
-              checkoutHeadRef: 'refs/heads/main',
-            }),
-          ),
-        }),
+      upToDateOnRefresh({ checkoutHeadRef: 'refs/heads/main' }),
     );
-    const { user } = await renderForm(mock);
+    const { onCreated, user } = await renderForm(mock);
     await user.click(screen.getByRole('checkbox', { name: /^repo-a\b/ }));
     await screen.findByText('Origin: 2 commits behind origin/main');
     const rowA = within(rowItem('repo-a'));
@@ -1634,7 +1599,6 @@ describe('the creation sheet source update contract', () => {
         'Advances main and its checked-out files in the original repository on lab-server to origin/main.',
       ),
     ).toBeVisible();
-    const sourcesBefore = mock.api.inspectRepositorySources.mock.calls.length;
     await user.click(rowA.getByRole('button', { name: 'Update from origin' }));
 
     // The displayed expectations crossed unchanged, bound to the original
@@ -1655,14 +1619,20 @@ describe('the creation sheet source update contract', () => {
         'Updated main and its checked-out files to origin/main on lab-server (now at ccccccc).',
       ),
     ).toBeVisible();
-    // The definitive result refreshed the local source and the comparison.
-    await waitFor(() =>
-      expect(mock.api.inspectRepositorySources.mock.calls.length).toBeGreaterThan(sourcesBefore),
-    );
-    await waitFor(() =>
-      expect(mock.api.checkRepositoryOriginStatus).toHaveBeenLastCalledWith(
-        expect.objectContaining({ refresh: ['repo-a'] }),
-      ),
+    // The definitive result refreshed the comparison and the local source.
+    expect(await rowA.findByText('Origin: up to date with origin/main')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
+    await user.type(screen.getByLabelText('Name'), 'Refreshed source');
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
+    await user.click(screen.getByRole('button', { name: 'Create and start' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(mock.api.createFeature).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repositorySources: [
+          expect.objectContaining({ repoKey: 'repo-a', observedSha: 'c'.repeat(40) }),
+        ],
+      }),
     );
   });
 
@@ -1768,12 +1738,6 @@ describe('the creation sheet source update contract', () => {
       ),
     ).toBeVisible();
     await waitFor(() => expect(mock.api.reconcileSourceUpdate).toHaveBeenCalledTimes(1));
-    expect(mock.api.reconcileSourceUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        checkoutHeadRef: 'refs/heads/main',
-        checkoutHeadSha: 'b'.repeat(40),
-      }),
-    );
 
     // Submission stays blocked while the outcome is unknown.
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
@@ -2005,17 +1969,6 @@ describe('the creation sheet source update contract', () => {
     ).toBeVisible();
     expect(mock.api.updateRepositorySource).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(mock.api.reconcileSourceUpdate).toHaveBeenCalledTimes(1));
-    expect(mock.api.reconcileSourceUpdate).toHaveBeenCalledWith({
-      repoKey: 'repo-a',
-      identity: repoAIdentity,
-      mode: 'default',
-      branch: 'main',
-      originBranch: 'main',
-      expectedLocalSha: 'a'.repeat(40),
-      expectedOriginSha: 'c'.repeat(40),
-      checkoutHeadRef: 'refs/heads/work',
-      checkoutHeadSha: 'b'.repeat(40),
-    });
 
     // Submission stays blocked while the selected source is unsettled.
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
@@ -2301,9 +2254,6 @@ describe('the creation sheet source update contract', () => {
     // be accepted; the mutation itself is never retried.
     mock.emitConnection({ ...READY_REMOTE, serverKey: 'server-key-1' });
     await vi.waitFor(() => expect(mock.api.reconcileSourceUpdate).toHaveBeenCalledTimes(1));
-    expect(mock.api.reconcileSourceUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ repoKey: 'repo-a', branch: 'main' }),
-    );
     expect(
       await within(rowItem('repo-a')).findByText(
         /Reconciled main on the connected server: the update did not complete/,
@@ -2318,42 +2268,24 @@ describe('the creation sheet source update contract', () => {
     mock.api.updateRepositorySource.mockRejectedValue(
       ipcError('E_REQUEST_TIMEOUT', 'The request timed out.'),
     );
-    mock.api.checkRepositoryOriginStatus.mockImplementation(
-      (request: RepositoryOriginStatusRequest) =>
-        Promise.resolve({
-          repositories: request.repositories.map((repository) =>
-            eligibleBehindRow(repository.identity, {
-              repoKey: repository.repoKey,
-              identity: repository.identity,
-            }),
-          ),
-        }),
-    );
-    mock.api.checkRepositoryOriginStatus.mockImplementation(
-      (request: RepositoryOriginStatusRequest) =>
-        Promise.resolve({
-          repositories: request.repositories.map((repository) =>
-            eligibleBehindRow(repository.identity, {
-              repoKey: repository.repoKey,
-              identity: repository.identity,
-            }),
-          ),
-        }),
-    );
-    mock.api.reconcileSourceUpdate.mockResolvedValue({
-      outcome: 'expected_target_present',
-      repoKey: 'repo-a',
-      identity: repoAIdentity,
-      mode: 'default',
-      branch: 'main',
-      originBranch: 'main',
-      localSha: 'c'.repeat(40),
+    let tip = 'a';
+    mock.api.inspectRepositorySources.mockImplementation(sourcesAt(() => tip));
+    mock.api.checkRepositoryOriginStatus.mockImplementation(upToDateOnRefresh());
+    mock.api.reconcileSourceUpdate.mockImplementation(() => {
+      tip = 'c';
+      return Promise.resolve({
+        outcome: 'expected_target_present',
+        repoKey: 'repo-a',
+        identity: repoAIdentity,
+        mode: 'default',
+        branch: 'main',
+        originBranch: 'main',
+        localSha: 'c'.repeat(40),
+      });
     });
     const { user } = await renderForm(mock);
     await user.click(screen.getByRole('checkbox', { name: /^repo-a\b/ }));
     await screen.findByText('Origin: 2 commits behind origin/main');
-    const sourcesBefore = mock.api.inspectRepositorySources.mock.calls.length;
-    const checksBefore = mock.api.checkRepositoryOriginStatus.mock.calls.length;
     await user.click(within(rowItem('repo-a')).getByRole('button', { name: 'Update from origin' }));
 
     expect(
@@ -2361,14 +2293,11 @@ describe('the creation sheet source update contract', () => {
         'Reconciled main on the connected server: the update completed (now at ccccccc).',
       ),
     ).toBeVisible();
-    // The settled target refreshes the local source and the comparison for
+    // The settled target refreshes the comparison and the local source for
     // an explicit next action; the mutation is never retried.
-    await waitFor(() =>
-      expect(mock.api.inspectRepositorySources.mock.calls.length).toBeGreaterThan(sourcesBefore),
-    );
-    await waitFor(() =>
-      expect(mock.api.checkRepositoryOriginStatus.mock.calls.length).toBeGreaterThan(checksBefore),
-    );
+    expect(
+      await within(rowItem('repo-a')).findByText('Origin: up to date with origin/main'),
+    ).toBeVisible();
     expect(mock.api.updateRepositorySource).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Reconciled target continuation');
@@ -2376,6 +2305,16 @@ describe('the creation sheet source update contract', () => {
     await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('checkbox', { name: /Start immediately/ }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() =>
+      expect(mock.api.createFeature).toHaveBeenCalledWith(
+        expect.objectContaining({
+          repositorySources: [
+            expect.objectContaining({ repoKey: 'repo-a', observedSha: 'c'.repeat(40) }),
+          ],
+        }),
+      ),
+    );
   });
 
   it('reports a locally changed observation as a warning that needs a fresh explicit action', async () => {

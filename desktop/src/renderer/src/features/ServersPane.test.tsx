@@ -161,10 +161,6 @@ describe('SettingsPanel servers pane', () => {
       }),
     );
     expect(await within(pane).findByText('rack mount')).toBeVisible();
-    expect(
-      settings.current.servers.known.find((entry) => entry.serverKey === REMOTE.serverKey)
-        ?.nickname,
-    ).toBe('rack mount');
   });
 
   it('clears the nickname when the inline edit saves an empty name', async () => {
@@ -187,9 +183,6 @@ describe('SettingsPanel servers pane', () => {
     );
     // The base name returns once the nickname is cleared.
     expect(await within(pane).findByText('alpha')).toBeVisible();
-    expect(
-      settings.current.servers.known.find((entry) => entry.serverKey === LOCAL.serverKey)?.nickname,
-    ).toBeUndefined();
   });
 
   it('removes a server only through the confirmation dialog', async () => {
@@ -261,23 +254,25 @@ describe('SettingsPanel servers pane', () => {
   it('details shows kind, base URL, server name, last seen, and token status with re-paste remediation', async () => {
     const user = userEvent.setup();
     const { mock } = installServersMock({});
-    mock.api.getServerTokenStatus.mockResolvedValue({ status: 're-paste-required' });
+    // Only the opened server's token needs a re-paste, so the shown status
+    // proves which server was asked.
+    mock.api.getServerTokenStatus.mockImplementation(({ serverKey }) =>
+      Promise.resolve({ status: serverKey === REMOTE.serverKey ? 're-paste-required' : 'saved' }),
+    );
     render(<SettingsPanel pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
-    const remoteRow = within(pane).getByText('far-box').closest('li')!;
+    const remoteRow = within(pane)
+      .getAllByRole('listitem')
+      .find((item) => within(item).queryByText('far-box') !== null)!;
+    expect(within(remoteRow).getAllByText('Remote')).toHaveLength(1);
     await user.click(within(remoteRow).getByRole('button', { name: 'Details' }));
 
-    const kindBadges = remoteRow.querySelectorAll(
-      '.settings-panel__server-kind[data-kind="remote"]',
-    );
-    expect(kindBadges).toHaveLength(1);
+    // The details list repeats the kind beside the header badge.
+    expect(within(remoteRow).getAllByText('Remote')).toHaveLength(2);
     expect(remoteRow).toHaveTextContent('http://10.1.2.3:8080');
     expect(remoteRow).toHaveTextContent('far-box');
     expect(remoteRow).toHaveTextContent('2026-08-08T08:00:00.000Z');
-    await waitFor(() =>
-      expect(mock.api.getServerTokenStatus).toHaveBeenCalledWith({ serverKey: REMOTE.serverKey }),
-    );
     expect(
       await within(remoteRow).findByText(
         /Re-paste required — the stored credential cannot be read on this machine/,

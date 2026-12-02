@@ -111,14 +111,8 @@ describe('Settings: explicit initialization after an unborn clone success', () =
 
     const region = screen.getByRole('region', { name: 'Clone repositories' });
     expect(await within(region).findByText(/no commits yet/i)).toBeVisible();
-    const offer = await waitFor(() => {
-      const node = region.querySelector('[data-initialize-offer]');
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(within(offer).getByText(/one empty local commit/i)).toBeVisible();
-    within(offer).getByRole('button', { name: 'Create initial commit' });
-    within(offer).getByRole('button', { name: 'Not now' });
+    const create = await within(region).findByRole('button', { name: 'Create initial commit' });
+    expect(create).toHaveAccessibleDescription(/one empty local commit/i);
 
     // Not now hides the offer and mutates nothing: no request, and the
     // clone's success presentation stays.

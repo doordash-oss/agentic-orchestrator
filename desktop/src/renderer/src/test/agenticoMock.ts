@@ -521,8 +521,6 @@ export interface AgenticoMock {
   supervisorEventListenerCount(): number;
   /** Push one main-window focus change to every `onWindowFocusChanged` listener. */
   emitWindowFocus(event: WindowFocusEvent): void;
-  /** The mock's current supervisor read model (updated by settings/send/end). */
-  supervisorState(): SupervisorState;
   emitServersChanged(snapshot: ServerListSnapshot): void;
   serversChangedListenerCount(): number;
 }
@@ -1202,7 +1200,6 @@ export function installAgenticoMock(
     emitWindowFocus: (event) => {
       for (const listener of windowFocusListeners) listener(event);
     },
-    supervisorState: () => supervisorCurrent,
     emitServersChanged: (snapshot) => {
       for (const listener of serversChangedListeners) listener(snapshot);
     },

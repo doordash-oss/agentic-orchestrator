@@ -155,7 +155,7 @@ export interface SupervisorNewConversationRequest {
   id: number;
 }
 
-export interface SupervisorPageProps {
+interface SupervisorPageProps {
   /** The connection key the page's draft and queue are stored under. */
   serverKey?: string;
   attentionDrafts: AttentionDrafts;

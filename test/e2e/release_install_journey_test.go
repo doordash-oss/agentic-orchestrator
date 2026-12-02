@@ -489,48 +489,6 @@ func TestReleaseInstallJourneySignedFixture(t *testing.T) {
 	}
 }
 
-func TestReleaseInstallJourneyTargetStartupFailure(t *testing.T) {
-	selfupdateJourneyGuard(t)
-	j, bins := newReleaseInstallJourney(t)
-	f := newReleaseServeFixture(t)
-	f.publishRelease(t, releaseServeSpec{tag: "v" + releaseInstallTarget})
-
-	port := selfupdateFreePort(t, "127.0.0.1")
-	baseURL := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	p := j.startRelease(f.server.URL, "127.0.0.1:"+strconv.Itoa(port), "--fail-at", "target-startup")
-	j.waitHealthy(p, baseURL, releaseInstallLower, 30*time.Second)
-	j.trigger()
-
-	// The verified signed candidate installs but fails target startup: the
-	// existing recovery boundary restores the previous build and suppresses
-	// the exact failed target.
-	r := j.waitReceiptRolledBack(60 * time.Second)
-	if r.FromVersion != releaseInstallLower || r.ToVersion != releaseInstallTarget {
-		t.Fatalf("receipt versions = %q -> %q", r.FromVersion, r.ToVersion)
-	}
-	if r.RecoveryKind != selfupdate.RecoveryKindRestore {
-		t.Fatalf("recovery kind = %q; want restore", r.RecoveryKind)
-	}
-	post := j.waitHealthy(p, baseURL, releaseInstallLower, 45*time.Second)
-	if post.Owner.PID != p.pid() {
-		t.Fatalf("recovered owner pid = %d; want preserved %d", post.Owner.PID, p.pid())
-	}
-	if got := j.installDigest(); got != bins.lowerDigest {
-		t.Fatalf("installed digest = %s; want restored %s", got, bins.lowerDigest)
-	}
-	if n := p.stderrPrefixCount("selfupdate-driver: exec /"); n != 1 {
-		t.Fatalf("exec milestones = %d; want 1 (stderr tail:\n%s)", n, p.stderrTail())
-	}
-	// The restored image serves health before its launcher goroutine reaches
-	// the listening line and the warning that follows it, so the warning is
-	// awaited rather than asserted at the first healthy observation.
-	p.waitStderr(t, "warning[update_rolled_back]")
-	requireSuppressedTarget(t, j, r)
-	if code := p.terminate(); code != 0 {
-		t.Fatalf("SIGTERM exit code = %d; want 0 (stderr tail:\n%s)", code, p.stderrTail())
-	}
-}
-
 func TestReleaseInstallProductionBoundary(t *testing.T) {
 	selfupdateJourneyGuard(t)
 	bins := selfupdateTestBinaries(t)

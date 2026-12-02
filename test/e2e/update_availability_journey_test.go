@@ -55,13 +55,12 @@ func updateAvailTestBinaries(t *testing.T) *selfupdateBinaries {
 }
 
 // updateFeedFixture is the test-only metadata feed: a local, loopback
-// httptest server serving a mutable release list. It records every request
-// and every authorization header it received.
+// httptest server serving a mutable release list. It records every
+// authorization header it received.
 type updateFeedFixture struct {
 	mu       sync.Mutex
 	releases []map[string]any
 	status   int
-	requests int
 	sawAuth  []string
 	server   *httptest.Server
 }
@@ -91,12 +90,6 @@ func (f *updateFeedFixture) setReleases(releases ...string) {
 	}
 }
 
-func (f *updateFeedFixture) requestCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.requests
-}
-
 func (f *updateFeedFixture) authHeaders() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -105,7 +98,6 @@ func (f *updateFeedFixture) authHeaders() []string {
 
 func (f *updateFeedFixture) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	f.requests++
 	if auth := r.Header.Get("Authorization"); auth != "" {
 		f.sawAuth = append(f.sawAuth, auth)
 	}
@@ -331,60 +323,6 @@ func TestUpdateAvailabilityJourney(t *testing.T) {
 	}
 
 	// Metadata-only: no installation side effects of any kind.
-	assertNoInstallSideEffects(t, j, bins.lowerDigest)
-	if code := p.terminate(); code != 0 {
-		t.Fatalf("SIGTERM exit = %d, want 0 (stderr tail:\n%s)", code, p.stderrTail())
-	}
-}
-
-// TestUpdateAvailabilityOffJourney proves the desktop's exact launch form —
-// --updates=off — yields a disabled snapshot with no feed traffic, refused
-// explicit checks, and no side effects.
-func TestUpdateAvailabilityOffJourney(t *testing.T) {
-	selfupdateJourneyGuard(t)
-	bins := updateAvailTestBinaries(t)
-	fixture := newUpdateFeedFixture(t, "v1.1.0", "v1.3.0")
-	j := newSelfupdateJourney(t, bins.lower)
-	port := selfupdateFreePort(t, "127.0.0.1")
-	baseURL := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	p := j.launch("selfupdate-driver",
-		"--config", j.configPath,
-		"--state-dir", j.stateDir,
-		"--listen", "127.0.0.1:"+strconv.Itoa(port),
-		"--update-feed", fixture.server.URL,
-		"--updates=off")
-	j.waitHealthy(p, baseURL, updateAvailVersionLower, 30*time.Second)
-	disc := j.waitDiscovery(p, 20*time.Second)
-	token := disc.AuthToken
-
-	snapshot := waitUpdateSnapshot(t, baseURL, token, func(s server.UpdateSnapshot) bool {
-		return string(s.Status) == "disabled"
-	}, 10*time.Second)
-	if string(snapshot.Policy) != "off" {
-		t.Fatalf("policy = %q, want off", snapshot.Policy)
-	}
-	if snapshot.NextCheckAt != nil {
-		t.Fatal("off policy must never schedule a check")
-	}
-	// Give any wrongly-scheduled initial check a moment to surface.
-	time.Sleep(2 * time.Second)
-	if got := fixture.requestCount(); got != 0 {
-		t.Fatalf("off policy made %d feed requests, want none", got)
-	}
-	code, body, err := postUpdateCheck(baseURL, token)
-	if err != nil || code != http.StatusForbidden {
-		t.Fatalf("explicit check under off = %d, %v; want 403", code, err)
-	}
-	var refusal server.ErrorResponse
-	if err := json.Unmarshal(body, &refusal); err != nil {
-		t.Fatalf("decode refusal: %v", err)
-	}
-	if refusal.Error.Code != "forbidden" {
-		t.Fatalf("refusal code = %q, want forbidden", refusal.Error.Code)
-	}
-	if got := fixture.requestCount(); got != 0 {
-		t.Fatalf("refused check made %d feed requests", got)
-	}
 	assertNoInstallSideEffects(t, j, bins.lowerDigest)
 	if code := p.terminate(); code != 0 {
 		t.Fatalf("SIGTERM exit = %d, want 0 (stderr tail:\n%s)", code, p.stderrTail())

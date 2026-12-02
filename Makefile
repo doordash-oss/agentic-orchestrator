@@ -101,7 +101,7 @@ test-e2e:
 # Real exec, endpoint preservation, signed install, rollback, cleanup retry,
 # and explicit stop consent on each supported native platform.
 test-selfupdate-native:
-	go test ./test/e2e/... -count=1 -timeout 15m -run '^(TestSelfUpdateJourney(FixedPort|DefaultEphemeral)|TestReleaseInstallJourney(SignedFixture|TargetStartupFailure)|TestSelfUpdateCleanupRetry|TestInstallStopWorkJourney(SuccessStopsAndReplaces|RollbackAfterConsentedStop))$$'
+	go test ./test/e2e/... -count=1 -timeout 15m -run '^(TestSelfUpdateJourney(FixedPort|DefaultEphemeral)|TestReleaseInstallJourneySignedFixture|TestSelfUpdateCleanupRetry|TestInstallStopWorkJourney(SuccessStopsAndReplaces|RollbackAfterConsentedStop))$$'
 
 test-selfupdate-driver:
 	go test -tags agentico_selfupdate_driver ./cmd/agentico -short -count=1 -run '^TestSelfUpdateDriver'

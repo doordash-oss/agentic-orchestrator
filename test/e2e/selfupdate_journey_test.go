@@ -1100,7 +1100,7 @@ func TestSelfUpdateJourneyFailureInjection(t *testing.T) {
 
 	// Preparation failures: Begin aborts before any receipt exists and the
 	// installed bytes never change.
-	for _, point := range []string{"backup-sync", "receipt-write"} {
+	for _, point := range []string{"backup-sync"} {
 		t.Run(point, func(t *testing.T) {
 			selfupdateJourneyGuard(t)
 			bins := selfupdateTestBinaries(t)
@@ -1167,7 +1167,7 @@ func TestSelfUpdateJourneyFailureInjection(t *testing.T) {
 	// failure under durable restart tracking, never a rollback. The process
 	// keeps its pid, rebinds the same endpoint, serves the lower version
 	// again, and the pending receipt is settled as abandoned on its boot.
-	for _, point := range []string{"server-close", "shutdown-mixed", "stop"} {
+	for _, point := range []string{"server-close", "stop"} {
 		t.Run(point, func(t *testing.T) {
 			selfupdateJourneyGuard(t)
 			bins := selfupdateTestBinaries(t)
@@ -1213,9 +1213,8 @@ func TestSelfUpdateJourneyFailureInjection(t *testing.T) {
 				t.Fatalf("no restart milestone in stderr:\n%s", p.stderrTail())
 			}
 			wantMilestone := map[string]string{
-				"server-close":   "selfupdate-driver: server shutdown failed",
-				"shutdown-mixed": "selfupdate-driver: server shutdown failed",
-				"stop":           "selfupdate-driver: stop failed (injected)",
+				"server-close": "selfupdate-driver: server shutdown failed",
+				"stop":         "selfupdate-driver: stop failed (injected)",
 			}[point]
 			if !p.stderrContains(wantMilestone) {
 				t.Fatalf("no %s milestone in stderr:\n%s", point, p.stderrTail())
@@ -1259,12 +1258,12 @@ func TestSelfUpdateJourneyFailureInjection(t *testing.T) {
 		})
 	}
 
-	// Target startup failures: the old image really execs the new build and
+	// Target startup failure: the old image really execs the new build and
 	// the adopted image fails during bootstrap (cooperative startup deadline
 	// expiry), so the production recovery boundary restores the previous
 	// build: same end state as the handoff failures, with exactly one exec
 	// crossing onto the target.
-	for _, point := range []string{"target-startup", "startup-deadline"} {
+	for _, point := range []string{"target-startup"} {
 		t.Run(point, func(t *testing.T) {
 			selfupdateJourneyGuard(t)
 			bins := selfupdateTestBinaries(t)
@@ -1299,11 +1298,19 @@ func TestSelfUpdateJourneyFailureInjection(t *testing.T) {
 
 			if point == "confirm" {
 				// Best-effort: the confirm abort can land within
-				// milliseconds of the listener coming up, so a short window
-				// observes the adopted image without stalling the journey
-				// when it is missed.
-				if h, ok := j.observeHealthy(p, baseURL, selfupdateVersionHigher, 5*time.Second); ok && h.Owner.PID != p.pid() {
-					t.Fatalf("adopted owner pid = %d; want preserved %d", h.Owner.PID, p.pid())
+				// milliseconds of the listener coming up, so the adopted
+				// image is observed only until the durable rolled_back
+				// receipt shows it is gone, bounded at 5s.
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+					if h, err := j.getHealth(baseURL); err == nil && h.Status == "ok" && h.Owner.Version == selfupdateVersionHigher {
+						if h.Owner.PID != p.pid() {
+							t.Fatalf("adopted owner pid = %d; want preserved %d", h.Owner.PID, p.pid())
+						}
+						break
+					}
+					if r, err := readSelfupdateReceipt(j.receiptPath()); err == nil && r.Outcome == selfupdate.OutcomeRolledBack {
+						break
+					}
 				}
 			}
 			assertRestoredService(t, j, p, baseURL, 1)

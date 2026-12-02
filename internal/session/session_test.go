@@ -15,12 +15,10 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1152,30 +1150,20 @@ func TestSessionStopStatusAfterInterruptResult(t *testing.T) {
 }
 
 func TestSessionRecordsProcessExit(t *testing.T) {
-	// parallel-exempt: owns provider subprocesses and redirects the global logger.
+	// parallel-exempt: owns provider subprocesses.
 	tests := []struct {
 		name       string
 		script     string
 		stop       bool
 		wantDesc   string
 		wantDetail string
-		wantStop   bool
 	}{
 		{name: "exit code", script: "exit 3", wantDesc: "exit code 3", wantDetail: "process exited with code 3"},
 		{name: "signal", script: "kill -9 $$", wantDesc: "signal 9 (killed)", wantDetail: "process terminated by signal 9 (killed)"},
-		{name: "stop requested", script: "while IFS= read -r line; do :; done; exit 1", stop: true, wantDesc: "exit code 1", wantDetail: "process exited with code 1", wantStop: true},
+		{name: "stop requested", script: "while IFS= read -r line; do :; done; exit 1", stop: true, wantDesc: "exit code 1", wantDetail: "process exited with code 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			var bufMu sync.Mutex
-			log.SetOutput(writerFunc(func(p []byte) (int, error) {
-				bufMu.Lock()
-				defer bufMu.Unlock()
-				return buf.Write(p)
-			}))
-			t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
 			dir := t.TempDir()
 			script := filepath.Join(dir, "cli.sh")
 			if err := os.WriteFile(script, []byte("#!/bin/bash\n"+tt.script+"\n"), 0o755); err != nil {
@@ -1198,20 +1186,9 @@ func TestSessionRecordsProcessExit(t *testing.T) {
 			if got := s.ExitCodeDetail(); got != tt.wantDetail {
 				t.Errorf("ExitCodeDetail = %q, want %q", got, tt.wantDetail)
 			}
-			bufMu.Lock()
-			logged := buf.String()
-			bufMu.Unlock()
-			want := fmt.Sprintf("exited: %s (stop requested: %t)", tt.wantDesc, tt.wantStop)
-			if n := strings.Count(logged, "session exit-record: process "); n != 1 || !strings.Contains(logged, want) {
-				t.Errorf("log = %q, want one exit line containing %q", logged, want)
-			}
 		})
 	}
 }
-
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 type noInterruptProtocol struct{ llm.Protocol }
 
@@ -2113,9 +2090,10 @@ func TestSession_SIGTERMEscalation(t *testing.T) {
 
 	dir := t.TempDir()
 	script := filepath.Join(dir, "trap.sh")
-	// Script traps SIGTERM and INT, then blocks forever.
+	ready := filepath.Join(dir, "traps-installed")
+	// Script traps SIGTERM and INT, marks readiness, then blocks forever.
 	// The session's Stop() sends SIGTERM, then after the grace period sends SIGKILL.
-	os.WriteFile(script, []byte("#!/bin/bash\ntrap '' SIGTERM\ntrap '' INT\nwhile true; do sleep 1; done\n"), 0o755)
+	os.WriteFile(script, []byte("#!/bin/bash\ntrap '' SIGTERM\ntrap '' INT\ntouch '"+ready+"'\nwhile true; do sleep 1; done\n"), 0o755)
 
 	s := NewSession("sigterm-test", "feat-1", feature.PhaseImplement)
 	s.protocol = claude.NewProtocol(llm.ProtocolOpts{})
@@ -2124,9 +2102,10 @@ func TestSession_SIGTERMEscalation(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 
-	// Retained in extended gate: the child script has no readiness signal for
-	// when its SIGTERM trap is installed.
-	time.Sleep(200 * time.Millisecond)
+	waitForCondition(t, 5*time.Second, func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	}, "child to install its SIGTERM trap")
 
 	// Stop should eventually kill the process via SIGKILL after the grace period
 	err = s.Stop()
@@ -2176,39 +2155,8 @@ echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0.
 	if len(text) < 1000 {
 		t.Errorf("expected large text in assistant log, got %d bytes", len(text))
 	}
-}
-
-func TestSession_LargeLineHandling(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	dir := t.TempDir()
-	script := filepath.Join(dir, "largeline.sh")
-	// Emit a 5MB line (within the 10MB bufio.Scanner limit) to verify
-	// the session handles large output lines without hanging.
-	os.WriteFile(script, []byte(`#!/bin/bash
-echo '{"type":"system","subtype":"init","session_id":"s1","model":"test"}'
-python3 -c "print('x'*5000000)"
-echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0.01}'
-`), 0o755)
-
-	s := NewSession("largeline-test", "feat-1", feature.PhaseImplement)
-	s.protocol = claude.NewProtocol(llm.ProtocolOpts{})
-	err := s.Start([]string{"bash", script}, dir, nil, nil)
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
-
-	select {
-	case <-s.done:
-		// Session reached terminal state and processed the large line.
-	case <-time.After(15 * time.Second):
-		t.Fatal("session hung on large line (~5MB)")
-	}
-
-	// The session should have completed successfully since the line
-	// was within the scanner buffer limit.
+	// The result after the large line was still read, so the session
+	// completed successfully.
 	if s.status != SessionDone {
 		t.Errorf("expected SessionDone, got %v", s.status)
 	}

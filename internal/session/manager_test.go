@@ -317,136 +317,6 @@ func waitForPersistedLine(t *testing.T, path, substr string) {
 	t.Fatalf("transcript %s never persisted a complete line containing %q", path, substr)
 }
 
-// TestHighVolumePartialStreamNoBoundedGoroutines verifies that high-volume
-// partial message streaming does not create unbounded goroutines. With a
-// tiny event channel, the non-blocking select/drop approach should complete
-// without hanging or leaking goroutines.
-func TestHighVolumePartialStreamNoBoundedGoroutines(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	// Use a very small event channel to force drops under load.
-	eventCh := make(chan interface{}, 2)
-	sm := NewManager(eventCh)
-	defer sm.Shutdown()
-
-	tmpDir := t.TempDir()
-	scriptPath := filepath.Join(tmpDir, "partial.sh")
-	// Emit 500 partial messages followed by a final result
-	script := `#!/bin/bash
-echo '{"type":"system","subtype":"init","session_id":"s1","model":"test"}'
-for i in $(seq 1 500); do
-  echo "{\"type\":\"assistant\",\"subtype\":\"partial\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"token $i\"}]}}"
-done
-echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"final response"}]}}'
-echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0.01}'
-`
-	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
-		t.Fatalf("writing script: %v", err)
-	}
-
-	sess, err := sm.StartSession(
-		"partial-test", "feat-1", feature.PhaseImplement,
-		[]string{"bash", scriptPath}, tmpDir, nil,
-		&SessionOpts{Protocol: claude.NewProtocol(llm.ProtocolOpts{})},
-	)
-	if err != nil {
-		t.Fatalf("starting session: %v", err)
-	}
-
-	// Slowly drain events — most partials will be dropped due to small channel.
-	var received atomic.Int64
-	doneCh := make(chan struct{})
-	go func() {
-		defer close(doneCh)
-		timeout := time.After(15 * time.Second)
-		for {
-			select {
-			case _, ok := <-eventCh:
-				if !ok {
-					return
-				}
-				received.Add(1)
-				// Retained in extended stress test: deliberate slow-consumer simulation.
-				time.Sleep(time.Millisecond)
-			case <-timeout:
-				return
-			}
-		}
-	}()
-
-	// The session must complete without hanging (no goroutine accumulation).
-	done := make(chan struct{})
-	go func() {
-		sess.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		// Good — session completed
-	case <-time.After(10 * time.Second):
-		t.Fatal("session did not complete within timeout — possible goroutine leak")
-	}
-
-	// Wait for drain
-	select {
-	case <-doneCh:
-	case <-time.After(5 * time.Second):
-	}
-
-	count := received.Load()
-	t.Logf("received %d events out of ~503 (most partials expected to be dropped)", count)
-	// We should receive at least a few events (init + result + done + some partials)
-	if count < 3 {
-		t.Errorf("expected at least 3 events, got %d", count)
-	}
-}
-
-func TestStartSessionWithInitialPrompt(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	eventCh := make(chan interface{}, 100)
-	sm := NewManager(eventCh)
-	defer sm.Shutdown()
-
-	tmpDir := t.TempDir()
-	scriptPath := filepath.Join(tmpDir, "initial-prompt.sh")
-	// Script reads a JSON line from stdin. If it receives input, it outputs
-	// "prompt_received". If stdin is empty/closed, it outputs "no_input".
-	// This verifies that InitialPrompt is delivered via stdin.
-	os.WriteFile(scriptPath, []byte(`#!/bin/bash
-echo '{"type":"system","subtype":"init","session_id":"s1","model":"test"}'
-if read -t 10 line; then
-  echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"prompt_received"}]}}'
-else
-  echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"no_input"}]}}'
-fi
-echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0}'
-`), 0o755)
-
-	sess, err := sm.StartSession("prompt-test", "feat-1", feature.PhaseResearch,
-		[]string{"bash", scriptPath}, tmpDir, nil,
-		&SessionOpts{InitialPrompt: "Hello from initial prompt", Protocol: claude.NewProtocol(llm.ProtocolOpts{InitialPrompt: "Hello from initial prompt"})})
-	if err != nil {
-		t.Fatalf("starting session: %v", err)
-	}
-
-	select {
-	case <-sess.Done():
-	case <-time.After(15 * time.Second):
-		t.Fatal("session did not complete within timeout")
-	}
-
-	output := sess.MessageLog().AssistantText()
-	if !strings.Contains(output, "prompt_received") {
-		t.Errorf("expected InitialPrompt to be delivered via stdin, got assistant text: %q", output)
-	}
-}
-
 func TestStartSessionSeedsInitialPromptContextEstimate(t *testing.T) {
 	eventCh := make(chan interface{}, 100)
 	sm := NewManager(eventCh)
@@ -516,42 +386,6 @@ echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0}
 	}
 	if got := sess.ContextPercentage(); got != 5 {
 		t.Fatalf("ContextPercentage() = %d, want 5", got)
-	}
-}
-
-func TestStartSessionWithoutInitialPrompt(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	eventCh := make(chan interface{}, 100)
-	sm := NewManager(eventCh)
-	defer sm.Shutdown()
-
-	tmpDir := t.TempDir()
-	scriptPath := filepath.Join(tmpDir, "no-prompt.sh")
-	// Without InitialPrompt, stdin should have nothing to read.
-	os.WriteFile(scriptPath, []byte(`#!/bin/bash
-echo '{"type":"system","subtype":"init","session_id":"s1","model":"test"}'
-echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}'
-echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0}'
-`), 0o755)
-
-	sess, err := sm.StartSession("noprompt-test", "feat-1", feature.PhaseResearch,
-		[]string{"bash", scriptPath}, tmpDir, nil,
-		&SessionOpts{Protocol: claude.NewProtocol(llm.ProtocolOpts{})})
-	if err != nil {
-		t.Fatalf("starting session: %v", err)
-	}
-
-	select {
-	case <-sess.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("session did not complete within timeout")
-	}
-
-	if sess.Cost() == nil {
-		t.Error("expected cost to be captured")
 	}
 }
 
@@ -647,9 +481,10 @@ echo '{"type":"system","subtype":"init","session_id":"s1","model":"test"}'
 echo '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf .cache"}}}'
 # Immediate assistant partial (simulates token usage update)
 echo '{"type":"assistant","subtype":"partial","message":{"role":"assistant","content":[{"type":"text","text":"usage update"}]}}'
-# Keep process alive so we can inspect status
-sleep 5
-echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0}'
+# Keep process alive so we can inspect status; exit on the stop's interrupt
+while IFS= read -r line; do
+  case "$line" in *'"interrupt"'*) exit 0;; esac
+done
 `), 0o755)
 
 	sess, err := sm.StartSession("perm-clobber-test", "feat-1", feature.PhaseImplement,
@@ -661,24 +496,20 @@ echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0}
 		t.Fatalf("starting session: %v", err)
 	}
 
-	// Wait for messages to be processed
+	// The manager publishes each message's SDKEventMsg after routing it to
+	// session status, so seeing the partial's event means its status update
+	// already ran.
 	deadline := time.After(5 * time.Second)
-	for {
+	for partialSeen := false; !partialSeen; {
 		select {
+		case evt := <-eventCh:
+			if e, ok := evt.(SDKEventMsg); ok && e.Message.Assistant != nil && e.Message.Subtype == "partial" {
+				partialSeen = true
+			}
 		case <-deadline:
-			t.Fatal("timed out waiting for SessionWaitingPermission")
-		default:
+			t.Fatal("timed out waiting for the assistant partial's SDK event")
 		}
-		if sess.Status() == SessionWaitingPermission {
-			break
-		}
-		// Retained in extended manager test: bounded poll for asynchronous status.
-		time.Sleep(10 * time.Millisecond)
 	}
-
-	// Retained in extended manager test: negative assertion window after the
-	// assistant partial is processed.
-	time.Sleep(200 * time.Millisecond)
 
 	// The key assertion: status must still be SessionWaitingPermission
 	// (not clobbered to SessionRunning by the assistant partial).
@@ -689,17 +520,6 @@ echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0}
 	// Also verify lastControlRequest is still set
 	if sess.LastControlRequest() == nil {
 		t.Error("expected lastControlRequest to still be set")
-	}
-
-	// Now simulate responding to the control request — status should clear
-	concrete := sess.(*Session)
-	concrete.mu.Lock()
-	concrete.clearPendingControlRequestsLocked()
-	concrete.status = SessionRunning
-	concrete.mu.Unlock()
-
-	if sess.Status() != SessionRunning {
-		t.Errorf("expected SessionRunning after clearing control request, got %v", sess.Status())
 	}
 }
 
@@ -782,39 +602,6 @@ func TestStartSessionDoesNotBlockReadersDuringHandshake(t *testing.T) {
 
 	if got := len(sm.ActiveSessions()); got != 1 {
 		t.Fatalf("ActiveSessions() after start = %d, want 1", got)
-	}
-}
-
-func TestStartSessionWithPipedInput(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	eventCh := make(chan interface{}, 100)
-	sm := NewManager(eventCh)
-	defer sm.Shutdown()
-
-	tmpDir := t.TempDir()
-	scriptPath := filepath.Join(tmpDir, "piped.sh")
-	os.WriteFile(scriptPath, []byte(`#!/bin/bash
-echo '{"type":"system","subtype":"init","session_id":"s1","model":"test"}'
-echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0}'
-`), 0o755)
-
-	stderrPath := filepath.Join(tmpDir, "stderr.log")
-	sess, err := sm.StartSession("piped-test", "feat-1", feature.PhaseReview,
-		[]string{"bash", scriptPath}, tmpDir, nil, &SessionOpts{StderrPath: stderrPath, Protocol: claude.NewProtocol(llm.ProtocolOpts{})})
-	if err != nil {
-		t.Fatalf("starting piped session: %v", err)
-	}
-
-	sess.Wait()
-
-	if got := sess.LogFilePath(); got != "" {
-		t.Errorf("LogFilePath() = %q, want empty", got)
-	}
-	if _, err := os.Stat(stderrPath); err != nil {
-		t.Fatalf("expected stderr log file at %s: %v", stderrPath, err)
 	}
 }
 

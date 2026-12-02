@@ -51,12 +51,8 @@ describe('RecoverySheet', () => {
 
     const sheet = screen.getByRole('dialog', { name: 'Recovery' });
     expect(sheet).toHaveAttribute('aria-modal', 'true');
-    expect(sheet).toHaveClass('sheet');
-    expect(sheet.parentElement).toHaveClass('sheet-scrim');
     const recovery = within(sheet).getByRole('region', { name: 'Recovery workspace' });
     const bulk = within(sheet).getByRole('region', { name: 'Bulk resume and retry' });
-    expect(recovery).toHaveClass('recovery-workspace');
-    expect(bulk).toHaveClass('bulk-preview');
     expect(recovery.compareDocumentPosition(bulk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(recovery).getByRole('heading', { name: 'Recovery' })).toBeVisible();
     expect(within(bulk).getByRole('heading', { name: 'Bulk resume / retry' })).toBeVisible();

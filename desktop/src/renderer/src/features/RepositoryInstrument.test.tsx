@@ -73,7 +73,6 @@ describe('RepositoryInstrument', () => {
 
     const section = screen.getByRole('region', { name: 'Repository status' });
     expect(within(section).queryByText('Open publish')).not.toBeInTheDocument();
-    expect(document.querySelector('.repo-instrument__publish-attention')).toBeNull();
     expect(within(section).queryByRole('alert')).not.toBeInTheDocument();
   });
 

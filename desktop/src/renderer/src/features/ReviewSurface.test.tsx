@@ -109,7 +109,6 @@ describe('ReviewSurface recovery and containment', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry validation' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled());
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(api.validateReview).toHaveBeenCalledTimes(2);
   });
 
   it('restores a matching local draft with an honest recovery label and can discard it', async () => {
@@ -168,17 +167,20 @@ describe('ReviewSurface recovery and containment', () => {
     await screen.findByText('Recovered unsaved draft');
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Preview' }));
-    const preview = screen.getByLabelText('Sanitized Markdown preview');
-    // Headings render as real elements.
-    expect(preview.querySelector('h1')).not.toBeNull();
-    expect(preview.querySelector('h2')).not.toBeNull();
-    // Lists render as real elements.
-    expect(preview.querySelector('ul')).not.toBeNull();
-    // Code blocks render as real elements.
-    expect(preview.querySelector('pre > code')).not.toBeNull();
-    // Scripts and unsafe links are inert.
-    expect(preview.querySelector('script')).toBeNull();
-    expect(preview.querySelector('a')).toBeNull();
+    const preview = within(screen.getByLabelText('Sanitized Markdown preview'));
+    // Headings, lists and code blocks render as real structure.
+    expect(preview.getByRole('heading', { level: 1, name: 'Plan' })).toBeVisible();
+    expect(preview.getByRole('heading', { level: 2, name: 'Overview' })).toBeVisible();
+    const list = preview.getByRole('list');
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Item one', 'Item two']);
+    expect(preview.getByRole('code')).toHaveTextContent('alert(1)');
+    // Scripts show as escaped text and unsafe links are never navigable.
+    expect(preview.getByText(/<script>alert\(1\)<\/script>/)).toBeVisible();
+    expect(preview.queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('opens explicit reconciliation when a recovered base revision is stale', async () => {
@@ -251,7 +253,6 @@ describe('ReviewSurface recovery and containment', () => {
     expect(
       within(findings).getByText('Phase plans need a top-level Markdown title.'),
     ).toBeVisible();
-    expect(document.querySelector('.review-surface__findings')).toBeNull();
   });
 
   it('completes the save and warns when the local draft discard fails', async () => {

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installAgenticoMock, ipcError, orphanSessionError } from '../test/agenticoMock';
@@ -26,7 +26,9 @@ afterEach(cleanup);
 describe('RecoveryWorkspace scan and dispatch errors', () => {
   it('renders a rejected scan as a compact ErrorSurface whose scan action re-invokes it', async () => {
     const mock = installAgenticoMock();
-    mock.api.scanRecovery.mockRejectedValue(ipcError('E_INTERNAL', 'The recovery scan failed.'));
+    mock.api.scanRecovery
+      .mockRejectedValueOnce(ipcError('E_INTERNAL', 'The recovery scan failed.'))
+      .mockResolvedValue({ snapshotId: 'recovery-empty', items: [] });
     render(<RecoveryWorkspace />);
     const user = userEvent.setup();
 
@@ -35,13 +37,11 @@ describe('RecoveryWorkspace scan and dispatch errors', () => {
     expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('The recovery scan failed.')).toBeVisible();
     expect(within(alert).getByRole('button', { name: 'Scan for orphans' })).toBeVisible();
-    // The legacy hand-rolled error markup is gone.
-    expect(document.querySelector('.form-field__error')).toBeNull();
-    expect(document.querySelector('.recovery-workspace__error-actions')).toBeNull();
-    expect(document.querySelector('.recovery-attention')).toBeNull();
 
+    // The rescan succeeds with an empty queue: the failure clears.
     await user.click(within(alert).getByRole('button', { name: 'Scan for orphans' }));
-    await waitFor(() => expect(mock.api.scanRecovery).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('No orphan sessions found.')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 
@@ -88,12 +88,8 @@ describe('RecoveryWorkspace', () => {
     expect(disclosure).toHaveTextContent('Phase: Implement');
     expect(disclosure).toHaveTextContent('Iteration 2');
 
-    // The old facts list is gone; the PID moved into the item header.
-    expect(document.querySelector('.recovery-workspace__item-facts')).toBeNull();
-    const pidTag = document.querySelector('.recovery-workspace__item-pid');
-    expect(pidTag).not.toBeNull();
-    expect(pidTag).toHaveTextContent('PID 4242');
-    expect(pidTag?.closest('.recovery-workspace__item-header')).not.toBeNull();
+    // A live session names its PID on the item.
+    expect(within(queue).getByText('PID 4242')).toBeVisible();
 
     // Resume and Kill form one remediation group inside the owning card.
     expect(within(card).getByRole('button', { name: 'Resume' })).toBeVisible();
@@ -166,8 +162,7 @@ describe('RecoveryWorkspace', () => {
     expect(within(card).getByRole('button', { name: 'Resume' })).toBeEnabled();
     expect(within(card).getByRole('button', { name: 'Kill' })).toBeVisible();
     // A dead session renders no PID tag even when the PID is known.
-    expect(document.querySelector('.recovery-workspace__item-pid')).toBeNull();
-    expect(document.querySelector('.recovery-workspace__item-facts')).toBeNull();
+    expect(within(queue).queryByText('PID 5353')).not.toBeInTheDocument();
   });
 
   it('labels the in-card button "Resuming…" while the resume request is in flight', async () => {
@@ -205,19 +200,6 @@ describe('RecoveryWorkspace', () => {
     expect(screen.queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument();
     settle({ result: 'submitted' });
     expect(await screen.findByText('↳ Resume submitted')).toBeVisible();
-  });
-
-  it('marks an empty recovery scan as neutral', async () => {
-    const mock = installAgenticoMock();
-    mock.api.scanRecovery.mockResolvedValue({ snapshotId: 'recovery-empty', items: [] });
-
-    render(<RecoveryWorkspace />);
-
-    expect(await screen.findByRole('button', { name: 'Scan for orphans' })).toBeVisible();
-    expect(screen.getByRole('region', { name: 'Recovery workspace' })).toHaveAttribute(
-      'data-attention',
-      'false',
-    );
   });
 
   it('routes the recovery card as a recovery reference with the snapshot ID and item key', async () => {

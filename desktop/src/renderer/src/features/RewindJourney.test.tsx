@@ -49,8 +49,6 @@ describe('RewindJourney error surfaces', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('The rewind preview could not be computed.')).toBeVisible();
-    // The legacy step-error markup is gone.
-    expect(document.querySelector('.rewind-journey__error')).toBeNull();
   });
 
   it('renders validation findings as FieldError elements described by the target radiogroup', async () => {
@@ -76,7 +74,6 @@ describe('RewindJourney error surfaces', () => {
       'The worktree for repository "repo-a" has uncommitted changes.',
     );
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-    expect(document.querySelector('.rewind-journey__findings')).toBeNull();
   });
 
   it('renders the unavailable-targets notice as a compact ErrorSurface', () => {
@@ -105,8 +102,11 @@ describe('RewindJourney error surfaces', () => {
     await user.click(await screen.findByRole('radio', { name: 'Implement' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Continue' }));
+    // Consent: Rewind stays locked until REWIND is typed.
+    const rewind = screen.getByRole('button', { name: /^Rewind$/ });
+    expect(rewind).toBeDisabled();
     await user.type(screen.getByLabelText(/Type REWIND to confirm/), 'REWIND');
-    await user.click(screen.getByRole('button', { name: /^Rewind$/ }));
+    await user.click(rewind);
 
     // The fork did not advance (getFeature reports the same run), so the
     // terminal failure result renders as one compact ErrorSurface.
@@ -114,14 +114,10 @@ describe('RewindJourney error surfaces', () => {
     expect(alert).toHaveTextContent('Rewind could not be completed');
     expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('The rewind was refused.')).toBeVisible();
-    expect(document.querySelector('.rewind-journey__error-result')).toBeNull();
 
     await user.click(within(alert).getByRole('button', { name: 'Retry' }));
     // Retry returns to the target step with the failure cleared.
     expect(await screen.findByRole('radio', { name: 'Implement' })).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    // The legacy error-result markup and its "Try again" label are gone.
-    expect(document.querySelector('.rewind-journey__retry')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 });

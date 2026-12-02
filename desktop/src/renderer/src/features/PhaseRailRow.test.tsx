@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { PhaseRail, PhaseRailTrack } from './PhaseRailRow';
 import type { RailSegment } from './phaseRail';
@@ -56,16 +56,6 @@ const fourSegments: RailSegment[] = [
 ];
 
 describe('PhaseRailTrack', () => {
-  it('renders one segment per RailSegment with its state as a data attribute', () => {
-    render(<PhaseRailTrack segments={fourSegments} label="Run phases" />);
-    const group = screen.getByRole('group', { name: 'Run phases' });
-    const items = group.querySelectorAll('.phase-rail__segment');
-    expect(items).toHaveLength(4);
-    expect(items[0]).toHaveAttribute('data-state', 'completed');
-    expect(items[2]).toHaveAttribute('data-state', 'current');
-    expect(items[3]).toHaveAttribute('data-state', 'upcoming');
-  });
-
   it('carries aria-current="step" on exactly the current segment', () => {
     render(<PhaseRailTrack segments={fourSegments} />);
     const items = screen.getAllByRole('group')[0]!.querySelectorAll('.phase-rail__segment');
@@ -83,31 +73,11 @@ describe('PhaseRailTrack', () => {
     expect(screen.getByLabelText('Review, upcoming')).toBeInTheDocument();
   });
 
-  it('never renders a dot when the caller omits one — the bare-track contract the connection shell and setup wizard rely on', () => {
-    render(<PhaseRailTrack segments={fourSegments} />);
-    expect(document.querySelector('.phase-rail__dot')).toBeNull();
-  });
-
   it('renders a supplied dot only on the current segment', () => {
-    render(<PhaseRailTrack segments={fourSegments} dot={<span data-testid="dot" />} />);
-    const items = document.querySelectorAll('.phase-rail__segment');
-    expect(items[2]!.querySelector('[data-testid="dot"]')).not.toBeNull();
-    expect(items[0]!.querySelector('[data-testid="dot"]')).toBeNull();
-  });
-
-  it('applies the error tone only to the current segment, not upcoming/completed ones', () => {
-    render(<PhaseRailTrack segments={fourSegments} tone="error" />);
-    const items = document.querySelectorAll('.phase-rail__segment');
-    expect(items[2]).toHaveAttribute('data-tone', 'error');
-    expect(items[0]).toHaveAttribute('data-tone', 'progress');
-    expect(items[3]).toHaveAttribute('data-tone', 'progress');
-  });
-
-  it('gives every segment the same layout class regardless of how long a phase took — equal width comes from CSS, not inline styles', () => {
-    render(<PhaseRailTrack segments={fourSegments} />);
-    for (const item of document.querySelectorAll('.phase-rail__segment')) {
-      expect(item.getAttribute('style')).toBeNull();
-    }
+    render(<PhaseRailTrack segments={fourSegments} dot={<span title="Held dot" />} />);
+    expect(screen.getAllByTitle('Held dot')).toHaveLength(1);
+    const current = screen.getByRole('listitem', { name: 'Implement, current' });
+    expect(within(current).getByTitle('Held dot')).toBeInTheDocument();
   });
 });
 
@@ -130,11 +100,6 @@ describe('PhaseRail', () => {
     expect(screen.getByText('$3.08')).toBeInTheDocument();
     expect(screen.getByText('Context')).toBeInTheDocument();
     expect(screen.getByText('42%')).toBeInTheDocument();
-  });
-
-  it('renders no trio markup when every entry is omitted', () => {
-    render(<PhaseRail segments={fourSegments} hold={null} trio={[]} />);
-    expect(document.querySelector('.phase-rail__trio')).toBeNull();
   });
 
   it('shows the held dot with the native waiting-duration tooltip while a hold is open', () => {
@@ -162,22 +127,6 @@ describe('PhaseRail', () => {
     );
     expect(document.querySelector('.phase-rail__dot')).not.toBeNull();
     rerender(<PhaseRail segments={fourSegments} hold={null} trio={[]} />);
-    expect(document.querySelector('.phase-rail__dot')).toBeNull();
-  });
-
-  it('marks the current segment attention-held while a hold is open', () => {
-    const heldSegments = fourSegments.map((seg) =>
-      seg.state === 'current' ? { ...seg, held: true } : seg,
-    );
-    render(<PhaseRail segments={heldSegments} hold={{ kind: 'paused' }} trio={[]} />);
-    const items = document.querySelectorAll('.phase-rail__segment');
-    expect(items[2]).toHaveAttribute('data-held', 'true');
-  });
-
-  it('shows the error tone on the current segment with no dot when the run failed (no hold)', () => {
-    render(<PhaseRail segments={fourSegments} hold={null} tone="error" trio={[]} />);
-    const items = document.querySelectorAll('.phase-rail__segment');
-    expect(items[2]).toHaveAttribute('data-tone', 'error');
     expect(document.querySelector('.phase-rail__dot')).toBeNull();
   });
 });

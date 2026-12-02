@@ -33,8 +33,6 @@ describe('BulkPreviewPanel errors and outcomes', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('The bulk preview failed.')).toBeVisible();
-    // The legacy hand-rolled load-error markup is gone.
-    expect(document.querySelector('.form-field__error')).toBeNull();
 
     mock.api.bulkPreview.mockResolvedValue({ previewId: 'preview-2', eligible: [], excluded: [] });
     await userEvent.click(within(alert).getByRole('button', { name: 'Refresh' }));

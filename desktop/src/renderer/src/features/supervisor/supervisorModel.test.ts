@@ -446,18 +446,65 @@ it('keeps one task across verdict seams and settles missing final reports honest
     }),
   ];
   const live = buildSupervisorConversation(records, { activeTurnId: 't' }).filter(
-    (item) => item.kind === 'subagents',
+    (item) => item.kind === 'tasks',
   );
   expect(live).toHaveLength(1);
-  expect(live[0]?.agents[0]).toMatchObject({
+  expect(live[0]?.tasks[0]).toMatchObject({
     state: 'running',
     description: 'Review tests',
     lastTool: 'Read',
   });
   const stopped = buildSupervisorConversation(records, { activeTurnId: '' }).filter(
-    (item) => item.kind === 'subagents',
+    (item) => item.kind === 'tasks',
   );
-  expect(stopped[0]?.agents[0]?.state).toBe('unknown');
+  expect(stopped[0]?.tasks[0]?.state).toBe('unknown');
+});
+
+it('times settled tasks from their background record', () => {
+  const records = [
+    supervisorRecord({
+      seq: 1,
+      turnId: 't',
+      kind: 'tool_use',
+      messages: [
+        {
+          index: 1,
+          role: 'system',
+          type: 'task_started',
+          task: { id: 'lint', description: 'Run full task lint', taskType: 'local_bash' },
+        },
+      ],
+    }),
+  ];
+  const background = {
+    id: '1:task:lint',
+    providerId: 'lint',
+    generation: 1,
+    kind: 'task' as const,
+    title: 'Run full task lint',
+    state: 'completed' as const,
+    schedule: '',
+    detail: 'Provider reported completed',
+    startedAt: '2026-12-02T10:00:00Z',
+    updatedAt: '2026-12-02T10:01:40Z',
+    expiresAt: '',
+  };
+  const [group] = buildSupervisorConversation(records, {
+    activeTurnId: 't',
+    backgroundTasks: [background],
+  }).filter((item) => item.kind === 'tasks');
+  expect(group?.tasks[0]).toMatchObject({
+    kind: 'command',
+    state: 'done',
+    startedAt: '2026-12-02T10:00:00Z',
+    finishedAt: '2026-12-02T10:01:40Z',
+  });
+
+  const [running] = buildSupervisorConversation(records, {
+    activeTurnId: 't',
+    backgroundTasks: [{ ...background, state: 'running' }],
+  }).filter((item) => item.kind === 'tasks');
+  expect(running?.tasks[0]?.finishedAt).toBeUndefined();
 });
 
 it('keeps a task live across turns and separates reused provider ids across generations', () => {
@@ -510,8 +557,8 @@ it('keeps a task live across turns and separates reused provider ids across gene
   const groups = buildSupervisorConversation(records, {
     activeTurnId: '',
     backgroundTasks: [task, { ...task, id: '2:task:same', generation: 2, state: 'completed' }],
-  }).filter((item) => item.kind === 'subagents');
+  }).filter((item) => item.kind === 'tasks');
   expect(groups).toHaveLength(2);
-  expect(groups[0]?.agents[0]).toMatchObject({ state: 'running', lastTool: 'Bash' });
-  expect(groups[1]?.agents[0]).toMatchObject({ state: 'done' });
+  expect(groups[0]?.tasks[0]).toMatchObject({ state: 'running', lastTool: 'Bash' });
+  expect(groups[1]?.tasks[0]).toMatchObject({ state: 'done' });
 });

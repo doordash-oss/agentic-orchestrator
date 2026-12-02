@@ -418,26 +418,23 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
   const itemTurns: string[] = [];
   const itemGenerations: number[] = [];
   let segmentGeneration = 0;
-  // Permission verdicts split transcript segments. Keep one task card across
+  // Permission verdicts split transcript segments. Keep one task group across
   // those seams, updating its original row when the task reports again.
-  const tasks = new Map<
-    string,
-    Extract<ConversationItem, { kind: 'subagents' }>['agents'][number]
-  >();
+  const tasks = new Map<string, Extract<ConversationItem, { kind: 'tasks' }>['tasks'][number]>();
   const push = (turnId: string, produced: readonly ConversationItem[]): void => {
     for (const item of produced) {
-      if (item.kind === 'subagents') {
-        item.agents = item.agents.filter((agent) => {
-          const key = `${segmentGeneration}:${agent.id}`;
+      if (item.kind === 'tasks') {
+        item.tasks = item.tasks.filter((task) => {
+          const key = `${segmentGeneration}:${task.id}`;
           const previous = tasks.get(key);
           if (previous !== undefined) {
-            Object.assign(previous, agent);
+            Object.assign(previous, task);
             return false;
           }
-          tasks.set(key, agent);
+          tasks.set(key, task);
           return true;
         });
-        if (item.agents.length === 0) continue;
+        if (item.tasks.length === 0) continue;
       }
       items.push(item);
       itemTurns.push(turnId);
@@ -568,29 +565,36 @@ export function supervisorConversationTail(
       .map((task) => [`${task.generation}:${task.providerId}`, task]),
   );
   const items: ConversationItem[] = committed.items.map((item, index) => {
-    if (item.kind !== 'subagents') return item;
+    if (item.kind !== 'tasks') return item;
     return {
       ...item,
-      agents: item.agents.map((agent) => {
-        const task = taskStates.get(`${committed.itemGenerations?.[index]}:${agent.id}`);
-        if (task !== undefined) {
+      tasks: item.tasks.map((task) => {
+        const background = taskStates.get(`${committed.itemGenerations?.[index]}:${task.id}`);
+        if (background !== undefined) {
           const state =
-            task.state === 'completed'
+            background.state === 'completed'
               ? 'done'
-              : task.state === 'stopped'
+              : background.state === 'stopped'
                 ? 'cancelled'
-                : task.state === 'failed'
+                : background.state === 'failed'
                   ? 'failed'
-                  : task.state === 'interrupted'
+                  : background.state === 'interrupted'
                     ? 'unknown'
                     : 'running';
-          return { ...agent, state: state as typeof agent.state };
+          const settled = state === 'done' || state === 'failed' || state === 'cancelled';
+          return {
+            ...task,
+            kind: background.kind === 'monitor' ? 'monitor' : task.kind,
+            state: state as typeof task.state,
+            ...(background.startedAt === '' ? {} : { startedAt: background.startedAt }),
+            ...(settled && background.updatedAt !== '' ? { finishedAt: background.updatedAt } : {}),
+          };
         }
-        return agent.state === 'running' &&
+        return task.state === 'running' &&
           options.activeTurnId !== undefined &&
           committed.itemTurns?.[index] !== options.activeTurnId
-          ? { ...agent, state: 'unknown' as const }
-          : agent;
+          ? { ...task, state: 'unknown' as const }
+          : task;
       }),
     };
   });

@@ -334,14 +334,6 @@ func sessionTaskActivities(sess ports.SessionView) ([]TaskActivity, int) {
 		if snapshot.IsRunning() {
 			running++
 		}
-		var usage *TaskActivityUsage
-		if snapshot.Usage != nil {
-			usage = &TaskActivityUsage{
-				TotalTokens: snapshot.Usage.TotalTokens,
-				ToolUses:    snapshot.Usage.ToolUses,
-				DurationMs:  snapshot.Usage.DurationMs,
-			}
-		}
 		var finishedAt *time.Time
 		if !snapshot.FinishedAt.IsZero() {
 			value := snapshot.FinishedAt
@@ -352,13 +344,14 @@ func sessionTaskActivities(sess ports.SessionView) ([]TaskActivity, int) {
 			ToolUseID:      snapshot.ToolUseID,
 			ChildSessionID: snapshot.ChildSessionID,
 			Description:    snapshot.Description,
+			TaskType:       snapshot.TaskType,
 			State:          TaskActivityState(snapshot.State),
 			LastToolName:   snapshot.LastToolName,
 			LastPath:       snapshot.LastPath,
 			Status:         snapshot.Status,
 			Summary:        snapshot.Summary,
 			OutputFile:     snapshot.OutputFile,
-			Usage:          usage,
+			Usage:          taskUsageDTO(snapshot.Usage),
 			StartedAt:      snapshot.StartedAt,
 			UpdatedAt:      snapshot.UpdatedAt,
 			FinishedAt:     finishedAt,
@@ -564,6 +557,8 @@ func taskDTOFromProgress(msg *llm.TaskProgressMessage) *Task {
 		ToolUseID:    SafeDisplayText(msg.ToolUseID, 200),
 		Description:  SafeDisplayText(msg.Description, 500),
 		LastToolName: SafeDisplayText(msg.LastToolName, 200),
+		LastPath:     SafeDisplayText(msg.LastPath, 500),
+		Usage:        taskUsageDTO(msg.Usage),
 	}
 }
 
@@ -577,6 +572,18 @@ func taskDTOFromNotification(msg *llm.TaskNotificationMessage) *Task {
 		Status:     SafeDisplayText(msg.Status, 200),
 		Summary:    SafeDisplayText(msg.Summary, 1000),
 		OutputFile: safeTranscriptPath("", msg.OutputFile),
+		Usage:      taskUsageDTO(msg.Usage),
+	}
+}
+
+func taskUsageDTO(usage *llm.TaskUsage) *TaskActivityUsage {
+	if usage == nil {
+		return nil
+	}
+	return &TaskActivityUsage{
+		TotalTokens: usage.TotalTokens,
+		ToolUses:    usage.ToolUses,
+		DurationMs:  usage.DurationMs,
 	}
 }
 

@@ -5000,33 +5000,38 @@ type SupervisorTurnOutcome string
 
 // Task defines model for Task.
 type Task struct {
-	Description  string `json:"description,omitempty"`
-	ID           string `json:"id,omitempty"`
-	LastToolName string `json:"last_tool_name,omitempty"`
-	OutputFile   string `json:"output_file,omitempty"`
-	Prompt       string `json:"prompt,omitempty"`
-	Status       string `json:"status,omitempty"`
-	Summary      string `json:"summary,omitempty"`
-	TaskType     string `json:"task_type,omitempty"`
-	ToolUseID    string `json:"tool_use_id,omitempty"`
+	Description  string             `json:"description,omitempty"`
+	ID           string             `json:"id,omitempty"`
+	LastPath     string             `json:"last_path,omitempty"`
+	LastToolName string             `json:"last_tool_name,omitempty"`
+	OutputFile   string             `json:"output_file,omitempty"`
+	Prompt       string             `json:"prompt,omitempty"`
+	Status       string             `json:"status,omitempty"`
+	Summary      string             `json:"summary,omitempty"`
+	TaskType     string             `json:"task_type,omitempty"`
+	ToolUseID    string             `json:"tool_use_id,omitempty"`
+	Usage        *TaskActivityUsage `json:"usage,omitempty"`
 }
 
 // TaskActivity defines model for TaskActivity.
 type TaskActivity struct {
-	ChildSessionID string             `json:"child_session_id,omitempty"`
-	Description    string             `json:"description,omitempty"`
-	FinishedAt     *time.Time         `json:"finished_at,omitempty"`
-	LastPath       string             `json:"last_path,omitempty"`
-	LastToolName   string             `json:"last_tool_name,omitempty"`
-	OutputFile     string             `json:"output_file,omitempty"`
-	StartedAt      time.Time          `json:"started_at"`
-	State          TaskActivityState  `json:"state"`
-	Status         string             `json:"status,omitempty"`
-	Summary        string             `json:"summary,omitempty"`
-	TaskID         string             `json:"task_id"`
-	ToolUseID      string             `json:"tool_use_id,omitempty"`
-	UpdatedAt      time.Time          `json:"updated_at"`
-	Usage          *TaskActivityUsage `json:"usage,omitempty"`
+	ChildSessionID string            `json:"child_session_id,omitempty"`
+	Description    string            `json:"description,omitempty"`
+	FinishedAt     *time.Time        `json:"finished_at,omitempty"`
+	LastPath       string            `json:"last_path,omitempty"`
+	LastToolName   string            `json:"last_tool_name,omitempty"`
+	OutputFile     string            `json:"output_file,omitempty"`
+	StartedAt      time.Time         `json:"started_at"`
+	State          TaskActivityState `json:"state"`
+	Status         string            `json:"status,omitempty"`
+	Summary        string            `json:"summary,omitempty"`
+	TaskID         string            `json:"task_id"`
+
+	// TaskType Provider task kind, e.g. local_agent, local_bash, or monitor.
+	TaskType  string             `json:"task_type,omitempty"`
+	ToolUseID string             `json:"tool_use_id,omitempty"`
+	UpdatedAt time.Time          `json:"updated_at"`
+	Usage     *TaskActivityUsage `json:"usage,omitempty"`
 }
 
 // TaskActivityState defines model for TaskActivity.State.

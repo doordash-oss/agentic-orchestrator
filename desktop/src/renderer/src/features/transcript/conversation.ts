@@ -24,16 +24,33 @@ const SUPPRESSED_TYPES = ['usage_update', 'success', 'result', 'system', 'prompt
 
 type ConversationMode = 'chat' | 'assistant-only';
 
-type SubagentState = 'running' | 'done' | 'failed' | 'cancelled' | 'unknown';
+type DelegatedTaskState = 'running' | 'done' | 'failed' | 'cancelled' | 'unknown';
 
-/** Live view of one delegated sub-agent, folded from its task lifecycle rows. */
-export interface SubagentActivity {
+export type DelegatedTaskKind = 'agent' | 'command' | 'monitor';
+
+/** Live view of one delegated task, folded from its lifecycle rows. */
+export interface DelegatedTask {
   id: string;
-  state: SubagentState;
+  kind: DelegatedTaskKind;
+  state: DelegatedTaskState;
   description?: string;
   taskType?: string;
   lastTool?: string;
+  lastPath?: string;
   summary?: string;
+  toolUses?: number;
+  totalTokens?: number;
+  durationMs?: number;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+/** Providers report background shells and monitors as tasks too. */
+export function delegatedTaskKind(taskType: string | undefined): DelegatedTaskKind {
+  const type = taskType?.toLocaleLowerCase() ?? '';
+  if (type.includes('monitor')) return 'monitor';
+  if (type.includes('bash') || type.includes('shell')) return 'command';
+  return 'agent';
 }
 
 /** The tone of a one-line notice row: a cut turn, a failure, or a caveat. */
@@ -68,7 +85,7 @@ export type ConversationItem =
       change: NonNullable<TranscriptMessage['fileChange']>;
     }
   | { kind: 'activity'; key: string; labels: string[] }
-  | { kind: 'subagents'; key: string; agents: SubagentActivity[] }
+  | { kind: 'tasks'; key: string; tasks: DelegatedTask[] }
   | {
       /**
        * An answered permission or question collapsed to one line. Never
@@ -258,7 +275,7 @@ export function buildConversation(
   } = options;
   const includeUser = mode === 'chat';
   const items: ConversationItem[] = [];
-  const subagentsById = new Map<string, SubagentActivity>();
+  const tasksById = new Map<string, DelegatedTask>();
 
   const initial = initialPrompt?.trim();
   const visibleUserMessages = messages.filter(
@@ -298,29 +315,33 @@ export function buildConversation(
       items.push({ kind: 'status', key: `status-${messageKey(entry)}`, text });
       continue;
     }
-    // Task lifecycle rows fold into a live sub-agent group: `task_started`
-    // spawns an entry, `task_progress` updates its current tool in place, and
+    // Task lifecycle rows fold into a live task group: `task_started` spawns
+    // an entry, `task_progress` updates its current tool in place, and
     // `task_notification` settles it as done or failed.
     const taskId = entry.task?.id?.trim();
     if (entry.task !== undefined && taskId !== undefined && taskId !== '') {
-      const known = subagentsById.get(taskId);
-      const agent: SubagentActivity = known ?? { id: taskId, state: 'running' };
-      if (entry.task.description?.trim()) agent.description = entry.task.description.trim();
-      if (entry.task.taskType?.trim()) agent.taskType = entry.task.taskType.trim();
-      if (entry.task.lastToolName?.trim()) agent.lastTool = entry.task.lastToolName.trim();
+      const known = tasksById.get(taskId);
+      const task: DelegatedTask = known ?? { id: taskId, kind: 'agent', state: 'running' };
+      if (entry.task.description?.trim()) task.description = entry.task.description.trim();
+      if (entry.task.taskType?.trim()) task.taskType = entry.task.taskType.trim();
+      if (entry.task.lastToolName?.trim()) task.lastTool = entry.task.lastToolName.trim();
+      if (entry.task.lastPath?.trim()) task.lastPath = entry.task.lastPath.trim();
+      if (entry.task.toolUses !== undefined) task.toolUses = entry.task.toolUses;
+      if (entry.task.totalTokens !== undefined) task.totalTokens = entry.task.totalTokens;
+      if (entry.task.durationMs !== undefined) task.durationMs = entry.task.durationMs;
+      task.kind = delegatedTaskKind(task.taskType);
       if (type === 'task_notification') {
         const status = entry.task.status?.trim().toLocaleLowerCase() ?? '';
-        if (status === 'failed' || status === 'error') agent.state = 'failed';
-        else if (status === 'cancelled' || status === 'canceled') agent.state = 'cancelled';
-        else agent.state = 'done';
-        if (entry.task.summary?.trim()) agent.summary = entry.task.summary.trim();
+        if (status === 'failed' || status === 'error') task.state = 'failed';
+        else if (status === 'cancelled' || status === 'canceled') task.state = 'cancelled';
+        else task.state = 'done';
+        if (entry.task.summary?.trim()) task.summary = entry.task.summary.trim();
       }
       if (known === undefined) {
-        subagentsById.set(taskId, agent);
+        tasksById.set(taskId, task);
         const previous = items.at(-1);
-        if (previous?.kind === 'subagents') previous.agents.push(agent);
-        else
-          items.push({ kind: 'subagents', key: `subagents-${messageKey(entry)}`, agents: [agent] });
+        if (previous?.kind === 'tasks') previous.tasks.push(task);
+        else items.push({ kind: 'tasks', key: `tasks-${messageKey(entry)}`, tasks: [task] });
       }
       continue;
     }
@@ -363,23 +384,30 @@ export function buildConversation(
     }
   }
 
-  for (const task of taskActivities) {
-    const known = subagentsById.get(task.taskId);
-    const agent: SubagentActivity = known ?? { id: task.taskId, state: 'running' };
-    if (task.description?.trim()) agent.description = task.description.trim();
-    if (task.lastToolName?.trim()) agent.lastTool = task.lastToolName.trim();
-    if (task.summary?.trim()) agent.summary = task.summary.trim();
-    if (task.state === 'running') agent.state = 'running';
-    else if (task.state === 'failed') agent.state = 'failed';
-    else if (task.state === 'cancelled') agent.state = 'cancelled';
-    else agent.state = 'done';
+  for (const activity of taskActivities) {
+    const known = tasksById.get(activity.taskId);
+    const task: DelegatedTask = known ?? { id: activity.taskId, kind: 'agent', state: 'running' };
+    if (activity.description?.trim()) task.description = activity.description.trim();
+    if (activity.taskType?.trim()) task.taskType = activity.taskType.trim();
+    if (activity.lastToolName?.trim()) task.lastTool = activity.lastToolName.trim();
+    if (activity.lastPath?.trim()) task.lastPath = activity.lastPath.trim();
+    if (activity.summary?.trim()) task.summary = activity.summary.trim();
+    if (activity.toolUses !== undefined) task.toolUses = activity.toolUses;
+    if (activity.totalTokens !== undefined) task.totalTokens = activity.totalTokens;
+    if (activity.durationMs !== undefined) task.durationMs = activity.durationMs;
+    task.startedAt = activity.startedAt;
+    if (activity.finishedAt !== undefined) task.finishedAt = activity.finishedAt;
+    task.kind = delegatedTaskKind(task.taskType);
+    if (activity.state === 'running') task.state = 'running';
+    else if (activity.state === 'failed') task.state = 'failed';
+    else if (activity.state === 'cancelled') task.state = 'cancelled';
+    else task.state = 'done';
     if (known !== undefined) continue;
 
-    subagentsById.set(task.taskId, agent);
-    const lastGroup = [...items].reverse().find((item) => item.kind === 'subagents');
-    if (lastGroup?.kind === 'subagents') lastGroup.agents.push(agent);
-    else
-      items.push({ kind: 'subagents', key: `subagents-registry-${task.taskId}`, agents: [agent] });
+    tasksById.set(activity.taskId, task);
+    const lastGroup = [...items].reverse().find((item) => item.kind === 'tasks');
+    if (lastGroup?.kind === 'tasks') lastGroup.tasks.push(task);
+    else items.push({ kind: 'tasks', key: `tasks-registry-${activity.taskId}`, tasks: [task] });
   }
 
   const optimistic = optimisticMessage?.trim();

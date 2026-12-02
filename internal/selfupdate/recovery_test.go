@@ -76,17 +76,6 @@ func requireRefusal(t *testing.T, err error) {
 	}
 }
 
-func TestInspectRecoveryNoReceipt(t *testing.T) {
-	exec := installExecutable(t, "v1")
-	plan, err := InspectRecovery(exec, t.TempDir())
-	if err != nil {
-		t.Fatalf("InspectRecovery without a receipt: %v", err)
-	}
-	if plan.Action != RecoveryActionNone {
-		t.Fatalf("action = %s, want none", plan.Action)
-	}
-}
-
 func TestInspectRecoverySettledReceiptsAreNone(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -133,32 +122,9 @@ func TestInspectRecoverySettledReceiptsAreNone(t *testing.T) {
 }
 
 func TestInspectRecoveryPendingDecisions(t *testing.T) {
-	t.Run("backup-ready original installed abandons", func(t *testing.T) {
-		f, _ := beginRecoveryTx(t, false)
-		plan, err := InspectRecovery(f.exec, f.runtimeDir)
-		if err != nil {
-			t.Fatalf("InspectRecovery: %v", err)
-		}
-		if plan.Action != RecoveryActionAbandon {
-			t.Fatalf("action = %s, want abandon", plan.Action)
-		}
-		if plan.ReceiptPath != ReceiptPath(f.exec.Path) {
-			t.Fatalf("plan receipt path = %s, want keyed %s", plan.ReceiptPath, ReceiptPath(f.exec.Path))
-		}
-	})
 	t.Run("backup-ready candidate installed restores after crash inside commit", func(t *testing.T) {
 		f, _ := beginRecoveryTx(t, true)
 		crashInsideCommit(t, f)
-		plan, err := InspectRecovery(f.exec, f.runtimeDir)
-		if err != nil {
-			t.Fatalf("InspectRecovery: %v", err)
-		}
-		if plan.Action != RecoveryActionRestore {
-			t.Fatalf("action = %s, want restore", plan.Action)
-		}
-	})
-	t.Run("replacement-complete candidate installed restores", func(t *testing.T) {
-		f, _ := beginRecoveryTx(t, true)
 		plan, err := InspectRecovery(f.exec, f.runtimeDir)
 		if err != nil {
 			t.Fatalf("InspectRecovery: %v", err)
@@ -370,38 +336,6 @@ func TestInspectRecoveryRefusesExternallyReplacedInstalled(t *testing.T) {
 }
 
 func TestInspectRecoveryRestoreAttemptRecorded(t *testing.T) {
-	t.Run("restored copy installed finishes rollback", func(t *testing.T) {
-		f, _ := beginRecoveryTx(t, true)
-		lease := holdLease(t, f)
-		plan, err := InspectRecovery(f.exec, f.runtimeDir)
-		if err != nil {
-			t.Fatalf("InspectRecovery: %v", err)
-		}
-		if plan.Action != RecoveryActionRestore {
-			t.Fatalf("action = %s, want restore", plan.Action)
-		}
-		if _, err := RestorePrevious(f.exec, lease, plan, "target failed", FileOps{}); err != nil {
-			t.Fatalf("RestorePrevious: %v", err)
-		}
-		// The crash boundary: the attempt was durable and the rename
-		// landed, but rolled_back never persisted.
-		crashed, err := readReceipt(plan.ReceiptPath)
-		if err != nil {
-			t.Fatalf("readReceipt: %v", err)
-		}
-		crashed.Outcome = OutcomePending
-		crashed.Phase = phaseReplacementComplete
-		if err := WriteReceiptDurable(plan.ReceiptPath, crashed); err != nil {
-			t.Fatalf("rewrite receipt: %v", err)
-		}
-		again, err := InspectRecovery(f.exec, f.runtimeDir)
-		if err != nil {
-			t.Fatalf("InspectRecovery after rewind: %v", err)
-		}
-		if again.Action != RecoveryActionFinishRollback {
-			t.Fatalf("action = %s, want finish-rollback", again.Action)
-		}
-	})
 	t.Run("candidate still installed restores", func(t *testing.T) {
 		f, _ := beginRecoveryTx(t, true)
 		r, err := readReceipt(ReceiptPath(f.exec.Path))

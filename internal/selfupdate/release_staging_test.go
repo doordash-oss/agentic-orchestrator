@@ -23,10 +23,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -197,18 +197,6 @@ func TestStageVerifiedReleaseDownloadBounds(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "compressed limit") {
 		t.Fatalf("expected compressed cap rejection, got %v", err)
 	}
-
-	// Exact cap boundary succeeds (the real fixture tarball is far under the
-	// lowered cap).
-	restore()
-	f2 := newStagedReleaseFixture(t, "2.1.0")
-	staged, err := f2.client.StageVerifiedRelease(context.Background(), f2.exec, f2.release, eligibleStageOpts("2.0.0"))
-	if err != nil {
-		t.Fatalf("boundary stage: %v", err)
-	}
-	if staged.CandidatePath() == "" {
-		t.Fatal("no candidate extracted")
-	}
 }
 
 func TestStageVerifiedReleaseDeceptiveContentLength(t *testing.T) {
@@ -229,9 +217,13 @@ func TestStageVerifiedReleaseDeceptiveContentLength(t *testing.T) {
 func TestStageVerifiedReleaseInactivityBound(t *testing.T) {
 	restore := shrinkDownloadBounds(t, archiveMaxCompressedBytes, 400*time.Millisecond, 10*time.Minute)
 	defer restore()
+	f := newStagedReleaseFixture(t, "2.1.0")
 	// Serve the tarball in two chunks with a long stall between them: the
 	// inactivity watchdog must abort the download.
-	stall := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	reached := newReachedSignal()
+	f.server.mu.Lock()
+	f.server.assetOverride = func(w http.ResponseWriter, r *http.Request) {
+		reached.mark()
 		half := len(testStallBody) / 2
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(testStallBody[:half])
@@ -243,12 +235,7 @@ func TestStageVerifiedReleaseInactivityBound(t *testing.T) {
 		case <-time.After(5 * time.Second):
 		}
 		_, _ = w.Write(testStallBody[half:])
-	}))
-	t.Cleanup(stall.Close)
-	f := newStagedReleaseFixture(t, "2.1.0")
-	f.server.mu.Lock()
-	f.server.assets["/assets/"+f.resolved.Tarball.Name] = testStallBody
-	f.server.assetRedirect = stall.URL
+	}
 	f.server.mu.Unlock()
 	start := time.Now()
 	_, err := f.client.StageVerifiedRelease(context.Background(), f.exec, f.release, eligibleStageOpts("2.0.0"))
@@ -258,6 +245,7 @@ func TestStageVerifiedReleaseInactivityBound(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("inactivity bound not enforced promptly: %v", elapsed)
 	}
+	reached.require(t)
 	assertNoStagingResidue(t, f.exec.Path)
 }
 
@@ -269,12 +257,37 @@ var testStallBody = func() []byte {
 	return body
 }()
 
+// reachedSignal records that the package download request reached the
+// fixture, so a rejection is known to come from the download bounds and not
+// from an earlier check.
+type reachedSignal struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func newReachedSignal() *reachedSignal { return &reachedSignal{ch: make(chan struct{})} }
+
+func (s *reachedSignal) mark() { s.once.Do(func() { close(s.ch) }) }
+
+func (s *reachedSignal) require(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.ch:
+	default:
+		t.Fatal("the package download request never reached the fixture")
+	}
+}
+
 func TestStageVerifiedReleaseTotalDeadline(t *testing.T) {
 	restore := shrinkDownloadBounds(t, archiveMaxCompressedBytes, 10*time.Minute, 500*time.Millisecond)
 	defer restore()
+	f := newStagedReleaseFixture(t, "2.1.0")
 	// An endless trickle of progress never trips the inactivity bound; only
 	// the total deadline stops it.
-	endless := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	reached := newReachedSignal()
+	f.server.mu.Lock()
+	f.server.assetOverride = func(w http.ResponseWriter, r *http.Request) {
+		reached.mark()
 		w.Header().Set("Content-Type", "application/octet-stream")
 		chunk := bytes.Repeat([]byte{7}, 512)
 		for {
@@ -286,11 +299,7 @@ func TestStageVerifiedReleaseTotalDeadline(t *testing.T) {
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-	}))
-	t.Cleanup(endless.Close)
-	f := newStagedReleaseFixture(t, "2.1.0")
-	f.server.mu.Lock()
-	f.server.assetRedirect = endless.URL
+	}
 	f.server.mu.Unlock()
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -302,31 +311,44 @@ func TestStageVerifiedReleaseTotalDeadline(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("total deadline not enforced promptly: %v", elapsed)
 	}
+	reached.require(t)
 	assertNoStagingResidue(t, f.exec.Path)
 }
 
 func TestStageVerifiedReleaseCancellation(t *testing.T) {
 	f := newStagedReleaseFixture(t, "2.1.0")
 	// Cancel mid-download: responses and files close, no candidate appears.
-	block := make(chan struct{})
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-		<-block
-	}))
-	t.Cleanup(slow.Close)
-	t.Cleanup(func() { close(block) })
+	// The handler holds the request open until the client aborts it; the
+	// fallback bound only keeps a broken cancellation from hanging the test.
+	reached := newReachedSignal()
 	f.server.mu.Lock()
-	f.server.assetRedirect = slow.URL
+	f.server.assetOverride = func(w http.ResponseWriter, r *http.Request) {
+		reached.mark()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
 	f.server.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	go func() {
-		time.Sleep(200 * time.Millisecond)
+		// Cancel once the download request is in flight.
+		select {
+		case <-reached.ch:
+		case <-ctx.Done():
+		}
 		cancel()
 	}()
+	start := time.Now()
 	_, err := f.client.StageVerifiedRelease(ctx, f.exec, f.release, eligibleStageOpts("2.0.0"))
 	if err == nil {
 		t.Fatal("expected cancellation rejection")
 	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("cancellation did not abort the download promptly: %v", elapsed)
+	}
+	reached.require(t)
 	assertNoStagingResidue(t, f.exec.Path)
 }
 

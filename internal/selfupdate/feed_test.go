@@ -29,29 +29,16 @@ import (
 
 // feedFixture is a programmable GitHub-shaped releases API for feed tests.
 type feedFixture struct {
-	pages     [][]string // per page: release JSON payloads
-	status    int
-	headers   map[string]string
-	redirect  string
-	sawAuth   []string
-	sawHosts  []string
-	oversize  bool
-	delay     time.Duration
-	pageLimit int
+	pages    [][]string // per page: release JSON payloads
+	status   int
+	headers  map[string]string
+	oversize bool
+	delay    time.Duration
 }
 
 func (f *feedFixture) handler(w http.ResponseWriter, r *http.Request) {
-	f.sawHosts = append(f.sawHosts, r.Host)
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		f.sawAuth = append(f.sawAuth, auth)
-	}
 	if f.delay > 0 {
 		time.Sleep(f.delay)
-	}
-	if f.redirect != "" {
-		w.Header().Set("Location", f.redirect)
-		w.WriteHeader(http.StatusFound)
-		return
 	}
 	if f.oversize {
 		w.Header().Set("Content-Type", "application/json")
@@ -81,10 +68,8 @@ func (f *feedFixture) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	body := f.pages[page-1]
 	next := ""
-	if f.pageLimit == 0 || page < f.pageLimit {
-		if page < len(f.pages) {
-			next = fmt.Sprintf(`<http://%s/repos/%s/releases?per_page=%d&page=%d>; rel="next"`, r.Host, ProductionFeedSlug, feedPerPage, page+1)
-		}
+	if page < len(f.pages) {
+		next = fmt.Sprintf(`<http://%s/repos/%s/releases?per_page=%d&page=%d>; rel="next"`, r.Host, ProductionFeedSlug, feedPerPage, page+1)
 	}
 	if next != "" {
 		w.Header().Set("Link", next)
@@ -116,13 +101,6 @@ func fixtureClient(t *testing.T, fixture *feedFixture) (*FeedClient, *httptest.S
 		t.Fatalf("fixture client: %v", err)
 	}
 	return client, server
-}
-
-func feedTokenFunc(heard *[]string) func() string {
-	return func() string {
-		*heard = append(*heard, "called")
-		return "sekrit-token"
-	}
 }
 
 func TestFeedLatestStableSelectsGreatestAcrossUnsortedPages(t *testing.T) {

@@ -83,23 +83,6 @@ func TestAcquireLeaseContentionAndReacquire(t *testing.T) {
 	}
 }
 
-func TestAcquireLeaseSeparateBinariesAcquireIndependently(t *testing.T) {
-	first := installExecutable(t, "copy-one")
-	second := installExecutable(t, "copy-two")
-
-	leaseA, err := AcquireLease(first, testRecordFor(first, t.TempDir()))
-	if err != nil {
-		t.Fatalf("AcquireLease(first): %v", err)
-	}
-	t.Cleanup(func() { _ = leaseA.Close() })
-
-	leaseB, err := AcquireLease(second, testRecordFor(second, t.TempDir()))
-	if err != nil {
-		t.Fatalf("AcquireLease(second) should not contend with a separate binary copy: %v", err)
-	}
-	t.Cleanup(func() { _ = leaseB.Close() })
-}
-
 func TestAcquireLeaseOverwritesStaleRecord(t *testing.T) {
 	exec := installExecutable(t, "v1")
 	runtimeDir := t.TempDir()

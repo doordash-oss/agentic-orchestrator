@@ -121,10 +121,6 @@ func (v verifiedRelease) Resolved() resolvedRelease { return v.resolved }
 // TarballDigest returns the signed manifest digest for the platform tarball.
 func (v verifiedRelease) signedTarballDigest() string { return v.tarballDigest }
 
-// EnvelopeDigest returns the signed manifest digest for the advertised
-// envelope, or "" when none was advertised.
-func (v verifiedRelease) EnvelopeDigest() string { return v.envelopeDigest }
-
 // Envelope returns the parsed verified envelope, or nil when none was
 // advertised.
 func (v verifiedRelease) Envelope() *releaseEnvelope { return v.envelope }
@@ -132,14 +128,6 @@ func (v verifiedRelease) Envelope() *releaseEnvelope { return v.envelope }
 // ServerContract returns the verified server contract, or nil when the
 // verified envelope carried none. Absence is allowed.
 func (v verifiedRelease) ServerContract() *ServerContract { return v.serverContract }
-
-// ManifestBytes returns the exact signed checksum-manifest bytes retained
-// for commit-time reverification.
-func (v verifiedRelease) ManifestBytes() []byte { return v.manifestBytes }
-
-// ManifestSignature returns the retained detached-signature text for
-// commit-time reverification.
-func (v verifiedRelease) ManifestSignature() string { return v.manifestSignature }
 
 // ResolveLatestRelease resolves the greatest stable release and its exact
 // asset identities for one platform: the platform tarball, the checksum

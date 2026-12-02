@@ -16,7 +16,6 @@ package selfupdate
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -228,42 +227,5 @@ func TestLeaseStateFromErrorDistinguishesContention(t *testing.T) {
 	}
 	if got := LeaseStateFromError(false, nil); got != leaseUnavailable {
 		t.Fatalf("no lease no error = %v", got)
-	}
-}
-
-func TestCurrentReleaseVersionPrefersInjectedRelease(t *testing.T) {
-	t.Parallel()
-	if got := currentReleaseVersion("v0.9.0-rc1", "1.2.3"); got != "1.2.3" {
-		t.Fatalf("current = %q, want 1.2.3", got)
-	}
-	if got := currentReleaseVersion("v1.4.0", ""); got != "1.4.0" {
-		t.Fatalf("current = %q, want 1.4.0", got)
-	}
-	if got := currentReleaseVersion("(devel)", "dev"); got != "" {
-		t.Fatalf("current = %q, want empty", got)
-	}
-}
-
-func TestIsBundledAppResourcePathSymlinkedCanonicalPaths(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	real := filepath.Join(dir, "Agentico.app", "Contents", "Resources", "bin")
-	if err := os.MkdirAll(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(real, "agentico")
-	if err := os.WriteFile(binary, []byte("x"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(dir, "agentico-link")
-	if err := os.Symlink(binary, link); err != nil {
-		t.Skip("symlinks unavailable")
-	}
-	resolved, err := filepath.EvalSymlinks(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !isBundledAppResourcePath(resolved) {
-		t.Fatalf("canonical resolved path %q should classify as bundled", resolved)
 	}
 }

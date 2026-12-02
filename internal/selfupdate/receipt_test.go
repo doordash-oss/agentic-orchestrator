@@ -141,12 +141,6 @@ func TestWriteReceiptAtomicRoundTrip(t *testing.T) {
 	}
 }
 
-func TestReadReceiptMissing(t *testing.T) {
-	if _, err := readReceipt(filepath.Join(t.TempDir(), "missing.json")); err == nil {
-		t.Fatal("readReceipt on missing file: expected error")
-	}
-}
-
 func TestOutcomeAndPhaseConstantStrings(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

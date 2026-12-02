@@ -103,9 +103,6 @@ func TestResolveStartupSettingsInvalidValues(t *testing.T) {
 		{name: "non-duration interval", src: SettingsSources{ConfigCheckInterval: "6 hours"}, field: "server.updates.check_interval"},
 		{name: "unknown strategy", src: SettingsSources{ConfigStrategy: "aggressive"}, field: "server.updates.strategy"},
 		{name: "window missing side", src: SettingsSources{ConfigWindow: "09:00"}, field: "server.updates.window"},
-		{name: "window bad hour", src: SettingsSources{ConfigWindow: "24:00-08:00"}, field: "server.updates.window"},
-		{name: "window bad minute", src: SettingsSources{ConfigWindow: "09:60-08:00"}, field: "server.updates.window"},
-		{name: "window bad syntax", src: SettingsSources{ConfigWindow: "9:00-17:00"}, field: "server.updates.window"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

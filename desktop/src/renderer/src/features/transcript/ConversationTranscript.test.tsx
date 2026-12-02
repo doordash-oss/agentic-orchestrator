@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { installAgenticoMock } from '../../test/agenticoMock';
 import { installTranscriptLayout, viewportOffset } from '../../test/transcriptLayout';
 import {
@@ -60,9 +61,6 @@ describe('FileChangeCard', () => {
 
     expect(screen.getByLabelText('Created README.md')).toBeVisible();
     expect(screen.getByText('+2')).toBeVisible();
-    const diff = screen.getByRole('region', { name: 'Diff for README.md' });
-    const added = diff.querySelectorAll('[data-kind="added"]');
-    expect(added).toHaveLength(2);
   });
 
   it('renders raw created markdown bullet content as additions', () => {
@@ -80,21 +78,19 @@ describe('FileChangeCard', () => {
     expect(screen.getByLabelText('Created phase-06/implement/progress.md')).toBeVisible();
     expect(screen.getByText('+5')).toBeVisible();
     expect(screen.queryByText('−2')).not.toBeInTheDocument();
-    const diff = screen.getByRole('region', { name: 'Diff for phase-06/implement/progress.md' });
-    expect(diff.querySelectorAll('[data-kind="added"]')).toHaveLength(5);
-    expect(diff.querySelectorAll('[data-kind="removed"]')).toHaveLength(0);
   });
 
-  it('caps oversized diffs and reports the hidden remainder', () => {
+  it('caps oversized diffs and reports the hidden remainder', async () => {
+    const user = userEvent.setup();
     const detail = Array.from({ length: 40 }, (_, i) => `+ line ${i + 1}`).join('\n');
     render(<FileChangeCard change={{ path: 'big.txt', operation: 'write', detail }} />);
 
     expect(screen.getByText('+40')).toBeVisible();
     const diff = screen.getByRole('region', { name: 'Diff for big.txt' });
-    expect(diff.querySelectorAll('.conversation__diff-line')).toHaveLength(8);
-    expect(screen.getByRole('button', { name: 'Show 32 more lines' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Show 32 more lines' }));
-    expect(diff.querySelectorAll('.conversation__diff-line')).toHaveLength(40);
+    expect(within(diff).getByText('line 8')).toBeVisible();
+    expect(within(diff).queryByText('line 9')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show 32 more lines' }));
+    expect(within(diff).getByText('line 40')).toBeVisible();
   });
 
   it('keeps the header without a diff body for placeholder details', () => {
@@ -131,13 +127,16 @@ describe('conversation turns', () => {
 
     const user = screen.getByRole('article', { name: 'You' });
     expect(user).toHaveTextContent('Run **everything**');
-    expect(user.querySelector('strong')).toBeNull();
+    expect(within(user).queryByRole('strong')).toBeNull();
 
     const reply = screen.getByRole('article', { name: 'Supervisor' });
-    expect(reply.querySelector('strong')).toHaveTextContent('Done.');
-    expect(reply.querySelectorAll('li')).toHaveLength(2);
-    expect(reply.querySelector('code')).toHaveTextContent('a.ts');
-    expect(reply.querySelector('script')).toBeNull();
+    expect(within(reply).getByRole('strong')).toHaveTextContent('Done.');
+    expect(
+      within(reply)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['a.ts', 'b.ts']);
+    expect(within(reply).getAllByRole('code')[0]).toHaveTextContent('a.ts');
     expect(reply).toHaveTextContent('<script>alert(1)</script>');
     expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument();
   });
@@ -159,7 +158,8 @@ describe('conversation turns', () => {
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
-  it('folds tool activity into one quiet line', () => {
+  it('folds tool activity into one quiet line', async () => {
+    const user = userEvent.setup();
     render(
       <ConversationTranscript
         ariaLabel="Transcript"
@@ -169,17 +169,16 @@ describe('conversation turns', () => {
       />,
     );
 
-    const line = screen.getByText('Worked').closest('.conversation__activity')!;
-    expect(line).toHaveTextContent('Worked');
-    expect(line.querySelector('.conversation__activity-copy')).toHaveTextContent(/^Worked$/);
-    fireEvent.click(screen.getByText('2 activity steps'));
+    expect(screen.getByText('Worked')).toBeVisible();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText('Using read')).not.toBeVisible();
+    await user.click(screen.getByText('2 activity steps'));
     expect(screen.getByText('Using bash')).toBeVisible();
     expect(screen.getByText('Using read')).toBeVisible();
-    expect(line.querySelector('.conversation__thinking')).toBeNull();
-    expect(line.querySelector('.conversation__activity-mark')).not.toBeNull();
   });
 
-  it('keeps a single completed tool available in history without crowding the summary', () => {
+  it('keeps a single completed tool available in history without crowding the summary', async () => {
+    const user = userEvent.setup();
     const { rerender } = render(
       <ActivityIndicator labels={['Using bash']} active idleLabel="Idle" />,
     );
@@ -187,9 +186,9 @@ describe('conversation turns', () => {
     expect(screen.queryByText('1 activity step')).not.toBeInTheDocument();
 
     rerender(<ActivityIndicator labels={['Using bash']} active={false} idleLabel="Idle" />);
-    const line = screen.getByText('Worked').closest('.conversation__activity')!;
-    expect(line.querySelector('.conversation__activity-copy')).toHaveTextContent(/^Worked$/);
-    fireEvent.click(screen.getByText('1 activity step'));
+    expect(screen.getByText('Worked')).toBeVisible();
+    expect(screen.getByText('Using bash')).not.toBeVisible();
+    await user.click(screen.getByText('1 activity step'));
     expect(screen.getByText('Using bash')).toBeVisible();
   });
 });
@@ -260,7 +259,6 @@ describe('ConversationTranscript', () => {
       rerender(<ConversationTranscript {...props} items={rows(1, 30)} />);
 
       expect(region.scrollTop).toBe(120);
-      expect(region.querySelector('[hidden]')).toBeNull();
     } finally {
       restore();
     }

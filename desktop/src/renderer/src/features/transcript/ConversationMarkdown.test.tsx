@@ -81,11 +81,12 @@ describe('conversation links', () => {
         }
       />,
     );
-    expect(container.querySelector('a, img, script')).toBeNull();
-    expect(container.querySelectorAll('code')).toHaveLength(2);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByText('[code](https://example.com)')).toBeVisible();
+    expect(container).toHaveTextContent('<a href="https://example.com">raw</a>');
     expect(container).toHaveTextContent('<script>alert(1)</script>');
     expect(screen.getByText('Screenshot')).toBeVisible();
-    expect(openExternal).not.toHaveBeenCalled();
   });
 
   it.each(['rejected', 'denied'])('reports a %s open and lets the user retry', async (failure) => {

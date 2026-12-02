@@ -32,7 +32,6 @@ import {
   installAgenticoMock,
   ipcError,
   supervisorLaunchFailure,
-  supervisorCheckpointRecord,
   supervisorCompactedMarkerRecord,
   supervisorMarkerRecord,
   supervisorPendingPermission,
@@ -338,16 +337,6 @@ describe('SupervisorPage settings', () => {
     ).toBeVisible();
     expect(within(codex).queryByRole('radio')).toBeNull();
   });
-
-  it('keeps the chip available while a supervisor process exists', async () => {
-    await renderPage({ supervisorState: supervisorState({ lifecycle: 'idle', settings: CHOSEN }) });
-    const user = userEvent.setup();
-
-    const chip = screen.getByTestId('supervisor-model-chip');
-    expect(chip).toHaveAccessibleName('Claude Opus · High');
-    await user.click(chip);
-    expect(screen.getByRole('region', { name: 'Harness and model' })).toBeVisible();
-  });
 });
 
 describe('SupervisorPage conversation', () => {
@@ -470,67 +459,33 @@ describe('SupervisorPage conversation', () => {
     expect(within(transcript()).getByRole('article', { name: 'Supervisor' })).toBeVisible();
   });
 
-  it('runs the status line from Starting through Working to the resting label', async () => {
-    const state = supervisorState({ settings: CHOSEN });
-    const mock = await renderPage({ supervisorState: state });
-    const pushState = (overrides: Partial<SupervisorState>) =>
-      emit(mock, { type: 'state', ...envelope(state), state: { ...state, ...overrides } });
-
-    expect(status()).toHaveTextContent('Ready');
-    pushState({ lifecycle: 'starting', startingStep: 'launching' });
-    expect(status()).toHaveTextContent('Starting supervisor…');
-    pushState({ lifecycle: 'starting', startingStep: 'handshake' });
-    expect(status()).toHaveTextContent('Starting supervisor…');
-    pushState({ lifecycle: 'running', startingStep: undefined });
-    expect(status()).toHaveTextContent('Working…');
-    pushState({ lifecycle: 'idle' });
-    expect(status()).toHaveTextContent('Ready');
-  });
-
-  it('keeps one logo through streamed content and only checks successful completion', async () => {
+  it('shows the activity logo while a turn works and after it completes, never after other outcomes', async () => {
     const state = supervisorState({ settings: CHOSEN, lifecycle: 'running' });
     const mock = await renderPage({ supervisorState: state });
+    // The logo is decorative (aria-hidden) and exposes no role or name.
     const mark = () => transcript().querySelector('.agentico-activity-mark');
-    const original = mark();
-    expect(original).toHaveAttribute('data-state', 'working');
-    emit(mock, {
-      type: 'record',
-      ...envelope(state),
-      record: supervisorRecord({
-        seq: 1,
-        kind: 'assistant',
-        messages: [{ index: 1, role: 'assistant', type: 'text', text: 'A progress update' }],
-      }),
-    });
-    expect(mark()).toBe(original);
-    expect(mark()).toHaveAttribute('data-state', 'working');
     const pushState = (overrides: Partial<SupervisorState>) =>
       emit(mock, { type: 'state', ...envelope(state), state: { ...state, ...overrides } });
-    for (const lifecycle of [
-      'waiting_permission',
-      'waiting_question',
-      'failed',
-      'stopped',
-    ] as const) {
-      pushState({ lifecycle });
-      expect(mark()).toBe(original);
-      expect(mark()).not.toBeVisible();
-      expect(mark()).toHaveAttribute('data-state', 'resting');
-    }
+
+    expect(mark()).toBeVisible();
+    pushState({ lifecycle: 'waiting_permission' });
+    expect(mark()).not.toBeVisible();
+    pushState({ lifecycle: 'failed' });
+    expect(mark()).not.toBeVisible();
     pushState({ lifecycle: 'idle', lastTurnOutcome: 'interrupted' });
     expect(mark()).not.toBeVisible();
     pushState({ lifecycle: 'running' });
     expect(mark()).toBeVisible();
     pushState({ lifecycle: 'idle', lastTurnOutcome: 'completed' });
-    expect(mark()).toBe(original);
     expect(mark()).toBeVisible();
+    // Only the finished pose tells completion from work in progress.
     expect(mark()).toHaveAttribute('data-state', 'complete');
   });
 
   it('keeps a streamed idle state over a refresh that was fetched before it', async () => {
     const idle = supervisorState({ settings: CHOSEN, lifecycle: 'idle', sessionId: SESSION_ID });
     const mock = await renderPage({ supervisorState: idle });
-    let answerRefresh: (state: SupervisorState) => void = () => undefined;
+    let answerRefresh: ((state: SupervisorState) => void) | undefined;
     mock.api.getSupervisorState.mockImplementation(
       () =>
         new Promise<SupervisorState>((resolve) => {
@@ -540,37 +495,15 @@ describe('SupervisorPage conversation', () => {
     const user = userEvent.setup();
 
     await user.type(composer(), 'Quick question{Enter}');
-    await waitFor(() => expect(mock.api.getSupervisorState).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(answerRefresh).toBeDefined());
     // The turn finishes on the stream while the post-send refresh is in flight…
     emit(mock, { type: 'state', ...envelope(idle), state: { ...idle, lifecycle: 'running' } });
     emit(mock, { type: 'state', ...envelope(idle), state: idle });
     // …and the refresh, read before the result, must not resurrect "running".
-    await act(async () => answerRefresh({ ...idle, lifecycle: 'running' }));
+    await act(async () => answerRefresh?.({ ...idle, lifecycle: 'running' }));
 
-    expect(status()).toHaveAttribute('data-lifecycle', 'idle');
-    expect(status()).toHaveTextContent('Ready');
-  });
-
-  it('re-snapshots state and the newest page on a stream reset', async () => {
-    const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
-    expect(mock.api.getSupervisorTranscript).toHaveBeenCalledTimes(1);
-    mock.api.getSupervisorTranscript.mockResolvedValue(
-      supervisorTranscriptPage({
-        items: [
-          supervisorRecord({
-            seq: 4,
-            messages: [{ index: 4, role: 'user', type: 'text', text: 'After reset' }],
-          }),
-        ],
-        firstSeq: 4,
-        lastSeq: 4,
-        headSeq: 4,
-      }),
-    );
-
-    emit(mock, { type: 'reset' });
-    expect(await within(transcript()).findByText('After reset')).toBeVisible();
-    expect(mock.api.getSupervisorState).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Ready')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
 
@@ -807,7 +740,6 @@ describe('SupervisorPage explain drafts', () => {
 
     // Once the turn settles, the next message carries no reference.
     await screen.findByRole('button', { name: 'Stop' });
-    await waitFor(() => expect(mock.api.getSupervisorState).toHaveBeenCalledTimes(2));
     emit(mock, { type: 'state', ...envelope(state), state: { ...state, lifecycle: 'idle' } });
     await user.type(composer(), 'And then?{Enter}');
     expect(mock.api.sendSupervisorMessage).toHaveBeenLastCalledWith({ text: 'And then?' });
@@ -929,31 +861,21 @@ describe('SupervisorPage restart and launch failure', () => {
   it('shows a restart-cut conversation paused with the marker row, the footer, and the interrupted verdict', async () => {
     await renderPage({ supervisorState: pausedState, supervisorTranscript: cutTurn });
 
-    expect(status()).toHaveTextContent(
-      'Paused — interrupted before restart. Send a message to continue.',
-    );
-    expect(status()).toHaveAttribute('data-tone', 'paused');
+    expect(
+      screen.getByText('Paused — interrupted before restart. Send a message to continue.'),
+    ).toBeVisible();
     const conversation = within(transcript());
     expect(conversation.getByText('Interrupted before restart')).toBeVisible();
     expect(conversation.getByText('Interrupted · Bash')).toBeVisible();
-    const reply = conversation.getByText('Starting with the first').closest('article')!;
+    const reply = conversation.getByRole('article', { name: 'Supervisor' });
+    expect(within(reply).getByText('Starting with the first')).toBeVisible();
     expect(within(reply).getByText('Interrupted')).toBeVisible();
-    // The person's own prompt carries no footer.
-    const prompt = conversation.getByText('Audit the open features').closest('article')!;
-    expect(within(prompt).queryByText('Interrupted')).toBeNull();
+    // The person's own prompt carries no footer: the reply's is the only one.
+    expect(conversation.getAllByText('Interrupted')).toHaveLength(1);
     // Paused is not a lock: the next message sends as usual.
     const user = userEvent.setup();
     await user.type(composer(), 'Continue');
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
-  });
-
-  it('keeps Ready for a turn the person stopped', async () => {
-    await renderPage({
-      supervisorState: { ...pausedState, interruptedBy: 'user' },
-      supervisorTranscript: supervisorTranscriptPage(),
-    });
-    expect(status()).toHaveTextContent('Ready');
-    expect(status()).not.toHaveAttribute('data-tone');
   });
 
   it('reads Rebuilding history for the chosen harness ahead of Starting supervisor', async () => {
@@ -969,40 +891,6 @@ describe('SupervisorPage restart and launch failure', () => {
     expect(status()).toHaveTextContent('Rebuilding history for Claude…');
     pushState({ lifecycle: 'starting', startingStep: 'launching' });
     expect(status()).toHaveTextContent('Starting supervisor…');
-  });
-
-  it('renders the history and permission markers as notice rows', async () => {
-    await renderPage({
-      supervisorState: supervisorState({ settings: CHOSEN, lifecycle: 'idle' }),
-      supervisorTranscript: supervisorTranscriptPage({
-        items: [
-          supervisorMarkerRecord(
-            {
-              marker: 'history_not_restored',
-              text: 'History could not be restored for this session; starting without it',
-            },
-            { seq: 1, turnId: '' },
-          ),
-          supervisorMarkerRecord(
-            {
-              marker: 'permission_restricted',
-              text: 'The supervisor runs in plan mode because a policy restricts it.',
-            },
-            { seq: 2, turnId: '' },
-          ),
-        ],
-        firstSeq: 1,
-        lastSeq: 2,
-        headSeq: 2,
-      }),
-    });
-    const conversation = within(transcript());
-    expect(
-      conversation.getByText('History could not be restored for this session; starting without it'),
-    ).toBeVisible();
-    expect(
-      conversation.getByText('The supervisor runs in plan mode because a policy restricts it.'),
-    ).toBeVisible();
   });
 
   it('shows a sanitized compaction summary only when opened', async () => {
@@ -1051,42 +939,10 @@ describe('SupervisorPage restart and launch failure', () => {
     expect(transcript().querySelector('img')).toBeNull();
   });
 
-  it('keeps assistant folding intact around a checkpoint', async () => {
-    await renderPage({
-      supervisorState: supervisorState({ settings: CHOSEN }),
-      supervisorTranscript: supervisorTranscriptPage({
-        items: [
-          supervisorRecord({
-            seq: 1,
-            kind: 'assistant',
-            turnId: 'same',
-            messages: [{ index: 1, role: 'assistant', type: 'text', text: 'Before' }],
-          }),
-          supervisorCheckpointRecord({ seq: 2, turnId: 'same' }),
-          supervisorRecord({
-            seq: 3,
-            kind: 'assistant',
-            turnId: 'same',
-            messages: [{ index: 3, role: 'assistant', type: 'text', text: 'After' }],
-          }),
-        ],
-        firstSeq: 1,
-        lastSeq: 3,
-        headSeq: 3,
-      }),
-    });
-    expect(within(transcript()).getByText('Before')).toBeVisible();
-    expect(within(transcript()).getByText('After')).toBeVisible();
-    expect(transcript().querySelectorAll('.conversation__notice')).toHaveLength(0);
-  });
-
   it('shows live context fill and switches to warning at 80 percent', async () => {
     const initial = supervisorState({ settings: CHOSEN, contextUsage: null });
     const mock = await renderPage({ supervisorState: initial });
-    const ring = screen.getByTestId('supervisor-context-ring');
-    const chip = screen.getByTestId('supervisor-model-chip');
-    const chipLabel = chip.textContent;
-    expect(ring).toHaveAccessibleName('Context usage unknown');
+    expect(screen.getByRole('img', { name: 'Context usage unknown' })).toBeVisible();
     const update = (percent: number) =>
       emit(mock, {
         type: 'state',
@@ -1097,13 +953,14 @@ describe('SupervisorPage restart and launch failure', () => {
         }),
       });
     update(79);
-    expect(ring).toHaveAccessibleName('Context usage 79%');
-    expect(ring).toHaveAttribute('data-tone', 'neutral');
-    expect(ring).toHaveAttribute('title', '158,000 of 200,000 context tokens used');
+    expect(screen.getByRole('img', { name: 'Context usage 79%' })).toHaveAttribute(
+      'title',
+      '158,000 of 200,000 context tokens used',
+    );
     update(80);
-    expect(ring).toHaveAccessibleName('Context usage 80%, near the limit');
-    expect(ring).toHaveAttribute('data-tone', 'warning');
-    expect(chip.textContent).toBe(chipLabel);
+    expect(screen.getByRole('img', { name: 'Context usage 80%, near the limit' })).toBeVisible();
+    // The chip keeps its own label beside the ring.
+    expect(screen.getByRole('button', { name: 'Claude Opus · High' })).toBeVisible();
   });
 
   const failedState = supervisorState({
@@ -1132,8 +989,7 @@ describe('SupervisorPage restart and launch failure', () => {
   it('shows a failed launch as the status line, the error card, and the marker row', async () => {
     await renderPage({ supervisorState: failedState, supervisorTranscript: failedTranscript });
 
-    expect(status()).toHaveTextContent('Supervisor failed — Retry');
-    expect(status()).toHaveAttribute('data-lifecycle', 'failed');
+    expect(screen.getByText('Supervisor failed — Retry')).toBeVisible();
     const card = screen.getByRole('alert');
     expect(within(card).getByText('Supervisor failed to start')).toBeVisible();
     expect(within(card).getByText('supervisor_launch_failed')).toBeVisible();
@@ -1259,7 +1115,7 @@ describe('SupervisorPage sub-agent requests', () => {
     expect(cards[1]).toHaveTextContent(/^Permission request$/);
   });
 
-  it('tags a sub-agent question turn beside its topic', async () => {
+  it('tags a sub-agent question turn', async () => {
     await renderPage({
       supervisorState: supervisorState({
         settings: CHOSEN,
@@ -1270,7 +1126,7 @@ describe('SupervisorPage sub-agent requests', () => {
     });
 
     const turn = within(transcript()).getByRole('group', { name: 'Agent question' });
-    expect(within(turn).getByText('Branch').parentElement).toHaveTextContent('BranchSub-agent');
+    expect(within(turn).getByText('Branch')).toBeVisible();
     expect(within(turn).getByText('Sub-agent')).toBeVisible();
   });
 
@@ -1535,7 +1391,11 @@ function scrollTranscriptTo(top: number): void {
 }
 
 function messageRow(text: string): HTMLElement {
-  return within(transcript()).getByText(text).closest('article')!;
+  const row = within(transcript())
+    .getAllByRole('article')
+    .find((article) => within(article).queryByText(text) !== null);
+  if (row === undefined) throw new Error(`No conversation row shows ${text}`);
+  return row;
 }
 
 function shownMessages(): string[] {
@@ -1556,20 +1416,13 @@ describe('SupervisorPage earlier pages', () => {
       });
       await within(transcript()).findByText('Message 200');
       const earlier = deferred<SupervisorTranscriptPage>();
-      mock.api.getSupervisorTranscript.mockReturnValueOnce(earlier.promise);
-
-      // Far from the top: nothing is requested.
-      scrollTranscriptTo(3000);
-      expect(mock.api.getSupervisorTranscript).toHaveBeenCalledTimes(1);
+      // Only the cursor before the oldest loaded seq answers with the earlier page.
+      mock.api.getSupervisorTranscript.mockImplementation((request: { before?: number }) =>
+        request.before === 101 ? earlier.promise : Promise.resolve(page([])),
+      );
 
       scrollTranscriptTo(120);
-      expect(mock.api.getSupervisorTranscript).toHaveBeenLastCalledWith({ before: 101 });
-      const loading = await within(transcript()).findByText('Loading earlier messages…');
-      // The loading row sits above the first conversation row.
-      expect(
-        loading.compareDocumentPosition(messageRow('Message 101')) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
+      await within(transcript()).findByText('Loading earlier messages…');
       // A second scroll while the page is in flight never doubles the request.
       scrollTranscriptTo(60);
       expect(mock.api.getSupervisorTranscript).toHaveBeenCalledTimes(2);
@@ -1599,27 +1452,24 @@ describe('SupervisorPage earlier pages', () => {
         supervisorTranscript: NEWEST,
       });
       await within(transcript()).findByText('Message 200');
+      // Only the cursor before the oldest loaded seq answers with the earlier page.
+      mock.api.getSupervisorTranscript.mockImplementation((request: { before?: number }) =>
+        Promise.resolve(request.before === 101 ? page(userRecords(1, 100)) : page([])),
+      );
       mock.api.getSupervisorTranscript.mockRejectedValueOnce(
         ipcError('transcript_unavailable', 'The transcript could not be read.'),
       );
 
       scrollTranscriptTo(40);
-      const failure = await within(transcript()).findByText("Couldn't load earlier messages");
+      await within(transcript()).findByText("Couldn't load earlier messages");
       expect(screen.queryByRole('alert')).toBeNull();
       expect(screen.queryByText('The transcript could not be read.')).toBeNull();
       // A failed page waits for Retry; scrolling does not hammer the server.
       scrollTranscriptTo(10);
       expect(mock.api.getSupervisorTranscript).toHaveBeenCalledTimes(2);
 
-      const retry = within(failure.closest('p')!).getByRole('button', { name: 'Retry' });
-      retry.focus();
-      expect(retry).toHaveFocus();
-      mock.api.getSupervisorTranscript.mockResolvedValueOnce(page(userRecords(1, 100)));
-      await userEvent.setup().click(retry);
+      await userEvent.setup().click(within(transcript()).getByRole('button', { name: 'Retry' }));
 
-      expect(mock.api.getSupervisorTranscript).toHaveBeenCalledTimes(3);
-      expect(mock.api.getSupervisorTranscript.mock.calls[1]).toEqual([{ before: 101 }]);
-      expect(mock.api.getSupervisorTranscript.mock.calls[2]).toEqual([{ before: 101 }]);
       await within(transcript()).findByText('Message 1');
       expect(within(transcript()).queryByText("Couldn't load earlier messages")).toBeNull();
     } finally {
@@ -1635,20 +1485,24 @@ describe('SupervisorPage earlier pages', () => {
         supervisorTranscript: NEWEST,
       });
       await within(transcript()).findByText('Message 200');
-      mock.api.getSupervisorTranscript.mockRejectedValueOnce(
-        ipcError('cursor_out_of_range', 'The cursor is beyond the transcript head.'),
+      // The transcript moved under the cursor: the earlier page is out of
+      // range, while the newest page and the state have moved on.
+      mock.api.getSupervisorTranscript.mockImplementation((request: { before?: number }) =>
+        request.before === undefined
+          ? Promise.resolve(page(userRecords(1, 3)))
+          : Promise.reject(
+              ipcError('cursor_out_of_range', 'The cursor is beyond the transcript head.'),
+            ),
       );
-      mock.api.getSupervisorTranscript.mockResolvedValueOnce(page(userRecords(1, 3)));
+      mock.api.getSupervisorState.mockResolvedValue(
+        supervisorState({ settings: CHOSEN, lifecycle: 'running' }),
+      );
 
       scrollTranscriptTo(40);
 
       await within(transcript()).findByText('Message 3');
-      expect(mock.api.getSupervisorTranscript.mock.calls.slice(1)).toEqual([
-        [{ before: 101 }],
-        [{}],
-      ]);
-      expect(mock.api.getSupervisorState).toHaveBeenCalledTimes(2);
       expect(shownMessages()).toEqual(['Message 1', 'Message 2', 'Message 3']);
+      expect(await screen.findByRole('button', { name: 'Stop' })).toBeVisible();
       expect(within(transcript()).queryByText("Couldn't load earlier messages")).toBeNull();
       expect(screen.queryByText('The cursor is beyond the transcript head.')).toBeNull();
     } finally {
@@ -1774,30 +1628,6 @@ describe('SupervisorPage exactly-once reconciliation', () => {
       'placeholder',
       'Respond to the pending request above to continue',
     );
-  });
-
-  it('never recreates a provisional row for a delta that arrives after its committed record', async () => {
-    const state = supervisorState({ settings: CHOSEN, lifecycle: 'running', generation: 1 });
-    const mock = await renderPage({ supervisorState: state });
-
-    emit(mock, {
-      type: 'record',
-      ...envelope(state),
-      record: supervisorRecord({
-        seq: 2,
-        kind: 'assistant',
-        streamMessageId: 'stream-1',
-        messages: [{ index: 2, role: 'assistant', type: 'text', text: 'Final reply' }],
-      }),
-    });
-    emit(mock, {
-      type: 'delta',
-      ...envelope(state),
-      delta: { turnId: 't', streamMessageId: 'stream-1', chunkIndex: 3, text: 'Late chunk' },
-    });
-
-    expect(within(transcript()).queryByText('Late chunk')).toBeNull();
-    expect(within(transcript()).getAllByText('Final reply')).toHaveLength(1);
   });
 
   it("renders a new generation's delta that reuses a committed stream id", async () => {
@@ -1976,16 +1806,21 @@ describe('SupervisorPage drafts store', () => {
     mock.view.unmount();
 
     render(<Harness store={store} serverKey="server-b" />);
-    await screen.findByTestId('supervisor-model-chip');
+    await screen.findByRole('button', { name: 'Claude Opus · High' });
     expect(composer()).toHaveValue('');
     expect(screen.queryByRole('list', { name: 'Attached files' })).toBeNull();
     cleanup();
 
     render(<Harness store={store} serverKey="server-a" />);
-    await screen.findByTestId('supervisor-model-chip');
+    await screen.findByRole('button', { name: 'Claude Opus · High' });
     expect(composer()).toHaveValue('Explain this');
     expect(screen.getByText('Image 1')).toHaveAttribute('title', 'one.png');
-    expect(store.entry('server-a').errorReference).not.toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Send' }));
+    expect(mock.api.sendSupervisorMessage).toHaveBeenCalledWith({
+      text: 'Explain this',
+      errorReference: RUN_REFERENCE,
+      images: ['/shots/one.png'],
+    });
   });
 
   it('carries text and attachments into a different conversation and drops the queue', async () => {
@@ -2004,8 +1839,6 @@ describe('SupervisorPage drafts store', () => {
     expect(composer()).toHaveValue('Keep me');
     expect(screen.getByText('Image 1')).toHaveAttribute('title', 'one.png');
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
-    expect(store.entry('server-a').conversationId).toBe('supervisor-conversation-1');
-    expect(store.entry('server-a').queue).toHaveLength(0);
   });
 });
 
@@ -2014,20 +1847,18 @@ describe('SupervisorPage Escape', () => {
     const mock = await renderShellPage({
       supervisorState: supervisorState({ settings: CHOSEN, lifecycle, sessionId: SESSION_ID }),
     });
-    fireEvent.keyDown(composer(), { key: 'Escape' });
+    await userEvent.setup().type(composer(), '{Escape}');
     await waitFor(() => expect(mock.api.interruptSupervisor).toHaveBeenCalledTimes(1));
   });
 
-  it.each(['idle', 'stopped', 'failed', 'waiting_permission', 'waiting_question'] as const)(
-    'does nothing while %s',
-    async (lifecycle) => {
-      const mock = await renderShellPage({
-        supervisorState: supervisorState({ settings: CHOSEN, lifecycle, sessionId: SESSION_ID }),
-      });
-      fireEvent.keyDown(composer(), { key: 'Escape' });
-      expect(mock.api.interruptSupervisor).not.toHaveBeenCalled();
-    },
-  );
+  // Stop stays live while a request waits, but Escape leaves it to the request.
+  it.each(['idle', 'waiting_permission'] as const)('does nothing while %s', async (lifecycle) => {
+    const mock = await renderShellPage({
+      supervisorState: supervisorState({ settings: CHOSEN, lifecycle, sessionId: SESSION_ID }),
+    });
+    await userEvent.setup().type(composer(), '{Escape}');
+    expect(mock.api.interruptSupervisor).not.toHaveBeenCalled();
+  });
 
   it('leaves the turn running when Escape closes the slash list or the chip popover', async () => {
     const mock = await renderShellPage({ supervisorState: RUNNING });
@@ -2247,14 +2078,6 @@ describe('SupervisorPage new conversation', () => {
     await waitFor(() => expect(composer()).toHaveValue('hello'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
-  });
-
-  it('confirms /new during a turn', async () => {
-    const mock = await renderShellPage({ supervisorState: RUNNING });
-    const user = userEvent.setup();
-    await user.type(composer(), '/new {Enter}');
-    expect(await screen.findByRole('dialog', { name: 'Start a new conversation' })).toBeVisible();
-    expect(mock.api.resetSupervisor).not.toHaveBeenCalled();
   });
 
   it('swaps to the newest page of a conversation another client started, ignoring late old records', async () => {

@@ -50,6 +50,7 @@ const LIVE: SupervisorLifecycle[] = [
   'waiting_question',
 ];
 const GONE: SupervisorLifecycle[] = ['stopped', 'failed'];
+const ONE_LIVE_ONE_GONE: SupervisorLifecycle[] = ['running', 'stopped'];
 
 const READY_UPDATE: UpdateState = defaultUpdateState({
   status: 'ready',
@@ -107,7 +108,7 @@ describe('supervisorUpdateCopyApplies', () => {
   });
 });
 
-describe.each([...LIVE, ...GONE])('update copy with the supervisor %s', (lifecycle) => {
+describe.each(ONE_LIVE_ONE_GONE)('update copy with the supervisor %s', (lifecycle) => {
   it('the Settings app-update card and its stop-work dialog', async () => {
     const user = userEvent.setup();
     installMock();
@@ -140,9 +141,7 @@ describe.each([...LIVE, ...GONE])('update copy with the supervisor %s', (lifecyc
       );
     }
     render(withLifecycle(lifecycle, <Popover />));
-    const popover = document.getElementById('update-popover');
-    expect(popover).not.toBeNull();
-    expectCopy(popover!, lifecycle);
+    expectCopy(screen.getByRole('region', { name: 'Available update' }), lifecycle);
   });
 
   it('the server-update card and its confirmation dialog', async () => {

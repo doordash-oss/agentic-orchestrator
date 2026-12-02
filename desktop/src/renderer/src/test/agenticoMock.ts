@@ -669,25 +669,6 @@ export function supervisorMarkerRecord(
   });
 }
 
-export function supervisorCheckpointRecord(
-  overrides: Partial<SupervisorRecord> = {},
-): SupervisorRecord {
-  return supervisorRecord({
-    kind: 'checkpoint',
-    visibility: 'model_only',
-    messages: [],
-    checkpoint: {
-      coversThroughSeq: 1,
-      reason: 'native_auto',
-      model: 'claude-opus',
-      summary: 'Earlier context',
-      truncated: false,
-      hasNativeBaseline: true,
-    },
-    ...overrides,
-  });
-}
-
 export function supervisorCompactedMarkerRecord(
   summary?: string,
   overrides: Partial<SupervisorRecord> = {},

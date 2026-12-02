@@ -32,12 +32,9 @@ describe('RecoveryWorkspace scan and dispatch errors', () => {
 
     // The auto-scan on mount rejected: one compact ErrorSurface, no queue.
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(alert).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('The recovery scan failed.')).toBeVisible();
-    expect(within(alert).getByRole('button', { name: 'Scan for orphans' })).toHaveClass(
-      'error-surface__action',
-    );
+    expect(within(alert).getByRole('button', { name: 'Scan for orphans' })).toBeVisible();
     // The legacy hand-rolled error markup is gone.
     expect(document.querySelector('.form-field__error')).toBeNull();
     expect(document.querySelector('.recovery-workspace__error-actions')).toBeNull();
@@ -77,21 +74,17 @@ describe('RecoveryWorkspace', () => {
     const alerts = within(queue).getAllByRole('alert');
     expect(alerts).toHaveLength(1);
     const card = alerts[0]!;
-    expect(card).toHaveClass(
-      'error-surface',
-      'error-surface--compact',
-      'error-surface--needs-action',
-    );
     expect(within(card).getByText('Needs your action')).toBeVisible();
-    expect(within(card).getByText('orphan_session_live')).toHaveClass('error-surface__code');
+    expect(within(card).getByText('orphan_session_live')).toBeVisible();
     expect(within(card).getByText('Orphaned session running')).toBeVisible();
     expect(
       within(card).getByText(
         "The Implement phase at iteration 2 is still running outside Agentico's supervision.",
       ),
     ).toBeVisible();
-    const disclosure = card.querySelector('details.error-surface__details--compact');
-    expect(disclosure).not.toBeNull();
+    // The compact card folds its details behind one disclosure.
+    const disclosure = within(card).getByRole('group');
+    expect(within(disclosure).getByText('More detail')).toBeVisible();
     expect(disclosure).toHaveTextContent('Phase: Implement');
     expect(disclosure).toHaveTextContent('Iteration 2');
 
@@ -103,11 +96,8 @@ describe('RecoveryWorkspace', () => {
     expect(pidTag?.closest('.recovery-workspace__item-header')).not.toBeNull();
 
     // Resume and Kill form one remediation group inside the owning card.
-    const actionRow = card.querySelector('.error-surface__action-row');
-    expect(actionRow).not.toBeNull();
-    expect(within(actionRow as HTMLElement).getByRole('button', { name: 'Resume' })).toBeVisible();
-    const kill = within(actionRow as HTMLElement).getByRole('button', { name: 'Kill' });
-    expect(kill).toHaveClass('error-surface__secondary-action');
+    expect(within(card).getByRole('button', { name: 'Resume' })).toBeVisible();
+    const kill = within(card).getByRole('button', { name: 'Kill' });
     await user.click(kill);
     expect(await screen.findByRole('dialog', { name: 'Confirm kill' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -167,10 +157,10 @@ describe('RecoveryWorkspace', () => {
     expect(alerts).toHaveLength(1);
     const card = alerts[0]!;
     expect(within(card).getByText('Needs your action')).toBeVisible();
-    expect(within(card).getByText('orphan_session_stale')).toHaveClass('error-surface__code');
+    expect(within(card).getByText('orphan_session_stale')).toBeVisible();
     expect(within(card).getByText('Orphaned session state')).toBeVisible();
-    const disclosure = card.querySelector('details.error-surface__details--compact');
-    expect(disclosure).not.toBeNull();
+    const disclosure = within(card).getByRole('group');
+    expect(within(disclosure).getByText('More detail')).toBeVisible();
     expect(disclosure).toHaveTextContent('Phase: final_review');
     expect(disclosure).toHaveTextContent('Iteration 1');
     expect(within(card).getByRole('button', { name: 'Resume' })).toBeEnabled();

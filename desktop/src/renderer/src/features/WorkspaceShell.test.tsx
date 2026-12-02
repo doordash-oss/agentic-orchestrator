@@ -1059,9 +1059,8 @@ describe('WorkspaceShell feature list loading', () => {
     render(<WorkspaceShell />);
 
     const sidebar = await screen.findByRole('navigation', { name: 'Feature sidebar' });
-    const code = await within(sidebar).findByText('E_PAYLOAD_TOO_LARGE');
-    const surface = code.closest('.error-surface') as HTMLElement;
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
+    const surface = await within(sidebar).findByRole('alert');
+    expect(within(surface).getByText('E_PAYLOAD_TOO_LARGE')).toBeVisible();
     expect(within(surface).getByText('Payload too large')).toBeVisible();
     // The Supervisor page stays usable while the list is down.
     expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(

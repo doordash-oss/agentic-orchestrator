@@ -571,19 +571,16 @@ describe('FeatureCockpit snapshot rendering', () => {
     await waitFor(() => {
       expect(within(aftercare).getAllByText('Already up to date')).toHaveLength(1);
     });
-    const surface = within(aftercare).getByText('Already up to date').closest('.error-surface');
-    expect(surface).not.toBeNull();
-    expect(surface).toHaveAttribute('role', 'status');
+    const surface = within(aftercare).getByRole('status');
+    expect(within(surface).getByText('Already up to date')).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(within(aftercare).getByText('Rebase was rejected')).toBeVisible();
+    expect(within(surface).getByText('Rebase was rejected')).toBeVisible();
     expect(
-      within(aftercare).getByText(
+      within(surface).getByText(
         'Every repository is already up to date with its target branch. Nothing to merge.',
       ),
     ).toBeVisible();
-    expect(within(aftercare).getByText('rebase_already_up_to_date')).toHaveClass(
-      'error-surface__code',
-    );
+    expect(within(surface).getByText('rebase_already_up_to_date')).toBeVisible();
     // No pass workspace is mounted; the cockpit stays in aftercare.
     expect(screen.queryByRole('region', { name: 'Rebase pass' })).not.toBeInTheDocument();
     // The card remains available for another attempt.
@@ -624,10 +621,6 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(alert).toHaveTextContent('rebase_target_resolution_failed');
     expect(alert).toHaveTextContent('Rebase target unresolved');
     expect(alert).toHaveTextContent('The rebase target branch could not be resolved.');
-    expect(alert).toHaveClass('error-surface', 'error-surface--blocking');
-    expect(within(alert).getByText('rebase_target_resolution_failed')).toHaveClass(
-      'error-surface__code',
-    );
 
     // A new launch attempt clears the previous error.
     await user.click(within(aftercare).getByRole('button', { name: /Start rebase pass/ }));
@@ -1485,9 +1478,10 @@ describe('FeatureCockpit failure and retry', () => {
     expect(screen.queryByText('Setup task "Worktree: repo-a" failed.')).not.toBeInTheDocument();
 
     // Diagnostics sit behind the second disclosure and stay raw.
-    const diagnostics = alert.querySelector('details.error-surface__diagnostics');
-    expect(diagnostics).not.toBeNull();
-    expect(diagnostics?.textContent).toContain('clone failed');
+    const diagnostics = within(alert)
+      .getAllByRole('group')
+      .find((group) => within(group).queryByText('Diagnostics') !== null);
+    expect(diagnostics).toHaveTextContent('clone failed');
 
     // No element with the old form-error classes remains in the stage status.
     expect(document.querySelector('.cockpit__stage-status .create-form__error')).toBeNull();
@@ -1783,9 +1777,13 @@ describe('FeatureCockpit warnings', () => {
     );
 
     await screen.findByRole('region', { name: 'Feature Search revamp' });
-    const notice = screen.getByText('Remote branch check unavailable').closest('.error-surface');
-    expect(notice).toHaveAttribute('role', 'status');
-    expect(notice).toHaveClass('error-surface--compact', 'error-surface--warning');
+    const notice = screen
+      .getAllByRole('status')
+      .find((status) => within(status).queryByText('Remote branch check unavailable') !== null);
+    expect(notice).toBeDefined();
+    const surface = notice as HTMLElement;
+    expect(within(surface).getByText('Warning')).toBeInTheDocument();
+    expect(within(surface).getByText('branch_collision_probe_unavailable')).toBeInTheDocument();
     expect(mock.api.getFeature).toHaveBeenCalledWith(FEATURE_ID);
   });
 
@@ -1803,18 +1801,17 @@ describe('FeatureCockpit warnings', () => {
 
     const stage = document.querySelector('.cockpit__stage-status');
     expect(stage).not.toBeNull();
-    const surfaces = stage?.querySelectorAll('.error-surface') ?? [];
+    const surfaces = within(stage as HTMLElement)
+      .getAllByRole('status')
+      .filter((status) => within(status).queryByText('effort_capability_drift') !== null);
     expect(surfaces).toHaveLength(2);
     surfaces.forEach((surface) => {
-      expect(surface).toHaveAttribute('role', 'status');
-      expect(surface.querySelector('.error-surface__label')).toHaveTextContent('Warning');
-      expect(surface.querySelector('.error-surface__code')).toHaveTextContent(
-        'effort_capability_drift',
-      );
-      expect(surface.querySelector('.error-surface__action')).toBeNull();
+      expect(within(surface).getByText('Warning')).toBeInTheDocument();
+      expect(within(surface).getByText('effort_capability_drift')).toBeInTheDocument();
+      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     });
     // No alert-role element renders from the warnings themselves.
-    expect(stage?.querySelector('[role="alert"]')).toBeNull();
+    expect(within(stage as HTMLElement).queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('renders rewind warnings as compact status surfaces in the journey and on the landing', async () => {
@@ -1876,15 +1873,15 @@ describe('FeatureCockpit warnings', () => {
     // Journey success step: one status-role surface per canonical warning, no
     // action button, and none of the old rewind-warnings classes.
     await screen.findByText('Rewind complete');
-    const journeySurfaces = document.querySelectorAll('.rewind-journey .error-surface');
+    const warningCode = /rewind_backup_branch_failed|rewind_worktree_reset_failed/;
+    const journeySurfaces = within(dialog)
+      .getAllByRole('status')
+      .filter((status) => within(status).queryAllByText(warningCode).length === 1);
     expect(journeySurfaces).toHaveLength(2);
     journeySurfaces.forEach((surface) => {
-      expect(surface).toHaveAttribute('role', 'status');
-      expect(surface.querySelector('.error-surface__action')).toBeNull();
+      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     });
-    expect(
-      screen.getAllByText(/rewind_backup_branch_failed|rewind_worktree_reset_failed/),
-    ).toHaveLength(2);
+    expect(screen.getAllByText(warningCode)).toHaveLength(2);
     expect(document.querySelector('.rewind-journey__warnings')).toBeNull();
     expect(document.querySelector('.rewind-journey__warnings-list')).toBeNull();
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
@@ -1893,11 +1890,10 @@ describe('FeatureCockpit warnings', () => {
 
     // The durable landing mirrors the same treatment and renders no alert.
     const landing = await screen.findByRole('status', { name: 'Rewind outcome' });
-    const landingSurfaces = landing.querySelectorAll('.error-surface');
+    const landingSurfaces = within(landing).getAllByRole('status');
     expect(landingSurfaces).toHaveLength(2);
     landingSurfaces.forEach((surface) => {
-      expect(surface).toHaveAttribute('role', 'status');
-      expect(surface.querySelector('.error-surface__action')).toBeNull();
+      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     });
     expect(within(landing).queryByRole('alert')).not.toBeInTheDocument();
     expect(document.querySelector('.cockpit__rewind-warnings')).toBeNull();
@@ -1993,14 +1989,13 @@ describe('FeatureCockpit ready-to-start', () => {
 
     // Exactly one canonical error surface: caption, catalog title, summary,
     // and the code tag — the rejection renders through the catalog.
-    expect(await screen.findByRole('alert')).toHaveClass('error-surface');
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
-    expect(screen.getByText('Start was rejected')).toBeVisible();
-    expect(screen.getByText('Conflict')).toBeVisible();
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Start was rejected')).toBeVisible();
+    expect(within(alert).getByText('Conflict')).toBeVisible();
     expect(
-      screen.getByText('The request conflicts with the current state of the feature.'),
+      within(alert).getByText('The request conflicts with the current state of the feature.'),
     ).toBeVisible();
-    expect(screen.getByText('conflict')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('conflict')).toBeVisible();
     await waitFor(() => expect(mock.api.getFeature.mock.calls.length).toBeGreaterThan(callsBefore));
   });
 
@@ -2444,8 +2439,7 @@ describe('FeatureCockpit convergence', () => {
     mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: FEATURE_ID });
     // The server's own not_found canonical renders through the compact surface.
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('not_found')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('not_found')).toBeVisible();
     expect(within(surface).getByText('Feature not found')).toBeVisible();
   });
 
@@ -2610,8 +2604,7 @@ describe('FeatureCockpit convergence', () => {
     const user = userEvent.setup();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('not_found')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('not_found')).toBeVisible();
     expect(within(surface).getByText('Feature not found')).toBeVisible();
     await user.click(within(surface).getByRole('button', { name: 'Close tab' }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -2626,9 +2619,8 @@ describe('FeatureCockpit convergence', () => {
     const user = userEvent.setup();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
+    expect(within(surface).getByText('E_INTERNAL')).toBeVisible();
+    expect(within(surface).getByText('runtime busy')).toBeVisible();
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('region', { name: 'Feature Search revamp' })).toBeVisible();
   });
@@ -2649,9 +2641,8 @@ describe('FeatureCockpit convergence', () => {
     await user.click(screen.getByRole('button', { name: 'Retry setup' }));
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(screen.getByText('Retry was rejected')).toBeVisible();
-    expect(screen.getByText('conflict')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('Retry was rejected')).toBeVisible();
+    expect(within(surface).getByText('conflict')).toBeVisible();
     expect(mock.api.dispatchFeatureSetup).toHaveBeenCalledWith(FEATURE_ID);
     // Nothing is written to the announcement region for the failure.
     document.querySelectorAll('.cockpit__announcement').forEach((region) => {
@@ -3096,14 +3087,13 @@ describe('FeatureCockpit Stop', () => {
     await user.click(await screen.findByRole('button', { name: 'Stop' }));
     await user.click(screen.getByRole('button', { name: 'Confirm stop' }));
 
-    expect(await screen.findByRole('alert')).toHaveClass('error-surface');
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
-    expect(screen.getByText('Stop was rejected')).toBeVisible();
-    expect(screen.getByText('Conflict')).toBeVisible();
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Stop was rejected')).toBeVisible();
+    expect(within(alert).getByText('Conflict')).toBeVisible();
     expect(
-      screen.getByText('The request conflicts with the current state of the feature.'),
+      within(alert).getByText('The request conflicts with the current state of the feature.'),
     ).toBeVisible();
-    expect(screen.getByText('conflict')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('conflict')).toBeVisible();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await waitFor(() => expect(mock.api.getFeature.mock.calls.length).toBeGreaterThan(callsBefore));
   });
@@ -3155,13 +3145,10 @@ describe('FeatureCockpit delete', () => {
     const dialog = await screen.findByRole('dialog', { name: /Delete Search revamp/ });
     // The missing projection renders a warning-class surface from the
     // desktop-local catalog code, not a hand-rolled alert line.
-    const warning = within(dialog).getByText('E_IMPACT_PROJECTION_STALE').closest('.error-surface');
-    expect(warning).not.toBeNull();
-    expect(warning).toHaveClass('error-surface--compact', 'error-surface--warning');
-    expect(warning).toHaveAttribute('role', 'status');
-    expect(
-      within(warning as HTMLElement).getByText('Impact projection is missing or stale'),
-    ).toBeVisible();
+    const warning = within(dialog).getByRole('status');
+    expect(within(warning).getByText('Warning')).toBeVisible();
+    expect(within(warning).getByText('E_IMPACT_PROJECTION_STALE')).toBeVisible();
+    expect(within(warning).getByText('Impact projection is missing or stale')).toBeVisible();
     expect(within(dialog).getByRole('button', { name: 'Delete feature' })).toBeDisabled();
   });
 
@@ -3579,8 +3566,8 @@ describe('FeatureCockpit run switcher popup', () => {
 
     const { user, menu } = await openSwitcher();
     const surface = await within(menu).findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeVisible();
+    expect(within(surface).getByText('history unavailable')).toBeVisible();
     // The current run stays reachable while the history read is unusable.
     expect(within(menu).getByRole('menuitem', { name: 'Plan · current' })).toBeVisible();
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));

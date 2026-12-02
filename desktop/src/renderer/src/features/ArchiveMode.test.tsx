@@ -91,8 +91,7 @@ describe('ArchiveMode error surfaces', () => {
   /** Asserts the single compact surface and drives its Retry once. */
   async function surfaceWithRetry() {
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
     await userEvent.click(within(surface).getByRole('button', { name: 'Retry' }));
     return surface;
   }

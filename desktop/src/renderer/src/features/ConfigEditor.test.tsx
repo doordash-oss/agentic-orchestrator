@@ -421,11 +421,10 @@ describe('FeatureConfigPanel', () => {
     const user = userEvent.setup();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_IPC_UNREACHABLE')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_IPC_UNREACHABLE')).toBeVisible();
     expect(within(surface).getByText('Application core unreachable')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(within(surface).getByRole('button', { name: 'Retry' }));
     expect(mock.api.getFeatureConfig).toHaveBeenCalledTimes(2);
     await screen.findByRole('button', { name: 'Save changes' });
   });
@@ -451,8 +450,7 @@ describe('FeatureConfigPanel', () => {
     // The failure branch is the canonical card; the bar's own Save button is
     // the retry, so the card carries no action of its own.
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('invalid_configuration')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('invalid_configuration')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
 
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -488,11 +486,10 @@ describe('WorkspaceDefaultsPanel', () => {
     const user = userEvent.setup();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_NOT_CONNECTED')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_NOT_CONNECTED')).toBeVisible();
     expect(within(surface).getByText('Not connected')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(within(surface).getByRole('button', { name: 'Retry' }));
     expect(mock.api.getWorkspaceDefaults).toHaveBeenCalledTimes(2);
     await screen.findByLabelText('Utilities model');
   });

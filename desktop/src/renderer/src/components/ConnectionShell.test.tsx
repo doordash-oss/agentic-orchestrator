@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ConnectionStateSchema, type ConnectionState } from '../../../shared/ipc';
@@ -265,15 +265,11 @@ describe('ConnectionShell', () => {
         }),
       );
     });
-    expect(screen.getByText('E_SERVER_CRASHED')).toBeInTheDocument();
-
-    // One compact ErrorSurface carries the whole failure: code tag, catalog
-    // title, and Retry as the surface's own local action.
-    const surface = screen.getByText('E_SERVER_CRASHED').closest('.error-surface');
-    expect(surface).not.toBeNull();
-    expect(surface).toHaveClass('error-surface--compact', 'error-surface--blocking');
-    expect(screen.getByText('The app-managed runtime crashed')).toBeInTheDocument();
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
+    // One blocking alert carries the whole failure: code tag, catalog title,
+    // and Retry as the surface's own local action.
+    const surface = screen.getByRole('alert');
+    expect(within(surface).getByText('E_SERVER_CRASHED')).toBeInTheDocument();
+    expect(within(surface).getByText('The app-managed runtime crashed')).toBeInTheDocument();
     // The legacy hand-rolled failure markup is gone entirely.
     expect(
       document.querySelectorAll(
@@ -283,7 +279,7 @@ describe('ConnectionShell', () => {
       ),
     ).toHaveLength(0);
 
-    await userEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await userEvent.click(within(surface).getByRole('button', { name: /retry/i }));
     expect(mock.api.retryConnection).toHaveBeenCalledTimes(1);
   });
 

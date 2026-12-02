@@ -354,8 +354,7 @@ describe('SettingsPanel servers pane', () => {
         // The canonical rejection renders as one compact ErrorSurface with
         // the code tag, catalog title, and summary.
         const alert = await within(pane).findByRole('alert');
-        expect(alert).toHaveClass('error-surface', 'error-surface--compact');
-        expect(within(alert).getByText(code)).toHaveClass('error-surface__code');
+        expect(within(alert).getByText(code)).toBeVisible();
         expect(alert).toHaveTextContent(lead);
         expect(alert).toHaveTextContent(message);
         // The pasted string (which embeds the token) is out of the DOM.

@@ -880,9 +880,8 @@ describe('error items', () => {
     await user.click(screen.getByRole('button', { name: 'Send reply' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(within(alert).getByText('Help could not be sent')).toBeVisible();
-    expect(within(alert).getByText('send_help_failed')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('send_help_failed')).toBeVisible();
     expect(within(alert).getByText('The help message could not be delivered.')).toBeVisible();
     // The sentinel wire text never renders.
     expect(alert).not.toHaveTextContent('E_CANONICAL_ERROR');

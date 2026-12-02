@@ -156,8 +156,7 @@ describe('SettingsPanel provider refresh', () => {
 
     // The failure lands on the panel-level compact ErrorSurface.
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
-    expect(screen.getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(alert).toHaveTextContent('Model refresh failed');
     expect(screen.getByRole('button', { name: 'Recheck' })).toBeEnabled();
     expect(screen.getByText('claude')).toBeVisible();
@@ -186,11 +185,10 @@ describe('SettingsPanel provider refresh', () => {
     render(<SettingsPanel pane="providers" />);
 
     const row = (await screen.findByText('claude')).closest('li')!;
-    const surface = within(row).getByText('unauthenticated').closest('.error-surface');
-    expect(surface).not.toBeNull();
-    expect(surface).toHaveClass('error-surface--compact');
+    const surface = within(row).getByRole('alert');
+    expect(within(surface).getByText('unauthenticated')).toBeVisible();
     // A degraded row carries Recheck on the surface itself.
-    await userEvent.click(within(surface as HTMLElement).getByRole('button', { name: 'Recheck' }));
+    await userEvent.click(within(surface).getByRole('button', { name: 'Recheck' }));
     expect(mock.api.refreshProviderModels).toHaveBeenCalledWith('claude');
   });
 
@@ -222,10 +220,8 @@ describe('SettingsPanel provider refresh', () => {
 
     const row = (await screen.findByText('opencode')).closest('li')!;
     expect(within(row).getByText('Ready')).toBeVisible();
-    const surface = within(row)
-      .getByText('provider_endpoint_unreachable')
-      .closest('.error-surface');
-    expect(surface).not.toBeNull();
+    const surface = within(row).getByRole('status');
+    expect(within(surface).getByText('provider_endpoint_unreachable')).toBeVisible();
     expect(surface).toHaveTextContent('gw.example.team');
     expect(within(row).getByRole('button', { name: 'Recheck' })).toBeEnabled();
   });
@@ -321,8 +317,7 @@ describe('SettingsPanel updates pane', () => {
 
     const updates = await screen.findByRole('region', { name: 'Updates' });
     const surface = await within(updates).findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_UPDATE_CHECK_FAILED')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_UPDATE_CHECK_FAILED')).toBeVisible();
     expect(within(surface).getByText('Update check failed')).toBeVisible();
     // The failed status replaces the message and guidance markup with the
     // canonical surface.
@@ -595,9 +590,15 @@ describe('SettingsPanel workspace roots on a remote server', () => {
     });
     render(<SettingsPanel pane="workspace-roots" />);
 
-    expect(await screen.findByText('The workspace root /work/gone does not exist.')).toHaveClass(
-      'field-error',
-    );
+    const roots = await screen.findByRole('region', { name: 'Workspace roots' });
+    const row = await waitFor(() => {
+      const item = within(roots)
+        .getAllByRole('listitem')
+        .find((candidate) => within(candidate).queryByText('/work/gone') !== null);
+      expect(item).toBeDefined();
+      return item as HTMLElement;
+    });
+    expect(within(row).getByText('The workspace root /work/gone does not exist.')).toBeVisible();
     expect(document.querySelector('.settings-panel__root-issue')).toBeNull();
   });
 });
@@ -611,8 +612,8 @@ describe('SettingsPanel load failures', () => {
     render(<SettingsPanel pane="workspace-roots" />);
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(screen.getByText('E_NOT_CONNECTED')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_NOT_CONNECTED')).toBeVisible();
+    expect(within(surface).getByText('The app is not connected.')).toBeVisible();
     // The legacy global-error markup is gone.
     expect(document.querySelector('.settings-panel__error')).toBeNull();
 

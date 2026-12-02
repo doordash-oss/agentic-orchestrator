@@ -19,17 +19,9 @@ import { describe, expect, it } from 'vitest';
 import { FieldError, fieldAriaDescribedBy, fieldAriaInvalid } from './FieldError';
 
 describe('FieldError', () => {
-  it('renders the message as a single element carrying the given id', () => {
-    render(<FieldError id="feature-name-error" message="Enter a feature name." />);
-    const message = screen.getByText('Enter a feature name.');
-    expect(message).toHaveAttribute('id', 'feature-name-error');
-    expect(message).toHaveClass('field-error');
-    expect(message.tagName).toBe('P');
-  });
-
   it('renders nothing without a message', () => {
     const { container } = render(<FieldError id="feature-name-error" message={undefined} />);
-    expect(container.querySelector('.field-error')).toBeNull();
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('exposes the message as its input description through the aria wiring', () => {
@@ -49,9 +41,11 @@ describe('FieldError', () => {
     expect(input).toHaveAttribute('aria-invalid', 'true');
   });
 
-  it('sets no live-region role on the message element', () => {
+  it('does not announce the message as a live region', () => {
     render(<FieldError id="feature-name-error" message="Enter a feature name." />);
-    expect(screen.getByText('Enter a feature name.')).not.toHaveAttribute('role');
+    expect(screen.getByText('Enter a feature name.')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('leaves both helpers unset while no error is showing', () => {

@@ -47,8 +47,7 @@ describe('RewindJourney error surfaces', () => {
     await user.click(await screen.findByRole('radio', { name: 'Implement' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(alert).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('The rewind preview could not be computed.')).toBeVisible();
     // The legacy step-error markup is gone.
     expect(document.querySelector('.rewind-journey__error')).toBeNull();
@@ -69,14 +68,13 @@ describe('RewindJourney error surfaces', () => {
     await user.click(await screen.findByRole('radio', { name: 'Implement' }));
 
     const findings = await screen.findByLabelText('Validation findings');
-    const fieldError = within(findings).getByText(
+    expect(
+      within(findings).getByText('The worktree for repository "repo-a" has uncommitted changes.'),
+    ).toBeVisible();
+    // The findings are wired to the step's input.
+    expect(screen.getByRole('radiogroup')).toHaveAccessibleDescription(
       'The worktree for repository "repo-a" has uncommitted changes.',
     );
-    expect(fieldError).toHaveClass('field-error');
-    expect(fieldError).toHaveAttribute('id', 'rewind-finding-0');
-    // The findings are wired to the step's input.
-    const radiogroup = screen.getByRole('radiogroup');
-    expect(radiogroup).toHaveAttribute('aria-describedby', 'rewind-finding-0');
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     expect(document.querySelector('.rewind-journey__findings')).toBeNull();
   });
@@ -86,14 +84,9 @@ describe('RewindJourney error surfaces', () => {
     render(<RewindJourney {...journeyProps({ validPhaseOptions: [] })} />);
 
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(alert).getByText('E_REWIND_TARGETS_UNAVAILABLE')).toHaveClass(
-      'error-surface__code',
-    );
+    expect(within(alert).getByText('E_REWIND_TARGETS_UNAVAILABLE')).toBeVisible();
     expect(within(alert).getByText('Rewind targets are no longer available.')).toBeVisible();
-    expect(within(alert).getByText('Refresh the feature and try again.')).toHaveClass(
-      'error-surface__remediation-hint',
-    );
+    expect(within(alert).getByText('Refresh the feature and try again.')).toBeVisible();
   });
 
   it('renders a failed rewind as a compact ErrorSurface whose Retry returns to the target step', async () => {
@@ -118,12 +111,9 @@ describe('RewindJourney error surfaces', () => {
     // The fork did not advance (getFeature reports the same run), so the
     // terminal failure result renders as one compact ErrorSurface.
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(alert).toHaveTextContent('Rewind could not be completed');
+    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('The rewind was refused.')).toBeVisible();
-    expect(within(alert).getByRole('button', { name: 'Retry' })).toHaveClass(
-      'error-surface__action',
-    );
     expect(document.querySelector('.rewind-journey__error-result')).toBeNull();
 
     await user.click(within(alert).getByRole('button', { name: 'Retry' }));

@@ -226,15 +226,16 @@ describe('RefactorLauncher', () => {
     // the dirty repository list rides the compact disclosure (presence, not
     // visibility — it is folded by default).
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface--needs-action');
-    expect(screen.getByText('Needs your action')).toBeVisible();
+    expect(within(surface).getByText('Needs your action')).toBeVisible();
     expect(
-      screen.getByText('Commit or stash the listed changes in each repository, then retry.'),
+      within(surface).getByText(
+        'Commit or stash the listed changes in each repository, then retry.',
+      ),
     ).toBeVisible();
     expect(within(surface).getByText('repo-a')).toBeInTheDocument();
     expect(within(surface).getByText('src/one.ts')).toBeInTheDocument();
     expect(within(surface).getByText('src/two.ts')).toBeInTheDocument();
-    expect(screen.getByText('parent_worktrees_dirty')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('parent_worktrees_dirty')).toBeVisible();
     // The rejection banner still takes focus through the forwarded root ref.
     expect(surface).toHaveFocus();
     expect(screen.getByText(/repo-a, repo-b \(inherited\)/)).toBeVisible();
@@ -271,15 +272,12 @@ describe('RefactorLauncher', () => {
     expect(screen.getByText('Enter a child name.')).toBeVisible();
     // Client-side validation is a per-field message exposed as the input's
     // description — no form-level error surface.
-    expect(screen.getByText('Enter a child name.')).toHaveClass('field-error');
-    expect(screen.getByText('Enter a child name.')).toHaveAttribute(
-      'id',
-      'refactor-child-name-error',
-    );
-    const input = document.getElementById('refactor-child-name') as HTMLElement;
-    expect(input).toHaveAttribute('aria-describedby', 'refactor-child-name-error');
+    // The label wraps the message, so match the name by its prefix.
+    const input = screen.getByLabelText(/^Child name/);
+    expect(input).toHaveAccessibleDescription('Enter a child name.');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(document.querySelector('.error-surface')).toBeNull();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(input).toHaveFocus();
   });
 });

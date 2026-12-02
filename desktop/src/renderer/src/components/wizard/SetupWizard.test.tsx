@@ -131,9 +131,9 @@ describe('SetupWizard provider step', () => {
 
     const row = screen.getByText('claude').closest('li')!;
     expect(within(row).getByText('unreachable')).toBeInTheDocument();
-    expect(within(row).getByText('provider_endpoint_unreachable')).toHaveClass(
-      'error-surface__code',
-    );
+    const warning = within(row).getByRole('status');
+    expect(within(warning).getByText('provider_endpoint_unreachable')).toBeInTheDocument();
+    expect(within(warning).getByText('Provider endpoint unreachable')).toBeInTheDocument();
   });
 
   it('renders each provider issue through a compact ErrorSurface with the code tag', () => {
@@ -141,12 +141,14 @@ describe('SetupWizard provider step', () => {
     render(<Harness initial={unreadySnapshot()} />);
 
     const claudeRow = screen.getByText('claude').closest('li')!;
-    const claudeCode = within(claudeRow).getByText('unauthenticated');
-    expect(claudeCode).toHaveClass('error-surface__code');
-    expect(claudeCode.closest('.error-surface')).toHaveClass('error-surface--compact');
+    expect(
+      within(within(claudeRow).getByRole('alert')).getByText('unauthenticated'),
+    ).toBeInTheDocument();
 
     const codexRow = screen.getByText('codex').closest('li')!;
-    expect(within(codexRow).getByText('missing_executable')).toHaveClass('error-surface__code');
+    expect(
+      within(within(codexRow).getByRole('alert')).getByText('missing_executable'),
+    ).toBeInTheDocument();
     // The legacy issue markup is gone.
     expect(document.querySelector('.provider-row__issue')).toBeNull();
     expect(document.querySelector('.setup-wizard__code')).toBeNull();
@@ -274,12 +276,7 @@ describe('SetupWizard cross-cutting a11y and presentation', () => {
       />,
     );
     const banner = screen.getByRole('alert');
-    expect(banner).toHaveClass(
-      'error-surface',
-      'error-surface--compact',
-      'error-surface--blocking',
-    );
-    expect(within(banner).getByText('invalid_configuration')).toHaveClass('error-surface__code');
+    expect(within(banner).getByText('invalid_configuration')).toBeInTheDocument();
     expect(banner).toHaveTextContent('Invalid configuration');
     expect(banner).toHaveTextContent(/config\.yaml is unreadable/i);
     expect(banner).toHaveTextContent(/fix config\.yaml/i);

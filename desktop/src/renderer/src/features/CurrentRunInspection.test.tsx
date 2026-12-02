@@ -1234,8 +1234,8 @@ describe('CurrentRunInspection error surfaces', () => {
     renderInspection();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(surface).getByText('artifacts unavailable')).toBeInTheDocument();
     await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(mock.api.listRunArtifacts).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
@@ -1250,8 +1250,8 @@ describe('CurrentRunInspection error surfaces', () => {
     renderInspection('live', false);
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(surface).getByText('preview unavailable')).toBeInTheDocument();
     await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(mock.api.getLivePreview).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
@@ -1278,8 +1278,8 @@ describe('CurrentRunInspection error surfaces', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Open artifact design' }));
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(surface).getByText('artifact content unavailable')).toBeInTheDocument();
     await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(mock.api.getRunArtifactContent).toHaveBeenCalledTimes(2));
     // The retried open succeeds and floats the recovered content.
@@ -1294,8 +1294,8 @@ describe('CurrentRunInspection error surfaces', () => {
     renderInspection();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(surface).getByText('logs unavailable')).toBeInTheDocument();
     await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(mock.api.listRunLogs).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());

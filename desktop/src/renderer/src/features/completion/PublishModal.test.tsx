@@ -256,7 +256,8 @@ describe('PublishModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Publish updates' }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface--compact');
+    // The rejection folds its repository context behind one disclosure.
+    expect(within(alert).getByRole('group')).toHaveTextContent('More detail');
     expect(alert).toHaveTextContent('The pull-request branch for "api" contains 2 remote commits');
     expect(alert).not.toHaveTextContent('git push');
   });
@@ -355,8 +356,7 @@ describe('PublishModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Generate narrative' }));
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface--compact');
-    expect(screen.getByText('Narrative generation was rejected')).toBeVisible();
+    expect(within(surface).getByText('Narrative generation was rejected')).toBeVisible();
     await waitFor(() => expect(surface).toHaveFocus());
   });
 
@@ -421,14 +421,11 @@ describe('PublishModal', () => {
     // The locked state is the request-timeout canonical warning: the sheet's
     // own status line never carries the failure text. Wait on the catalog
     // title — the transient "Refreshing…" progress line is a plain status.
-    const title = await screen.findByText('Request timed out');
-    const surface = title.closest('.error-surface') as HTMLElement;
-    expect(surface).toHaveClass(
-      'error-surface',
-      'error-surface--compact',
-      'error-surface--warning',
-    );
-    expect(within(surface).getByText('E_REQUEST_TIMEOUT')).toHaveClass('error-surface__code');
+    await screen.findByText('Request timed out');
+    const surface = screen.getByRole('status');
+    expect(within(surface).getByText('Request timed out')).toBeVisible();
+    expect(within(surface).getByText('E_REQUEST_TIMEOUT')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(surface).toHaveTextContent(
       'Publish may still be running. Quit and reopen Agentico before publishing again.',
     );
@@ -445,12 +442,7 @@ describe('PublishModal', () => {
 
     const title = screen.getByLabelText('PR title');
     expect(title).toHaveAttribute('aria-invalid', 'true');
-    expect(title).toHaveAttribute('aria-describedby', 'publish-title-error');
-    const fieldError = screen.getByText('Add a title to create the pull request.');
-    expect(fieldError).toHaveClass('field-error');
-    expect(fieldError).toHaveAttribute('id', 'publish-title-error');
-    // The legacy hand-rolled field-error markup is gone.
-    expect(document.querySelector('.completion-publish-sheet__field-error')).toBeNull();
+    expect(title).toHaveAccessibleDescription('Add a title to create the pull request.');
   });
 
   it('moves focus to a rejected publish surface', async () => {
@@ -478,7 +470,7 @@ describe('PublishModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Publish updates' }));
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface--compact');
+    expect(within(surface).getByText('E_INTERNAL')).toBeVisible();
     await waitFor(() => expect(surface).toHaveFocus());
   });
 
@@ -508,7 +500,6 @@ describe('PublishModal', () => {
     // Exactly one alert-role ErrorSurface, and it lives in the repository row.
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     const card = within(row).getByRole('alert');
-    expect(card).toHaveClass('error-surface', 'error-surface--full', 'error-surface--needs-action');
     expect(within(card).getByText('Needs your action')).toBeVisible();
     expect(within(card).getByText('publish_pull_request_failed')).toBeVisible();
     expect(within(card).getByText('Pull-request creation failed')).toBeVisible();
@@ -664,7 +655,7 @@ describe('PublishModal', () => {
     // The refreshed row card owns the condition: no rejection surface, and
     // the row card is the only alert on the page.
     const card = await screen.findByRole('alert');
-    expect(card).toHaveClass('error-surface--full');
+    expect(failedRepoRow()).toContainElement(card);
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.queryByText('Publish was rejected')).not.toBeInTheDocument();
     expect(within(failedRepoRow()).getByRole('button', { name: 'Retry publish' })).toBeEnabled();
@@ -704,7 +695,6 @@ describe('PublishModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Publish updates' }));
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface--compact');
     expect(within(surface).getByText('conflict')).toBeVisible();
     expect(within(surface).getByText('Publish was rejected')).toBeVisible();
     await waitFor(() => expect(surface).toHaveFocus());

@@ -31,12 +31,8 @@ describe('BulkPreviewPanel errors and outcomes', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Fresh preview' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(alert).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('The bulk preview failed.')).toBeVisible();
-    expect(within(alert).getByRole('button', { name: 'Refresh' })).toHaveClass(
-      'error-surface__action',
-    );
     // The legacy hand-rolled load-error markup is gone.
     expect(document.querySelector('.form-field__error')).toBeNull();
 

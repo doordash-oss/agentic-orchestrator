@@ -86,15 +86,15 @@ describe('the creation sheet across its four steps', () => {
     await reachDescribe(user);
     expect(screen.getByRole('heading', { name: 'Define the work' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
-    expect(document.getElementById('feature-name')).toHaveFocus();
+    // The field message sits inside the label, so the name only starts with Name.
+    const nameInput = screen.getByRole('textbox', { name: /^Name/ });
+    expect(nameInput).toHaveFocus();
     // A missing name is a per-field message: FieldError exposed as the
     // input's description, with no form-level error surface.
-    expect(screen.getByText('Enter a feature name.')).toHaveClass('field-error');
-    expect(screen.getByText('Enter a feature name.')).toHaveAttribute('id', 'feature-name-error');
-    const nameInput = document.getElementById('feature-name') as HTMLElement;
-    expect(nameInput).toHaveAttribute('aria-describedby', 'feature-name-error');
+    expect(screen.getByText('Enter a feature name.')).toBeVisible();
+    expect(nameInput).toHaveAccessibleDescription('Enter a feature name.');
     expect(nameInput).toHaveAttribute('aria-invalid', 'true');
-    expect(document.querySelector('.error-surface')).toBeNull();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('shows Git inspection failure instead of treating the repository as unborn', async () => {
@@ -145,15 +145,14 @@ describe('the creation sheet across its four steps', () => {
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('not_ready')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('not_ready')).toBeVisible();
     expect(within(surface).getByText('Not ready')).toBeVisible();
     expect(
       within(surface).getByText('The runtime is not ready to create a feature.'),
     ).toBeVisible();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(within(surface).getByRole('button', { name: 'Retry' }));
 
     expect(mock.api.getCreationDefaults).toHaveBeenCalledTimes(2);
     await screen.findByRole('button', { name: 'Next: Describe' });
@@ -271,7 +270,6 @@ describe('the creation sheet across its four steps', () => {
     const alert = await screen.findByRole('alert');
     // The form-level card carries the code tag and the remediation hint the
     // canonical object authors.
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(alert).toHaveTextContent('directory_not_empty');
     expect(alert).toHaveTextContent(/choose an empty folder/i);
     expect(mock.api.removeWorkspaceRoot).toHaveBeenCalledWith('/work/space');
@@ -619,8 +617,7 @@ describe('the creation sheet across its four steps', () => {
     // The rejection renders as the compact form-level card, takes focus, and
     // leaves the submit control armed for the retry.
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('conflict')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('conflict')).toBeVisible();
     expect(within(surface).getByText('Feature conflict')).toBeVisible();
     expect(surface).toHaveFocus();
     expect(screen.getByRole('button', { name: 'Create and start' })).toBeEnabled();
@@ -707,11 +704,11 @@ describe('the creation sheet across its four steps', () => {
     expect(await screen.findByRole('heading', { name: 'Define the work' })).toBeVisible();
     // A server rejection routed to the field shows the canonical summary as
     // the field message; the code tag stays on the (absent) form-level card.
-    expect(screen.getByText(/a feature with that name already exists/)).toHaveClass('field-error');
-    const nameInput = document.getElementById('feature-name') as HTMLElement;
-    expect(nameInput).toHaveAttribute('aria-describedby', 'feature-name-error');
+    // The field message sits inside the label, so the name only starts with Name.
+    const nameInput = screen.getByRole('textbox', { name: /^Name/ });
+    expect(nameInput).toHaveAccessibleDescription(/a feature with that name already exists/);
     expect(nameInput).toHaveFocus();
-    expect(document.querySelector('.error-surface')).toBeNull();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('submits draftPublish untouched with no control offering it', async () => {

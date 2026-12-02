@@ -810,7 +810,6 @@ describe('ReviewFeedbackWorkspace', () => {
     const alert = await screen.findByRole('alert');
     // The failed reload is a compact ErrorSurface: caption plus the refetch
     // failure's canonical text, with the in-card Retry reload.
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(alert).toHaveTextContent('Selections could not be reloaded');
     expect(alert).toHaveTextContent(/fetch unavailable/);
     expect(alert).toHaveFocus();
@@ -832,16 +831,13 @@ describe('ReviewFeedbackWorkspace', () => {
       const comment41 = screen.getByLabelText(/Rewrite this to avoid the bearer token/);
       await user.click(comment41);
       const alert = await screen.findByRole('alert');
-      expect(alert).toHaveClass('error-surface', 'error-surface--compact');
       expect(alert).toHaveTextContent('Choices not saved');
-      expect(within(alert).getByRole('button', { name: 'Retry save' })).toHaveClass(
-        'error-surface__action',
-      );
+      expect(within(alert).getByRole('button', { name: 'Retry save' })).toBeVisible();
       // The secondary control stays a sibling outside the surface.
       expect(screen.getByRole('button', { name: 'Reload saved selections' })).toBeInTheDocument();
       expect(
-        screen.getByRole('button', { name: 'Reload saved selections' }).closest('.error-surface'),
-      ).toBeNull();
+        within(alert).queryByRole('button', { name: 'Reload saved selections' }),
+      ).not.toBeInTheDocument();
       expect(alert).toHaveFocus();
       // The user's choice stays visible as unsaved; the server view was not
       // adopted over it (no refetch).

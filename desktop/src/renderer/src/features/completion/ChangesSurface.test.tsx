@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ChangesSurface } from './ChangesSurface';
 import { installAgenticoMock, ipcError } from '../../test/agenticoMock';
 import type {
@@ -103,7 +104,8 @@ describe('ChangesSurface', () => {
     expect(screen.getByLabelText('Loading change manifest')).toBeVisible();
   });
 
-  it('renders a rejected preflight as a compact ErrorSurface whose Retry re-invokes it', () => {
+  it('renders a rejected preflight as a compact ErrorSurface whose Retry re-invokes it', async () => {
+    const user = userEvent.setup();
     const onRetry = vi.fn();
     const error: CanonicalError = {
       code: 'E_INTERNAL',
@@ -113,10 +115,9 @@ describe('ChangesSurface', () => {
     };
     render(<ChangesSurface {...props({ error, preflight: null, onRetry })} />);
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(alert).toHaveTextContent('nope');
-    expect(screen.getByText('E_INTERNAL')).toHaveClass('error-surface__code');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalled();
     // The legacy hand-rolled preflight error markup is gone.
     expect(document.querySelector('.completion-workspace__error')).toBeNull();
@@ -138,14 +139,11 @@ describe('ChangesSurface', () => {
     const getRepositoryDiff = vi.fn(() => Promise.resolve(warningDiff));
     render(<ChangesSurface {...props({ getRepositoryDiff })} />);
 
-    const codeTag = await screen.findByText('repository_worktree_unavailable');
-    expect(codeTag).toHaveClass('error-surface__code');
-    const surface = codeTag.closest('.error-surface');
-    expect(surface).not.toBeNull();
-    expect(surface).toHaveAttribute('role', 'status');
-    expect(surface?.querySelector('.error-surface__label')).toHaveTextContent('Warning');
-    expect(surface?.querySelector('.error-surface__action')).toBeNull();
-    expect(screen.getByText('Worktree unavailable')).toBeVisible();
+    const surface = await screen.findByRole('status');
+    expect(within(surface).getByText('repository_worktree_unavailable')).toBeVisible();
+    expect(within(surface).getByText('Warning')).toBeVisible();
+    expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(surface).getByText('Worktree unavailable')).toBeVisible();
 
     // The no-changes message yields to the warning, and the old
     // partial-failure span is gone.
@@ -185,30 +183,30 @@ describe('ChangesSurface worktree affordance by locality', () => {
   });
 
   it('surfaces an actionable inline error when the server path call fails', async () => {
+    const user = userEvent.setup();
     installAgenticoMock({ connection: READY_REMOTE });
     const revealPath = vi.fn(() =>
       Promise.reject(ipcError('not_found', 'The feature no longer exists on the server.')),
     );
     render(<ChangesSurface {...props({ revealPath })} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy Path' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy Path' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(alert).toHaveTextContent(/could not copy the worktree path/i);
     expect(alert).toHaveTextContent('The feature no longer exists on the server.');
   });
 
   it('surfaces an actionable inline error when the clipboard write fails', async () => {
+    const user = userEvent.setup();
     installAgenticoMock({ connection: READY_REMOTE });
     const copyText = vi.fn(() => Promise.resolve({ ok: false }));
     const revealPath = vi.fn(() => Promise.resolve({ ok: true, path: '/srv/wt' }));
     render(<ChangesSurface {...props({ revealPath, copyText })} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy Path' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy Path' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(alert).toHaveTextContent(/could not copy the worktree path/i);
     expect(alert).toHaveTextContent('The clipboard write failed.');
   });

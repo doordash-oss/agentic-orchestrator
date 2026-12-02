@@ -113,8 +113,7 @@ describe('RefactorHistory preserved diff', () => {
     await user.click(screen.getByRole('button', { name: 'Load diff' }));
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_IPC_UNREACHABLE')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_IPC_UNREACHABLE')).toBeVisible();
     expect(within(surface).getByText('The application core did not respond.')).toBeVisible();
 
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
@@ -156,21 +155,20 @@ describe('RefactorHistory relationship warnings', () => {
     );
 
     await user.click(screen.getByText('Pass history'));
-    const surfaces = document.querySelectorAll('.refactor-history .error-surface');
+    const surfaces = screen.getAllByRole('status');
     expect(surfaces).toHaveLength(2);
     surfaces.forEach((surface) => {
-      expect(surface).toHaveAttribute('role', 'status');
-      expect(surface.querySelector('.error-surface__label')).toHaveTextContent('Warning');
-      expect(surface.querySelector('.error-surface__action')).toBeNull();
+      expect(within(surface).getByText('Warning')).toBeVisible();
+      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     });
-    expect(screen.getByText('child_cleanup_incomplete')).toHaveClass('error-surface__code');
-    expect(screen.getByText('review_feedback_tail_incomplete')).toHaveClass('error-surface__code');
+    expect(within(surfaces[0]!).getByText('child_cleanup_incomplete')).toBeVisible();
+    expect(within(surfaces[1]!).getByText('review_feedback_tail_incomplete')).toBeVisible();
 
-    // Each repository sits under the surface's compact disclosure.
+    // Each repository sits under the surface's one folded disclosure.
     surfaces.forEach((surface) => {
-      const disclosure = surface.querySelector('details.error-surface__details--compact');
-      expect(disclosure).not.toBeNull();
-      expect(disclosure?.textContent).toMatch(/repo-[ab]/);
+      const disclosure = within(surface).getByRole('group');
+      expect(within(disclosure).getByText('More detail')).toBeVisible();
+      expect(disclosure).toHaveTextContent(/repo-[ab]/);
     });
 
     // The bespoke cleanup-warning list is gone.
@@ -201,8 +199,7 @@ describe('RefactorHistory relationship warnings', () => {
     );
 
     await user.click(screen.getByText('Pass history'));
-    const surface = document.querySelector('.refactor-history .error-surface') as HTMLElement;
-    expect(surface).not.toBeNull();
+    const surface = screen.getByRole('status');
     await user.click(within(surface).getByRole('button', { name: 'Explain in chat' }));
     expect(requestRoute).toHaveBeenCalledTimes(1);
     expect(requestRoute).toHaveBeenCalledWith({
@@ -232,7 +229,7 @@ describe('RefactorHistory truncated history', () => {
     // The shortfall notice is informational, not an error: no alert role and
     // no error surface render for it.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(document.querySelector('.error-surface')).toBeNull();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('replaces the bounded list with the full history on demand', async () => {

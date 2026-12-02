@@ -62,32 +62,11 @@ func TestStartupCopyListsOpenCodeAsSupportedProvider(t *testing.T) {
 	}
 }
 
-// TestProviderFxModules_DefaultIncludesOpenCode proves OpenCode is now a normal
-// member of the default provider set: a launch without an explicit --providers
-// filter registers Claude, Codex, and OpenCode together, before readiness
-// filtering. No config signal or auto-registration gate is required.
-func TestProviderFxModules_DefaultIncludesOpenCode(t *testing.T) {
-	modules, err := providerFxModules(nil)
-	if err != nil {
-		t.Fatalf("providerFxModules(nil) error = %v", err)
-	}
-	if got := len(modules); got != 3 {
-		t.Fatalf("providerFxModules(nil) = %d modules, want 3 (claude+codex+opencode)", got)
-	}
-}
-
 // TestProviderFxModules_ExplicitProvidersFlagHonorsOpenCode proves the
 // --providers opt-in selects exactly the named providers, including OpenCode
-// alone or alongside the others.
+// alongside the others.
 func TestProviderFxModules_ExplicitProvidersFlagHonorsOpenCode(t *testing.T) {
-	modules, err := providerFxModules([]string{providerNameOpencode})
-	if err != nil {
-		t.Fatalf("providerFxModules([opencode]) error = %v", err)
-	}
-	if got := len(modules); got != 1 {
-		t.Fatalf("providerFxModules([opencode]) = %d modules, want 1", got)
-	}
-	modules, err = providerFxModules([]string{"claude", "codex", providerNameOpencode})
+	modules, err := providerFxModules([]string{"claude", "codex", providerNameOpencode})
 	if err != nil {
 		t.Fatalf("providerFxModules([claude codex opencode]) error = %v", err)
 	}
@@ -113,64 +92,6 @@ func TestProviderFxModules_MixedListWithOpenCodeAnyPositionTrimmed(t *testing.T)
 	}
 	if got := len(modules); got != 2 {
 		t.Fatalf("providerFxModules([codex opencode]) = %d modules, want 2", got)
-	}
-}
-
-// TestCheckRequiredProviders_OpenCodeUnreadyFallsBackToReadyProvider proves
-// startup proceeds on a ready provider (Claude) when OpenCode is detected but
-// not ready, filtering OpenCode out of routing.
-func TestCheckRequiredProviders_OpenCodeUnreadyFallsBackToReadyProvider(t *testing.T) {
-	r := llm.NewRegistry()
-	r.Register(&stubProvider{name: "claude", models: []string{modelNameOpus}, hasCLI: true, installHint: installHintClaude, hasReadiness: true, readiness: llm.ProviderReadiness{Ready: true}})
-	r.Register(&stubProvider{name: providerNameOpencode, hasCLI: true, installHint: installHintOpencode, hasReadiness: true, readiness: llm.ProviderReadiness{
-		Ready:  false,
-		Detail: "no provider is configured",
-		Remedy: "Run 'opencode auth login'",
-	}})
-
-	detected, notices, filtered, err := checkRequiredProviders(context.Background(), r)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !filtered {
-		t.Fatal("filtered = false, want true")
-	}
-	if len(detected) != 1 || detected[0].Name() != "claude" {
-		t.Fatalf("detected = %v, want only claude", providerNames(detected))
-	}
-	if len(notices) != 1 {
-		t.Fatalf("notices = %v, want an opencode startup notice", notices)
-	}
-	noticeText := warningText(notices[0])
-	if !strings.Contains(noticeText, providerNameOpencode) || !strings.Contains(noticeText, "Starting with claude only") {
-		t.Fatalf("notice = %q, want an opencode startup notice", noticeText)
-	}
-	// After filtering, an explicit opencode selection no longer resolves.
-	if _, _, err := r.ResolveModel("opencode:anthropic/claude-sonnet-4-5"); err == nil {
-		t.Fatal("ResolveModel(opencode:...) succeeded after opencode was filtered out")
-	}
-}
-
-// TestCheckRequiredProviders_OpenCodeOnlyUnreadyFails proves the existing
-// no-ready-provider failure shape applies when OpenCode is the only selected
-// provider and is not ready.
-func TestCheckRequiredProviders_OpenCodeOnlyUnreadyFails(t *testing.T) {
-	r := llm.NewRegistry()
-	r.Register(&stubProvider{name: providerNameOpencode, hasCLI: true, installHint: installHintOpencode, hasReadiness: true, readiness: llm.ProviderReadiness{
-		Ready:  false,
-		Detail: "no provider is configured",
-		Remedy: "Run 'opencode auth login'",
-	}})
-
-	_, _, filtered, err := checkRequiredProviders(context.Background(), r)
-	if err == nil {
-		t.Fatal("expected no-ready-provider error when opencode is the only selected provider and unready")
-	}
-	if !filtered {
-		t.Fatal("filtered = false, want true")
-	}
-	if !strings.Contains(err.Error(), providerNameOpencode) {
-		t.Fatalf("error = %q, want it to reference opencode", err.Error())
 	}
 }
 

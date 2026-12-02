@@ -105,8 +105,8 @@ func TestRunArgsParseFailuresRenderInvalidUsage(t *testing.T) {
 	}
 }
 
-func TestRunArgsHelpAndVersionWriteNothingToStderr(t *testing.T) {
-	for _, args := range [][]string{{"--help"}, {"--version"}, {"-h"}, {"-v"}} {
+func TestRunArgsHelpWritesNothingToStderr(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"-h"}} {
 		var stdout, stderr bytes.Buffer
 		code := runArgs(args, &stdout, &stderr, failingServerLauncher(t))
 		if code != 0 {

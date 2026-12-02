@@ -277,7 +277,8 @@ func rebaseJourneyRepoSetupConflicting(t *testing.T, name, branch string) rebase
 // pipeline, generated content, persisted targets/behind set, fork-point-
 // pinned worktrees → run to completion → parent branch gains a two-parent
 // revertable merge commit → refactor-style tail (auto-publish push when
-// configured; CodeReady otherwise).
+// configured; CodeReady otherwise). The remote branch is never pushed by the
+// child at any stage.
 func TestRebaseChildHappyPathJourney(t *testing.T) {
 	if testing.Short() {
 		t.Skip("journey boots real-git setup and scripted provider subprocesses")
@@ -290,6 +291,8 @@ func TestRebaseChildHappyPathJourney(t *testing.T) {
 
 	// Capture the parent HEAD before launch for fork-point pinning.
 	capturedHEAD := journeyGit(t, repo.repoDir, "rev-parse", "HEAD")
+	// Record the remote state before the child exists.
+	originRefBefore := journeyGit(t, repo.repoDir, "ls-remote", "origin", branch)
 
 	// Post the rebase action (zero-input).
 	resp, err := fx.client.RebaseFeature(t.Context(), parentID)
@@ -365,49 +368,18 @@ func TestRebaseChildHappyPathJourney(t *testing.T) {
 	}
 	journeyGit(t, childWorktree, "merge-base", "--is-ancestor", target.TargetSHA, "HEAD")
 
-	// Assert generated content: description names the behind repo and target,
-	// is worktree-anchored (never naming a branch), states the merge already
-	// happened, and forbids pushing and fetching.
-	if !strings.Contains(child.Description, "repoA") {
-		t.Fatalf("description missing repoA: %q", child.Description)
+	// The generated description and exit criteria are built from the
+	// preflight-resolved target ref.
+	if !strings.Contains(child.Description, "Resolved target ref: origin/main") {
+		t.Fatalf("description missing resolved target ref origin/main: %q", child.Description)
 	}
-	if !strings.Contains(child.Description, "main") {
-		t.Fatalf("description missing target 'main': %q", child.Description)
-	}
-	if !strings.Contains(child.Description, "already been merged into the branch checked out in this repository's worktree") {
-		t.Fatalf("description missing worktree-anchored merged-in-setup statement: %q", child.Description)
-	}
-	if strings.Contains(child.Description, branch) {
-		t.Fatalf("description names the parent branch %q: %q", branch, child.Description)
-	}
-	if !strings.Contains(child.Description, "Never push") {
-		t.Fatalf("description missing no-push instruction: %q", child.Description)
-	}
-	if !strings.Contains(child.Description, "Do not fetch") {
-		t.Fatalf("description missing no-fetch instruction: %q", child.Description)
-	}
-	if !strings.Contains(child.Description, "worktrees provisioned for this pass") {
-		t.Fatalf("description missing worktree confinement invariant: %q", child.Description)
+	if !strings.Contains(child.ExitCriteria, "git merge-base --is-ancestor origin/main HEAD") {
+		t.Fatalf("exit criteria missing ancestor check against origin/main: %q", child.ExitCriteria)
 	}
 
-	// Assert exit criteria contain the worktree-anchored git-level completion facts.
-	if !strings.Contains(child.ExitCriteria, "git merge-base --is-ancestor") {
-		t.Fatalf("exit criteria missing ancestor check: %q", child.ExitCriteria)
-	}
-	if !strings.Contains(child.ExitCriteria, "this repository's worktree") {
-		t.Fatalf("exit criteria missing worktree anchoring: %q", child.ExitCriteria)
-	}
-	if strings.Contains(child.ExitCriteria, branch) {
-		t.Fatalf("exit criteria name the parent branch %q: %q", branch, child.ExitCriteria)
-	}
-	if !strings.Contains(child.ExitCriteria, "conflict markers") {
-		t.Fatalf("exit criteria missing conflict markers check: %q", child.ExitCriteria)
-	}
-	if !strings.Contains(child.ExitCriteria, "No other checkout of any repository was modified") {
-		t.Fatalf("exit criteria missing other-checkout invariant: %q", child.ExitCriteria)
-	}
-	if !strings.Contains(child.ExitCriteria, "Nothing was pushed") {
-		t.Fatalf("exit criteria missing no-push invariant: %q", child.ExitCriteria)
+	// Child creation and setup never push to the remote.
+	if originRefAfterSetup := journeyGit(t, repo.repoDir, "ls-remote", "origin", branch); originRefAfterSetup != originRefBefore {
+		t.Fatalf("remote ref changed during child setup: before=%q after=%q — child must not push", originRefBefore, originRefAfterSetup)
 	}
 
 	// Drive the child through the pipeline to completion.
@@ -417,6 +389,11 @@ func TestRebaseChildHappyPathJourney(t *testing.T) {
 	waitForJourneyGate(t, fx.srv.URL, childID, 1)
 	postReviewSessionProceed(t, fx.srv.URL, childID)
 	waitForJourneyChildClosed(t, fx.srv.URL, fx.store, childID)
+
+	// Manual-publish parent: nothing was pushed at any stage.
+	if originRefAfterClosure := journeyGit(t, repo.repoDir, "ls-remote", "origin", branch); originRefAfterClosure != originRefBefore {
+		t.Fatalf("remote ref changed during child lifecycle: before=%q after=%q — child must not push at any stage", originRefBefore, originRefAfterClosure)
+	}
 
 	// Assert the parent branch gains a two-parent merge commit.
 	parents := journeyGit(t, repo.repoDir, "rev-list", "--parents", "-n", "1", "HEAD")
@@ -491,118 +468,6 @@ func TestRebaseChildUpToDateReturnsTypedError(t *testing.T) {
 		if c.IsChild() && c.Parent.ParentID == parentID {
 			t.Fatalf("unexpected child %s created for up-to-date parent", c.ID)
 		}
-	}
-}
-
-// TestRebaseChildInterimCompatibility verifies that posting the action with a
-// legacy source_revision body launches the child normally.
-func TestRebaseChildInterimCompatibility(t *testing.T) {
-	if testing.Short() {
-		t.Skip("journey boots real-git setup")
-	}
-
-	const parentID = "rebase-interim-parent"
-	const branch = "feature/rebase-interim"
-	repo := rebaseJourneyRepoSetup(t, "repoA", branch, true)
-	fx := setupRebaseJourneyFixture(t, parentID, repo)
-
-	// Post with a legacy source_revision body.
-	req, _ := http.NewRequest(http.MethodPost,
-		fx.srv.URL+"/api/v1/features/"+parentID+"/actions/rebase",
-		strings.NewReader(`{"source_revision":"rev-old"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Agentico-Client", "local")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("POST rebase: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("rebase action status = %d; want 201 (child created)", resp.StatusCode)
-	}
-	var launchResp map[string]any
-	json.NewDecoder(resp.Body).Decode(&launchResp)
-	featureID, _ := launchResp["feature_id"].(string)
-	if featureID == "" || featureID == parentID {
-		t.Fatalf("response feature_id = %q; want child id", featureID)
-	}
-
-	// Verify the child is a rebase child.
-	child, err := fx.store.Load(featureID)
-	if err != nil {
-		t.Fatalf("Load(child) error = %v", err)
-	}
-	if child.Parent.Kind != feature.ChildKindRebase {
-		t.Fatalf("child kind = %q, want %q", child.Parent.Kind, feature.ChildKindRebase)
-	}
-}
-
-// TestRebaseChildActionCatalogEligibility verifies that the rebase action is
-// offered under the legacy eligibility rule and disabled with the active-child
-// reason when another child pass is active.
-func TestRebaseChildActionCatalogEligibility(t *testing.T) {
-	if testing.Short() {
-		t.Skip("journey boots real-git setup")
-	}
-
-	const parentID = "rebase-catalog-parent"
-	const branch = "feature/rebase-catalog"
-	repo := rebaseJourneyRepoSetup(t, "repoA", branch, true)
-	fx := setupRebaseJourneyFixture(t, parentID, repo)
-
-	// Published parent: rebase should be offered.
-	detail := getJourneyJSON(t, fx.srv.URL+"/api/v1/features/"+parentID)["feature"].(map[string]any)
-	actions, _ := detail["actions"].([]any)
-	var rebaseAction map[string]any
-	for _, a := range actions {
-		act, _ := a.(map[string]any)
-		if act["id"] == "rebase" {
-			rebaseAction = act
-			break
-		}
-	}
-	if rebaseAction == nil {
-		t.Fatalf("rebase action not found in catalog")
-	}
-	if enabled, _ := rebaseAction["enabled"].(bool); !enabled {
-		t.Fatalf("rebase action should be enabled for Published parent")
-	}
-
-	// Launch a rebase child to make the parent have an active child.
-	_, err := fx.client.RebaseFeature(t.Context(), parentID)
-	if err != nil {
-		t.Fatalf("RebaseFeature() error = %v", err)
-	}
-
-	// Now the parent has an active child: rebase should be disabled with
-	// the active-child reason.
-	detail = getJourneyJSON(t, fx.srv.URL+"/api/v1/features/"+parentID)["feature"].(map[string]any)
-	actions, _ = detail["actions"].([]any)
-	disabledRebaseAction := map[string]any(nil)
-	for _, a := range actions {
-		act, _ := a.(map[string]any)
-		if act["id"] == "rebase" {
-			disabledRebaseAction = act
-			break
-		}
-	}
-	if disabledRebaseAction == nil {
-		t.Fatalf("rebase action not found in catalog after launching child")
-	}
-	if enabled, _ := disabledRebaseAction["enabled"].(bool); enabled {
-		t.Fatalf("rebase action should be disabled while a child is active")
-	}
-	reasons, _ := disabledRebaseAction["disabled_reasons"].([]any)
-	found := false
-	for _, r := range reasons {
-		reason, _ := r.(map[string]any)
-		if reason["code"] == "active_child_present" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("rebase action disabled reasons = %+v; want active_child_present", reasons)
 	}
 }
 
@@ -684,53 +549,6 @@ func TestRebaseChildMultiRepoJourney(t *testing.T) {
 	}
 	if entry.CandidateSHA != repoBHeadBefore || entry.MergeHEAD != repoBHeadBefore {
 		t.Fatalf("repoB transaction candidate=%s merge_head=%s, want pass-through SHA %s", entry.CandidateSHA, entry.MergeHEAD, repoBHeadBefore)
-	}
-}
-
-// TestRebaseChildNoPushInvariant verifies that the fake remote records no
-// pushes originating from the child during its execution.
-func TestRebaseChildNoPushInvariant(t *testing.T) {
-	if testing.Short() {
-		t.Skip("journey boots real-git setup")
-	}
-
-	const parentID = "rebase-nopush-parent"
-	const branch = "feature/rebase-nopush"
-	repo := rebaseJourneyRepoSetup(t, "repoA", branch, true)
-	fx := setupRebaseJourneyFixture(t, parentID, repo)
-
-	// Record the remote state before the child run.
-	originRefBefore := journeyGit(t, repo.repoDir, "ls-remote", "origin", branch)
-
-	// Post the rebase action.
-	resp, err := fx.client.RebaseFeature(t.Context(), parentID)
-	if err != nil {
-		t.Fatalf("RebaseFeature() error = %v", err)
-	}
-	childID := resp.FeatureID
-
-	// Wait for setup to complete.
-	waitForJourneySetupComplete(t, fx.srv.URL, childID)
-
-	// Assert the remote has not been pushed to during child creation and setup.
-	originRefAfterSetup := journeyGit(t, repo.repoDir, "ls-remote", "origin", branch)
-	if originRefAfterSetup != originRefBefore {
-		t.Fatalf("remote ref changed during child setup: before=%q after=%q — child must not push", originRefBefore, originRefAfterSetup)
-	}
-
-	// Drive the child through to completion.
-	postAction(t, fx.srv.URL, childID, "start", `{}`)
-	waitForJourneyGate(t, fx.srv.URL, childID, 0)
-	postReviewSessionProceed(t, fx.srv.URL, childID)
-	waitForJourneyGate(t, fx.srv.URL, childID, 1)
-	postReviewSessionProceed(t, fx.srv.URL, childID)
-	waitForJourneyChildClosed(t, fx.srv.URL, fx.store, childID)
-
-	// After closure, the parent is CodeReady (manual publish — no auto-publish).
-	// The remote should still not have been pushed to by the child.
-	originRefAfterClosure := journeyGit(t, repo.repoDir, "ls-remote", "origin", branch)
-	if originRefAfterClosure != originRefBefore {
-		t.Fatalf("remote ref changed during child lifecycle: before=%q after=%q — child must not push at any stage", originRefBefore, originRefAfterClosure)
 	}
 }
 

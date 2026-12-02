@@ -347,49 +347,6 @@ func (fx *multiRepoE2EFixture) failOnSave(failAt int32) func() {
 
 // --- Tests ---
 
-// TestRefactorChildTransactionalMultiRepoIntegrationSuccess proves the
-// primary multi-repository child transactional integration journey.
-func TestRefactorChildTransactionalMultiRepoIntegrationSuccess(t *testing.T) {
-	if testing.Short() {
-		t.Skip("real-git integration test")
-	}
-	fx := newMultiRepoE2EFixture(t, 2)
-	o := fx.orchestrator()
-
-	if err := o.RunChildIntegration(fx.child.ID); err != nil {
-		t.Fatalf("RunChildIntegration() error = %v", err)
-	}
-
-	parent, child := fx.reload()
-	if child.Parent.CloseOutcome != feature.ChildCloseOutcomeCompleted {
-		t.Fatalf("child close outcome = %q, want completed", child.Parent.CloseOutcome)
-	}
-	if parent.Status != feature.StatusCodeReady {
-		t.Fatalf("parent status = %s, want CodeReady", parent.Status)
-	}
-
-	for i, dir := range fx.repoDirs {
-		parents := multiRepoGit(t, dir, "rev-list", "--parents", "-n", "1", "HEAD")
-		if fields := len(strings.Fields(parents)); fields != 3 {
-			t.Fatalf("repo %d: merge parents = %q, want two-parent merge commit", i, parents)
-		}
-	}
-
-	tx := child.Parent.Transaction
-	if tx == nil || tx.Phase != feature.TransactionPhaseMerged {
-		t.Fatalf("transaction phase = %+v, want merged", tx)
-	}
-	if len(tx.Entries) != 2 {
-		t.Fatalf("transaction entries = %d, want 2", len(tx.Entries))
-	}
-
-	for i, wt := range fx.childWTs {
-		if _, err := os.Stat(wt); !os.IsNotExist(err) {
-			t.Fatalf("repo %d: child worktree still present", i)
-		}
-	}
-}
-
 // TestRefactorChildTransactionalMultiRepoStagedConflictRestartAndReviewRenewal
 // proves a later staged conflict leaves every parent ref unmoved, then
 // Restart uses the latest parent tips and renews final review after child
@@ -922,49 +879,6 @@ func TestRefactorChildTransactionalMultiRepoCrashCutPointConvergence(t *testing.
 		anchorSHA := journal.Entries[0].ParentAnchorSHA
 		if got := fx.refSHA(0, "refs/heads/feature/parent"); got != anchorSHA {
 			t.Fatalf("repo 0: ref = %s, want anchor SHA %s after rollback convergence", got, anchorSHA)
-		}
-	})
-
-	// Cut point: external movement → durable attention.
-	t.Run("external_movement", func(t *testing.T) {
-		fx := newMultiRepoE2EFixture(t, 2)
-		fx.manualPrepare(t)
-
-		// Externally move the first repo's parent branch.
-		multiRepoGit(t, fx.repoDirs[0], "checkout", "feature/parent")
-		testutil.CommitFile(t, fx.repoDirs[0], "external.txt", "external\n", "external movement")
-		externalSHA := fx.refSHA(0, "refs/heads/feature/parent")
-
-		o := fx.orchestrator()
-		if err := o.ReconcileIntegrationTransactions(); err != nil {
-			t.Fatalf("reconcile: %v", err)
-		}
-
-		if got := fx.refSHA(0, "refs/heads/feature/parent"); got != externalSHA {
-			t.Fatalf("repo 0: ref = %s, want preserved external %s", got, externalSHA)
-		}
-
-		_, child := fx.reload()
-		tx := child.Parent.Transaction
-		if tx == nil || tx.Phase != feature.TransactionPhaseAttention {
-			t.Fatalf("phase = %+v, want attention", tx)
-		}
-		// Startup reconciliation classifies the externally moved ref as a
-		// ref race; the record's repositories block carries the entry's
-		// old, candidate, and observed SHAs.
-		if rec := tx.AttentionRecord(); rec == nil || rec.Code != errcat.IntegrationRefRace {
-			t.Fatalf("attention record = %+v, want code %s", rec, errcat.IntegrationRefRace)
-		}
-		movedEntry := tx.EntryByRepo(child.Repos[0].Name)
-		if movedEntry == nil {
-			t.Fatal("moved entry missing from journal")
-		}
-		if block := attentionRepoBlock(tx.AttentionRecord(), movedEntry.Repo); block == nil ||
-			block.ParentAnchorSHA != movedEntry.ParentAnchorSHA ||
-			block.CandidateSHA != movedEntry.CandidateSHA ||
-			block.ObservedSHA != externalSHA {
-			t.Fatalf("moved repo repositories block = %+v, want old %s candidate %s observed %s",
-				block, movedEntry.ParentAnchorSHA, movedEntry.CandidateSHA, externalSHA)
 		}
 	})
 

@@ -14041,11 +14041,16 @@ body {
   min-width: 0;
 }
 
-/* The model chip is the footer's one elastic item: it gives way (its label
- * ellipsizes) before Send/Stop is ever pushed out of the composer. */
+/* The model and background chips are the footer's elastic items: their
+ * labels ellipsize before Send/Stop is pushed out or the status loses its
+ * first word. */
 .supervisor-composer__footer .supervisor-chip {
   flex: 0 1 auto;
   min-width: 0;
+}
+
+.supervisor-composer__footer .supervisor-status {
+  min-width: 72px;
 }
 
 /*
@@ -14644,74 +14649,184 @@ body {
   outline-offset: -2px;
 }
 
-/* Background work remains at the composer across turns. Watching is a quiet
- * label; animation would imply continuous execution between monitor events. */
+/* Background work rides in the composer footer as a chip that opens an
+ * upward popover. Rows reuse the conversation task tree's marks; watching
+ * holds still, since animation would imply execution between monitor events. */
 .supervisor-background {
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: var(--bench-radius-control);
-  background: var(--raised);
-  font: 12px var(--bench-font-text);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.supervisor-background__chip {
+  gap: 6px;
+}
+
+.supervisor-background__chip[data-quiet='true'] {
   color: var(--muted);
 }
-.supervisor-background header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
+
+.supervisor-background__chip[data-state='failed'] {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--hairline));
 }
-.supervisor-background header strong {
-  color: var(--text);
+
+.supervisor-background__chip[data-state='interrupted'] {
+  border-color: color-mix(in srgb, var(--attention) 45%, var(--hairline));
 }
-.supervisor-background__body {
-  max-height: min(24vh, 220px);
-  overflow: auto;
+
+.supervisor-background__mark {
+  flex: none;
+  width: 12px;
+  color: var(--ok);
+  font: 700 10px var(--bench-font-text);
+  text-align: center;
 }
-.supervisor-background ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.supervisor-background__task {
-  border-top: var(--bench-hairline-width) solid var(--hairline);
-}
-.supervisor-background summary {
-  cursor: pointer;
-  padding: var(--space-2) var(--space-3);
-  overflow-wrap: anywhere;
-}
-.supervisor-background__state {
+
+.supervisor-background__mark[data-state='watching'],
+.supervisor-background__mark[data-state='running'] {
   color: var(--accent);
-  margin-right: var(--space-2);
 }
-.supervisor-background__task[data-state='interrupted'] .supervisor-background__state,
-.supervisor-background__task[data-state='failed'] .supervisor-background__state {
-  color: var(--text);
-  font-weight: 600;
+
+.supervisor-background__mark[data-state='running'] {
+  animation: supervisor-lamp 1.4s ease-in-out infinite;
 }
+
+.supervisor-background__mark[data-state='failed'] {
+  color: var(--bad);
+}
+
+.supervisor-background__mark[data-state='interrupted'] {
+  color: var(--attention);
+}
+
+.supervisor-background__mark[data-state='stopped'] {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .supervisor-background__mark[data-state='running'] {
+    animation: none;
+  }
+}
+
+.supervisor-background__popover {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  left: auto;
+  width: min(380px, 90vw);
+  max-height: min(440px, 70vh);
+  overflow-y: auto;
+  gap: var(--space-2);
+  font-size: 12px;
+}
+
+.supervisor-background__popover ul {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.supervisor-background__task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--space-2);
+}
+
+.supervisor-background__task summary,
+.supervisor-background__recent > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 var(--space-1);
+  border-radius: var(--bench-radius-control);
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.supervisor-background__task summary::-webkit-details-marker,
+.supervisor-background__recent > summary::-webkit-details-marker {
+  display: none;
+}
+
+.supervisor-background__task summary:hover,
+.supervisor-background__recent > summary:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
 .supervisor-background__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+.supervisor-background__state {
+  flex: none;
+  font-size: 11px;
+}
+
+.supervisor-background__task[data-state='failed'] .supervisor-background__state {
+  color: var(--bad);
+}
+
+.supervisor-background__task[data-state='interrupted'] .supervisor-background__state {
+  color: var(--attention);
+}
+
 .supervisor-background__activity {
-  padding: 0 var(--space-3) var(--space-2);
+  margin: 2px 0 var(--space-2) 24px;
+  padding-left: var(--space-2);
+  border-left: var(--bench-hairline-width) solid var(--hairline);
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
-.supervisor-background__activity p {
-  margin: var(--space-1) 0;
+
+.supervisor-background__activity :is(p, ol) {
+  margin: 2px 0;
 }
-.supervisor-background button {
-  font: inherit;
+
+.supervisor-background__activity ol {
+  padding-left: var(--space-4);
+}
+
+.supervisor-background__stop {
+  min-height: 26px;
+  padding: 0 var(--space-1);
+  border: 0;
   color: var(--accent);
   background: transparent;
-  border: 0;
-  padding: var(--space-1) 0;
+  font: 11px var(--bench-font-text);
   cursor: pointer;
 }
-.supervisor-background button:disabled {
+
+.supervisor-background__stop:disabled {
   opacity: 0.5;
   cursor: default;
 }
-.supervisor-background :is(summary, button):focus-visible {
-  outline: 2px solid var(--accent);
+
+.supervisor-background__recent > summary::before {
+  content: '▶';
+  font-size: 8px;
+  transition: transform 120ms ease;
+}
+
+.supervisor-background__recent[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.supervisor-background__recent ul {
+  margin-top: var(--space-1);
+}
+
+.supervisor-background__popover :is(summary, button):focus-visible {
+  outline: var(--focus-ring);
   outline-offset: -2px;
 }

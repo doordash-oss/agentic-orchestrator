@@ -1201,31 +1201,6 @@ export function SupervisorPage({
         }
       />
       <div className="supervisor-page__dock">
-        <SupervisorBackgroundWork
-          tasks={state?.backgroundTasks}
-          stopDisabled={
-            sending || !settings.harness || lifecycle === 'stopped' || lifecycle === 'failed'
-          }
-          onStop={(task) => {
-            const message: OutgoingMessage = {
-              text: `Stop ${JSON.stringify(task.title)} (background ${task.kind === 'scheduled' ? 'schedule' : 'task'} ${task.providerId}). Confirm when it has stopped.`,
-              items: { images: [], attachments: [], imageUploads: [], attachmentUploads: [] },
-              errorReference: null,
-            };
-            if (turnActive || requestPending) {
-              queueMessage(message);
-              return;
-            }
-            void deliver(message).catch((error) => {
-              const parsed = parseIpcError(error);
-              if (parsed.code === TURN_ACTIVE) {
-                queueMessage(message);
-                return;
-              }
-              setInlineError(parsed);
-            });
-          }}
-        />
         {state?.pendingChange !== undefined ? (
           <div className="supervisor-pending-tray" role="status">
             <span>
@@ -1368,11 +1343,47 @@ export function SupervisorPage({
                   <span className="supervisor-status__lamp" aria-hidden="true" />
                   <span className="supervisor-status__text">
                     {statusLine}
-                    {backgroundWorkSummary(state?.backgroundTasks)
-                      ? ` · ${backgroundWorkSummary(state?.backgroundTasks)}`
-                      : ''}
+                    {/* Announced here; the background chip shows it. */}
+                    {backgroundWorkSummary(state?.backgroundTasks) === '' ? null : (
+                      <span className="sr-only">
+                        {` · ${backgroundWorkSummary(state?.backgroundTasks)}`}
+                      </span>
+                    )}
                   </span>
                 </p>
+                <SupervisorBackgroundWork
+                  tasks={state?.backgroundTasks}
+                  stopDisabled={
+                    sending ||
+                    !settings.harness ||
+                    lifecycle === 'stopped' ||
+                    lifecycle === 'failed'
+                  }
+                  onStop={(task) => {
+                    const message: OutgoingMessage = {
+                      text: `Stop ${JSON.stringify(task.title)} (background ${task.kind === 'scheduled' ? 'schedule' : 'task'} ${task.providerId}). Confirm when it has stopped.`,
+                      items: {
+                        images: [],
+                        attachments: [],
+                        imageUploads: [],
+                        attachmentUploads: [],
+                      },
+                      errorReference: null,
+                    };
+                    if (turnActive || requestPending) {
+                      queueMessage(message);
+                      return;
+                    }
+                    void deliver(message).catch((error) => {
+                      const parsed = parseIpcError(error);
+                      if (parsed.code === TURN_ACTIVE) {
+                        queueMessage(message);
+                        return;
+                      }
+                      setInlineError(parsed);
+                    });
+                  }}
+                />
                 {uploadsBlocking ? (
                   <p className="supervisor-composer__blocked" role="status">
                     {STAGED_ITEMS_BLOCK_SUBMIT}

@@ -818,10 +818,6 @@ func (t *fakeOpenCodeTurn) run(text string, seed *FakeOpenCodeSeed) {
 			command = FakeOpenCodeHelperCommand
 		}
 		t.rootPermission("Command", "execute", "bash", map[string]any{"command": command, "description": "Run " + command}, []string{command})
-	case strings.Contains(text, FakeOpenCodePermEdit):
-		t.rootPermission("Edit", "edit", "edit", map[string]any{"filePath": FakeOpenCodeEditPath}, []string{FakeOpenCodeEditPath})
-	case strings.Contains(text, FakeOpenCodePermTask):
-		t.rootPermission("Task", "think", "task", map[string]any{"description": "Run the tests", "subagent_type": "general", "prompt": "run " + FakeOpenCodeBashCommand}, []string{"general"})
 	case strings.Contains(text, FakeOpenCodeAsk):
 		answer := <-t.s.hold(t.s.pendingQues, "question.asked", t.questionProps(t.root))
 		if answer == "reject" {

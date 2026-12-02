@@ -50,12 +50,6 @@ const (
 	// FakeOpenCodePermHelper is FakeOpenCodePermBash for a bare
 	// `agentico api` command, which the supervisor handler auto-allows.
 	FakeOpenCodePermHelper = "OPENCODE_PERM_HELPER"
-	// FakeOpenCodePermEdit raises a root `edit` request for
-	// FakeOpenCodeEditPath and replies "Edit allowed" or "Edit denied".
-	FakeOpenCodePermEdit = "OPENCODE_PERM_EDIT"
-	// FakeOpenCodePermTask raises a root `think` request for a task spawn and
-	// replies "Task allowed" or "Task denied".
-	FakeOpenCodePermTask = "OPENCODE_PERM_TASK"
 	// FakeOpenCodeAsk publishes a root question.asked on the HTTP stream and
 	// replies "You chose <labels>" or "Question rejected".
 	FakeOpenCodeAsk = "OPENCODE_ASK"
@@ -85,7 +79,6 @@ const (
 const (
 	FakeOpenCodeBashCommand   = "make test"
 	FakeOpenCodeHelperCommand = "agentico api GET /api/v1/health"
-	FakeOpenCodeEditPath      = "main.go"
 	FakeOpenCodeQuestion      = "Which branch?"
 	FakeOpenCodeVersion       = "1.17.9"
 	// FakeOpenCodeServerUser is the HTTP basic-auth username OpenCode

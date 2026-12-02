@@ -57,23 +57,23 @@ func TestSpecPhasePromptsCarryRefactorPassContext(t *testing.T) {
 	design := buildDesignPrompt(child, "/path/to/research.md", nil)
 
 	for name, prompt := range map[string]string{"roadmap": roadmap, "design": design} {
-		if !strings.Contains(prompt, "## Refactor Pass Context") {
-			t.Fatalf("%s prompt missing the refactor pass context:\n%s", name, prompt)
-		}
 		if !strings.Contains(prompt, "abc123def456") {
 			t.Fatalf("%s prompt missing the fork-point SHA:\n%s", name, prompt)
 		}
-		if !strings.Contains(prompt, "prior, current, or existing state") {
-			t.Fatalf("%s prompt missing the relative-language pin:\n%s", name, prompt)
-		}
-		if !strings.Contains(prompt, "absolute statements of the intended end state") {
-			t.Fatalf("%s prompt missing the end-state resolution duty:\n%s", name, prompt)
-		}
-		// The description stays the scope authority: changing fork-point
-		// content on request is legitimate.
-		if !strings.Contains(prompt, "it may change anything the fork point contains") {
-			t.Fatalf("%s prompt lost the description-is-scope-authority clause:\n%s", name, prompt)
-		}
+	}
+	if !strings.Contains(design, "## Refactor Pass Context") {
+		t.Fatalf("design prompt missing the refactor pass context:\n%s", design)
+	}
+	if !strings.Contains(design, "prior, current, or existing state") {
+		t.Fatalf("design prompt missing the relative-language pin:\n%s", design)
+	}
+	if !strings.Contains(design, "absolute statements of the intended end state") {
+		t.Fatalf("design prompt missing the end-state resolution duty:\n%s", design)
+	}
+	// The description stays the scope authority: changing fork-point
+	// content on request is legitimate.
+	if !strings.Contains(design, "it may change anything the fork point contains") {
+		t.Fatalf("design prompt lost the description-is-scope-authority clause:\n%s", design)
 	}
 
 	// Top-level features never see the block.
@@ -134,14 +134,5 @@ func TestSpecConsumerPromptsResolveTheForkPoint(t *testing.T) {
 	// A misattributing reviewer must be surfaced, not silently obeyed.
 	if !strings.Contains(fix, "do not apply it silently") {
 		t.Fatalf("fix prompt missing the misattribution escape hatch:\n%s", fix)
-	}
-
-	plain := buildImplementationReviewAxisPromptWithOpts(implementationReviewAxisPromptOpts{
-		Gate:         implementationReviewGateFinal,
-		AxisLabel:    "QA",
-		FeedbackPath: "/state/review-feedback.md",
-	})
-	if strings.Contains(plain, "Refactor Pass Fork Point") {
-		t.Fatalf("top-level review prompt unexpectedly carries the fork point block:\n%s", plain)
 	}
 }

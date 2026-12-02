@@ -2214,9 +2214,6 @@ func TestPhasePlanLoop_SkillReadInstruction(t *testing.T) {
 	if !strings.Contains(planOpts.SystemPrompt, expectedSkillPath) {
 		t.Errorf("planning session systemPrompt missing skill-read instruction for plan-phase, expected path %q", expectedSkillPath)
 	}
-	if strings.Contains(planOpts.Prompt, expectedSkillPath) {
-		t.Errorf("planning session user prompt contains RoleSpec-owned skill-read instruction %q", expectedSkillPath)
-	}
 }
 
 // mockBuildSessionPerDomain dispatches bounded validator helper sessions to

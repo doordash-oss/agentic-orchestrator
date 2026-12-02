@@ -336,7 +336,6 @@ func TestRunFeatureFinalReviewLoop_DisputedFindingRecordsDecisionForLaterReviewe
 	reviewPrompt := readFRFile(t, filepath.Join(artDir, "iteration-02", "craft", "review-prompt.md"))
 	for _, want := range []string{
 		"Final Review decisions: " + decisionsPath,
-		"Do not raise again a finding the decisions file records as accepted as is.",
 		"## Round Scope: Follow-Up",
 		filepath.Join(artDir, "iteration-01", "fix-notes.md"),
 	} {

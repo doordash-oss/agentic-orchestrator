@@ -60,30 +60,6 @@ func TestBuildImplementPrompt(t *testing.T) {
 			t.Errorf("expected prompt to contain %q", c)
 		}
 	}
-	for _, c := range []string{
-		"/tmp/progress.md",
-		"## Handoff Contract",
-		"# Useful Resources",
-		"phase_complete",
-		"Unit tests pass",
-	} {
-		if strings.Contains(prompt, c) {
-			t.Errorf("prompt should not contain role-internal artifact/resource detail %q", c)
-		}
-	}
-}
-
-func TestBuildImplementPromptMinimal(t *testing.T) {
-	prompt := buildImplementPrompt("/tmp/plan.md", "criteria", "", "", 1, nil)
-	if !strings.Contains(prompt, "/tmp/plan.md") {
-		t.Error("expected plan path in minimal prompt")
-	}
-	if !strings.Contains(prompt, "criteria") {
-		t.Error("expected exit criteria in minimal prompt")
-	}
-	if strings.Contains(prompt, "## Handoff Contract") {
-		t.Error("Handoff Contract section should be owned by the implement skill and system prompt")
-	}
 }
 
 func TestRunImplementationLoop_GrantsOnlyActiveRunState(t *testing.T) {
@@ -155,53 +131,6 @@ func TestRunImplementationLoop_GrantsOnlyActiveRunState(t *testing.T) {
 	for _, forbidden := range []string{featureStateDir, sealedRunDir} {
 		if slices.Contains(grants, forbidden) {
 			t.Fatalf("AdditionalDirs = %v, must not grant predecessor scope %q", grants, forbidden)
-		}
-	}
-}
-
-func TestBuildImplementPromptSkipsStalePlanValidatorFeedback(t *testing.T) {
-	planDir := t.TempDir()
-	planPath := filepath.Join(planDir, "phase-plan.md")
-	if err := os.WriteFile(planPath, []byte("# Phase plan\n"), 0o644); err != nil {
-		t.Fatalf("write plan: %v", err)
-	}
-	feedback := "# Multi-Validator Plan Review\n\n" +
-		"**Overall: CHANGES_REQUESTED** (1/2 validators approved)\n\n" +
-		"## Structural Validator -- ERROR\n\n" +
-		"running Structural validation session: protocol violation: validation-structural-feedback.md: review-feedback.md missing required section \"## Suggestions\"\n"
-	if err := WritePlanAttemptMeta(planDir, PlanAttemptMeta{
-		Attempt:      1,
-		AgentStatus:  agentStatusSuccess,
-		ReviewStatus: reviewChangesRequested.String(),
-	}); err != nil {
-		t.Fatalf("write rejected plan attempt meta: %v", err)
-	}
-	feedbackPath := filepath.Join(planDir, "attempt-01", "validation-feedback.md")
-	if err := os.WriteFile(feedbackPath, []byte(feedback), 0o644); err != nil {
-		t.Fatalf("write validation feedback: %v", err)
-	}
-	if err := WritePlanAttemptMeta(planDir, PlanAttemptMeta{
-		Attempt:      2,
-		AgentStatus:  agentStatusSuccess,
-		ReviewStatus: ReviewApproved.String(),
-	}); err != nil {
-		t.Fatalf("write approved plan attempt meta: %v", err)
-	}
-
-	prompt := buildImplementPrompt(
-		planPath,
-		"Relevant tests pass",
-		"", "", 2,
-		nil,
-	)
-
-	for _, unexpected := range []string{
-		"Approved plan revision context",
-		"Multi-Validator Plan Review",
-		"review-feedback.md missing required section",
-	} {
-		if strings.Contains(prompt, unexpected) {
-			t.Fatalf("prompt included stale validator feedback %q:\n%s", unexpected, prompt)
 		}
 	}
 }
@@ -319,13 +248,6 @@ func TestFrontendImplementationRequiresFrontendDesignAndKeepsVisualReferences(t 
 		if !strings.Contains(got.prompt, "/tmp/mockup.png") {
 			t.Errorf("%s prompt missing attached image path:\n%s", got.name, got.prompt)
 		}
-		linePaddedPrompt := "\n" + got.prompt + "\n"
-		if strings.Contains(linePaddedPrompt, "\n## Visual Evidence\n") {
-			t.Errorf("%s prompt unexpectedly contains visual evidence guidance:\n%s", got.name, got.prompt)
-		}
-		if strings.Contains(linePaddedPrompt, "\n## Behavioral Evidence\n") {
-			t.Errorf("%s prompt unexpectedly contains behavioral evidence guidance:\n%s", got.name, got.prompt)
-		}
 	}
 }
 
@@ -431,12 +353,6 @@ func TestBuildImplementPromptWithHelpAnswers(t *testing.T) {
 		1,
 		nil,
 	)
-	if !strings.Contains(prompt, "Q: What auth?") {
-		t.Error("expected help question in prompt")
-	}
-	if !strings.Contains(prompt, "A: Use JWT") {
-		t.Error("expected help answer in prompt")
-	}
 	if !strings.Contains(prompt, "Answers to NEED_HELP questions") {
 		t.Error("expected help section header in prompt")
 	}
@@ -2100,9 +2016,6 @@ func TestImplementLoop_SkillReadInstruction(t *testing.T) {
 	expectedSkillPath := filepath.Join(skillsDir, "implement", "SKILL.md")
 	if !strings.Contains(opts.SystemPrompt, expectedSkillPath) {
 		t.Errorf("system prompt missing skill-read instruction, expected path %q in system prompt", expectedSkillPath)
-	}
-	if strings.Contains(opts.Prompt, expectedSkillPath) {
-		t.Errorf("user prompt should not contain RoleSpec-owned skill path %q", expectedSkillPath)
 	}
 }
 

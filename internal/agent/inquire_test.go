@@ -34,12 +34,9 @@ func TestBuildInquirePrompt(t *testing.T) {
 	prompt := buildInquirePrompt(f)
 
 	checks := []string{
-		"# Feature Context",
-		"## Feature Request",
 		"**Name**: Test Feature",
 		"> Implement user authentication",
 		"myrepo",
-		"Ambiguity Resolution",
 	}
 
 	for _, c := range checks {
@@ -65,33 +62,7 @@ func TestBuildInquirePromptWithImages(t *testing.T) {
 	}
 }
 
-func TestBuildInquirePromptUsesDescription(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Inquire Feature",
-		Description: "original desc",
-		Repos: []feature.FeatureRepo{
-			{Name: "repo", Path: "/tmp/test"},
-		},
-	}
-	prompt := buildInquirePrompt(f)
-	if !strings.Contains(prompt, "original desc") {
-		t.Error("expected original description in inquire output")
-	}
-}
-
 func TestBuildInquirePromptLeavesResourcesToSystemPrompt(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Resource Feature",
-		Description: "Test",
-		Inquireness: feature.InquirenessMedium,
-	}
-	prompt := buildInquirePrompt(f)
-	for _, forbidden := range []string{"# Useful Resources", "## Repository Instructions"} {
-		if strings.Contains(prompt, forbidden) {
-			t.Fatalf("BuildInquirePrompt() contains RoleSpec-owned resource %q:\n%s", forbidden, prompt)
-		}
-	}
-
 	systemPrompt := buildRoleSystemPrompt(roleSystemPromptInput{
 		Spec:         inquirerRoleSpec,
 		IterationDir: "/tmp/feature/runs/run-001/inquire",

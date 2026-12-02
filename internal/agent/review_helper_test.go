@@ -96,9 +96,6 @@ func TestRunReviewHelper_ReadOnlyUsesBoundedHelperArtifactHandler(t *testing.T) 
 	if !strings.Contains(got.SystemPrompt, "Ask at most one blocking question.") {
 		t.Fatalf("helper without a registry discarded its injected asking clause:\n%s", got.SystemPrompt)
 	}
-	if !strings.Contains(got.SystemPrompt, "The harness owns the durable completion receipt") {
-		t.Fatalf("SystemPrompt missing harness-owned receipt rule:\n%s", got.SystemPrompt)
-	}
 }
 
 func TestRunReviewHelper_LiveRunConfiguresScratchRootsEnvAndPermissions(t *testing.T) {

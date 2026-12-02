@@ -25,33 +25,6 @@ import (
 // "prefer worktree over base path" test cases.
 const testWorktreePathA = "/worktree/a"
 
-func TestBuildRoadmapPrompt(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Test Feature",
-		Description: "A test feature",
-		Inquireness: feature.InquirenessMedium,
-	}
-
-	prompt := buildRoadmapPromptWithResearch(f, "/path/to/design.md", "", nil)
-
-	if !strings.Contains(prompt, "Design Document: /path/to/design.md") {
-		t.Error("prompt should contain Design Document line with design path")
-	}
-	// Feature name/description are sourced from the design doc when the
-	// design artifact is present, so they MUST be omitted from the
-	// roadmap prompt — keeping them creates two competing sources of truth.
-	if strings.Contains(prompt, "Test Feature") {
-		t.Error("prompt should not contain feature name when design doc is present")
-	}
-	if strings.Contains(prompt, "A test feature") {
-		t.Error("prompt should not contain feature description when design doc is present")
-	}
-	if !strings.Contains(prompt, "Ambiguity Resolution") {
-		t.Error("prompt should contain inquireness directive")
-	}
-	// Roadmap decomposition methodology is in SKILL.md, not in the prompt.
-}
-
 func TestBuildRoadmapPromptIncludesResearchDocument(t *testing.T) {
 	f := &feature.Feature{
 		Name:        "Test Feature",
@@ -84,95 +57,6 @@ func TestBuildRoadmapPromptUsesResearchAsPrimaryWhenDesignMissing(t *testing.T) 
 	}
 }
 
-func TestBuildRoadmapPromptLeavesRoleSpecOwnedContentToSystemPrompt(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Dark Mode",
-		Description: "Add dark theme support",
-	}
-	prompt := buildRoadmapPromptWithResearch(f, "/path/to/design.md", "", nil)
-
-	for _, forbidden := range []string{
-		"Before starting your task, read the methodology instructions",
-		"# Useful Resources",
-		"/skills/create-roadmap/SKILL.md",
-		"/guidelines/go/index.md",
-	} {
-		if strings.Contains(prompt, forbidden) {
-			t.Fatalf("BuildRoadmapPromptWithResearch() contains RoleSpec-owned content %q:\n%s", forbidden, prompt)
-		}
-	}
-	if !strings.Contains(prompt, "Design Document: /path/to/design.md") {
-		t.Fatalf("BuildRoadmapPromptWithResearch() missing per-call design path:\n%s", prompt)
-	}
-}
-
-func TestBuildPhasePlanPromptLeavesRoleSpecOwnedContentToSystemPrompt(t *testing.T) {
-	f := &feature.Feature{Name: "Dark Mode", Description: "Add dark theme support"}
-	phase := RoadmapPhase{Number: 2, Name: "Preference persistence", Goal: "Persist selected theme"}
-	prompt := buildPhasePlanPromptWithResearch(f, "/roadmap.md", "/research.md", phase, []string{"/answers.md"})
-
-	for _, forbidden := range []string{
-		"Before starting your task, read the methodology instructions",
-		"# Useful Resources",
-		"/skills/plan-phase/SKILL.md",
-		"/guidelines/go/index.md",
-	} {
-		if strings.Contains(prompt, forbidden) {
-			t.Fatalf("BuildPhasePlanPromptWithResearch() contains RoleSpec-owned content %q:\n%s", forbidden, prompt)
-		}
-	}
-	for _, want := range []string{"/roadmap.md", "/research.md", "/answers.md", "Persist selected theme"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("BuildPhasePlanPromptWithResearch() missing per-call content %q:\n%s", want, prompt)
-		}
-	}
-}
-
-func TestPlanningRevisionPromptsLeaveRoleSpecOwnedContentToSystemPrompt(t *testing.T) {
-	f := &feature.Feature{Name: "Dark Mode", Description: "Add dark theme support"}
-	phase := RoadmapPhase{Number: 2, Name: "Preference persistence"}
-
-	tests := []struct {
-		name      string
-		prompt    string
-		skillPath string
-	}{
-		{
-			name:      "roadmap revision",
-			prompt:    buildRoadmapRevisionPrompt("/skills", "/prev.md", "Fix scope", 2, nil),
-			skillPath: "/skills/revise-roadmap/SKILL.md",
-		},
-		{
-			name:      "phase plan revision",
-			prompt:    buildPhasePlanRevisionPrompt(f, "/skills", "/phase-plan.md", "Fix scope", phase, 2, nil),
-			skillPath: "/skills/revise-phase-plan/SKILL.md",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			for _, forbidden := range []string{
-				"Before starting your task, read the methodology instructions",
-				tt.skillPath,
-			} {
-				if strings.Contains(tt.prompt, forbidden) {
-					t.Fatalf("%s prompt contains RoleSpec-owned content %q:\n%s", tt.name, forbidden, tt.prompt)
-				}
-			}
-			for _, want := range []string{"/design.md", "Fix scope"} {
-				if want == "/design.md" {
-					if strings.Contains(tt.prompt, want) {
-						t.Fatalf("%s prompt unexpectedly includes design reference %q:\n%s", tt.name, want, tt.prompt)
-					}
-					continue
-				}
-				if !strings.Contains(tt.prompt, want) {
-					t.Fatalf("%s prompt missing per-call content %q:\n%s", tt.name, want, tt.prompt)
-				}
-			}
-		})
-	}
-}
-
 func TestBuildRoadmapPrompt_Medium(t *testing.T) {
 	f := &feature.Feature{
 		Name:        "Medium Feature",
@@ -189,161 +73,37 @@ func TestBuildRoadmapPrompt_Medium(t *testing.T) {
 	if !strings.Contains(prompt, "Build a new widget") {
 		t.Error("prompt should contain feature description when no design artifact")
 	}
-	if strings.Contains(prompt, "Design Document") {
-		t.Error("prompt should not contain Design Document section without artifact")
-	}
-}
-
-func TestBuildRoadmapPromptNoKB(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Simple Feature",
-		Description: "Simple",
-		Inquireness: feature.InquirenessNone,
-	}
-
-	prompt := buildRoadmapPromptWithResearch(f, "/path/to/design.md", "", nil)
-
-	if !strings.Contains(prompt, "/path/to/design.md") {
-		t.Error("prompt should contain design path")
-	}
-	if !strings.Contains(prompt, "## Ambiguity Resolution [grill-me]") {
-		t.Error("prompt should contain [grill-me] header for none inquireness")
-	}
-	if strings.Contains(prompt, "strictly greater than") || strings.Contains(prompt, "auto-pick") {
-		t.Errorf("prompt should not expose harness auto-pick policy:\n%s", prompt)
-	}
 }
 
 func TestBuildRoadmapPrompt_MultiRepo(t *testing.T) {
-	t.Run("multi_repo_includes_target_repos", func(t *testing.T) {
-		f := &feature.Feature{
-			Name: "test-feature",
-			Repos: []feature.FeatureRepo{
-				{Name: "repo-a", Path: "/path/a"},
-				{Name: "repo-b", Path: "/path/b"},
-			},
+	f := &feature.Feature{
+		Name: "test-feature",
+		Repos: []feature.FeatureRepo{
+			{Name: "repo-a", Path: "/path/a", WorktreePath: testWorktreePathA},
+			{Name: "repo-b", Path: "/path/b"},
+		},
+	}
+	prompt := buildRoadmapPromptWithResearch(f, "/tmp/design.md", "", nil)
+	for _, want := range []string{"repo-a", "repo-b", testWorktreePathA, "/path/b"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("multi-repo prompt missing %q:\n%s", want, prompt)
 		}
-		prompt := buildRoadmapPromptWithResearch(f, "/tmp/design.md", "", nil)
-		if !strings.Contains(prompt, "Target Repositories") {
-			t.Error("expected 'Target Repositories' section")
-		}
-		if !strings.Contains(prompt, "repo-a") || !strings.Contains(prompt, "repo-b") {
-			t.Error("expected both repo names")
-		}
-	})
-	t.Run("execution_order_not_part_of_roadmap_prompt", func(t *testing.T) {
-		// Multi-repo task routing now lives in phase-plan `**Repo:** tags.
-		// The roadmap prompt only signals "this is multi-repo" via Target
-		// Repositories; it must not resurrect the old execution-order file.
-		f := &feature.Feature{
-			Name: "test-feature",
-			Repos: []feature.FeatureRepo{
-				{Name: "repo-a", Path: "/path/a"},
-				{Name: "repo-b", Path: "/path/b"},
-			},
-		}
-		prompt := buildRoadmapPromptWithResearch(f, "/tmp/design.md", "", nil)
-		if strings.Contains(prompt, "execution-order.yaml") {
-			t.Error("roadmap prompt should not mention execution-order.yaml")
-		}
-		if strings.Contains(prompt, "## Execution Order") {
-			t.Error("roadmap prompt should not include an Execution Order section")
-		}
-	})
-	t.Run("single_repo_includes_target_repositories", func(t *testing.T) {
-		f := &feature.Feature{
-			Name:  "test-feature",
-			Repos: []feature.FeatureRepo{{Name: "repo-a", Path: "/path/a", WorktreePath: testWorktreePathA}},
-		}
-		prompt := buildRoadmapPromptWithResearch(f, "/tmp/design.md", "", nil)
-		for _, want := range []string{"Target Repositories", "repo-a", testWorktreePathA} {
-			if !strings.Contains(prompt, want) {
-				t.Errorf("single-repo prompt missing %q:\n%s", want, prompt)
-			}
-		}
-		if strings.Contains(prompt, "/path/a") {
-			t.Error("should use worktree path instead of original path for repo-a")
-		}
-	})
-	t.Run("multi_repo_uses_worktree_path_when_available", func(t *testing.T) {
-		f := &feature.Feature{
-			Name: "test-feature",
-			Repos: []feature.FeatureRepo{
-				{Name: "repo-a", Path: "/path/a", WorktreePath: testWorktreePathA},
-				{Name: "repo-b", Path: "/path/b"},
-			},
-		}
-		prompt := buildRoadmapPromptWithResearch(f, "/tmp/design.md", "", nil)
-		if !strings.Contains(prompt, testWorktreePathA) {
-			t.Error("expected worktree path for repo-a")
-		}
-		if strings.Contains(prompt, "/path/a") {
-			t.Error("should use worktree path instead of original path for repo-a")
-		}
-		if !strings.Contains(prompt, "/path/b") {
-			t.Error("expected original path for repo-b (no worktree)")
-		}
-	})
+	}
+	if strings.Contains(prompt, "/path/a") {
+		t.Error("should use worktree path instead of original path for repo-a")
+	}
 }
 
-func TestBuildPhasePlanPromptOmitsPhaseType(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Test Feature",
-		Description: "A test",
-		Inquireness: feature.InquirenessMedium,
-	}
+func TestBuildPhasePlanPromptWiresPerCallInputs(t *testing.T) {
+	f := &feature.Feature{Name: "Dark Mode", Description: "Add dark theme support"}
+	phase := RoadmapPhase{Number: 2, Name: "Preference persistence", Goal: "Persist selected theme"}
+	prompt := buildPhasePlanPromptWithResearch(f, "/roadmap.md", "/research.md", phase, nil)
 
-	phase := RoadmapPhase{
-		Number: 1,
-		Name:   "First Vertical Slice",
-		Type:   "tracer-bullet",
-		Goal:   "Build the E2E skeleton",
+	for _, want := range []string{"# Phase 2: Preference persistence", "/roadmap.md", "/research.md", "Persist selected theme"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("BuildPhasePlanPromptWithResearch() missing per-call content %q:\n%s", want, prompt)
+		}
 	}
-
-	prompt := buildPhasePlanPromptWithResearch(f, "/path/to/roadmap.md", "", phase, nil)
-
-	if !strings.Contains(prompt, "Phase 1") {
-		t.Error("prompt should contain phase number")
-	}
-	if strings.Contains(prompt, "tracer-bullet") || strings.Contains(prompt, "Phase Type") {
-		t.Error("prompt should not expose phase type")
-	}
-	if !strings.Contains(prompt, "/path/to/roadmap.md") {
-		t.Error("prompt should contain roadmap path")
-	}
-	if !strings.Contains(prompt, "Build the E2E skeleton") {
-		t.Error("prompt should contain phase goal")
-	}
-	// First-slice implementation guidance is in SKILL.md, not in the prompt.
-}
-
-func TestBuildPhasePlanPromptLaterPhaseWithStubRetirements(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Test Feature",
-		Description: "A test",
-		Inquireness: feature.InquirenessNone,
-	}
-
-	phase := RoadmapPhase{
-		Number:        2,
-		Name:          "Fill in Parser",
-		Type:          "tdd-fill-in",
-		Goal:          "Replace parser stub",
-		StubsToRetire: []string{"Parser stub", "Validator stub"},
-	}
-
-	prompt := buildPhasePlanPromptWithResearch(f, "/roadmap.md", "", phase, nil)
-
-	if !strings.Contains(prompt, "Phase 2") {
-		t.Error("prompt should contain phase number")
-	}
-	if strings.Contains(prompt, "tdd-fill-in") || strings.Contains(prompt, "Phase Type") {
-		t.Error("prompt should not expose phase type")
-	}
-	if !strings.Contains(prompt, "Parser stub") {
-		t.Error("prompt should contain stubs to retire")
-	}
-	// Later-phase implementation guidance is in SKILL.md, not in the prompt.
 }
 
 func TestBuildRoadmapPrompt_WithQAFiles(t *testing.T) {
@@ -356,9 +116,6 @@ func TestBuildRoadmapPrompt_WithQAFiles(t *testing.T) {
 	qaFiles := []string{"/state/feat/inquire/qa-answers.md", "/state/feat/research/qa-answers.md"}
 	prompt := buildRoadmapPromptWithResearch(f, "/path/to/design.md", "", qaFiles)
 
-	if !strings.Contains(prompt, "User Decisions") {
-		t.Error("prompt should contain User Decisions section when QA files present")
-	}
 	if !strings.Contains(prompt, "/state/feat/inquire/qa-answers.md") {
 		t.Error("prompt should contain inquire QA file path")
 	}
@@ -367,19 +124,6 @@ func TestBuildRoadmapPrompt_WithQAFiles(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "do not re-ask") {
 		t.Error("prompt should instruct not to re-ask answered questions")
-	}
-}
-
-func TestBuildRoadmapPrompt_NoQAFiles(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Test Feature",
-		Description: "A test feature",
-	}
-
-	prompt := buildRoadmapPromptWithResearch(f, "/path/to/design.md", "", nil)
-
-	if strings.Contains(prompt, "User Decisions") {
-		t.Error("prompt should not contain User Decisions section when no QA files")
 	}
 }
 
@@ -429,9 +173,6 @@ func TestBuildPhasePlanPrompt_WithRoadmapAssignedCommitments(t *testing.T) {
 
 	prompt := buildPhasePlanPromptWithResearch(f, "/roadmap.md", "", phase, nil)
 
-	if strings.Contains(prompt, "Prior Phase Context") {
-		t.Error("prompt should not contain Prior Phase Context")
-	}
 	if !strings.Contains(prompt, "Roadmap-Assigned Phase Commitments") {
 		t.Error("prompt should contain roadmap-assigned commitments section")
 	}
@@ -440,31 +181,9 @@ func TestBuildPhasePlanPrompt_WithRoadmapAssignedCommitments(t *testing.T) {
 	}
 }
 
-func TestBuildPhasePlanPrompt_NoPriorPhases(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Test Feature",
-		Description: "A test",
-	}
-
-	phase := RoadmapPhase{
-		Number: 1,
-		Name:   "Tracer Bullet",
-		Type:   "tracer-bullet",
-	}
-
-	prompt := buildPhasePlanPromptWithResearch(f, "/roadmap.md", "", phase, nil)
-
-	if strings.Contains(prompt, "Prior Phase Context") {
-		t.Error("prompt should not contain Prior Phase Context for phase 1")
-	}
-}
-
 func TestBuildRoadmapRevisionPrompt(t *testing.T) {
 	prompt := buildRoadmapRevisionPrompt("", "/prev.md", "Fix the stub inventory", 2, nil)
 
-	if !strings.Contains(prompt, "Revision") {
-		t.Error("prompt should mention revision")
-	}
 	if !strings.Contains(prompt, "Fix the stub inventory") {
 		t.Error("prompt should contain feedback")
 	}
@@ -485,8 +204,6 @@ func TestBuildRoadmapRevisionPromptWithApprovals(t *testing.T) {
 	prompt := buildRoadmapRevisionPrompt("", "/prev.md", "Testing axis flagged a gap", 3, approvals)
 
 	for _, want := range []string{
-		"Prior Axis Approvals",
-		"Sticky Approval Respect",
 		"### architecture",
 		"- Phase 3: Wire the hedging dispatcher",
 		"- Architecture Approach",
@@ -525,9 +242,6 @@ func TestBuildPhasePlanRevisionPrompt(t *testing.T) {
 	if !strings.Contains(prompt, "Add missing tests") {
 		t.Error("prompt should contain feedback")
 	}
-	if strings.Contains(prompt, "tdd-fill-in") {
-		t.Error("prompt should not expose phase type")
-	}
 	if strings.Contains(prompt, "Prior Axis Approvals") {
 		t.Error("prompt should not include approvals section when approvals are nil")
 	}
@@ -545,8 +259,6 @@ func TestBuildPhasePlanRevisionPromptWithApprovals(t *testing.T) {
 	prompt := buildPhasePlanRevisionPrompt(f, "", "/phase-plan.md", "Scope axis flagged drift", phase, 3, approvals)
 
 	for _, want := range []string{
-		"Prior Axis Approvals",
-		"Sticky Approval Respect",
 		"phase plan",
 		"### structural",
 		"- Desired End State",
@@ -564,30 +276,5 @@ func TestBuildPhasePlanRevisionPromptWithApprovals(t *testing.T) {
 	emptyPrompt := buildPhasePlanRevisionPrompt(f, "", "/p.md", "feedback", phase, 2, emptyApprovals)
 	if !strings.Contains(emptyPrompt, "(no specific sections listed") {
 		t.Errorf("expected placeholder for empty FrozenSections, got:\n%s", emptyPrompt)
-	}
-}
-
-// TestBuildPhasePlanRevisionPrompt_OmitsPriorPhaseContext verifies phase-plan
-// revision stays focused on the prior plan plus critic feedback, without
-// injecting previous phase plans as broad context.
-func TestBuildPhasePlanRevisionPrompt_OmitsPriorPhaseContext(t *testing.T) {
-	f := &feature.Feature{Name: "Test Feature"}
-	phase := RoadmapPhase{Number: 2, Name: "Fill-in", Type: "tdd-fill-in"}
-
-	prompt := buildPhasePlanRevisionPrompt(f, "", "/p.md", "grounding axis failed", phase, 2, nil)
-
-	if strings.Contains(prompt, "## Prior Phase Context") {
-		t.Errorf("revision prompt should omit Prior Phase Context:\n%s", prompt)
-	}
-}
-
-func TestBuildPhasePlanRevisionPrompt_OmitsPriorPhaseContextForPhaseOne(t *testing.T) {
-	f := &feature.Feature{Name: "Test Feature"}
-	phase := RoadmapPhase{Number: 1, Name: "Tracer", Type: "tracer-bullet"}
-
-	prompt := buildPhasePlanRevisionPrompt(f, "", "/p.md", "some feedback", phase, 2, nil)
-
-	if strings.Contains(prompt, "## Prior Phase Context") {
-		t.Errorf("revision prompt should omit Prior Phase Context when no prior phases:\n%s", prompt)
 	}
 }

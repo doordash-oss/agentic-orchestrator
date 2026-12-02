@@ -15,128 +15,69 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
 )
 
-// TestBuildDesignPrompt_UsesGrillMeDirective pins the Design-primary
-// builder: emits the policy-free [grill-me] header for every Inquireness level.
-func TestBuildDesignPrompt_UsesGrillMeDirective(t *testing.T) {
+// TestGrillMeBuildersInvariantAcrossInquireness pins that every builder
+// emitting the [grill-me] directive renders a byte-identical prompt for each
+// inquireness level: harness policy is intentionally absent from agent-facing
+// text. Each template's golden renders a single level, so only this test
+// catches a template branching on the level.
+func TestGrillMeBuildersInvariantAcrossInquireness(t *testing.T) {
 	levels := []feature.Inquireness{
 		feature.InquirenessNone,
 		feature.InquirenessMedium,
 		feature.InquirenessHigh,
 	}
+	repos := []feature.FeatureRepo{{Name: "myrepo", Path: "/tmp/myrepo"}}
+	phase := RoadmapPhase{Number: 1, Name: "Test", Type: "tdd-fill-in"}
 
-	var first string
-	for _, level := range levels {
-		t.Run(string(level), func(t *testing.T) {
-			f := &feature.Feature{
-				Name:        "Test Feature",
-				Description: "exercise grill-me directive in design",
-				Repos: []feature.FeatureRepo{
-					{Name: "myrepo", Path: "/tmp/myrepo"},
-				},
-				Inquireness: level,
-			}
-			prompt := buildDesignPrompt(f, "/tmp/research.md", nil)
-
-			if first == "" {
-				first = prompt
-			} else if prompt != first {
-				t.Errorf("design prompt for level %q differs from first level", level)
-			}
-			assertPolicyFreeGrillMePrompt(t, prompt)
-			for _, legacy := range []string{
-				"Interview me about this proposal",
-				"Try to resolve ambiguity on your own first",
-			} {
-				if strings.Contains(prompt, legacy) {
-					t.Errorf("design prompt still contains legacy prose %q for level %q", legacy, level)
+	tests := []struct {
+		name  string
+		build func(f *feature.Feature) string
+	}{
+		{
+			name:  "inquire",
+			build: buildInquirePrompt,
+		},
+		{
+			name: "design",
+			build: func(f *feature.Feature) string {
+				return buildDesignPrompt(f, "/tmp/research.md", nil)
+			},
+		},
+		{
+			name: "roadmap",
+			build: func(f *feature.Feature) string {
+				return buildRoadmapPromptWithResearch(f, "/tmp/design.md", "", nil)
+			},
+		},
+		{
+			name: "phase_plan",
+			build: func(f *feature.Feature) string {
+				return buildPhasePlanPromptWithResearch(f, "/roadmap.md", "", phase, nil)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var first string
+			for _, level := range levels {
+				f := &feature.Feature{
+					Name:        "Test Feature",
+					Description: "exercise grill-me directive",
+					Repos:       repos,
+					Inquireness: level,
 				}
-			}
-		})
-	}
-}
-
-// TestBuildRoadmapPrompt_UsesGrillMeDirective pins the Roadmap-primary builder
-// flip — same shape as the Design test above.
-func TestBuildRoadmapPrompt_UsesGrillMeDirective(t *testing.T) {
-	levels := []feature.Inquireness{
-		feature.InquirenessNone,
-		feature.InquirenessMedium,
-		feature.InquirenessHigh,
-	}
-
-	var first string
-	for _, level := range levels {
-		t.Run(string(level), func(t *testing.T) {
-			f := &feature.Feature{
-				Name:        "Test Feature",
-				Description: "exercise grill-me directive in roadmap",
-				Inquireness: level,
-			}
-			prompt := buildRoadmapPromptWithResearch(f, "/tmp/design.md", "", nil)
-
-			if first == "" {
-				first = prompt
-			} else if prompt != first {
-				t.Errorf("roadmap prompt for level %q differs from first level", level)
-			}
-			assertPolicyFreeGrillMePrompt(t, prompt)
-			for _, legacy := range []string{
-				"Interview me about this proposal",
-				"Try to resolve ambiguity on your own first",
-				"Resolve all ambiguity autonomously",
-			} {
-				if strings.Contains(prompt, legacy) {
-					t.Errorf("roadmap prompt still contains legacy prose %q for level %q", legacy, level)
+				got := tt.build(f)
+				if first == "" {
+					first = got
+					continue
 				}
-			}
-		})
-	}
-}
-
-// TestBuildPhasePlanPrompt_UsesInvariantGrillMe pins that Phase-Plan uses the
-// same policy-free [grill-me] prompt text as other planning phases.
-func TestBuildPhasePlanPrompt_UsesInvariantGrillMe(t *testing.T) {
-	levels := []feature.Inquireness{
-		feature.InquirenessNone,
-		feature.InquirenessMedium,
-		feature.InquirenessHigh,
-	}
-
-	phase := RoadmapPhase{
-		Number: 1,
-		Name:   "Test",
-		Type:   "tdd-fill-in",
-	}
-
-	var first string
-	for _, level := range levels {
-		t.Run(string(level), func(t *testing.T) {
-			f := &feature.Feature{
-				Name:        "Test Feature",
-				Description: "exercise phase-plan grill-me prompt",
-				Inquireness: level,
-			}
-			prompt := buildPhasePlanPromptWithResearch(f, "/roadmap.md", "", phase, nil)
-
-			if first == "" {
-				first = prompt
-			} else if prompt != first {
-				t.Errorf("phase-plan prompt for level %q differs from first level", level)
-			}
-			assertPolicyFreeGrillMePrompt(t, prompt)
-			for _, unwanted := range []string{
-				"Do not auto-pick any answer",
-				"## Ambiguity Resolution: [autonomous]",
-				"## Ambiguity Resolution [autonomous]",
-			} {
-				if strings.Contains(prompt, unwanted) {
-					t.Errorf("phase-plan prompt unexpectedly contains %q for level %q", unwanted, level)
+				if got != first {
+					t.Errorf("%s prompt for level %q differs from level %q\n--- first ---\n%s\n--- got ---\n%s", tt.name, level, levels[0], first, got)
 				}
 			}
 		})

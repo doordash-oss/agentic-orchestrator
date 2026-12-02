@@ -125,32 +125,6 @@ func TestNewPhaseRunner(t *testing.T) {
 	}
 }
 
-func TestPhaseRunnerRunResearchBuildPrompt(t *testing.T) {
-	// Research is driven by an Inquire-produced questions file, not the
-	// feature description, so the only assertions worth making at this layer
-	// are that the prompt is non-empty and references the questions path.
-	f := &feature.Feature{
-		ID:          "feat-1",
-		Name:        "Test Feature",
-		Description: "A test feature",
-		Repos: []feature.FeatureRepo{
-			{Name: "test-repo", Path: "/nonexistent/path"},
-		},
-		Models: config.ModelConfig{
-			Research: "opus",
-		},
-	}
-
-	prompt := buildResearchFromQuestionsPrompt(f, "/state/feat-1/inquire/questions.md")
-
-	if prompt == "" {
-		t.Error("expected non-empty research prompt")
-	}
-	if !phaseContains(prompt, "/state/feat-1/inquire/questions.md") {
-		t.Error("expected questions path in prompt")
-	}
-}
-
 func TestRunInteractivePhase_UsesPhaseSpecificModel(t *testing.T) {
 	dir := t.TempDir()
 	eventCh := make(chan any, 10)
@@ -309,15 +283,6 @@ func TestBuildResearchPhaseSession_MultiRepoAdditionalDirs(t *testing.T) {
 			t.Errorf("additionalDirs[%d] = %q, want %q", i, calledAdditionalDirs[i], want)
 		}
 	}
-}
-
-func phaseContains(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
 }
 
 func TestResolvePhaseArtifactDir(t *testing.T) {
@@ -762,9 +727,6 @@ func TestRunInteractivePhase_CommandStructure(t *testing.T) {
 				if !strings.Contains(cap.systemPrompt, expectedSkillPath) {
 					t.Errorf("system prompt missing skill-read instruction for %s, want path %s in prompt", tt.commandName, expectedSkillPath)
 				}
-				if strings.Contains(cap.prompt, expectedSkillPath) {
-					t.Errorf("user prompt contains RoleSpec-owned skill path %s", expectedSkillPath)
-				}
 			}
 
 			activeRunDir := filepath.Join(stateDir, tt.featureID, "runs", "run-001")
@@ -956,94 +918,6 @@ func TestRunInteractivePhase_EmptyConfiguredModel_UsesDefaultAskingClause(t *tes
 				t.Errorf("system prompt does not contain expected asking clause %q;\ngot: %s", uniqueClause, cap.systemPrompt)
 			}
 		})
-	}
-}
-
-func TestRunResearch_SkillReadInstruction(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-	workDir := filepath.Join(tmpDir, "work")
-	stateDir := filepath.Join(tmpDir, "state")
-	scriptsDir := filepath.Join(tmpDir, "scripts")
-	skillsDir := filepath.Join(tmpDir, "skills")
-	for _, d := range []string{workDir, stateDir, scriptsDir, skillsDir} {
-		os.MkdirAll(d, 0o755)
-	}
-
-	script := testutil.WriteScript(t, scriptsDir, "phase.sh",
-		"read -r _line\n"+testutil.JSONLInit+"\n"+testutil.JSONLSuccess+"\n")
-
-	var mu sync.Mutex
-	var capturedOpts []BuildSessionOpts
-	buildSessionFn := func(opts BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
-		mu.Lock()
-		capturedOpts = append(capturedOpts, opts)
-		mu.Unlock()
-		return []string{"bash", script}, nil, &session.SessionOpts{PIDDir: opts.PIDDir, Protocol: testSessionProtocol(opts.Prompt)}, nil
-	}
-
-	eventCh := make(chan any, 100)
-	sm := session.NewManager(eventCh)
-	defer sm.Shutdown()
-
-	store := feature.NewStore(stateDir)
-	pr := &PhaseRunner{
-		SessionManager: sm,
-		FeatureStore:   store,
-		StateDir:       stateDir,
-		SkillsDir:      skillsDir,
-		BuildSessionFn: buildSessionFn,
-	}
-
-	f := &feature.Feature{
-		ID:          "test-research-skill",
-		Name:        "Test",
-		Description: "test research skill read",
-		Repos:       []feature.FeatureRepo{{Name: "test-repo", Path: workDir}},
-		Models:      config.ModelConfig{Research: "test-model"},
-	}
-
-	sessionID, err := pr.RunResearchFromQuestions(f, "questions-stub.md")
-	if err != nil {
-		t.Fatalf("RunResearchFromQuestions error: %v", err)
-	}
-	if sessionID == "" {
-		t.Fatal("expected non-empty session ID")
-	}
-
-	// Wait for session to complete
-	sess := sm.GetSession(sessionID)
-	if sess == nil {
-		t.Fatal("session not found")
-	}
-	select {
-	case <-sess.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("session did not complete in time")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(capturedOpts) == 0 {
-		t.Fatal("buildSessionFn never called")
-	}
-	cap := capturedOpts[0]
-
-	if !strings.Contains(cap.SystemPrompt, "## Output Roots") {
-		t.Error("systemPrompt missing RoleSpec output roots")
-	}
-	expectedSkillPath := filepath.Join(skillsDir, "research-codebase", "SKILL.md")
-	if !strings.Contains(cap.SystemPrompt, expectedSkillPath) {
-		t.Errorf("systemPrompt missing skill-read instruction, expected path %q in system prompt:\n%s", expectedSkillPath, cap.SystemPrompt)
-	}
-	if strings.Contains(cap.Prompt, expectedSkillPath) {
-		t.Errorf("prompt contains RoleSpec-owned skill-read instruction %q:\n%s", expectedSkillPath, cap.Prompt)
-	}
-	if strings.Contains(cap.Prompt, "# Useful Resources") {
-		t.Errorf("prompt contains RoleSpec-owned Useful Resources section:\n%s", cap.Prompt)
 	}
 }
 

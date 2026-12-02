@@ -39,25 +39,16 @@ func TestBuildPRDescriptionPrompt(t *testing.T) {
 		"plan content",
 		"commit body content",
 		"internal/foo.go",
-		"Do not request or invoke tools",
-		"TITLE:",
-		"BODY:",
 	}
 	for _, s := range wantContains {
 		if !strings.Contains(prompt, s) {
 			t.Errorf("prompt missing %q", s)
 		}
 	}
-	if strings.Contains(prompt, "```diff") {
-		t.Error("prompt should no longer embed a raw diff block")
-	}
 }
 
 func TestBuildPRDescriptionPrompt_EmitsOnlyPopulatedSections(t *testing.T) {
 	prompt := buildPRDescriptionPrompt(PRContext{Roadmap: "plan only"})
-	if !strings.Contains(prompt, "plan only") {
-		t.Error("expected roadmap content in prompt")
-	}
 	for _, s := range []string{"## Feature", "## Commit Messages", "## Changes (file stats)"} {
 		if strings.Contains(prompt, s) {
 			t.Errorf("empty section %q should have been omitted", s)

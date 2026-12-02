@@ -297,7 +297,7 @@ func TestPhaseReviewGate_DisputeRecordsDecisionForLaterRounds(t *testing.T) {
 		"iteration-03/confirm/functionality-evidence",
 	}, phaseGateFirstRound...)...)
 	for _, key := range []string{"iteration-02/craft", "iteration-02/cleanliness", "iteration-03/cleanliness"} {
-		requirePromptContains(t, key, run.reviewPrompts[key], "decisions: "+decisionsPath, "Do not raise again a finding")
+		requirePromptContains(t, key, run.reviewPrompts[key], "decisions: "+decisionsPath)
 	}
 	requirePromptContains(t, "iteration 3 implement prompt", run.implementPrompts[2], "## Approved Review Decisions", decisionsPath)
 }

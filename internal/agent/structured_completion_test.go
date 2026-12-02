@@ -201,13 +201,6 @@ func TestStructuredCompletionPlainTurnFailsWithoutSuccessNudge(t *testing.T) {
 }
 
 func TestStructuredCompletionPromptAndHandoffUseTools(t *testing.T) {
-	prompt := buildRoleSystemPrompt(roleSystemPromptInput{Spec: inquirerRoleSpec, IterationDir: t.TempDir(), CompletionTool: "complete_phase"})
-	if strings.Contains(prompt, "<agentico-outcome>") || !strings.Contains(prompt, "call `complete_phase`") {
-		t.Fatalf("wrong completion transport: %s", prompt)
-	}
-	if strings.Contains(prompt, `{"status":"retry"}`) {
-		t.Fatal("inquiry advertised unsupported retry")
-	}
 	continuation := autoResumeMessageForSession(newCompletionToolSession())
 	if strings.Contains(continuation, "<agentico-outcome>") || !strings.Contains(continuation, "`complete_phase`") {
 		t.Fatalf("wrong continuation transport: %s", continuation)

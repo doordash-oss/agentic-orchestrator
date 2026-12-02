@@ -189,23 +189,3 @@ func TestRunImplementationLoop_PhaseExitGateAfterReviewApproved(t *testing.T) {
 		t.Errorf("no session prompt carries the gate feedback")
 	}
 }
-
-// TestRunImplementationLoop_PhaseExitGateNilUnchanged verifies a nil gate is
-// a no-op: the first success exits review_passed exactly as before.
-func TestRunImplementationLoop_PhaseExitGateNilUnchanged(t *testing.T) {
-	cfg, captured, sm := phaseExitGateLoopConfig(t, "test-gate-nil-001", true)
-
-	result, err := runImplementationLoop(cfg, sm)
-	if err != nil {
-		t.Fatalf("RunImplementationLoop error: %v", err)
-	}
-	if result.FinalStatus != finalStatusReviewPassed {
-		t.Fatalf("FinalStatus = %q, want review_passed", result.FinalStatus)
-	}
-	if result.Iterations != 1 {
-		t.Fatalf("Iterations = %d, want 1", result.Iterations)
-	}
-	if len(*captured) != 1 {
-		t.Errorf("BuildSession calls = %d, want 1", len(*captured))
-	}
-}

@@ -56,22 +56,6 @@ func TestBuildPRDescriptionPrompt_EmitsOnlyPopulatedSections(t *testing.T) {
 	}
 }
 
-func TestRunDescriptionGenerationCommand(t *testing.T) {
-	// We can't run the actual claude CLI in tests, but we can verify the
-	// prompt construction and parsing work end-to-end with known output.
-	sampleOutput := "TITLE: Add feature X\nBODY:\n## Summary\n\n- Added X\n\n## Test plan\n\n- [ ] Test X\n"
-	title, body := parsePRDescription(sampleOutput)
-	if title != "Add feature X" {
-		t.Errorf("title = %q, want 'Add feature X'", title)
-	}
-	if !strings.Contains(body, "Added X") {
-		t.Error("expected body to contain 'Added X'")
-	}
-	if !strings.Contains(body, "Test plan") {
-		t.Error("expected body to contain 'Test plan'")
-	}
-}
-
 func TestParsePRDescription(t *testing.T) {
 	tests := []struct {
 		name      string

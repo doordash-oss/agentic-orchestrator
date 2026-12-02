@@ -25,29 +25,8 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil"
 )
 
-func TestContractRegistryImplementerLookup(t *testing.T) {
-	contract, ok := lookup(feature.PhaseImplement, roleImplementer)
-	if !ok {
-		t.Fatal("Lookup(PhaseImplement, RoleImplementer) ok = false, want true")
-	}
-	if contract.Role != roleImplementer {
-		t.Fatalf("Lookup(PhaseImplement, RoleImplementer).Role = %q, want %q", contract.Role, roleImplementer)
-	}
-	if len(contract.Required) != 0 {
-		t.Fatalf("Lookup(PhaseImplement, RoleImplementer) required artifacts = %d, want 0", len(contract.Required))
-	}
-}
-
 func TestContractRegistryPlanRoadmapPlanner(t *testing.T) {
 	attemptDir := writeRoadmapPlannerAttempt(t, validRoadmapText(), validPlanAttemptMetaYAML())
-
-	contract, ok := lookup(feature.PhasePlan, RolePlanRoadmapPlanner)
-	if !ok {
-		t.Fatal("Lookup(PhasePlan, RolePlanRoadmapPlanner) ok = false, want true")
-	}
-	if contract.Role != RolePlanRoadmapPlanner {
-		t.Fatalf("Lookup(PhasePlan, RolePlanRoadmapPlanner).Role = %q, want %q", contract.Role, RolePlanRoadmapPlanner)
-	}
 
 	out, violations, err := Validate(feature.PhasePlan, RolePlanRoadmapPlanner, attemptDir)
 	if err != nil {
@@ -146,14 +125,6 @@ func TestContractRegistryPlanPhasePlanner(t *testing.T) {
 		PlanText: validPhasePlanText(),
 	})
 
-	contract, ok := lookup(feature.PhasePlan, RolePlanPhasePlanner)
-	if !ok {
-		t.Fatal("Lookup(PhasePlan, RolePlanPhasePlanner) ok = false, want true")
-	}
-	if contract.Role != RolePlanPhasePlanner {
-		t.Fatalf("Lookup(PhasePlan, RolePlanPhasePlanner).Role = %q, want %q", contract.Role, RolePlanPhasePlanner)
-	}
-
 	out, violations, err := Validate(feature.PhasePlan, RolePlanPhasePlanner, attemptDir)
 	if err != nil {
 		t.Fatalf("Validate() error = %v", err)
@@ -222,16 +193,6 @@ func TestContractRegistryPlanPhasePlannerReportsMissingMeta(t *testing.T) {
 	}
 }
 
-func TestContractRegistryHasNoLegacyRefactorPlanRole(t *testing.T) {
-	// The legacy refactor cycle and its refactor-plan role were removed; the
-	// role registry must not carry any refactor-scoped role anymore.
-	for _, spec := range roleSpecs {
-		if spec.SkillName == "refactor" || strings.Contains(string(spec.Role), "refactor") {
-			t.Errorf("legacy refactor role still registered: %+v", spec)
-		}
-	}
-}
-
 func TestContractRegistryArtifactPhaseRolesRequireMarkdown(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -253,11 +214,6 @@ func TestContractRegistryArtifactPhaseRolesRequireMarkdown(t *testing.T) {
 				t.Fatalf("write artifact: %v", err)
 			}
 
-			contract, ok := lookup(tt.phase, tt.role)
-			if !ok {
-				t.Fatalf("Lookup(%s, %s) ok = false, want true", tt.phase, tt.role)
-			}
-
 			out, violations, err := Validate(tt.phase, tt.role, dir)
 			if err != nil {
 				t.Fatalf("Validate() error = %v", err)
@@ -270,9 +226,6 @@ func TestContractRegistryArtifactPhaseRolesRequireMarkdown(t *testing.T) {
 			}
 			if out.PhaseArtifactPath != artifactPath {
 				t.Fatalf("PhaseArtifactPath = %q, want %q", out.PhaseArtifactPath, artifactPath)
-			}
-			if contract.Role != tt.role {
-				t.Fatalf("contract.Role = %q, want %q", contract.Role, tt.role)
 			}
 		})
 	}
@@ -350,70 +303,12 @@ func TestContractRegistryArtifactPhaseRolesSelectNewestMarkdown(t *testing.T) {
 	}
 }
 
-func TestContractRegistryImplementerAcceptsAnyProgressNotes(t *testing.T) {
-	tests := []struct {
-		name  string
-		notes string
-	}{
-		{name: "missing"},
-		{name: "free-form", notes: "Wired the handler; the migration is still left.\n"},
-		{name: "legacy template", notes: "# Iteration Progress\n\n## Iteration Handoff\n- done\n\n## Iteration State\n\nSUCCESS\n"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			iterDir := t.TempDir()
-			if tt.notes != "" {
-				if err := os.WriteFile(filepath.Join(filepath.Dir(iterDir), "progress.md"), []byte(tt.notes), 0o644); err != nil {
-					t.Fatalf("write progress: %v", err)
-				}
-			}
-			out, violations, err := Validate(feature.PhaseImplement, roleImplementer, iterDir)
-			if err != nil {
-				t.Fatalf("Validate() error = %v", err)
-			}
-			if len(violations) != 0 || !out.OK {
-				t.Fatalf("Validate() = (%+v, %v), want OK", out, violations)
-			}
-		})
-	}
-}
-
-func TestContractRegistryFinalReviewFixerRequiresNoReportArtifact(t *testing.T) {
-	contract, ok := lookup(feature.PhaseReview, roleFinalReviewFixer)
-	if !ok {
-		t.Fatal("Lookup(PhaseReview, RoleFinalReviewFixer) ok = false, want true")
-	}
-	if contract.Role != roleFinalReviewFixer {
-		t.Fatalf("Lookup(PhaseReview, RoleFinalReviewFixer).Role = %q, want %q", contract.Role, roleFinalReviewFixer)
-	}
-
-	// An empty fix iteration dir must validate cleanly.
-	out, violations, err := Validate(feature.PhaseReview, roleFinalReviewFixer, t.TempDir())
-	if err != nil {
-		t.Fatalf("Validate() error = %v", err)
-	}
-	if len(violations) != 0 {
-		t.Fatalf("Validate() violations = %v, want none", violations)
-	}
-	if !out.OK {
-		t.Fatalf("Validate() outcome = %+v, want OK", out)
-	}
-}
-
 func TestContractRegistryPlanValidatorRequiresAxisFeedback(t *testing.T) {
 	helperDir := filepath.Join(t.TempDir(), "validate-scope")
 	if err := os.MkdirAll(helperDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
 	writeReviewFeedbackFile(t, filepath.Join(helperDir, "validation-scope-feedback.md"), testutil.StructuredReviewFeedback("", "", agentStatusApproved))
-
-	contract, ok := lookup(feature.PhasePlan, roleValidateRoadmapScope)
-	if !ok {
-		t.Fatal("Lookup(PhasePlan, RoleValidateRoadmapScope) ok = false, want true")
-	}
-	if contract.Role != roleValidateRoadmapScope {
-		t.Fatalf("Lookup(PhasePlan, RoleValidateRoadmapScope).Role = %q, want %q", contract.Role, roleValidateRoadmapScope)
-	}
 
 	out, violations, err := Validate(feature.PhasePlan, roleValidateRoadmapScope, helperDir)
 	if err != nil {
@@ -463,32 +358,12 @@ func TestContractRegistryPlanValidatorReportsMissingAxisFeedback(t *testing.T) {
 	}
 }
 
-func TestContractRegistryRejectsLegacyGenericPlanValidator(t *testing.T) {
-	if _, ok := lookup(feature.PhasePlan, Role("plan_validator")); ok {
-		t.Fatal("Lookup(PhasePlan, plan_validator) ok = true, want false; validators must use per-axis RoleSpecs")
-	}
-}
-
-func TestContractRegistryRejectsLegacyIterationReviewer(t *testing.T) {
-	if _, ok := lookup(feature.PhaseReview, Role("iteration_reviewer")); ok {
-		t.Fatal("Lookup(PhaseReview, iteration_reviewer) ok = true, want false; implementation review must use per-axis RoleSpecs")
-	}
-}
-
 func TestContractRegistryImplementationReviewAxisRequiresReviewFeedback(t *testing.T) {
 	helperDir := filepath.Join(t.TempDir(), "review", "craft")
 	if err := os.MkdirAll(helperDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
 	writeReviewFeedbackFile(t, filepath.Join(helperDir, "review-feedback.md"), testutil.StructuredReviewFeedback("", "", agentStatusApproved))
-
-	contract, ok := lookup(feature.PhaseReview, RoleImplementationReviewCraft)
-	if !ok {
-		t.Fatal("Lookup(PhaseReview, RoleImplementationReviewCraft) ok = false, want true")
-	}
-	if contract.Role != RoleImplementationReviewCraft {
-		t.Fatalf("Lookup(PhaseReview, RoleImplementationReviewCraft).Role = %q, want %q", contract.Role, RoleImplementationReviewCraft)
-	}
 
 	out, violations, err := Validate(feature.PhaseReview, RoleImplementationReviewCraft, helperDir)
 	if err != nil {

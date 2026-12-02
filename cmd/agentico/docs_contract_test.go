@@ -353,7 +353,7 @@ func TestVerificationDocsDescribeFastSuiteContract(t *testing.T) {
 		text := string(body)
 		for _, want := range []string{
 			"`make test-fast`",
-			"23s, target <=30s",
+			"target <=30s",
 			"E2E Go (process-launch / API-driven)",
 			"Desktop static checks",
 			"Desktop unit/component/security tests",

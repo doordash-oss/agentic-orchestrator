@@ -426,7 +426,7 @@ func TestReviewFeedbackLaunchOperationBindsTypedSchemas(t *testing.T) {
 // time), the generated action enum includes refactor, and no hand-maintained
 // duplicate redefines the type.
 func TestGeneratedRefactorSurfaceIsTyped(t *testing.T) {
-	if FeatureActionRefactor != FeatureAction(string(FeatureActionRefactor)) || !FeatureActionRefactor.Valid() {
+	if !FeatureActionRefactor.Valid() {
 		t.Fatalf("generated action enum must include %q", string(FeatureActionRefactor))
 	}
 	req := RefactorFeatureRequest{

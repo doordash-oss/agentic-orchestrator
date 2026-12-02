@@ -46,7 +46,6 @@ type MockSessionView struct {
 	// State
 	StatusVal          session.SessionStatus
 	IsActiveVal        bool
-	IterationVal       int
 	StartedAtVal       time.Time
 	WaitingSinceVal    time.Time
 	InitialPromptVal   string
@@ -86,23 +85,13 @@ type MockSessionView struct {
 
 	// Interaction call recording
 	SentMessages     []string
-	ControlResponses []ControlResponseCall
 	AskUserResponses []AskUserResponseCall
 	StopCalled       int
 	InterruptCalled  int
-	WaitCalled       int
-	StopError        error
 	InterruptError   error
 }
 
 var _ ports.SessionHandle = (*MockSessionView)(nil)
-
-// ControlResponseCall records a RespondToControl call.
-type ControlResponseCall struct {
-	RequestID string
-	Allow     bool
-	Reason    string
-}
 
 // AskUserResponseCall records a RespondToAskUser call.
 type AskUserResponseCall struct {
@@ -140,7 +129,7 @@ func (m *MockSessionView) Label() string           { return m.LabelVal }
 
 func (m *MockSessionView) Status() session.SessionStatus { return m.StatusVal }
 func (m *MockSessionView) IsActive() bool                { return m.IsActiveVal }
-func (m *MockSessionView) Iteration() int                { return m.IterationVal }
+func (m *MockSessionView) Iteration() int                { return 0 }
 func (m *MockSessionView) StartedAt() time.Time          { return m.StartedAtVal }
 func (m *MockSessionView) WaitingSince() time.Time {
 	if m.WaitingSinceVal.IsZero() {
@@ -227,11 +216,6 @@ func (m *MockSessionView) SendUserMessage(text string) error {
 }
 
 func (m *MockSessionView) RespondToControl(requestID string, allow bool, reason string) error {
-	m.ControlResponses = append(m.ControlResponses, ControlResponseCall{
-		RequestID: requestID,
-		Allow:     allow,
-		Reason:    reason,
-	})
 	return nil
 }
 
@@ -245,7 +229,7 @@ func (m *MockSessionView) RespondToAskUser(requestID string, resolved askuser.Re
 
 func (m *MockSessionView) Stop() error {
 	m.StopCalled++
-	return m.StopError
+	return nil
 }
 
 func (m *MockSessionView) Interrupt() error {
@@ -253,9 +237,7 @@ func (m *MockSessionView) Interrupt() error {
 	return m.InterruptError
 }
 
-func (m *MockSessionView) Wait() {
-	m.WaitCalled++
-}
+func (m *MockSessionView) Wait() {}
 
 func (m *MockSessionView) SetStatus(status ports.SessionStatus) { m.StatusVal = status }
 func (m *MockSessionView) SetLogFile(*os.File)                  {}

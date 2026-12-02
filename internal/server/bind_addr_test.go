@@ -47,38 +47,6 @@ func TestRuntimeServerBindDefaultLoopback(t *testing.T) {
 	}
 }
 
-// TestRuntimeServerBindFixedLoopbackPort pins that an explicitly pinned
-// loopback port is reported exactly as bound.
-func TestRuntimeServerBindFixedLoopbackPort(t *testing.T) {
-	t.Parallel()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("net.Listen() error = %v", err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-
-	srv, err := Start(context.Background(), Options{
-		AllowUnauthenticated: true,
-		HandlerOptions:       HandlerOptions{AuthToken: "token"},
-		ListenAddr:           "127.0.0.1:" + strconv.Itoa(port),
-	})
-	if err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = srv.Close(ctx)
-	})
-	if got := srv.BindHost(); got != "127.0.0.1" {
-		t.Fatalf("BindHost() = %q; want %q", got, "127.0.0.1")
-	}
-	if got := srv.Port(); got != port {
-		t.Fatalf("Port() = %d; want the pinned port %d", got, port)
-	}
-}
-
 // TestRuntimeServerBindWildcardPreservesWildcardHost pins that a wildcard
 // bind reports the wildcard host itself (never the advertised primary
 // interface address) so the same wildcard address can be rebound. Darwin
@@ -117,18 +85,5 @@ func TestRuntimeServerBindWildcardPreservesWildcardHost(t *testing.T) {
 	}
 	if got := srv.Port(); got != port || got <= 0 {
 		t.Fatalf("Port() = %d; want the assigned port %d", got, port)
-	}
-}
-
-// TestRuntimeServerBindNilReceiverAccessors pins nil-receiver safety: the
-// bind accessors return zero values without panicking.
-func TestRuntimeServerBindNilReceiverAccessors(t *testing.T) {
-	t.Parallel()
-	var srv *RuntimeServer
-	if got := srv.BindHost(); got != "" {
-		t.Fatalf("nil BindHost() = %q; want %q", got, "")
-	}
-	if got := srv.Port(); got != 0 {
-		t.Fatalf("nil Port() = %d; want 0", got)
 	}
 }

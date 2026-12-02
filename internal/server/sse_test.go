@@ -103,12 +103,10 @@ func TestEventBrokerConcurrentPublishAssignsUniqueMonotonicSeqs(t *testing.T) {
 		t.Fatalf("initial replay len = %d, want %d", len(replay), want)
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	seen := make(map[uint64]bool, len(b.ring))
-	for _, evt := range b.ring {
+	seen := make(map[uint64]bool, len(replay))
+	for _, evt := range replay {
 		if seen[evt.Seq] {
-			t.Fatalf("duplicate seq in replay ring: %d", evt.Seq)
+			t.Fatalf("duplicate seq in replay: %d", evt.Seq)
 		}
 		seen[evt.Seq] = true
 	}
@@ -636,19 +634,32 @@ func TestPruneOutputActivityNeverEvictsWithinThrottleWindow(t *testing.T) {
 
 	b := newEventBrokerWithOptions(eventBrokerOptions{})
 	now := time.Now().UTC()
-
-	// Fill past the hard cap with entries all inside the throttle window.
-	b.mu.Lock()
-	for i := 0; i < maxOutputActivityKeys+10; i++ {
-		key := fmt.Sprintf("session\x00sess-%d\x00feat\x00", i)
-		b.lastOutputActivity[key] = now
+	activity := func(i int) SSEEvent {
+		return SSEEvent{
+			Kind:     sseEventSessionOutputActivity,
+			At:       now,
+			Resource: Resource{Type: resourceTypeSession, ID: fmt.Sprintf("sess-%d", i), FeatureID: "feat"},
+		}
 	}
-	b.pruneOutputActivityLocked(now)
-	remaining := len(b.lastOutputActivity)
-	b.mu.Unlock()
 
-	if remaining != maxOutputActivityKeys+10 {
-		t.Fatalf("prune evicted %d fresh (within-window) entries; map size = %d, want %d untouched", (maxOutputActivityKeys+10)-remaining, remaining, maxOutputActivityKeys+10)
+	// Publish activity for more sessions than the hard cap, all inside one
+	// throttle window, so the cap is exceeded and pruning runs.
+	const sessions = maxOutputActivityKeys + 10
+	for i := 0; i < sessions; i++ {
+		b.publish(activity(i))
+	}
+	published := b.currentSeq()
+	if published != sessions {
+		t.Fatalf("first activity per session published %d events, want %d", published, sessions)
+	}
+
+	// A repeat within the window must stay throttled for every session: an
+	// evicted fresh entry would let its repeat through.
+	for i := 0; i < sessions; i++ {
+		b.publish(activity(i))
+	}
+	if got := b.currentSeq(); got != published {
+		t.Fatalf("repeat activity within the throttle window published %d events, want 0", got-published)
 	}
 }
 

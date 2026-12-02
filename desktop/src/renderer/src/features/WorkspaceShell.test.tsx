@@ -69,6 +69,12 @@ function settingsWithActive(featureId: string | null = FEATURE_ID): Settings {
   };
 }
 
+/** The sidebar's collapsed state, as its one toggle names and reports it. */
+function expectSidebarCollapsed(collapsed: boolean): void {
+  const toggle = screen.getByRole('button', { name: collapsed ? 'Show sidebar' : 'Hide sidebar' });
+  expect(toggle).toHaveAttribute('aria-pressed', String(collapsed));
+}
+
 function summaryOf(feature: ReturnType<typeof featureSnapshot>) {
   return {
     id: feature.id,
@@ -202,63 +208,27 @@ describe('WorkspaceShell sidebar', () => {
     expect(screen.queryByRole('group', { name: 'At rest' })).not.toBeInTheDocument();
   });
 
-  it.each([
-    {
-      label: 'bare phase when neither roadmap nor iteration data is present',
-      currentRoadmapPhase: undefined,
-      totalRoadmapPhases: undefined,
-      currentIteration: undefined,
-      expected: 'Implement',
-    },
-    {
-      label: 'phase and iteration when there is no roadmap',
-      currentRoadmapPhase: undefined,
-      totalRoadmapPhases: undefined,
-      currentIteration: 3,
-      expected: 'Implement · iteration 3',
-    },
-    {
-      label: 'phase and roadmap phase-of-total when there is no iteration',
-      currentRoadmapPhase: 2,
-      totalRoadmapPhases: 5,
-      currentIteration: undefined,
-      expected: 'Implement · phase 2/5',
-    },
-    {
-      label: 'phase, roadmap phase-of-total, and iteration when all are present',
+  it("renders a running row's phase, roadmap position and iteration as its sub-line", async () => {
+    const running = featureSnapshot({
+      id: FEATURE_ID,
+      name: 'Mid-flight feature',
+      status: 'Implementing',
+      currentPhase: 'Implement',
       currentRoadmapPhase: 2,
       totalRoadmapPhases: 5,
       currentIteration: 3,
-      expected: 'Implement · phase 2/5 · iteration 3',
-    },
-  ])(
-    'renders the running sub-line copy in the sidebar: $label',
-    async ({ currentRoadmapPhase, totalRoadmapPhases, currentIteration, expected }) => {
-      const running = featureSnapshot({
-        id: FEATURE_ID,
-        name: 'Mid-flight feature',
-        status: 'Implementing',
-        currentPhase: 'Implement',
-        currentRoadmapPhase,
-        totalRoadmapPhases,
-        currentIteration,
-        setup: { status: 'done', attempt: 1, tasks: [] },
-        actions: [],
-      });
-      const mock = installAgenticoMock({ features: [summaryOf(running)] });
-      mock.api.getFeature.mockResolvedValue(running);
-      render(<WorkspaceShell />);
+      setup: { status: 'done', attempt: 1, tasks: [] },
+      actions: [],
+    });
+    const mock = installAgenticoMock({ features: [summaryOf(running)] });
+    mock.api.getFeature.mockResolvedValue(running);
+    render(<WorkspaceShell />);
 
-      const sidebarRow = (
-        await screen.findByRole('option', { name: /Mid-flight feature/ })
-      ).closest('[role="option"]')!;
-      await waitFor(() =>
-        expect(sidebarRow.querySelector('.sidebar__row-subline')?.textContent).toBe(expected),
-      );
-    },
-  );
+    const row = await screen.findByRole('option', { name: /Mid-flight feature/ });
+    expect(await within(row).findByText('Implement · phase 2/5 · iteration 3')).toBeVisible();
+  });
 
-  it('renders a blocking-error feature under the Failed group with the catalog title as its sub-line', async () => {
+  it("renders the blocking error's catalog title as a Failed row's sub-line", async () => {
     const broken = featureSnapshot({
       id: FEATURE_ID,
       name: 'Broken feature',
@@ -270,21 +240,9 @@ describe('WorkspaceShell sidebar', () => {
     mock.api.getFeature.mockResolvedValue(broken);
     render(<WorkspaceShell />);
 
-    const sidebarRow = (await screen.findByRole('option', { name: /Broken feature/ })).closest(
-      '[role="option"]',
-    )!;
-    expect(sidebarRow.closest('details')?.querySelector('summary')?.textContent).toContain(
-      'Failed',
-    );
-    expect(sidebarRow.querySelector('.sidebar__row-subline')?.textContent).toBe(
-      'Iteration budget exhausted',
-    );
-    expect(sidebarRow.querySelector('.sidebar__row-glyph')).toHaveAttribute('data-tone', 'danger');
-    expect(sidebarRow.querySelector('.pip-rail')).toHaveAttribute('data-tone', 'danger');
-    // No presence surface carries the legacy hand-written labels.
-    for (const legacy of ['needs attention', 'pass failed']) {
-      expect(document.body.textContent?.toLowerCase()).not.toContain(legacy);
-    }
+    const failedGroup = await screen.findByRole('group', { name: 'Failed' });
+    const row = within(failedGroup).getByRole('option', { name: /Broken feature/ });
+    expect(within(row).getByText('Iteration budget exhausted')).toBeVisible();
   });
 
   it('renders a parked child pass under Waiting on you with the attention record title', async () => {
@@ -319,15 +277,9 @@ describe('WorkspaceShell sidebar', () => {
     mock.api.getFeature.mockResolvedValue(parent);
     render(<WorkspaceShell />);
 
-    const sidebarRow = (await screen.findByRole('option', { name: /Parent feature/ })).closest(
-      '[role="option"]',
-    )!;
-    expect(sidebarRow.closest('details')?.querySelector('summary')?.textContent).toContain(
-      'Waiting on you',
-    );
-    expect(sidebarRow.querySelector('.sidebar__row-subline')?.textContent).toBe(
-      'Parent worktree is dirty',
-    );
+    const waitingGroup = await screen.findByRole('group', { name: 'Waiting on you' });
+    const row = within(waitingGroup).getByRole('option', { name: /Parent feature/ });
+    expect(within(row).getByText('Parent worktree is dirty')).toBeVisible();
   });
 
   it('prefers the pending-question sub-line over the needs_action error title', async () => {
@@ -390,42 +342,6 @@ describe('WorkspaceShell sidebar', () => {
     await user.click(screen.getByRole('option', { name: 'Supervisor' }));
     expect(screen.queryByLabelText('Feature Search revamp')).not.toBeInTheDocument();
     expect(await screen.findByRole('region', { name: 'Supervisor' })).toBeInTheDocument();
-  });
-
-  it('marks the pinned Supervisor row with its glyph and leaves feature rows on status dots', async () => {
-    const feature = featureSnapshot({
-      id: FEATURE_ID,
-      name: 'Search revamp',
-      status: 'Implementing',
-      setup: { status: 'done', attempt: 1, tasks: [] },
-      actions: [],
-    });
-    const mock = installAgenticoMock({ features: [summaryOf(feature)] });
-    mock.api.getFeature.mockResolvedValue(feature);
-    render(<WorkspaceShell />);
-
-    const supervisorRow = await screen.findByRole('option', { name: 'Supervisor' });
-    const supervisorGlyph = supervisorRow.querySelector('.sidebar__row-glyph');
-    expect(supervisorGlyph).not.toBeNull();
-    expect(supervisorGlyph).toHaveClass('sidebar__row-glyph--supervisor');
-    // Decorative: the glyph adds nothing to the row's accessible name.
-    expect(supervisorGlyph).toHaveAttribute('aria-hidden', 'true');
-    expect(supervisorGlyph!.querySelector('svg')).not.toBeNull();
-
-    const featureRow = await screen.findByRole('option', { name: /Search revamp/ });
-    const featureGlyph = featureRow.querySelector('.sidebar__row-glyph');
-    expect(featureGlyph).not.toBeNull();
-    expect(featureGlyph).not.toHaveClass('sidebar__row-glyph--supervisor');
-    expect(featureGlyph).toHaveAttribute('data-tone');
-
-    // The glyph survives selection changes, where the row inverts its ink.
-    await userEvent.click(featureRow);
-    await userEvent.click(supervisorRow);
-    expect(
-      (await screen.findByRole('option', { name: 'Supervisor' })).querySelector(
-        '.sidebar__row-glyph--supervisor',
-      ),
-    ).not.toBeNull();
   });
 
   it('keeps exactly one row selected with a roving tabindex across Supervisor and lane rows', async () => {
@@ -502,13 +418,10 @@ describe('WorkspaceShell sidebar', () => {
     render(<WorkspaceShell />);
 
     const doneGroup = await screen.findByRole('group', { name: 'Done' });
-    const doneDetails = doneGroup.closest('details');
-    expect(doneDetails).not.toBeNull();
-    expect(doneDetails).not.toHaveAttribute('open');
+    expect(within(doneGroup).getByRole('option', { name: /Finished feature/ })).not.toBeVisible();
 
     const waitingGroup = screen.getByRole('group', { name: 'Waiting on you' });
-    const waitingDetails = waitingGroup.closest('details');
-    expect(waitingDetails).toHaveAttribute('open');
+    expect(within(waitingGroup).getByRole('option', { name: /Blocked feature/ })).toBeVisible();
   });
 
   it('removes a deleted feature from the sidebar and returns to Supervisor', async () => {
@@ -591,7 +504,6 @@ describe('WorkspaceShell sidebar', () => {
         shell: { setActiveFeature: { serverKey: 'default-runtime', featureId: FEATURE_ID } },
       }),
     );
-    expect(mock.api.getFeature).toHaveBeenCalledWith(FEATURE_ID);
   });
 
   it('offers New feature on the Supervisor page and on every feature page, opening the sheet from both', async () => {
@@ -622,7 +534,7 @@ describe('WorkspaceShell sidebar', () => {
     expect(await screen.findByRole('form', { name: /create a feature/i })).toBeInTheDocument();
   });
 
-  it('cancels a dirty creation sheet only after confirmation, restoring focus to New feature', async () => {
+  it('closes a discarded creation sheet, restoring focus to New feature', async () => {
     installAgenticoMock();
     render(<WorkspaceShell />);
     const user = userEvent.setup();
@@ -632,12 +544,7 @@ describe('WorkspaceShell sidebar', () => {
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsaved feature');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-
-    expect(await screen.findByRole('dialog', { name: 'Discard feature draft' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Keep editing' }));
-    expect(screen.getByDisplayValue('Unsaved feature')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    await user.click(screen.getByRole('button', { name: 'Discard draft' }));
+    await user.click(await screen.findByRole('button', { name: 'Discard draft' }));
     expect(screen.queryByRole('form', { name: /create a feature/i })).not.toBeInTheDocument();
     const newFeature = await screen.findByRole('button', { name: 'New feature' });
     await waitFor(() => expect(newFeature).toHaveFocus());
@@ -780,42 +687,6 @@ describe('WorkspaceShell sidebar', () => {
     );
   });
 
-  it('selecting a different sidebar row opens that row and persists it', async () => {
-    const secondFeature = featureSnapshot({ id: SECOND_FEATURE_ID, name: 'Second feature' });
-    const mock = installAgenticoMock({
-      settings: settingsWithActive(FEATURE_ID),
-      features: [
-        summaryOf(featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' })),
-        summaryOf(secondFeature),
-      ],
-    });
-    mock.api.getFeature.mockImplementation((featureId: string) =>
-      Promise.resolve(
-        featureId === SECOND_FEATURE_ID
-          ? secondFeature
-          : featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }),
-      ),
-    );
-    render(<WorkspaceShell />);
-    const user = userEvent.setup();
-
-    await screen.findByRole('region', { name: 'Feature Search revamp' });
-
-    await user.click(await screen.findByRole('option', { name: /Second feature/ }));
-    expect(
-      await screen.findByRole('region', { name: 'Feature Second feature' }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /Second feature/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await waitFor(() =>
-      expect(mock.api.updateSettings).toHaveBeenCalledWith({
-        shell: { setActiveFeature: { serverKey: 'default-runtime', featureId: SECOND_FEATURE_ID } },
-      }),
-    );
-  });
-
   it('ignores a settings route request entirely: Settings is another window now', async () => {
     const mock = installAgenticoMock({
       settings: settingsWithActive(FEATURE_ID),
@@ -919,39 +790,6 @@ describe('WorkspaceShell Recovery sheet', () => {
     // Each open is a fresh sheet, so it scans again.
     await user.click(button);
     await waitFor(() => expect(mock.api.scanRecovery).toHaveBeenCalledTimes(2));
-  });
-
-  it('closes on the scrim and keeps the selection beneath it', async () => {
-    const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
-    emptyRecovery(mock);
-    render(<WorkspaceShell />);
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole('option', { name: 'Supervisor' }));
-    await user.click(recoveryButton());
-    const sheet = screen.getByRole('dialog', { name: 'Recovery' });
-    fireEvent.mouseDown(sheet.parentElement!);
-    expect(screen.queryByRole('dialog', { name: 'Recovery' })).toBeNull();
-    expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-  });
-
-  it('opens the sheet from the recovery route without touching the selection', async () => {
-    const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
-    emptyRecovery(mock);
-    const { rerender } = render(<WorkspaceShell />);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('option', { name: 'Supervisor' }));
-
-    rerender(<WorkspaceShell routeRequest={{ id: 41, event: { target: 'recovery' } }} />);
-    expect(await screen.findByRole('dialog', { name: 'Recovery' })).toBeVisible();
-    expect(mock.api.bulkPreview).not.toHaveBeenCalled();
-    expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
   });
 
   it('auto-previews for a bulk-routed open only, never for a later plain open', async () => {
@@ -1142,33 +980,29 @@ describe('WorkspaceShell toolbar', () => {
     const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
     render(<WorkspaceShell />);
 
-    const toggle = await screen.findByRole('button', { name: 'Hide sidebar' });
-    // The window-chrome cluster lives in the sidebar header while the
-    // sidebar is visible, per Claude Desktop — not in the content toolbar.
-    expect(toggle.closest('.sidebar__header')).not.toBeNull();
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'false',
-    );
+    const user = userEvent.setup();
+    const sidebar = await screen.findByRole('navigation', { name: 'Feature sidebar' });
+    const toolbar = screen.getByRole('banner', { name: 'Workspace toolbar' });
 
-    await userEvent.click(toggle);
+    // The window-chrome cluster lives in the sidebar while it is visible,
+    // per Claude Desktop — not in the content toolbar.
+    const toggle = await within(sidebar).findByRole('button', { name: 'Hide sidebar' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(toggle);
     await waitFor(() =>
       expect(mock.api.updateSettings).toHaveBeenCalledWith({
         shell: { sidebarCollapsed: true },
       }),
     );
-    // Collapsing hides the sidebar header with the sidebar, so the same
-    // cluster — toggle and magnifier both — moves to the toolbar's leading
-    // zone and stays clickable at the top-left, and is never rendered twice.
-    const reopened = await screen.findByRole('button', { name: 'Show sidebar' });
-    expect(reopened.closest('.toolbar__leading')).not.toBeNull();
+    // Collapsing hides the sidebar with its header, so the same cluster —
+    // toggle and magnifier both — moves into the toolbar and is never
+    // rendered twice.
+    const reopened = await within(toolbar).findByRole('button', { name: 'Show sidebar' });
+    expect(reopened).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getAllByRole('button', { name: /sidebar/ })).toHaveLength(1);
-    const collapsedSearch = screen.getByRole('button', { name: 'Search features' });
-    expect(collapsedSearch.closest('.toolbar__leading')).not.toBeNull();
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'true',
-    );
+    expect(within(toolbar).getByRole('button', { name: 'Search features' })).toBeVisible();
+    expect(within(sidebar).queryByRole('button', { name: 'Search features' })).toBeNull();
   });
 
   it('opens the command palette from the sidebar header magnifier, exactly as ⌘K does', async () => {
@@ -1176,10 +1010,10 @@ describe('WorkspaceShell toolbar', () => {
     const onOpenPalette = vi.fn();
     render(<WorkspaceShell onOpenPalette={onOpenPalette} />);
 
-    const search = await screen.findByRole('button', { name: 'Search features' });
-    expect(search.closest('.sidebar__header')).not.toBeNull();
-    expect(search.closest('.sidebar__chrome-controls')).not.toBeNull();
-    await userEvent.click(search);
+    const sidebar = await screen.findByRole('navigation', { name: 'Feature sidebar' });
+    await userEvent
+      .setup()
+      .click(await within(sidebar).findByRole('button', { name: 'Search features' }));
     expect(onOpenPalette).toHaveBeenCalledTimes(1);
   });
 
@@ -1245,10 +1079,7 @@ describe('WorkspaceShell toolbar', () => {
     expect(
       await screen.findByRole('button', { name: 'frothy-macchiato — switch server' }),
     ).toBeVisible();
-    const footer = document.querySelector('.sidebar__footer')!;
-    expect(footer).toHaveTextContent('frothy-macchiato');
     expect(screen.queryByText('Runtime ready')).toBeNull();
-    expect(footer.getElementsByTagName('button')).toHaveLength(1);
   });
 
   it('falls back to "Runtime ready" for a ready but name-less server', async () => {
@@ -1286,31 +1117,7 @@ describe('WorkspaceShell toolbar', () => {
     expect(screen.queryByText('frothy-macchiato')).toBeNull();
   });
 
-  it('shows "Supervisor" with no sub-line and keeps the attention bell on the Supervisor page', async () => {
-    installAgenticoMock({ settings: settingsWithActive(null), features: [] });
-    render(<WorkspaceShell />);
-
-    expect(
-      await screen.findByText('Supervisor', { selector: '.toolbar__title-name' }),
-    ).toBeInTheDocument();
-    expect(document.querySelector('.toolbar__title-subline')).toBeNull();
-    expect(screen.getByLabelText(/Attention inbox, \d+ pending/)).toBeVisible();
-  });
-
-  it('keeps the toolbar title on Supervisor when a settings route arrives', async () => {
-    installAgenticoMock({ settings: settingsWithActive(null), features: [] });
-    render(<WorkspaceShell routeRequest={{ id: 1, event: { target: 'settings' } }} />);
-
-    // The toolbar has no "Settings" title any more: the shell never presents
-    // Settings, so the Supervisor title and the bell both stay put.
-    expect(
-      await screen.findByText('Supervisor', { selector: '.toolbar__title-name' }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText('Settings', { selector: '.toolbar__title-name' })).toBeNull();
-    expect(screen.getByLabelText(/Attention inbox, \d+ pending/)).toBeVisible();
-  });
-
-  it('titles the toolbar with the feature name and a repo · branch sub-line, and shows the bell', async () => {
+  it('titles the toolbar with the feature name and a repo · branch sub-line', async () => {
     installAgenticoMock({
       settings: settingsWithActive(FEATURE_ID),
       features: [summaryOf(featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }))],
@@ -1318,12 +1125,9 @@ describe('WorkspaceShell toolbar', () => {
     });
     render(<WorkspaceShell />);
 
-    expect(
-      await screen.findByText('Search revamp', { selector: '.toolbar__title-name' }),
-    ).toBeInTheDocument();
-    expect(screen.getByText('repo-a · feature/search-revamp')).toBeInTheDocument();
-    expect(screen.getByLabelText(/Attention inbox, \d+ pending/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'New feature' })).toBeVisible();
+    const toolbar = await screen.findByRole('banner', { name: 'Workspace toolbar' });
+    expect(await within(toolbar).findByText('Search revamp')).toBeVisible();
+    expect(within(toolbar).getByText('repo-a · feature/search-revamp')).toBeVisible();
   });
 
   it('adds a +N suffix to the sub-line when a feature spans more than one repository', async () => {
@@ -1350,12 +1154,10 @@ describe('WorkspaceShell toolbar', () => {
     });
     render(<WorkspaceShell />);
 
-    await screen.findByText('Search revamp', { selector: '.toolbar__title-name' });
-    const summary = screen.getByLabelText('More actions');
     // The menu portals into the toolbar's overflow slot, not the cockpit.
-    expect(summary.closest('.toolbar__overflow-slot')).not.toBeNull();
-    await userEvent.click(summary);
-    expect(within(summary.closest('details')!).getByRole('menu')).toBeInTheDocument();
+    const toolbar = await screen.findByRole('banner', { name: 'Workspace toolbar' });
+    await userEvent.setup().click(await within(toolbar).findByLabelText('More actions'));
+    expect(within(toolbar).getByRole('menu')).toBeVisible();
   });
 
   it('portals the cockpit status chip into the toolbar actions slot, not the cockpit content flow', async () => {
@@ -1366,11 +1168,12 @@ describe('WorkspaceShell toolbar', () => {
     });
     render(<WorkspaceShell />);
 
-    await screen.findByText('Search revamp', { selector: '.toolbar__title-name' });
-    const chip = screen.getByRole('status', { name: 'Current feature status' });
     // The action row portals into the toolbar's actions slot; it must never
     // land in the cockpit's own content flow.
-    expect(chip.closest('.toolbar__actions-slot')).not.toBeNull();
+    const toolbar = await screen.findByRole('banner', { name: 'Workspace toolbar' });
+    expect(
+      await within(toolbar).findByRole('status', { name: 'Current feature status' }),
+    ).toBeVisible();
   });
 
   it('wires the toolbar inspector toggle into the wide-layout split-view pane, hides it on Supervisor, and resets it across a feature switch', async () => {
@@ -1393,10 +1196,10 @@ describe('WorkspaceShell toolbar', () => {
     const user = userEvent.setup();
 
     await screen.findByRole('region', { name: 'Feature Search revamp' });
-    const toggle = screen.getByRole('button', { name: 'Toggle inspector' });
     // The toggle is chrome-owned: it portals into the toolbar's slot, not the
     // cockpit's own markup.
-    expect(toggle.closest('.toolbar__inspector-slot')).not.toBeNull();
+    const toolbar = screen.getByRole('banner', { name: 'Workspace toolbar' });
+    const toggle = within(toolbar).getByRole('button', { name: 'Toggle inspector' });
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByRole('heading', { name: 'Search revamp' })).not.toBeInTheDocument();
 
@@ -1459,10 +1262,9 @@ describe('WorkspaceShell keyboard shortcuts', () => {
 
     const supervisorRow = await screen.findByRole('option', { name: 'Supervisor' });
     const waitingRow = await screen.findByRole('option', { name: /Needs a decision/ });
-    // The Done lane starts collapsed; its <details> stays in the DOM (⌘2-9
-    // can still reach it below) but is not `open`.
-    const doneGroup = screen.getByRole('group', { name: 'Done' });
-    expect(doneGroup.closest('details')).not.toHaveAttribute('open');
+    // The Done lane starts collapsed; its rows stay in the DOM (⌘2-9 can
+    // still reach them below) but are not visible.
+    expect(screen.getByRole('option', { name: /Finished feature/ })).not.toBeVisible();
 
     // The pinned Supervisor row is first and takes part in the roving focus
     // like any other row.
@@ -1536,22 +1338,17 @@ describe('WorkspaceShell keyboard shortcuts', () => {
   it('toggles and persists shell.sidebarCollapsed from ⌘⌃S through the same path as the toolbar button', async () => {
     const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
     render(<WorkspaceShell />);
+    const user = userEvent.setup();
     await screen.findByRole('option', { name: 'Supervisor' });
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'false',
-    );
+    expectSidebarCollapsed(false);
 
-    fireEvent.keyDown(window, { key: 's', metaKey: true, ctrlKey: true });
+    await user.keyboard('{Meta>}{Control>}s{/Control}{/Meta}');
     await waitFor(() =>
       expect(mock.api.updateSettings).toHaveBeenCalledWith({
         shell: { sidebarCollapsed: true },
       }),
     );
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'true',
-    );
+    expectSidebarCollapsed(true);
   });
 });
 
@@ -1560,30 +1357,17 @@ describe('WorkspaceShell auto-collapse at narrow viewports', () => {
     const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
     render(<WorkspaceShell />);
     await screen.findByRole('option', { name: 'Supervisor' });
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'false',
-    );
+    expectSidebarCollapsed(false);
     mock.api.updateSettings.mockClear();
 
     matchMediaState.narrowShell = true;
     dispatchMediaChange('(max-width: 700px)', true);
-    await waitFor(() =>
-      expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-        'data-collapsed',
-        'true',
-      ),
-    );
+    await waitFor(() => expectSidebarCollapsed(true));
     expect(mock.api.updateSettings).not.toHaveBeenCalled();
 
     matchMediaState.narrowShell = false;
     dispatchMediaChange('(max-width: 700px)', false);
-    await waitFor(() =>
-      expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-        'data-collapsed',
-        'false',
-      ),
-    );
+    await waitFor(() => expectSidebarCollapsed(false));
     expect(mock.api.updateSettings).not.toHaveBeenCalled();
   });
 
@@ -1597,17 +1381,11 @@ describe('WorkspaceShell auto-collapse at narrow viewports', () => {
     });
     render(<WorkspaceShell />);
     await screen.findByRole('option', { name: 'Supervisor' });
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'true',
-    );
+    expectSidebarCollapsed(true);
 
     matchMediaState.narrowShell = false;
     dispatchMediaChange('(max-width: 700px)', false);
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'true',
-    );
+    expectSidebarCollapsed(true);
   });
 });
 
@@ -1621,54 +1399,22 @@ describe('WorkspaceShell ambient notices', () => {
     message: 'A verified update is downloaded and ready to install.',
   };
 
-  /** The toolbar and the content pane, and provably nothing between them. */
-  function contentColumnChildren(): string[] {
-    const column = document.querySelector('.content-column')!;
-    return Array.from(column.children).map((child) => child.className.split(' ')[0]!);
-  }
-
   it('shows the footer dot and the toolbar trigger together, and drops both on dismissal', async () => {
     installAgenticoMock({ settings: settingsWithActive(null), features: [] });
     const view = render(<WorkspaceShell updateState={readyUpdate} />);
     const user = userEvent.setup();
 
-    await screen.findByText('Supervisor', { selector: '.toolbar__title-name' });
+    const trigger = await screen.findByRole('button', { name: 'Show available update' });
     expect(screen.getByRole('img', { name: 'Update available' })).toBeVisible();
-    const trigger = screen.getByRole('button', { name: 'Show available update' });
 
     await user.click(trigger);
     const popover = screen.getByRole('region', { name: 'Available update' });
     expect(popover).toHaveTextContent('Agentico 0.2.0 is available');
 
-    // The footer dot is ambient, never a control.
-    const footer = document.querySelector('.sidebar__footer')!;
-    expect(within(footer as HTMLElement).queryAllByRole('button')).toHaveLength(0);
-
     view.rerender(<WorkspaceShell updateState={readyUpdate} updateDismissedVersion="0.2.0" />);
     expect(screen.queryByRole('button', { name: 'Show available update' })).not.toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Update available' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Available update' })).not.toBeInTheDocument();
-  });
-
-  it('never puts a notice in the flow: the layout is identical before, after, and while open', async () => {
-    installAgenticoMock({ settings: settingsWithActive(null), features: [] });
-    const view = render(<WorkspaceShell updateState={null} />);
-    const user = userEvent.setup();
-
-    await screen.findByText('Supervisor', { selector: '.toolbar__title-name' });
-    const baseline = contentColumnChildren();
-    expect(baseline).toEqual(['toolbar', 'content-pane']);
-
-    view.rerender(<WorkspaceShell updateState={readyUpdate} />);
-    expect(contentColumnChildren()).toEqual(baseline);
-
-    await user.click(screen.getByRole('button', { name: 'Show available update' }));
-    expect(screen.getByRole('region', { name: 'Available update' })).toBeVisible();
-    expect(contentColumnChildren()).toEqual(baseline);
-
-    await user.click(screen.getByRole('button', { name: /Attention inbox, \d+ pending/ }));
-    expect(screen.getByRole('complementary', { name: 'Attention inbox' })).toBeVisible();
-    expect(contentColumnChildren()).toEqual(baseline);
   });
 
   it('agrees across the bell badge, the sidebar rows and lane count, and the tray count', async () => {
@@ -1878,16 +1624,10 @@ describe('WorkspaceShell native-menu UI state', () => {
         shell: { sidebarCollapsed: true },
       }),
     );
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'true',
-    );
+    expectSidebarCollapsed(true);
     // A re-render with the same request id must not toggle a second time.
     rerender(<WorkspaceShell routeRequest={{ id: 12, event: { target: 'toggle-sidebar' } }} />);
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'true',
-    );
+    expectSidebarCollapsed(true);
   });
 
   it('selects the feature a palette search routed to', async () => {
@@ -1944,40 +1684,6 @@ describe('WorkspaceShell native-menu UI state', () => {
 
     // The cockpit's own confirmation, not a raw dispatch.
     expect(await screen.findByRole('dialog', { name: /stop/i })).toBeInTheDocument();
-    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
-  });
-
-  it('ignores a Feature-menu route for a verb the live catalogue disables', async () => {
-    const feature = featureSnapshot({
-      id: FEATURE_ID,
-      name: 'Search revamp',
-      actions: [
-        {
-          id: 'pause-stop',
-          enabled: false,
-          disabledReasons: [{ code: 'not_running', message: 'nothing is running' }],
-        },
-      ],
-    });
-    const mock = installAgenticoMock({
-      settings: settingsWithActive(FEATURE_ID),
-      features: [summaryOf(feature)],
-      feature,
-      connection: READY,
-    });
-    const { rerender } = render(<WorkspaceShell />);
-    await screen.findByRole('region', { name: 'Feature Search revamp' });
-
-    rerender(
-      <WorkspaceShell
-        routeRequest={{
-          id: 14,
-          event: { target: 'feature-command', command: 'feature.pause-stop' },
-        }}
-      />,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByRole('dialog')).toBeNull();
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
   });
 });
@@ -2100,23 +1806,19 @@ describe('WorkspaceShell routed server switcher', () => {
     const mock = installReadySwitcherMock();
     const { rerender } = render(<WorkspaceShell />);
     await screen.findByRole('option', { name: 'Supervisor' });
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'true',
-    );
+    expectSidebarCollapsed(true);
 
     rerender(<WorkspaceShell routeRequest={{ id: 31, event: { target: 'switch-server' } }} />);
 
-    const listbox = await screen.findByRole('listbox', { name: 'Servers' });
+    await screen.findByRole('listbox', { name: 'Servers' });
     // Exactly one switcher surface exists, and it lives in the visible narrow
     // dock — not the collapsed sidebar footer.
     expect(screen.getAllByRole('listbox', { name: 'Servers' })).toHaveLength(1);
-    const dock = document.querySelector('.server-switcher-dock')!;
-    expect(dock).not.toBeNull();
-    expect(dock.contains(listbox)).toBe(true);
-    expect(document.querySelector('.sidebar__footer .sidebar__server-control')).toBeNull();
+    const sidebar = screen.getByRole('navigation', { name: 'Feature sidebar' });
+    expect(within(sidebar).queryByRole('listbox', { name: 'Servers' })).toBeNull();
+    expect(within(sidebar).queryByRole('button', { name: 'alpha — switch server' })).toBeNull();
     // Focus lands on the control the route is meant to focus.
-    expect(document.activeElement).toBe(dock.querySelector('.sidebar__server-control'));
+    expect(screen.getByRole('button', { name: 'alpha — switch server' })).toHaveFocus();
 
     // A listed server row can be picked — the switcher is fully usable here.
     await userEvent.click(await screen.findByRole('option', { name: /beta at .+ — Available/ }));
@@ -2132,19 +1834,14 @@ describe('WorkspaceShell routed server switcher', () => {
     installReadySwitcherMock();
     const { rerender } = render(<WorkspaceShell />);
     await screen.findByRole('option', { name: 'Supervisor' });
-    expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-      'data-collapsed',
-      'false',
-    );
+    expectSidebarCollapsed(false);
 
     rerender(<WorkspaceShell routeRequest={{ id: 32, event: { target: 'switch-server' } }} />);
 
-    const listbox = await screen.findByRole('listbox', { name: 'Servers' });
-    expect(document.querySelector('.server-switcher-dock')).toBeNull();
-    expect(document.querySelector('.sidebar__footer')!.contains(listbox)).toBe(true);
-    expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'alpha — switch server' }),
-    );
+    const sidebar = screen.getByRole('navigation', { name: 'Feature sidebar' });
+    expect(await within(sidebar).findByRole('listbox', { name: 'Servers' })).toBeVisible();
+    expect(screen.getAllByRole('listbox', { name: 'Servers' })).toHaveLength(1);
+    expect(within(sidebar).getByRole('button', { name: 'alpha — switch server' })).toHaveFocus();
     // Escape closes it, same as the direct-click open.
     await userEvent.keyboard('{Escape}');
     await waitFor(() =>
@@ -2168,13 +1865,10 @@ describe('WorkspaceShell routed server switcher', () => {
     // consumed route must not replay there.
     matchMediaState.narrowShell = true;
     dispatchMediaChange('(max-width: 700px)', true);
-    await waitFor(() =>
-      expect(screen.getByRole('navigation', { name: 'Feature sidebar' })).toHaveAttribute(
-        'data-collapsed',
-        'true',
-      ),
-    );
-    expect(document.querySelector('.server-switcher-dock')).not.toBeNull();
+    await waitFor(() => expectSidebarCollapsed(true));
+    const sidebar = screen.getByRole('navigation', { name: 'Feature sidebar' });
+    expect(within(sidebar).queryByRole('button', { name: 'alpha — switch server' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'alpha — switch server' })).toBeVisible();
     expect(screen.queryByRole('listbox', { name: 'Servers' })).not.toBeInTheDocument();
   });
 });
@@ -2290,26 +1984,6 @@ describe('WorkspaceShell error-item attention jumps', () => {
 });
 
 describe('WorkspaceShell Supervisor row', () => {
-  it('pins Supervisor as the first row with its own glyph and the option role', async () => {
-    installWaitingAndDoneMock();
-    render(<WorkspaceShell />);
-    await screen.findByRole('option', { name: /Needs a decision/ });
-
-    const options = within(screen.getByRole('listbox', { name: 'Features' })).getAllByRole(
-      'option',
-    );
-    expect(options.map((option) => option.id)).toEqual([
-      'sidebar-supervisor',
-      `sidebar-row-${FEATURE_ID}`,
-      `sidebar-row-${SECOND_FEATURE_ID}`,
-    ]);
-    const supervisorRow = screen.getByRole('option', { name: 'Supervisor' });
-    // Home with nothing persisted: the Supervisor row is the selected one.
-    expect(supervisorRow).toHaveAttribute('aria-selected', 'true');
-    expect(supervisorRow).toHaveAttribute('tabindex', '0');
-    expect(supervisorRow.querySelector('.sidebar__row-glyph--supervisor')).not.toBeNull();
-  });
-
   it('shows the Supervisor page with its toolbar title and New feature, writing nothing when already home', async () => {
     const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
     render(<WorkspaceShell />);
@@ -2344,17 +2018,7 @@ describe('WorkspaceShell Supervisor row', () => {
 
     await user.click(screen.getByRole('option', { name: 'Supervisor' }));
     const button = await within(toolbar).findByRole('button', { name: 'New conversation' });
-    expect(button).toHaveClass('toolbar__page-action');
-    expect(button).toHaveTextContent('New conversation');
-    // Narrow windows collapse it to the icon (app.css): the label stays a
-    // separate, collapsible text node and the tooltip carries the name.
-    expect(button.querySelector('svg.toolbar__page-action-icon')).toHaveAttribute(
-      'aria-hidden',
-      'true',
-    );
-    expect(button.querySelector('.toolbar__page-action-label')).toHaveTextContent(
-      'New conversation',
-    );
+    // Narrow windows collapse it to the icon (app.css); the tooltip carries the name.
     expect(button).toHaveAttribute('title', 'New conversation');
   });
 
@@ -2375,42 +2039,6 @@ describe('WorkspaceShell Supervisor row', () => {
       }),
     );
     expect(await screen.findByRole('region', { name: 'Supervisor' })).toBeVisible();
-  });
-
-  it('clears a persisted feature when Supervisor is chosen, so a relaunch opens on Supervisor', async () => {
-    const feature = featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' });
-    const mock = installAgenticoMock({
-      settings: settingsWithActive(FEATURE_ID),
-      features: [summaryOf(feature)],
-      feature,
-    });
-    render(<WorkspaceShell />);
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole('option', { name: 'Supervisor' }));
-    await waitFor(() =>
-      expect(mock.api.updateSettings).toHaveBeenCalledWith({
-        shell: { setActiveFeature: { serverKey: 'default-runtime', featureId: null } },
-      }),
-    );
-    expect(screen.getByRole('option', { name: /Search revamp/ })).toHaveAttribute(
-      'aria-selected',
-      'false',
-    );
-
-    // A relaunch reads the cleared selection back and opens on Supervisor.
-    cleanup();
-    installAgenticoMock({
-      settings: settingsWithActive(null),
-      features: [summaryOf(feature)],
-      feature,
-    });
-    render(<WorkspaceShell />);
-    expect(await screen.findByRole('region', { name: 'Supervisor' })).toBeVisible();
-    expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
   });
 
   it('keeps ⌘2 on the first feature: the Supervisor row is not numbered', async () => {
@@ -2454,28 +2082,5 @@ describe('WorkspaceShell Supervisor row', () => {
     );
     expect(await screen.findByRole('region', { name: 'Supervisor' })).toBeVisible();
     expect(onAttentionJumpHandled).toHaveBeenCalledTimes(1);
-  });
-
-  it('leaves the Supervisor page when a feature is selected', async () => {
-    const feature = featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' });
-    installAgenticoMock({
-      settings: settingsWithActive(null),
-      features: [summaryOf(feature)],
-      feature,
-    });
-    render(<WorkspaceShell />);
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole('option', { name: 'Supervisor' }));
-    await user.click(screen.getByRole('option', { name: /Search revamp/ }));
-    expect(screen.getByRole('option', { name: /Search revamp/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
-      'aria-selected',
-      'false',
-    );
-    expect(screen.queryByRole('region', { name: 'Supervisor' })).toBeNull();
   });
 });

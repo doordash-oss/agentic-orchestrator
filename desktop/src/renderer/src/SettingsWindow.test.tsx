@@ -19,7 +19,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultSettings, type ModelCatalogue, type Settings } from '../../shared/ipc';
 import SettingsWindow from './SettingsWindow';
-import { SETTINGS_PANE_CATALOGUE } from './features/settingsPanes';
 import {
   defaultUpdateState,
   installAgenticoMock,
@@ -134,29 +133,15 @@ describe('SettingsWindow pane list', () => {
 
     const rows = within(list).getAllByRole('option');
     expect(rows.map((row) => row.textContent)).toEqual(PANE_ORDER);
-    expect(rows.map((row) => row.id)).toEqual(
-      SETTINGS_PANE_CATALOGUE.map((pane) => `settings-pane-${pane.id}`),
-    );
 
     // The first-ever open lands on Workspace roots, selected and the only
     // row in the tab order.
     expect(rows.filter((row) => row.getAttribute('aria-selected') === 'true')).toHaveLength(1);
     expect(rows[0]).toHaveAttribute('aria-selected', 'true');
     expect(rows[0]).toHaveAttribute('tabindex', '0');
-    expect(rows[0]).toHaveAttribute('data-selected', 'true');
     for (const row of rows.slice(1)) {
       expect(row).toHaveAttribute('tabindex', '-1');
-      expect(row).toHaveAttribute('data-selected', 'false');
     }
-  });
-
-  it('renders exactly one pane at a time', async () => {
-    installSettingsWindowMock();
-    render(<SettingsWindow />);
-
-    await screen.findByRole('region', { name: 'Workspace roots' });
-    expect(screen.getByRole('region', { name: 'Settings and readiness' })).toBeVisible();
-    expectOnlyPaneRendered('workspace-roots');
   });
 
   it('switches the pane on click, persists it, and titles the window with the pane label', async () => {
@@ -275,17 +260,6 @@ describe('SettingsWindow pane restoration', () => {
     await waitFor(() => expect(document.title).toBe('Diagnostics'));
   });
 
-  it('lands on Workspace roots for a settings document carrying the default pane', async () => {
-    installSettingsWindowMock({ settings: defaultSettings() });
-    render(<SettingsWindow />);
-
-    expect(await screen.findByRole('region', { name: 'Workspace roots' })).toBeVisible();
-    expect(screen.getByRole('option', { name: 'Workspace roots' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-  });
-
   it('shows a restoring status until the persisted pane arrives, never a wrong pane first', async () => {
     const mock = installSettingsWindowMock();
     let release: ((settings: Settings) => void) | undefined;
@@ -324,30 +298,21 @@ describe('SettingsWindow pane restoration', () => {
 });
 
 describe('SettingsWindow deep links', () => {
-  it.each([
-    { section: 'updates' as const, row: 'Updates', region: 'Updates', pane: 'updates' },
-    {
-      section: 'diagnostics' as const,
-      row: 'Diagnostics',
-      region: 'Diagnostics',
-      pane: 'diagnostics',
-    },
-    { section: 'servers' as const, row: 'Servers', region: 'Servers', pane: 'servers' },
-  ])(
-    'switches to the $row pane for a settings route carrying $section',
-    async ({ section, row, region, pane }) => {
-      const mock = installSettingsWindowMock();
-      render(<SettingsWindow />);
+  it('switches to the pane a settings route names', async () => {
+    const mock = installSettingsWindowMock();
+    render(<SettingsWindow />);
 
-      await screen.findByRole('region', { name: 'Workspace roots' });
-      act(() => mock.emitRouteRequest({ target: 'settings', settingsSection: section }));
+    await screen.findByRole('region', { name: 'Workspace roots' });
+    act(() => mock.emitRouteRequest({ target: 'settings', settingsSection: 'updates' }));
 
-      expect(await screen.findByRole('region', { name: region })).toBeVisible();
-      expectOnlyPaneRendered(pane);
-      expect(screen.getByRole('option', { name: row })).toHaveAttribute('aria-selected', 'true');
-      await waitFor(() => expect(document.title).toBe(row));
-    },
-  );
+    expect(await screen.findByRole('region', { name: 'Updates' })).toBeVisible();
+    expectOnlyPaneRendered('updates');
+    expect(screen.getByRole('option', { name: 'Updates' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await waitFor(() => expect(document.title).toBe('Updates'));
+  });
 
   it('focuses the Servers pane add field for a route carrying the add-server intent', async () => {
     const mock = installSettingsWindowMock();

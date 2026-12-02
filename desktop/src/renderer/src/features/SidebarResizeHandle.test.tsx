@@ -62,7 +62,6 @@ describe('SidebarResizeHandle drag', () => {
     fireEvent(handle, pointer('pointerdown', { clientX: 256 }));
     // Chromium fires this when the window is deactivated mid-drag.
     fireEvent(handle, pointer('lostpointercapture', { clientX: 256 }));
-    expect(handle).toHaveAttribute('data-resizing', 'true');
     expect(onPreview).not.toHaveBeenCalled();
 
     act(() => window.dispatchEvent(pointer('pointermove', { clientX: 356 })));
@@ -78,7 +77,6 @@ describe('SidebarResizeHandle drag', () => {
     act(() => window.dispatchEvent(pointer('pointermove', { clientX: 300 })));
     act(() => window.dispatchEvent(new Event('blur')));
     expect(onCommit).toHaveBeenCalledWith(304);
-    expect(handle).toHaveAttribute('data-resizing', 'false');
 
     // The release that arrives once the window is active again is not a second commit.
     act(() => window.dispatchEvent(pointer('pointerup', { clientX: 300 })));

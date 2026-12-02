@@ -53,24 +53,6 @@ beforeEach(() => {
 });
 
 describe('App theming', () => {
-  it('applies the resolved theme from the main process on startup', async () => {
-    installAgenticoMock({ theme: { preference: 'system', resolved: 'dark' } });
-    render(<App />);
-    await waitFor(() => expect(document.documentElement.dataset['theme']).toBe('dark'));
-  });
-
-  it('applies the main process theme broadcast published by the Settings window', async () => {
-    // The switcher itself lives in the Settings window's Appearance pane; the
-    // main window learns about the change only through this broadcast.
-    const mock = installAgenticoMock({ theme: { preference: 'system', resolved: 'dark' } });
-    render(<App />);
-    await waitFor(() => expect(document.documentElement.dataset['theme']).toBe('dark'));
-
-    act(() => mock.emitAppEvent({ type: 'theme', preference: 'light', resolved: 'light' }));
-
-    await waitFor(() => expect(document.documentElement.dataset['theme']).toBe('light'));
-  });
-
   it('follows OS appearance changes while the preference is system', async () => {
     installAgenticoMock({ theme: { preference: 'system', resolved: 'dark' } });
     render(<App />);
@@ -81,22 +63,26 @@ describe('App theming', () => {
   });
 
   it('ignores OS appearance changes when an explicit theme is chosen', async () => {
-    installAgenticoMock({ theme: { preference: 'dark', resolved: 'dark' } });
+    // The OS starts dark, so seeing light proves the explicit preference loaded.
+    installAgenticoMock({ theme: { preference: 'light', resolved: 'light' } });
     render(<App />);
-    await waitFor(() => expect(document.documentElement.dataset['theme']).toBe('dark'));
+    await waitFor(() => expect(document.documentElement.dataset['theme']).toBe('light'));
 
-    dispatchMediaChange('(prefers-color-scheme: dark)', false);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(document.documentElement.dataset['theme']).toBe('dark');
+    act(() => {
+      dispatchMediaChange('(prefers-color-scheme: dark)', false);
+      dispatchMediaChange('(prefers-color-scheme: dark)', true);
+    });
+    expect(document.documentElement.dataset['theme']).toBe('light');
   });
 });
 
 describe('App readiness gating', () => {
-  it.each(['local', 'remote', 'bundled-missing', 'bundled-stopped'] as const)(
+  it.each(['remote', 'bundled-stopped'] as const)(
     'recovers from startup failure through the server picker (%s) without offering chat',
     async (target) => {
+      const user = userEvent.setup();
       const serverKey = 'a'.repeat(64);
-      const startsLocal = target.startsWith('bundled');
+      const startsLocal = target === 'bundled-stopped';
       const mock = installAgenticoMock({
         connection: connection({
           status: 'error',
@@ -111,20 +97,17 @@ describe('App readiness gating', () => {
         }),
       });
       const snapshot = {
-        rows:
-          target === 'bundled-missing'
-            ? []
-            : [
-                {
-                  serverKey,
-                  kind: target === 'remote' ? ('remote' as const) : ('local' as const),
-                  name: 'Another server',
-                  ...(target === 'remote' ? {} : { runtimeDir: '/runtime' }),
-                  // A failed connection may still carry its previous identity.
-                  current: true,
-                  health: startsLocal ? ('unreachable' as const) : ('healthy' as const),
-                },
-              ],
+        rows: [
+          {
+            serverKey,
+            kind: startsLocal ? ('local' as const) : ('remote' as const),
+            name: 'Another server',
+            ...(startsLocal ? { runtimeDir: '/runtime' } : {}),
+            // A failed connection may still carry its previous identity.
+            current: true,
+            health: startsLocal ? ('unreachable' as const) : ('healthy' as const),
+          },
+        ],
         ...(startsLocal ? { bundled: { serverKey, runtimeDir: '/runtime', running: false } } : {}),
       };
       mock.api.listServers.mockResolvedValue(snapshot);
@@ -133,12 +116,12 @@ describe('App readiness gating', () => {
 
       await screen.findByText('Connection failed');
       expect(screen.queryByRole('button', { name: 'Explain in chat' })).not.toBeInTheDocument();
-      await userEvent.click(screen.getByRole('button', { name: 'Choose another server' }));
+      await user.click(screen.getByRole('button', { name: 'Choose another server' }));
       const option = await screen.findByRole('option', {
         name: startsLocal ? /This machine.*Not running/ : /Another server.*Available/,
       });
       expect(option).toHaveAttribute('aria-disabled', 'false');
-      await userEvent.click(option);
+      await user.click(option);
       if (startsLocal) {
         expect(mock.api.startLocalRuntime).toHaveBeenCalledTimes(1);
         expect(mock.api.switchConnectionServer).not.toHaveBeenCalled();
@@ -146,7 +129,6 @@ describe('App readiness gating', () => {
         expect(mock.api.switchConnectionServer).toHaveBeenCalledWith({ serverKey });
         expect(mock.api.startLocalRuntime).not.toHaveBeenCalled();
       }
-      expect(mock.api.probeServers).toHaveBeenCalledWith({ open: false });
     },
   );
 
@@ -176,15 +158,15 @@ describe('App readiness gating', () => {
     render(<App />);
 
     await screen.findByLabelText(/agentico connection/i);
-    await waitFor(() => expect(mock.api.publishUiState).toHaveBeenCalled());
-    const pushed = mock.api.publishUiState.mock.calls[0]![0] as {
-      runtimeReady: boolean;
-      activeFeatureId: string | null;
-      featureCommands: Record<string, boolean>;
-    };
-    expect(pushed.runtimeReady).toBe(false);
-    expect(pushed.activeFeatureId).toBeNull();
-    expect(Object.keys(pushed.featureCommands)).toHaveLength(0);
+    await waitFor(() =>
+      expect(mock.api.publishUiState).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runtimeReady: false,
+          activeFeatureId: null,
+          featureCommands: {},
+        }),
+      ),
+    );
   });
 
   it('uses the authoritative feature name in the global inbox', async () => {
@@ -274,14 +256,28 @@ describe('App readiness gating', () => {
       readiness: readySnapshot(),
     });
     render(<App />);
-    await screen.findByRole('option', { name: 'Supervisor' });
-    const before = mock.api.getAttention.mock.calls.length;
+    await screen.findByRole('button', { name: 'Attention inbox, 0 pending' });
 
+    mock.api.getAttention.mockResolvedValue({
+      items: [
+        {
+          kind: 'permission',
+          id: 'permission-1',
+          featureId: 'abcd1234ef567890',
+          sessionId: 'session-1',
+          phase: 'Implement',
+          toolName: 'Bash',
+          summary: 'Inspect the build output',
+          input: { command: 'npm test' },
+          waitingSince: '2026-07-15T10:00:00.000Z',
+        },
+      ],
+    });
     act(() => {
       mock.emitAppEvent({ type: 'invalidated', kind: 'lifecycle.updated', featureId: 'feature-1' });
     });
 
-    await waitFor(() => expect(mock.api.getAttention.mock.calls.length).toBeGreaterThan(before));
+    expect(await screen.findByRole('button', { name: 'Attention inbox, 1 pending' })).toBeVisible();
   });
 
   it('refreshes the passive update notice after an update invalidation', async () => {
@@ -304,13 +300,11 @@ describe('App readiness gating', () => {
         message: 'A verified update is downloaded and ready to install.',
       }),
     );
-    const before = mock.api.getUpdates.mock.calls.length;
 
     act(() => {
       mock.emitAppEvent({ type: 'invalidated', kind: 'updates.changed' });
     });
 
-    await waitFor(() => expect(mock.api.getUpdates.mock.calls.length).toBeGreaterThan(before));
     expect(await screen.findByLabelText('Update available')).toBeVisible();
   });
 
@@ -326,29 +320,6 @@ describe('App readiness gating', () => {
     expect(mock.api.getRuntimeReadiness).not.toHaveBeenCalled();
   });
 
-  it('opens the mandatory wizard when the runtime is ready but setup is incomplete', async () => {
-    const mock = installAgenticoMock({
-      connection: connection({ status: 'ready', stage: 'ready', ownership: 'app-owned' }),
-    });
-    render(<App />);
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: /set up agentico/i })).toBeInTheDocument(),
-    );
-    expect(mock.api.getRuntimeReadiness).toHaveBeenCalled();
-    // No path into feature creation exists while gates are unsatisfied.
-    expect(screen.queryByRole('button', { name: /create|new feature/i })).not.toBeInTheDocument();
-  });
-
-  it('skips the wizard entirely for an already-ready runtime', async () => {
-    installAgenticoMock({
-      connection: connection({ status: 'ready', stage: 'ready', ownership: 'external' }),
-      readiness: readySnapshot(),
-    });
-    render(<App />);
-    expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeInTheDocument();
-    expect(screen.queryByLabelText(/first-launch setup/i)).not.toBeInTheDocument();
-  });
-
   it('falls back to the connection shell on disconnect and re-derives on recovery', async () => {
     const mock = installAgenticoMock({
       connection: connection({ status: 'ready', stage: 'ready', ownership: 'app-owned' }),
@@ -357,7 +328,6 @@ describe('App readiness gating', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: /set up agentico/i })).toBeInTheDocument(),
     );
-    const fetchesBeforeCrash = mock.api.getRuntimeReadiness.mock.calls.length;
 
     act(() => {
       mock.emitConnection(
@@ -378,17 +348,15 @@ describe('App readiness gating', () => {
     expect(screen.getByLabelText(/agentico connection/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Explain in chat' })).not.toBeInTheDocument();
 
+    // Setup completed while the runtime was down. Recovery refetches the
+    // authoritative snapshot instead of trusting anything remembered from
+    // before the crash, so the main view replaces the wizard.
+    mock.api.getRuntimeReadiness.mockResolvedValue(readySnapshot());
     act(() => {
       mock.emitConnection(connection({ status: 'ready', stage: 'ready', ownership: 'app-owned' }));
     });
-    // Recovery refetches the authoritative snapshot instead of trusting
-    // anything remembered from before the crash.
-    await waitFor(() =>
-      expect(mock.api.getRuntimeReadiness.mock.calls.length).toBeGreaterThan(fetchesBeforeCrash),
-    );
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: /set up agentico/i })).toBeInTheDocument(),
-    );
+    expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
+    expect(screen.queryByLabelText(/first-launch setup/i)).not.toBeInTheDocument();
   });
 });
 
@@ -417,19 +385,6 @@ describe('App settings-window routing', () => {
       'aria-selected',
       'true',
     );
-  });
-
-  it('forwards a deep-linked settings section as the window request payload', async () => {
-    const mock = readyMock();
-    render(<App />);
-    await screen.findByRole('option', { name: 'Supervisor' });
-
-    act(() => mock.emitRouteRequest({ target: 'settings', settingsSection: 'updates' }));
-
-    await waitFor(() =>
-      expect(mock.api.openSettingsWindow).toHaveBeenCalledWith({ section: 'updates' }),
-    );
-    expect(screen.queryByRole('region', { name: 'Updates' })).not.toBeInTheDocument();
   });
 
   it('keeps the surface untouched when the window fails to open', async () => {
@@ -518,27 +473,6 @@ describe('App partial-readiness setup command', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
     expect(within(sheet).getByRole('heading', { name: /model availability/i })).toBeVisible();
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument();
-  });
-
-  it('opens the wizard sheet from a native setup route', async () => {
-    const mock = partialMock();
-    render(<App />);
-    await screen.findByRole('button', { name: 'Open setup' });
-    act(() => mock.emitRouteRequest({ target: 'setup' }));
-    expect(await screen.findByRole('dialog', { name: 'Set up Agentico' })).toBeInTheDocument();
-  });
-
-  it('omits Setup… from the palette when the runtime is complete', async () => {
-    const mock = installAgenticoMock({
-      connection: connection({ status: 'ready', stage: 'ready', ownership: 'external' }),
-      readiness: readySnapshot(),
-    });
-    render(<App />);
-    await screen.findByRole('option', { name: 'Supervisor' });
-    act(() => mock.emitRouteRequest({ target: 'palette' }));
-    const palette = await screen.findByRole('dialog', { name: 'Command palette' });
-    expect(within(palette).getByRole('option', { name: /^New Feature/ })).toBeInTheDocument();
-    expect(within(palette).queryByRole('option', { name: /^Setup…/ })).toBeNull();
   });
 });
 

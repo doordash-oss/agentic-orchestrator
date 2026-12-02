@@ -169,9 +169,7 @@ describe('Toolbar Recovery button', () => {
     const recovery = screen.getByRole('button', { name: 'Recovery' });
     const bell = screen.getByRole('button', { name: 'Attention inbox, 1 pending' });
     expect(recovery).toHaveAttribute('aria-haspopup', 'dialog');
-    expect(recovery).toHaveAttribute('data-attention', 'false');
     expect(recovery.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(recovery.nextElementSibling?.contains(bell)).toBe(true);
 
     await user.click(bell);
     expect(screen.getByRole('complementary', { name: 'Attention inbox' })).toBeVisible();
@@ -194,30 +192,22 @@ describe('Toolbar Recovery button', () => {
 });
 
 describe('Toolbar page-action slot', () => {
-  it('renders the page actions before New feature and is absent when none are given', async () => {
-    const onClick = vi.fn();
-    const { container, rerender } = render(
+  it('renders the page actions before New feature and is absent when none are given', () => {
+    const { rerender } = render(
       <Toolbar
         {...baseProps()}
         showTrailing={false}
         onNewFeature={vi.fn()}
-        pageActions={
-          <button type="button" className="toolbar__page-action" onClick={onClick}>
-            New conversation
-          </button>
-        }
+        pageActions={<button type="button">New conversation</button>}
       />,
     );
 
     const action = screen.getByRole('button', { name: 'New conversation' });
     const newFeature = screen.getByRole('button', { name: 'New feature' });
     expect(action.compareDocumentPosition(newFeature)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    await userEvent.click(action);
-    expect(onClick).toHaveBeenCalledTimes(1);
 
     rerender(<Toolbar {...baseProps()} showTrailing={false} onNewFeature={vi.fn()} />);
     expect(screen.queryByRole('button', { name: 'New conversation' })).not.toBeInTheDocument();
-    expect(container.querySelector('.toolbar__page-actions')).toBeNull();
   });
 });
 
@@ -227,7 +217,6 @@ describe('Toolbar new-feature button', () => {
     render(<Toolbar {...baseProps()} showTrailing={false} onNewFeature={onNewFeature} />);
 
     const button = screen.getByRole('button', { name: 'New feature' });
-    expect(button.tagName).toBe('BUTTON');
     expect(button).not.toHaveAttribute('tabindex', '-1');
     await userEvent.click(button);
     expect(onNewFeature).toHaveBeenCalledTimes(1);

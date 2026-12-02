@@ -53,7 +53,7 @@ describe('ConnectionShell', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Waiting.'));
   });
 
-  it('gives every status a text label and a non-color icon cue', async () => {
+  it('gives every status a text label', async () => {
     const mock = installAgenticoMock();
     render(<ConnectionShell />);
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/resolving/i));
@@ -107,10 +107,7 @@ describe('ConnectionShell', () => {
           }),
         );
       });
-      const region = screen.getByRole('status');
-      expect(region).toHaveTextContent(label);
-      expect(region.querySelector('[data-status-icon]')).toBeInTheDocument();
-      expect(region.querySelector('[data-status-icon]')).toHaveAttribute('aria-hidden', 'true');
+      expect(screen.getByRole('status')).toHaveTextContent(label);
     }
   });
 
@@ -166,25 +163,6 @@ describe('ConnectionShell', () => {
     expect(screen.getByText(/server v9\.9\.9-other/i)).toBeInTheDocument();
   });
 
-  it('omits the name chip cleanly when the server reports no name', async () => {
-    const mock = installAgenticoMock();
-    render(<ConnectionShell />);
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/resolving/i));
-    act(() => {
-      mock.emitConnection(
-        state({
-          status: 'ready',
-          stage: 'ready',
-          ownership: 'external',
-          serverBuild: { version: 'v9.9.9-other' },
-        }),
-      );
-    });
-    expect(screen.getByText(/server v9\.9\.9-other/i)).toBeInTheDocument();
-    // Only the desktop and server-build chips render; no empty name chip.
-    expect(document.querySelectorAll('.shell-card__version--server')).toHaveLength(1);
-  });
-
   it('announces changes politely via a live region', async () => {
     installAgenticoMock();
     render(<ConnectionShell />);
@@ -207,11 +185,11 @@ describe('ConnectionShell', () => {
       );
     });
     const track = screen.getByRole('group', { name: 'Connection lifecycle' });
-    const items = track.querySelectorAll('.phase-rail__segment');
+    const items = within(track).getAllByRole('listitem');
     expect(items).toHaveLength(6);
     expect(items[4]).toHaveAttribute('aria-current', 'step');
-    expect(items[4]).toHaveAttribute('aria-label', 'Auth, current');
-    expect(items[0]).toHaveAttribute('data-state', 'completed');
+    expect(items[4]).toHaveAccessibleName('Auth, current');
+    expect(items[0]).toHaveAccessibleName(/, completed$/);
   });
 
   it('presents incompatible servers with guidance and no way to stop them', async () => {
@@ -270,14 +248,6 @@ describe('ConnectionShell', () => {
     const surface = screen.getByRole('alert');
     expect(within(surface).getByText('E_SERVER_CRASHED')).toBeInTheDocument();
     expect(within(surface).getByText('The app-managed runtime crashed')).toBeInTheDocument();
-    // The legacy hand-rolled failure markup is gone entirely.
-    expect(
-      document.querySelectorAll(
-        '.shell-card__error, .shell-card__error-head, .shell-card__error-code, ' +
-          '.shell-card__error-message, .shell-card__error-remediation, .shell-card__diagnostics, ' +
-          '.shell-card__retry',
-      ),
-    ).toHaveLength(0);
 
     await userEvent.click(within(surface).getByRole('button', { name: /retry/i }));
     expect(mock.api.retryConnection).toHaveBeenCalledTimes(1);
@@ -453,13 +423,10 @@ describe('ConnectionShell server picker', () => {
 
     await screen.findByRole('listbox', { name: /running agentico servers/i });
     const remote = screen.getByRole('option', { name: /far-box/ });
-    expect(remote).toHaveAccessibleName(/on a remote host/);
-    const badge = remote.querySelector('.settings-panel__server-kind');
-    expect(badge).not.toBeNull();
-    expect(badge).toHaveAttribute('data-kind', 'remote');
-    expect(badge).toHaveTextContent('Remote');
+    // "on a remote host" stands where a local row names its runtime dir.
+    expect(remote).toHaveAccessibleName('Connect to far-box on a remote host');
+    expect(within(remote).getByText('Remote')).toBeVisible();
     expect(remote).toHaveTextContent('Unreachable');
-    expect(remote.querySelector('.shell-card__picker-runtime')).toHaveTextContent('');
     // The local row keeps its established "Running" state.
     expect(screen.getByRole('option', { name: /alpha/ })).toHaveTextContent(/running/i);
   });

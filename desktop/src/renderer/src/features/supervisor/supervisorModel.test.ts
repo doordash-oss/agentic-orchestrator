@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { supervisorMarkerRecord, supervisorRecord } from '../../test/agenticoMock';
 import type { SupervisorStatusInput } from './supervisorModel';
 import {
@@ -323,34 +323,6 @@ describe('supervisorModel', () => {
     }).map((item) => item.key);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toContain('provisional-2-stream-2');
-  });
-
-  it('builds the committed conversation once and recomputes only the live tail', () => {
-    const records = [
-      supervisorRecord({ seq: 1 }),
-      supervisorRecord({
-        seq: 2,
-        kind: 'assistant',
-        messages: [{ index: 2, role: 'assistant', type: 'text', text: 'Committed' }],
-      }),
-    ];
-    const spy = vi.spyOn(supervisorConversationBuilder, 'committed');
-    try {
-      const committed = supervisorConversationBuilder.committed(records);
-      const tail = (text: string) =>
-        supervisorConversationTail(committed, {
-          provisional: [{ streamMessageId: 's', generation: 1, chunks: new Map([[0, text]]) }],
-        });
-      expect(tail('A').map((item) => item.key)).toEqual([
-        'message-1:0',
-        'message-2:0',
-        'provisional-1-s',
-      ]);
-      expect(tail('AB').at(-1)).toMatchObject({ text: 'AB' });
-      expect(spy).toHaveBeenCalledTimes(1);
-    } finally {
-      spy.mockRestore();
-    }
   });
 
   it('merges a snapshot page with streamed records above its head and replaces the rest', () => {

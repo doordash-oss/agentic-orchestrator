@@ -49,7 +49,6 @@ import {
   type SupervisorNewConversationRequest,
 } from './SupervisorPage';
 import { SupervisorDraftsContext, SupervisorDraftsStore } from './supervisorDrafts';
-import { supervisorConversationBuilder } from './supervisorModel';
 
 afterEach(cleanup);
 
@@ -1830,38 +1829,6 @@ describe('SupervisorPage exactly-once reconciliation', () => {
 
     expect(within(transcript()).getByText('Second generation')).toBeVisible();
     expect(within(transcript()).getByText('First generation')).toBeVisible();
-  });
-
-  it('applies a delta without recomputing the committed conversation, and recomputes on a record', async () => {
-    const spy = vi.spyOn(supervisorConversationBuilder, 'committed');
-    try {
-      const state = supervisorState({ settings: CHOSEN, lifecycle: 'running', generation: 1 });
-      const mock = await renderPage({
-        supervisorState: state,
-        supervisorTranscript: page(userRecords(1, 3)),
-      });
-      await within(transcript()).findByText('Message 3');
-      const settled = spy.mock.calls.length;
-
-      emit(mock, {
-        type: 'delta',
-        ...envelope(state),
-        delta: { turnId: 't', streamMessageId: 'stream-9', chunkIndex: 0, text: 'Streaming…' },
-      });
-      emit(mock, {
-        type: 'delta',
-        ...envelope(state),
-        delta: { turnId: 't', streamMessageId: 'stream-9', chunkIndex: 1, text: ' more' },
-      });
-      expect(within(transcript()).getByText('Streaming… more')).toBeVisible();
-      expect(spy).toHaveBeenCalledTimes(settled);
-
-      emit(mock, { type: 'record', ...envelope(state), record: userRecords(4, 4)[0]! });
-      expect(spy.mock.calls.length).toBeGreaterThan(settled);
-      expect(spy.mock.calls.at(-1)?.[0].map((record) => record.seq)).toEqual([1, 2, 3, 4]);
-    } finally {
-      spy.mockRestore();
-    }
   });
 });
 

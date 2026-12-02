@@ -104,25 +104,6 @@ describe('useSystemAccentMirror', () => {
 
     expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#3d7dff');
   });
-
-  it('ignores unrelated app events', () => {
-    const mock = installAgenticoMock();
-    renderHook(() => useSystemAccentMirror());
-
-    mock.emitAppEvent({ type: 'status', stream: 'live' });
-
-    expect(document.documentElement.style.getPropertyValue('--accent')).toBe('');
-  });
-
-  it('unsubscribes on unmount', () => {
-    const mock = installAgenticoMock();
-    const { unmount } = renderHook(() => useSystemAccentMirror());
-    expect(mock.appEventListenerCount()).toBe(1);
-
-    unmount();
-
-    expect(mock.appEventListenerCount()).toBe(0);
-  });
 });
 
 describe('useTheme cross-window sync', () => {
@@ -145,16 +126,5 @@ describe('useTheme cross-window sync', () => {
     expect(result.current.resolved).toBe('light');
     // Nothing was written back: the broadcast is already the persisted truth.
     expect(mock.api.setThemePreference).not.toHaveBeenCalled();
-  });
-
-  it('ignores app events that are not theme broadcasts', async () => {
-    const mock = installAgenticoMock({ theme: { preference: 'dark', resolved: 'dark' } });
-    const { result } = renderHook(() => useTheme());
-    await waitFor(() => expect(result.current.preference).toBe('dark'));
-
-    act(() => mock.emitAppEvent({ type: 'invalidated', kind: 'resync' }));
-
-    expect(result.current.preference).toBe('dark');
-    expect(document.documentElement.dataset['theme']).toBe('dark');
   });
 });

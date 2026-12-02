@@ -40,9 +40,7 @@ vi.mock('./supervisor/SupervisorPage', () => ({
 }));
 
 vi.mock('./FeatureCockpit', () => ({
-  FeatureCockpit: ({ featureId }: { featureId: string }) => (
-    <section aria-label={`Cockpit ${featureId}`} />
-  ),
+  FeatureCockpit: () => <section aria-label="Feature cockpit" />,
 }));
 
 afterEach(() => cleanup());
@@ -123,7 +121,7 @@ async function renderShell(page: 'feature' | 'supervisor' = 'feature') {
     </Harness>,
   );
   if (page === 'feature') {
-    await screen.findByRole('region', { name: `Cockpit ${FEATURE_ID}` });
+    await screen.findByRole('region', { name: 'Feature cockpit' });
   } else {
     await screen.findByRole('region', { name: 'Supervisor page' });
   }

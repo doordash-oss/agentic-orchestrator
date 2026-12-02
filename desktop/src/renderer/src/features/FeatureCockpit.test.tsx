@@ -260,6 +260,37 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(mock.api.preflightCompletion).not.toHaveBeenCalled();
   });
 
+  it('shows a rejected completion preflight on the Changes surface and retries it', async () => {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({
+        status: 'Running',
+        actions: [{ id: 'publish', enabled: true, disabledReasons: [] }],
+      }),
+    });
+    mock.api.preflightCompletion
+      .mockRejectedValueOnce(ipcError('E_INTERNAL', 'preflight unavailable'))
+      .mockResolvedValue({
+        featureId: FEATURE_ID,
+        sourceRevision: 'rev-complete',
+        canMarkDone: true,
+        repos: [{ repo: 'repo-a', publishable: true, touched: true, status: 'eligible' }],
+      });
+    renderCockpit(mock);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const changes = await screen.findByRole('region', { name: 'Changes' });
+    const alert = await within(changes).findByRole('alert');
+    expect(within(alert).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(alert).getByText('preflight unavailable')).toBeInTheDocument();
+
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    const repositories = await within(changes).findByRole('tablist', { name: 'Repositories' });
+    expect(within(repositories).getByRole('tab', { name: /repo-a/ })).toBeInTheDocument();
+    expect(within(changes).queryByText('preflight unavailable')).not.toBeInTheDocument();
+  });
+
   it('renders the Live transcript with no framed panel and its controls in the stage bar', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({

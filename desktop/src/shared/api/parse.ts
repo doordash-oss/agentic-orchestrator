@@ -1284,6 +1284,7 @@ const ServerTaskActivitySchema = z.object({
   tool_use_id: z.string().optional(),
   child_session_id: z.string().optional(),
   description: z.string().optional(),
+  task_type: z.string().optional(),
   state: z.enum(['running', 'completed', 'failed', 'cancelled']),
   last_tool_name: z.string().optional(),
   last_path: z.string().optional(),
@@ -1352,9 +1353,11 @@ const ServerTaskSchema = z.object({
   task_type: z.string().optional(),
   prompt: z.string().optional(),
   last_tool_name: z.string().optional(),
+  last_path: z.string().optional(),
   status: z.string().optional(),
   summary: z.string().optional(),
   output_file: z.string().optional(),
+  usage: ServerTaskActivityUsageSchema.optional(),
 });
 
 const ServerTranscriptMessageSchema = z.object({

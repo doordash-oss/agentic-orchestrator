@@ -200,8 +200,10 @@ test('supervisor feed replays Markdown and every completed file diff in both the
     await expect(creationCards).toHaveCount(2);
     await expect(creationCards.first()).toContainText('created');
     await expect(creationCards.last()).toContainText('answer = 2');
-    await expect(feed.getByText('Welcome screen reviewed')).toBeVisible();
-    await expect(feed.getByText('Completed', { exact: true })).toBeVisible();
+    const task = feed.getByRole('region', { name: 'Delegated tasks' });
+    await expect(task).toContainText('Review the welcome screen');
+    await expect(task.getByText('Welcome screen reviewed')).toBeVisible();
+    await expect(task.locator('.conversation__task-mark')).toHaveAttribute('data-state', 'done');
     // Keep the real renderer → preload → main validation path, replacing
     // only the final OS browser launch so this journey opens no real browser.
     await handle.app.evaluate(({ shell }) => {

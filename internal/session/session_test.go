@@ -3412,6 +3412,7 @@ func TestTaskActivities_PreserveProviderNeutralLifecycleDetails(t *testing.T) {
 			TaskID:      "task-a",
 			ToolUseID:   "tool-a",
 			Description: "Refactor the execution path",
+			TaskType:    "local_agent",
 		},
 	})
 	s.observeTaskActivity(llm.SDKMessage{
@@ -3439,6 +3440,7 @@ func TestTaskActivities_PreserveProviderNeutralLifecycleDetails(t *testing.T) {
 		got.TaskID != "task-a" ||
 		got.ChildSessionID != "child-session-a" ||
 		got.Description != "Refactor the execution path" ||
+		got.TaskType != "local_agent" ||
 		got.LastToolName != "apply_patch" ||
 		got.LastPath != "internal/server/runtime.go" ||
 		!got.StartedAt.Equal(startedAt) ||

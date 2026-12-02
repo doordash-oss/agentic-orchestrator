@@ -55,6 +55,7 @@ type TaskActivity struct {
 	ToolUseID      string            `json:"tool_use_id,omitempty"`
 	ChildSessionID string            `json:"child_session_id,omitempty"`
 	Description    string            `json:"description,omitempty"`
+	TaskType       string            `json:"task_type,omitempty"`
 	State          TaskActivityState `json:"state"`
 	LastToolName   string            `json:"last_tool_name,omitempty"`
 	LastPath       string            `json:"last_path,omitempty"`

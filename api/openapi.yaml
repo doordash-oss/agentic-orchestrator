@@ -5522,12 +5522,17 @@ components:
           type: string
         last_tool_name:
           type: string
+        last_path:
+          type: string
         status:
           type: string
         summary:
           type: string
         output_file:
           type: string
+        usage:
+          $ref: "#/components/schemas/TaskActivityUsage"
+          x-go-type-skip-optional-pointer: false
     FileChange:
       type: object
       properties:
@@ -7005,6 +7010,9 @@ components:
           type: string
         description:
           type: string
+        task_type:
+          type: string
+          description: Provider task kind, e.g. local_agent, local_bash, or monitor.
         state:
           type: string
           enum: [running, completed, failed, cancelled]

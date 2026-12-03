@@ -24,7 +24,7 @@ import {
   ConversationTranscript,
   FileChangeCard,
 } from './ConversationTranscript';
-import type { ConversationItem } from './conversation';
+import type { ConversationItem, DelegatedTask } from './conversation';
 
 afterEach(cleanup);
 
@@ -336,5 +336,127 @@ describe('long running activity', () => {
       cleanup();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('delegated tasks', () => {
+  const renderTasks = (tasks: DelegatedTask[], waiting = false) =>
+    render(
+      <ConversationTranscript
+        ariaLabel="Transcript"
+        idleLabel="Idle"
+        waiting={waiting}
+        items={[{ kind: 'tasks', key: 'tasks', tasks }]}
+      />,
+    );
+  const command = (id: string, description: string, seconds: number): DelegatedTask => ({
+    id,
+    kind: 'command',
+    state: 'done',
+    description,
+    summary: description,
+    startedAt: '2026-12-02T10:00:00Z',
+    finishedAt: new Date(Date.parse('2026-12-02T10:00:00Z') + seconds * 1000).toISOString(),
+  });
+
+  it('folds a settled group to one summary line that expands on demand', () => {
+    renderTasks([
+      command('a', 'Run full task lint', 100),
+      command('b', 'export PATH=$HOME/bin:$PATH\ngo build ./...', 192),
+    ]);
+
+    const group = screen.getByRole('region', { name: 'Delegated tasks' });
+    const toggle = screen.getByRole('button', { name: /2 commands/ });
+    expect(toggle).toHaveTextContent('Completed2 commands3m 12s');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Run full task lint')).not.toBeVisible();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Run full task lint')).toBeVisible();
+    // A summary that restates the description is not printed twice.
+    expect(screen.getAllByText('Run full task lint')).toHaveLength(1);
+    const shell = screen.getByText('export PATH=$HOME/bin:$PATH');
+    expect(shell).toHaveAttribute('data-shell', 'true');
+    expect(shell).toHaveAttribute('title', 'export PATH=$HOME/bin:$PATH\ngo build ./...');
+    expect(group).toHaveTextContent('1m 40s');
+  });
+
+  it('keeps a live group open with each agent on one line', () => {
+    renderTasks(
+      [
+        {
+          id: 'a',
+          kind: 'agent',
+          state: 'running',
+          description: 'Explore auth interceptors',
+          lastTool: 'Read',
+          lastPath: 'internal/interceptors/client_access.go',
+          toolUses: 14,
+        },
+        {
+          id: 'b',
+          kind: 'agent',
+          state: 'done',
+          description: 'Audit fixtures',
+          toolUses: 6,
+          totalTokens: 12_400,
+          durationMs: 40_000,
+        },
+        { id: 'c', kind: 'command', state: 'running', description: 'task lint' },
+      ],
+      true,
+    );
+
+    expect(screen.getByRole('status', { name: 'Delegated tasks' })).toBeVisible();
+    expect(screen.getByRole('button', { name: /2 agents · 1 command/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(screen.getByText('read interceptors/client_access.go')).toBeVisible();
+    expect(screen.getByText('14 tools')).toBeVisible();
+    expect(screen.getByText('6 tools · 12.4k tok · 40s')).toBeVisible();
+    expect(screen.getByText('waiting on 1 agent · 1 command')).toBeInTheDocument();
+  });
+
+  it('trims a failure summary that restates the command to its closing note', () => {
+    renderTasks([
+      {
+        ...command('a', 'go test ./internal/server/...', 95),
+        state: 'failed',
+        summary: 'Background command "go test ./internal/server/..." failed (exit code 1)',
+      },
+    ]);
+
+    const group = screen.getByRole('region', { name: 'Delegated tasks' });
+    expect(group).toHaveTextContent('FailedCommandgo test ./internal/server/...exit code 11m 35s');
+  });
+
+  it('names every unsettled state in the summary line', () => {
+    renderTasks([
+      { id: 'a', kind: 'agent', state: 'cancelled', description: 'Inspect a path' },
+      { id: 'b', kind: 'agent', state: 'unknown', description: 'Review the screen' },
+      { id: 'c', kind: 'command', state: 'unknown', description: 'npm test' },
+    ]);
+
+    expect(screen.getByRole('button', { name: /2 agents · 1 command/ })).toHaveTextContent(
+      '1 cancelled · 2 without a final update',
+    );
+  });
+
+  it('renders a single task as one line led by its kind', () => {
+    renderTasks([
+      {
+        id: 'a',
+        kind: 'agent',
+        state: 'failed',
+        description: 'Map API surface',
+        summary: 'Timed out',
+      },
+    ]);
+
+    expect(screen.queryByRole('button')).toBeNull();
+    const group = screen.getByRole('region', { name: 'Delegated tasks' });
+    expect(group).toHaveTextContent('FailedAgentMap API surfaceTimed out');
   });
 });

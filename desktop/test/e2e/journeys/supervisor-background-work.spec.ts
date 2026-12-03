@@ -43,29 +43,33 @@ test('background work stays visible between turns, across renderer reload and af
     await expect(supervisorComposer(page)).toBeVisible({ timeout: 60_000 });
     await chooseSupervisorModel(page);
     await sendSupervisorMessage(page, SUPERVISOR_E2E_MARKERS.backgroundWork);
-    let panel = page.getByRole('region', { name: 'Background work', exact: true });
-    await expect(panel).toContainText('1 monitor watching · 1 task running');
+    let chip = page.getByTestId('supervisor-background-chip');
+    await expect(chip).toHaveAccessibleName('Background work: 1 watching · 1 running');
     await expect(page.getByTestId('supervisor-status')).toHaveText(
       'Ready · 1 monitor watching · 1 task running',
     );
     await expect(supervisorRow(page)).toContainText('1 monitor watching');
     await sendSupervisorMessage(page, 'Continue the conversation');
     await expect(page.getByTestId('supervisor-status')).toHaveAttribute('data-lifecycle', 'idle');
-    await expect(panel).toContainText('Watch translation questions');
+    await expect(chip).toContainText('1 watching · 1 running');
     await page.reload();
-    panel = page.getByRole('region', { name: 'Background work', exact: true });
-    await expect(panel).toContainText('1 monitor watching · 1 task running');
+    chip = page.getByTestId('supervisor-background-chip');
+    await expect(chip).toContainText('1 watching · 1 running');
     await page.setViewportSize({ width: 760, height: 680 });
+    await chip.click();
+    const panel = page.getByRole('region', { name: 'Background work', exact: true });
     await panel.locator('summary').filter({ hasText: 'Watch translation questions' }).click();
     await expect(panel).toContainText('Schedule: every minute');
     await expect(panel).toContainText('Last confirmed');
     await expect(supervisorComposer(page)).toBeVisible();
-    const boxes = await Promise.all([panel.boundingBox(), supervisorComposer(page).boundingBox()]);
-    expect(boxes[0]!.y + boxes[0]!.height).toBeLessThan(boxes[1]!.y);
+    // The popover hangs upward from the chip and stays inside the window.
+    const boxes = await Promise.all([panel.boundingBox(), chip.boundingBox()]);
+    expect(boxes[0]!.y).toBeGreaterThanOrEqual(0);
+    expect(boxes[0]!.y + boxes[0]!.height).toBeLessThanOrEqual(boxes[1]!.y);
     await evidenceShot(handle, 'background-work-watching');
-    await panel.getByRole('button', { name: 'Ask to stop' }).click();
-    await expect(panel).not.toContainText('1 monitor watching');
-    await expect(panel).toContainText('1 task running');
+    await panel.getByRole('button', { name: 'Ask to stop Watch translation questions' }).click();
+    await expect(chip).not.toContainText('watching');
+    await expect(chip).toContainText('1 running');
     await panel.getByText('Recent activity (1)', { exact: true }).click();
     await expect(panel).toContainText('Stopped');
     await closeApp(handle);
@@ -74,12 +78,15 @@ test('background work stays visible between turns, across renderer reload and af
       traceName: 'supervisor-background-work-restarted',
     });
     page = handle.page;
-    panel = page.getByRole('region', { name: 'Background work', exact: true });
-    await expect(panel).toContainText('Interrupted', { timeout: 60_000 });
-    await expect(panel).toContainText('1 task needs attention');
-    await expect(panel).not.toContainText('1 task running');
-    await panel.locator('summary').filter({ hasText: 'Run test suite' }).click();
-    await expect(panel).toContainText('Session ended; execution is no longer confirmed');
+    chip = page.getByTestId('supervisor-background-chip');
+    await expect(chip).toContainText('1 needs attention', { timeout: 60_000 });
+    await expect(chip).not.toContainText('running');
+    await expect(chip).toHaveAttribute('data-state', 'interrupted');
+    await chip.click();
+    const restarted = page.getByRole('region', { name: 'Background work', exact: true });
+    await expect(restarted).toContainText('Interrupted');
+    await restarted.locator('summary').filter({ hasText: 'Run test suite' }).click();
+    await expect(restarted).toContainText('Session ended; execution is no longer confirmed');
     await evidenceShot(handle, 'background-work-interrupted');
   } finally {
     if (handle !== null) await closeApp(handle);

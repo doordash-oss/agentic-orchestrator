@@ -2493,6 +2493,9 @@ func (s *Session) observeTaskActivity(msg llm.SDKMessage) {
 		if msg.TaskStarted.Description != "" {
 			activity.Description = msg.TaskStarted.Description
 		}
+		if msg.TaskStarted.TaskType != "" {
+			activity.TaskType = msg.TaskStarted.TaskType
+		}
 		activity.State = llm.TaskActivityRunning
 	case msg.TaskProgress != nil:
 		if msg.TaskProgress.Description != "" {

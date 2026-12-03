@@ -17,6 +17,7 @@ limitations under the License.
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -34,7 +35,8 @@ import {
   friendlyToolName,
   type ConversationItem,
   type ConversationNoticeTone,
-  type SubagentActivity,
+  type DelegatedTask,
+  type DelegatedTaskKind,
 } from './conversation';
 
 const NEAR_BOTTOM_PX = 40;
@@ -140,11 +142,10 @@ function ActivityClock({
     Math.floor((now - (Number.isFinite(start) ? start : mountedAt)) / 1000),
   );
   const quiet = Math.max(0, Math.floor((now - (Number.isFinite(last) ? last : mountedAt)) / 1000));
-  const duration = (seconds: number) =>
-    seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
   return (
     <span className="conversation__activity-time" aria-live="off">
-      {duration(elapsed)} elapsed{quiet >= 30 ? ` · No new update for ${duration(quiet)}` : ''}
+      {formatDuration(elapsed)} elapsed
+      {quiet >= 30 ? ` · No new update for ${formatDuration(quiet)}` : ''}
     </span>
   );
 }
@@ -202,68 +203,218 @@ export function ActivityIndicator({
   );
 }
 
-function subagentDetail(agent: SubagentActivity): string {
-  if (agent.state === 'running') {
-    return agent.lastTool !== undefined && agent.lastTool !== ''
-      ? `using ${friendlyToolName(agent.lastTool)}`
-      : 'In progress';
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}
+
+function formatTokens(tokens: number): string {
+  if (tokens < 1000) return String(tokens);
+  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(tokens < 100_000 ? 1 : 0)}k`;
+  return `${(tokens / 1_000_000).toFixed(1)}M`;
+}
+
+const TASK_KINDS: readonly DelegatedTaskKind[] = ['agent', 'command', 'monitor'];
+
+const TASK_KIND_TITLES: Readonly<Record<DelegatedTaskKind, string>> = {
+  agent: 'Agent',
+  command: 'Command',
+  monitor: 'Monitor',
+};
+
+type DelegatedTaskState = DelegatedTask['state'];
+
+const TASK_MARKS: Readonly<Record<DelegatedTaskState, string>> = {
+  running: '●',
+  done: '✓',
+  failed: '✕',
+  cancelled: '‖',
+  unknown: '?',
+};
+
+const TASK_STATE_LABELS: Readonly<Record<DelegatedTaskState, string>> = {
+  running: 'Running',
+  done: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  unknown: 'No final update',
+};
+
+/** "2 agents · 1 command", in a stable kind order. */
+export function taskCounts(tasks: readonly DelegatedTask[]): string {
+  return TASK_KINDS.flatMap((kind) => {
+    const count = tasks.filter((task) => task.kind === kind).length;
+    if (count === 0) return [];
+    const noun = TASK_KIND_TITLES[kind].toLocaleLowerCase();
+    return [`${count} ${noun}${count === 1 ? '' : 's'}`];
+  }).join(' · ');
+}
+
+function taskSeconds(task: DelegatedTask): number | undefined {
+  if (task.durationMs !== undefined) return Math.round(task.durationMs / 1000);
+  if (task.startedAt === undefined || task.finishedAt === undefined) return undefined;
+  const span = Date.parse(task.finishedAt) - Date.parse(task.startedAt);
+  return Number.isFinite(span) && span >= 0 ? Math.round(span / 1000) : undefined;
+}
+
+/** Wall-clock span of a settled group: its tasks may have run in parallel. */
+function groupSeconds(tasks: readonly DelegatedTask[]): number | undefined {
+  const starts = tasks.map((task) => Date.parse(task.startedAt ?? ''));
+  const ends = tasks.map((task) => Date.parse(task.finishedAt ?? ''));
+  if ([...starts, ...ends].some((time) => !Number.isFinite(time))) {
+    const [only] = tasks;
+    return tasks.length === 1 && only !== undefined ? taskSeconds(only) : undefined;
   }
-  if (agent.state === 'unknown') return 'Turn ended without a final task update';
-  if (agent.summary?.trim()) return agent.summary.trim();
-  if (agent.state === 'failed') return 'Failed';
-  return agent.state === 'cancelled' ? 'Cancelled' : 'Finished';
+  return Math.round((Math.max(...ends) - Math.min(...starts)) / 1000);
 }
 
-function subagentTally(agents: SubagentActivity[]): string {
-  const running = agents.filter((agent) => agent.state === 'running').length;
-  const failed = agents.filter((agent) => agent.state === 'failed').length;
-  const unknown = agents.filter((agent) => agent.state === 'unknown').length;
-  const cancelled = agents.filter((agent) => agent.state === 'cancelled').length;
-  if (running > 0) return `${running} of ${agents.length} running`;
-  if (failed > 0) return `${failed} of ${agents.length} failed`;
-  if (unknown > 0) return `${unknown} status unavailable`;
-  return cancelled > 0 ? `${cancelled} of ${agents.length} cancelled` : 'all finished';
+/** The state that most needs the reader's eye leads the group. */
+function groupState(tasks: readonly DelegatedTask[]): DelegatedTaskState {
+  for (const state of ['running', 'failed', 'cancelled', 'unknown'] as const) {
+    if (tasks.some((task) => task.state === state)) return state;
+  }
+  return 'done';
 }
 
-function SubagentGroupCard({ agents }: { agents: SubagentActivity[] }) {
-  const live = agents.some((agent) => agent.state === 'running');
+function groupSuffix(tasks: readonly DelegatedTask[]): string {
+  if (groupState(tasks) === 'done') {
+    const seconds = groupSeconds(tasks);
+    return seconds === undefined ? '' : formatDuration(seconds);
+  }
+  return (['running', 'failed', 'cancelled', 'unknown'] as const)
+    .flatMap((state) => {
+      const count = tasks.filter((task) => task.state === state).length;
+      if (count === 0) return [];
+      return [state === 'unknown' ? `${count} without a final update` : `${count} ${state}`];
+    })
+    .join(' · ');
+}
+
+function taskLabel(task: DelegatedTask): string {
+  return task.description ?? task.taskType ?? 'Delegated task';
+}
+
+function normalized(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
+function shortPath(path: string): string {
+  return path.split(/[\\/]/).slice(-2).join('/');
+}
+
+function taskDetail(task: DelegatedTask): string {
+  if (task.state === 'running') {
+    if (task.kind === 'monitor') return 'watching';
+    if (task.lastTool === undefined) return '';
+    const tool = friendlyToolName(task.lastTool);
+    return task.lastPath === undefined ? `using ${tool}` : `${tool} ${shortPath(task.lastPath)}`;
+  }
+  if (task.state === 'unknown') return 'Turn ended without a final task update';
+  const summary = task.summary?.trim() ?? '';
+  // Providers often settle a task by restating its description; a failure
+  // keeps only the closing note, e.g. "(exit code 1)".
+  const label = normalized(taskLabel(task));
+  if (summary !== '' && !normalized(summary).includes(label)) return summary;
+  if (task.state === 'failed') return /\(([^()]+)\)\.?$/.exec(summary)?.[1] ?? 'Failed';
+  return task.state === 'cancelled' ? 'Cancelled' : '';
+}
+
+function taskMeta(task: DelegatedTask): string {
+  const seconds = task.state === 'running' ? undefined : taskSeconds(task);
+  const parts =
+    task.kind === 'agent'
+      ? [
+          task.toolUses === undefined
+            ? undefined
+            : `${task.toolUses} tool${task.toolUses === 1 ? '' : 's'}`,
+          task.totalTokens === undefined ? undefined : `${formatTokens(task.totalTokens)} tok`,
+        ]
+      : [];
+  if (seconds !== undefined) parts.push(formatDuration(seconds));
+  return parts.filter((part) => part !== undefined).join(' · ');
+}
+
+function TaskMark({ state }: { state: DelegatedTaskState }) {
   return (
-    <article
-      className="conversation__subagents"
-      aria-label="Sub-agent activity"
+    <span className="conversation__task-mark" data-state={state}>
+      <span aria-hidden="true">{TASK_MARKS[state]}</span>
+      <span className="sr-only">{TASK_STATE_LABELS[state]}</span>
+    </span>
+  );
+}
+
+function TaskLine({ task, lead }: { task: DelegatedTask; lead?: string }) {
+  const label = taskLabel(task);
+  const detail = taskDetail(task);
+  const meta = taskMeta(task);
+  const firstLine = label.split('\n', 1)[0] ?? label;
+  return (
+    <div className="conversation__task" data-state={task.state}>
+      <TaskMark state={task.state} />
+      {lead === undefined ? null : <strong className="conversation__task-kind">{lead}</strong>}
+      <span
+        className="conversation__task-label"
+        data-shell={task.kind === 'command' && /[|&;<>$=/\n]/.test(label)}
+        title={label}
+      >
+        {firstLine}
+      </span>
+      {detail === '' ? null : (
+        <span className="conversation__task-detail" title={detail}>
+          {detail}
+        </span>
+      )}
+      {meta === '' ? null : <span className="conversation__task-meta">{meta}</span>}
+    </div>
+  );
+}
+
+/**
+ * Delegated work as a compact tree: one line per task, folded to a single
+ * summary line once every task has settled.
+ */
+function TaskGroup({ tasks }: { tasks: DelegatedTask[] }) {
+  const listId = useId();
+  const live = tasks.some((task) => task.state === 'running');
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const open = expanded ?? live;
+  const suffix = groupSuffix(tasks);
+  const [only] = tasks;
+  return (
+    <section
+      className="conversation__tasks"
+      aria-label="Delegated tasks"
       role={live ? 'status' : undefined}
     >
-      <header className="conversation__subagents-header">
-        <span className="conversation__subagents-title">Sub-agents</span>
-        <span className="conversation__subagents-tally" data-live={live}>
-          {subagentTally(agents)}
-        </span>
-      </header>
-      <ul className="conversation__subagents-list">
-        {agents.map((agent) => (
-          <li key={agent.id} className="conversation__subagent" data-state={agent.state}>
-            <span className="conversation__subagent-lamp" aria-hidden="true" />
-            <div className="conversation__subagent-copy">
-              <span className="conversation__subagent-desc">
-                {agent.description ?? agent.taskType ?? 'Delegated task'}
-              </span>
-              <span className="conversation__subagent-detail">{subagentDetail(agent)}</span>
-            </div>
-            <span className="conversation__subagent-state">
-              {agent.state === 'done'
-                ? 'Completed'
-                : agent.state === 'running'
-                  ? 'Running'
-                  : agent.state === 'failed'
-                    ? 'Failed'
-                    : agent.state === 'unknown'
-                      ? 'No final update'
-                      : 'Cancelled'}
+      {tasks.length === 1 && only !== undefined ? (
+        <TaskLine task={only} lead={TASK_KIND_TITLES[only.kind]} />
+      ) : (
+        <>
+          <button
+            type="button"
+            className="conversation__tasks-summary"
+            aria-expanded={open}
+            aria-controls={listId}
+            onClick={() => setExpanded(!open)}
+          >
+            <TaskMark state={groupState(tasks)} />
+            <strong>{taskCounts(tasks)}</strong>
+            {suffix === '' ? null : <span className="conversation__tasks-suffix">{suffix}</span>}
+            <span className="conversation__tasks-chevron" aria-hidden="true">
+              ▶
             </span>
-          </li>
-        ))}
-      </ul>
-    </article>
+          </button>
+          <ul id={listId} className="conversation__tasks-tree" hidden={!open}>
+            {tasks.map((task) => (
+              <li key={task.id}>
+                <TaskLine task={task} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -515,8 +666,8 @@ export function ConversationTranscript({
   const rowsStartRef = useRef<HTMLSpanElement>(null);
   const stickToBottom = useRef(true);
   const lastItem = items.at(-1);
-  const runningAgents = items.flatMap((item) =>
-    item.kind === 'subagents' ? item.agents.filter((agent) => agent.state === 'running') : [],
+  const runningTasks = items.flatMap((item) =>
+    item.kind === 'tasks' ? item.tasks.filter((task) => task.state === 'running') : [],
   );
   const hasTrailing = trailing !== undefined && trailing !== null;
   const captureAnchor = usePrependAnchor(scrollRef, rowsStartRef, items[0]?.key, anchorPrepend);
@@ -618,8 +769,8 @@ export function ConversationTranscript({
           </article>
         ) : item.kind === 'file-change' ? (
           <FileChangeCard key={item.key} change={item.change} />
-        ) : item.kind === 'subagents' ? (
-          <SubagentGroupCard key={item.key} agents={item.agents} />
+        ) : item.kind === 'tasks' ? (
+          <TaskGroup key={item.key} tasks={item.tasks} />
         ) : item.kind === 'verdict' ? (
           <p key={item.key} className="conversation__verdict" data-outcome={item.outcome}>
             <span className="conversation__verdict-mark" aria-hidden="true">
@@ -655,12 +806,7 @@ export function ConversationTranscript({
         </div>
       ) : waiting && lastItem?.kind !== 'activity' ? (
         <ActivityIndicator
-          labels={(() => {
-            const running = runningAgents.length;
-            return running > 0
-              ? [`waiting on ${running} sub-agent${running === 1 ? '' : 's'}`]
-              : [];
-          })()}
+          labels={runningTasks.length > 0 ? [`waiting on ${taskCounts(runningTasks)}`] : []}
           startedAt={activityStartedAt}
           lastActivityAt={lastActivityAt}
           idleLabel={idleLabel}

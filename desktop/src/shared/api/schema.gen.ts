@@ -2655,9 +2655,11 @@ export interface components {
             task_type?: string;
             prompt?: string;
             last_tool_name?: string;
+            last_path?: string;
             status?: string;
             summary?: string;
             output_file?: string;
+            usage?: components["schemas"]["TaskActivityUsage"];
         };
         FileChange: {
             path?: string;
@@ -3276,6 +3278,8 @@ export interface components {
             tool_use_id?: string;
             child_session_id?: string;
             description?: string;
+            /** @description Provider task kind, e.g. local_agent, local_bash, or monitor. */
+            task_type?: string;
             /** @enum {string} */
             state: "running" | "completed" | "failed" | "cancelled";
             last_tool_name?: string;

@@ -16,9 +16,8 @@ limitations under the License.
 
 /**
  * Shared test helpers for seeding feature state on disk while the bundled
- * server is stopped. Extracted from journey specs to eliminate the
- * triplicated setFeatureStatus copies that drifted across lifecycle-passes,
- * bulk-resume-retry, and recovery-orphans specs. persistAppLogs and
+ * server is stopped. Extracted from journey specs so the setFeatureStatus
+ * copies that drifted across them share one implementation. persistAppLogs and
  * evidenceDir live in ./app and are re-exported here so journey specs keep a
  * single import surface without duplicating evidence-writing logic.
  */

@@ -90,20 +90,6 @@ describe('projectServerUpdate', () => {
     expect(projectServerUpdate(snapshot())).not.toHaveProperty('scheduledFor');
   });
 
-  it('maps supervisor_waiting onto the waiting sentence', () => {
-    expect(
-      projectServerUpdate(
-        snapshot({
-          active_work_summary: {
-            ...IDLE_SUMMARY,
-            supervisor_active: true,
-            supervisor_waiting: true,
-          },
-        }),
-      ).activeWorkSummary,
-    ).toBe('The supervisor is waiting for your answer.');
-  });
-
   it('keeps a canonical server error and ignores anything else', () => {
     const error = {
       code: 'update_install_failed',

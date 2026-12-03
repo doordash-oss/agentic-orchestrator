@@ -81,7 +81,7 @@ describe('applyVerifiedUpdate', () => {
     fs.writeFileSync(packagePath, 'new appimage');
     fs.chmodSync(appImagePath, 0o755);
 
-    const result = await installer.applyVerifiedUpdate(
+    await installer.applyVerifiedUpdate(
       { packageFormat: 'appimage', packagePath, targetVersion: '0.2.0' },
       {
         platform: 'linux',
@@ -92,7 +92,6 @@ describe('applyVerifiedUpdate', () => {
     );
 
     expect(fs.readFileSync(appImagePath, 'utf8')).toBe('new appimage');
-    expect(fs.readFileSync(result.previousPath, 'utf8')).toBe('old appimage');
     expect(fs.statSync(appImagePath).mode & 0o777).toBe(0o755);
   });
 

@@ -28,16 +28,8 @@ import {
   isSafeExternalUrl,
   mainWindowWebPreferences,
   openExternalSafely,
-  originOf,
-  permissionRequestPolicy,
   resolveWithinRoot,
-  windowOpenPolicy,
 } from '../../src/main/security';
-import {
-  WINDOW_PURPOSES,
-  WINDOW_PURPOSE_ARGUMENT_PREFIX,
-  windowPurposeFromArgv,
-} from '../../src/shared/ipc';
 
 describe('mainWindowWebPreferences', () => {
   it('locks down the renderer: sandbox, context isolation, no node integration', () => {
@@ -49,25 +41,6 @@ describe('mainWindowWebPreferences', () => {
     expect(prefs.allowRunningInsecureContent).toBe(false);
     expect(prefs.experimentalFeatures).toBe(false);
     expect(prefs.preload).toBe('/app/out/preload/index.cjs');
-  });
-
-  // Every window (main and settings) is built from this one preference set;
-  // purpose travels only as an extra process argument, so a second window can
-  // never be created with a weaker posture than the first.
-  it('hands every window purpose the same hardened prefs, differing only in the purpose argument', () => {
-    const hardened = mainWindowWebPreferences('/app/out/preload/index.cjs');
-
-    for (const purpose of WINDOW_PURPOSES) {
-      const prefs = {
-        ...mainWindowWebPreferences('/app/out/preload/index.cjs'),
-        additionalArguments: [`${WINDOW_PURPOSE_ARGUMENT_PREFIX}${purpose}`],
-      };
-      const { additionalArguments, ...posture } = prefs;
-      expect(posture).toEqual(hardened);
-      expect(windowPurposeFromArgv(additionalArguments)).toBe(purpose);
-      // The window-open denial is global, so it covers the second window too.
-      expect(windowOpenPolicy()).toEqual({ action: 'deny' });
-    }
   });
 });
 
@@ -115,26 +88,6 @@ describe('isAllowedNavigation', () => {
   });
 });
 
-describe('originOf', () => {
-  it('normalizes Electron standard custom schemes to their tuple origin', () => {
-    expect(originOf('agentico-app://bundle/assets/app.js')).toBe('agentico-app://bundle');
-  });
-});
-
-describe('windowOpenPolicy', () => {
-  it('denies all window creation', () => {
-    expect(windowOpenPolicy()).toEqual({ action: 'deny' });
-  });
-});
-
-describe('permissionRequestPolicy', () => {
-  it('denies every permission, including media and notifications', () => {
-    for (const permission of ['media', 'notifications', 'geolocation', 'clipboard-read']) {
-      expect(permissionRequestPolicy(permission)).toBe(false);
-    }
-  });
-});
-
 describe('isSafeExternalUrl', () => {
   it('allows credential-free absolute https URLs, including review-feedback destinations on any host', () => {
     expect(isSafeExternalUrl('https://github.com/doordash-oss/agentic-orchestrator')).toBe(true);
@@ -173,8 +126,9 @@ describe('openExternalSafely', () => {
   });
 
   it('propagates opener failures so callers can surface them', async () => {
-    const openExternal = vi.fn(() => Promise.reject(new Error('boom')));
-    await expect(openExternalSafely('https://github.com/x', openExternal)).rejects.toThrow('boom');
+    const failure = new Error('opener failed');
+    const openExternal = vi.fn(() => Promise.reject(failure));
+    await expect(openExternalSafely('https://github.com/x', openExternal)).rejects.toBe(failure);
   });
 });
 

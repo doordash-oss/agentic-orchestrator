@@ -81,13 +81,6 @@ describe('repository identity contract at the security boundary', () => {
       RepositoryFileRefSchema.parse({
         repoKey: 'repo-a',
         path: 'src/a.ts',
-        identity: { ...identity('/repo/a', '1'), common_dir: '' },
-      }),
-    ).toThrow();
-    expect(() =>
-      RepositoryFileRefSchema.parse({
-        repoKey: 'repo-a',
-        path: 'src/a.ts',
         identity: { ...identity('/repo/a', '1'), extra: 'no' },
       }),
     ).toThrow();

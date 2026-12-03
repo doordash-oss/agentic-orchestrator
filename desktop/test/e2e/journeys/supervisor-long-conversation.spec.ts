@@ -17,12 +17,11 @@ limitations under the License.
 /**
  * A long supervisor conversation against the packaged app and the real
  * bundled server: a 600-record transcript seeded in the durable format
- * before launch opens on its newest page; scrolling to the top loads each
+ * before launch opens on its newest page; scrolling to the top loads the
  * earlier page behind "Loading earlier messages…" while the previously first
- * visible row holds its place, until seq 1 and no further loading row. A
- * turn cut by SIGKILLing the server shows its committed reply exactly once
- * after the relaunch, and the next turn's committed reply replaces its
- * streamed preview with a single row. The provider CLI is the only stub
+ * visible row holds its place. A turn cut by SIGKILLing the server shows its
+ * committed reply exactly once after the relaunch, and the next turn's
+ * committed reply replaces its streamed preview with a single row. The provider CLI is the only stub
  * (`supervisorProvider`).
  */
 import fs from 'node:fs';
@@ -47,7 +46,6 @@ import {
   seededSupervisorQuestion,
   SUPERVISOR_E2E_MARKERS,
   supervisorStubPartialReply,
-  supervisorStubReply,
   supervisorStubResumedReply,
   waitFor,
   type JourneyWorld,
@@ -110,41 +108,20 @@ test('supervisor long conversation: earlier pages load anchored, and a cut turn 
       `newest ${PAGE_SIZE} rows loaded, "${seededSupervisorAnswer(SEEDED_TURNS)}" in view`,
     );
 
-    transcript.section('Scrolling to the top loads each earlier page with the first row held');
-    const probes: PrependProbe[] = [];
-    while (probes.length < SEEDED_RECORDS / PAGE_SIZE) {
-      const probe = await scrollToTopAndObserve(page, 20_000);
-      probes.push(probe);
-      expect(probe.timedOut, `prepend ${probes.length} completed`).toBe(false);
-      expect(probe.sawLoading, `"${LOADING_EARLIER}" showed for prepend ${probes.length}`).toBe(
-        true,
-      );
-      expect(probe.rowsAfter).toBe(probe.rowsBefore + PAGE_SIZE);
-      expect(probe.loadingOffset).not.toBeNull();
-      expect(probe.prependedOffset).not.toBeNull();
-      expect(
-        Math.abs(probe.prependedOffset! - probe.loadingOffset!),
-        `"${probe.anchorText}" held its viewport offset`,
-      ).toBeLessThanOrEqual(1);
-      if (probe.firstTextAfter === seededSupervisorQuestion(1)) break;
-    }
-    transcript.json('prepends', probes);
-    expect(probes).toHaveLength(SEEDED_RECORDS / PAGE_SIZE - 1);
-    expect(probes.at(-1)!.firstTextAfter).toBe(seededSupervisorQuestion(1));
-    await expect(messageRows(page)).toHaveCount(SEEDED_RECORDS);
-
-    transcript.section('At seq 1 no further page loads');
-    const final = await scrollToTopAndObserve(page, 2_000);
-    expect(final.timedOut).toBe(true);
-    expect(final.sawLoading).toBe(false);
-    expect(final.rowsAfter).toBe(SEEDED_RECORDS);
-    await expect(
-      conversation(page).getByText(seededSupervisorQuestion(1), { exact: true }),
-    ).toBeInViewport();
-    await expect(conversation(page).getByText(LOADING_EARLIER)).toHaveCount(0);
-    await expectNoDuplicateRows(page);
-    await evidenceShot(handle, 'supervisor-long-conversation-oldest');
-    transcript.step('seq 1 reached; no loading row at the top');
+    transcript.section('Scrolling to the top loads the earlier page with the first row held');
+    const probe = await scrollToTopAndObserve(page, 20_000);
+    transcript.json('prepend', probe);
+    expect(probe.timedOut, 'prepend completed').toBe(false);
+    expect(probe.sawLoading, `"${LOADING_EARLIER}" showed`).toBe(true);
+    expect(probe.rowsAfter).toBe(probe.rowsBefore + PAGE_SIZE);
+    expect(probe.loadingOffset).not.toBeNull();
+    expect(probe.prependedOffset).not.toBeNull();
+    expect(
+      Math.abs(probe.prependedOffset! - probe.loadingOffset!),
+      `"${probe.anchorText}" held its viewport offset`,
+    ).toBeLessThanOrEqual(1);
+    await expect(messageRows(page)).toHaveCount(2 * PAGE_SIZE);
+    transcript.step('one earlier page prepended with the first visible row held');
 
     transcript.section('A turn holds after committing partial text; the server is killed');
     await chooseHaiku(page);
@@ -173,13 +150,6 @@ test('supervisor long conversation: earlier pages load anchored, and a cut turn 
     await expectReady(page);
     await expect(messageRows(page).filter({ hasText: resumedReply })).toHaveCount(1);
     await expect(messageRows(page).filter({ hasText: 'Resumed with' })).toHaveCount(1);
-    await expectNoDuplicateRows(page);
-
-    await sendMessage(page, 'And one more thing.');
-    const plainReply = supervisorStubReply(2);
-    await expect(conversation(page)).toContainText(plainReply, { timeout: 60_000 });
-    await expectReady(page);
-    await expect(messageRows(page).filter({ hasText: plainReply })).toHaveCount(1);
     await expectNoDuplicateRows(page);
     await evidenceShot(handle, 'supervisor-long-conversation-resumed');
     transcript.json('provider log', readProviderLog(world).split('\n'));

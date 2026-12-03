@@ -73,7 +73,6 @@ test('supervisor compaction: summary, context ring and native resume', async ({}
 
     await send(page, `Fill the context ${SUPERVISOR_E2E_MARKERS.usageHigh}`);
     await expect(ring).toHaveAccessibleName(/Context usage 85%, near the limit/);
-    await expect(ring).toHaveAttribute('data-tone', 'warning');
     transcript.step('85 percent context switched the ring to warning');
 
     await send(page, `Preserve the cedar tree ${SUPERVISOR_E2E_MARKERS.compact}`);

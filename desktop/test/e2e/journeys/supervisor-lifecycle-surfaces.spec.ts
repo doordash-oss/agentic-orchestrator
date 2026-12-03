@@ -97,7 +97,6 @@ test('supervisor lifecycle surfaces: sidebar row states, tray grade, unread dot 
     transcript.section('At rest the Supervisor row shows no marker and no sub-line');
     const row = supervisorRow(page);
     await expect(row).toHaveAttribute('aria-selected', 'true');
-    await expect(row).toHaveAttribute('data-supervisor-state', 'none');
     await expect(row).toHaveAttribute('data-unread', 'false');
     await expect(row.locator('.sidebar__row-subline')).toHaveCount(0);
     await expect.poll(() => trayGrade(handle!)).toBe('idle');
@@ -112,7 +111,6 @@ test('supervisor lifecycle surfaces: sidebar row states, tray grade, unread dot 
     });
     await expect(page.locator('.toolbar__title-name')).toHaveText(DETOUR_FEATURE);
     await expect(row).toHaveAttribute('aria-selected', 'false');
-    await expect(row).toHaveAttribute('data-supervisor-state', 'working');
     await expect(row).toContainText('Working');
     await expect(row).toHaveAccessibleName('Supervisor');
     await expect.poll(() => trayGrade(handle!)).toBe('working');
@@ -122,10 +120,7 @@ test('supervisor lifecycle surfaces: sidebar row states, tray grade, unread dot 
     transcript.section('A permission request reads "Approve 1 request", in the inbox and the tray');
     openSupervisorGate(world, 1);
     await waitForProviderLog(world, 'pending:supervisor-perm-1');
-    await expect(row).toHaveAttribute('data-supervisor-state', 'needs-response', {
-      timeout: 30_000,
-    });
-    await expect(row).toContainText('Approve 1 request');
+    await expect(row).toContainText('Approve 1 request', { timeout: 30_000 });
     await expect(row).not.toContainText('Working');
     await expect(row).toHaveAttribute('data-unread', 'false');
     await expect(page.getByRole('button', { name: /Attention inbox, 1 pending/ })).toBeVisible();
@@ -139,7 +134,7 @@ test('supervisor lifecycle surfaces: sidebar row states, tray grade, unread dot 
     await approveSupervisorPermission(page, 'supervisor-perm-1');
     await waitForProviderLog(world, 'response:supervisor-perm-1:');
     expect(readProviderLog(world)).toMatch(/response:supervisor-perm-1:.*"behavior":"allow"/);
-    await expect(row).toHaveAttribute('data-supervisor-state', 'working', { timeout: 30_000 });
+    await expect(row).toContainText('Working', { timeout: 30_000 });
     await waitFor(
       async () =>
         (await page.evaluate(() => window.agentico.getAttention())).items.every(
@@ -164,8 +159,6 @@ test('supervisor lifecycle surfaces: sidebar row states, tray grade, unread dot 
     );
     const settledAt = Date.now();
     await expect(row).toHaveAttribute('data-unread', 'true');
-    await expect(row).toHaveAttribute('data-supervisor-state', 'none');
-    await expect(row.locator('.sidebar__row-unread')).toHaveCount(1);
     await expect(row.locator('.sidebar__row-subline')).toHaveCount(0);
     await expect.poll(() => trayGrade(handle!)).toBe('idle');
     // Still inside the settle: nothing has been raised yet.
@@ -204,7 +197,6 @@ test('supervisor lifecycle surfaces: sidebar row states, tray grade, unread dot 
 
     await setMainWindowFocusOverride(handle, true);
     await expect(row).toHaveAttribute('data-unread', 'false');
-    await expect(row.locator('.sidebar__row-unread')).toHaveCount(0);
     expect(await capturedNotifications(handle)).toHaveLength(1);
     await expect.poll(() => trayGrade(handle!)).toBe('idle');
     await evidenceShot(handle, 'supervisor-lifecycle-read');

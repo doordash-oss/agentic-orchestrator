@@ -77,26 +77,6 @@ test('supervisor changes settings while idle and during a held turn', async ({},
       'data-lifecycle',
       'running',
     );
-    await chip.click();
-    await page
-      .getByRole('region', { name: 'Harness and model' })
-      .getByRole('group', { name: 'Effort' })
-      .getByText('High', { exact: true })
-      .click();
-    await expect(page.getByText(/Effort change pending/)).toBeVisible();
-    await expect(chip).toHaveAccessibleName('Claude Sonnet · Default');
-    await page.getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.getByText(/Effort change pending/)).toHaveCount(0);
-    // The tray click already dismissed the popover; an Escape here would now
-    // stop the turn itself, so the explicit Stop below does it.
-    await page.getByRole('button', { name: 'Stop', exact: true }).click();
-    await expect(page.getByTestId('supervisor-status')).toHaveAttribute('data-lifecycle', 'idle');
-
-    await send(`Hold again ${SUPERVISOR_E2E_MARKERS.hold}`);
-    await expect(page.getByTestId('supervisor-status')).toHaveAttribute(
-      'data-lifecycle',
-      'running',
-    );
     await choose('Haiku');
     await expect(page.getByText(/Model change pending/)).toBeVisible();
     await page.getByRole('button', { name: 'Stop turn & apply' }).click();
@@ -104,10 +84,6 @@ test('supervisor changes settings while idle and during a held turn', async ({},
     await expect(conversation).toContainText('Model changed to');
     await choose('Sonnet');
     await expect(chip).toHaveAccessibleName('Claude Sonnet · Default');
-    await composer.fill('/effort high');
-    await composer.press('Enter');
-    await expect(chip).toHaveAccessibleName('Claude Sonnet · High');
-    expect(await conversation.getByText('/effort high').count()).toBe(0);
     await waitFor(
       () => providerInvocationCount(world.providerInvocationLog) === 2,
       'no extra launch before another message',

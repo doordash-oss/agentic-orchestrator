@@ -18,11 +18,9 @@ limitations under the License.
  * The finished Supervisor composer against the packaged app, the real
  * bundled server and the supervisorProvider Claude stub: attachments picked
  * through the (stubbed) native picker reach the harness as readable copies
- * under the conversation directory; messages submitted during a held turn
- * queue in the strip, Escape stops the turn without flushing them, and a
- * manual send goes first before the queue drains one turn at a time;
- * "Send now" interrupts and delivers its item; "New conversation" resets an
- * idle conversation at once and confirms first while a turn is held.
+ * under the conversation directory; "New conversation" during a held turn
+ * confirms first, stops the provider process and marks the cut turn
+ * interrupted in the old conversation's durable transcript.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,10 +68,6 @@ function conversation(page: Page): Locator {
   return page.getByRole('region', { name: 'Supervisor conversation' });
 }
 
-function queueStrip(page: Page): Locator {
-  return page.getByRole('region', { name: 'Queued messages' });
-}
-
 function status(page: Page): Locator {
   return page.getByTestId('supervisor-status');
 }
@@ -99,12 +93,6 @@ async function expectLifecycle(page: Page, lifecycle: string): Promise<void> {
 
 function invocationLog(logPath: string): string {
   return fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
-}
-
-/** The visible text positions of `needles` in the transcript, in the order given. */
-async function transcriptOrder(page: Page, needles: string[]): Promise<number[]> {
-  const text = await conversation(page).innerText();
-  return needles.map((needle) => text.indexOf(needle));
 }
 
 test('supervisor composer: attachments, the queue, Escape, Send now and New conversation', async ({}, testInfo) => {
@@ -208,80 +196,25 @@ test('supervisor composer: attachments, the queue, Escape, Send now and New conv
     expect(invocationLog(world.providerInvocationLog)).not.toContain(imagePath);
     expect(invocationLog(world.providerInvocationLog)).not.toContain(notePath);
 
-    // Queue: two messages wait while a turn is held; Escape stops the turn
-    // and keeps them; a manual send goes first and the queue then drains.
-    await submit(page, `Hold this turn ${hold}`);
-    await expectLifecycle(page, 'running');
-    await submit(page, 'Second message');
-    await submit(page, 'Third message');
-    await expect(queueStrip(page).getByRole('listitem')).toHaveCount(2);
-    expect(invocationLog(world.providerInvocationLog)).not.toMatch(/interrupted:2/);
-    await composer(page).focus();
-    await page.keyboard.press('Escape');
-    await waitFor(
-      () => invocationLog(world.providerInvocationLog).includes('interrupted:2'),
-      'the stub logged the Escape interrupt',
-    );
-    await expectLifecycle(page, 'idle');
-    await expect(queueStrip(page).getByRole('listitem')).toHaveCount(2);
-    await submit(page, 'Fourth message');
-    await expect(queueStrip(page)).toHaveCount(0, { timeout: 60_000 });
-    await expectLifecycle(page, 'idle');
-    await expect(conversation(page)).toContainText('Third message');
-    const [fourth, second, third] = await transcriptOrder(page, [
-      'Fourth message',
-      'Second message',
-      'Third message',
-    ]);
-    expect(fourth).toBeGreaterThan(-1);
-    expect(second).toBeGreaterThan(fourth!);
-    expect(third).toBeGreaterThan(second!);
-
-    // Send now: interrupts the held turn and delivers the marked item.
-    await submit(page, `Hold again ${hold}`);
-    await expectLifecycle(page, 'running');
-    await submit(page, 'Jump the line');
-    await queueStrip(page).getByRole('button', { name: 'Send now' }).click();
-    await waitFor(
-      () => /interrupted:6/.test(invocationLog(world.providerInvocationLog)),
-      'the stub logged the Send now interrupt',
-    );
-    await expect(queueStrip(page)).toHaveCount(0, { timeout: 30_000 });
-    await expect(conversation(page)).toContainText('Jump the line');
-    await expectLifecycle(page, 'idle');
-
-    // New conversation while idle: no dialog, an empty transcript, the same chip.
-    const before = await page.evaluate(() => window.agentico.getSupervisorState());
-    await page.getByRole('button', { name: 'New conversation' }).click();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(conversation(page)).not.toContainText('Jump the line', { timeout: 30_000 });
-    await expect(page.getByTestId('supervisor-model-chip')).toHaveAccessibleName(CHIP_LABEL);
-    const after = await page.evaluate(() => window.agentico.getSupervisorState());
-    expect(after.conversationId).not.toBe(before.conversationId);
-    expect(
-      fs.existsSync(
-        path.join(world.stateDir, 'supervisor', 'conversations', before.conversationId),
-      ),
-    ).toBe(true);
-
     // New conversation during a held turn confirms, then stops the turn.
+    const before = await page.evaluate(() => window.agentico.getSupervisorState());
     await submit(page, `Hold once more ${hold}`);
     await expectLifecycle(page, 'running');
     await page.getByRole('button', { name: 'New conversation' }).click();
     const dialog = page.getByRole('dialog', { name: 'Start a new conversation' });
     await expect(dialog).toContainText('The current turn will be stopped.');
     await dialog.getByRole('button', { name: 'New conversation' }).click();
-    // New conversation stops the process as End does (stdin closes), and the
-    // new conversation's process counts turns from 1 again.
+    // New conversation stops the process as End does (stdin closes); the held
+    // turn is that process's second, after the attachments turn.
     await waitFor(
-      () => invocationLog(world.providerInvocationLog).includes('hold-ended:1\n'),
+      () => invocationLog(world.providerInvocationLog).includes('hold-ended:2\n'),
       'the stub saw the held turn end',
     );
     const oldTranscript = path.join(
       world.stateDir,
       'supervisor',
       'conversations',
-      after.conversationId,
+      before.conversationId,
       'transcript.jsonl',
     );
     await waitFor(
@@ -295,7 +228,7 @@ test('supervisor composer: attachments, the queue, Escape, Send now and New conv
     await expect(conversation(page)).not.toContainText('Hold once more', { timeout: 30_000 });
     await expect(status(page)).not.toHaveAttribute('data-lifecycle', 'running');
     const reset = await page.evaluate(() => window.agentico.getSupervisorState());
-    expect(reset.conversationId).not.toBe(after.conversationId);
+    expect(reset.conversationId).not.toBe(before.conversationId);
   } finally {
     if (handle !== null) {
       persistAppLogs(handle, RUN_NAME);

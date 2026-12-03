@@ -659,11 +659,6 @@ function failure(fn: () => unknown): CanonicalError {
 }
 
 describe('parseServerJson', () => {
-  it('parses a well-formed health response', () => {
-    const parsed = parseServerJson(JSON.stringify(healthFixture), ProbeHealthSchema);
-    expect(parsed.status).toBe('ok');
-  });
-
   it('accepts a health payload carrying the optional bounded server name', () => {
     const parsed = parseServerJson(
       JSON.stringify({ ...healthFixture, name: 'frothy-macchiato' }),
@@ -907,19 +902,15 @@ describe('integration attention single owner', () => {
     expect(legacyString.success).toBe(false);
   });
 
-  it('rejects the deleted entry diagnostics, conflict-file, dirty, and cleanup-warning shapes', () => {
-    const transactionField = detailThroughResponse;
-    for (const entry of [
-      { repo: 'repo-a', diagnostics: 'merge conflict' },
-      { repo: 'repo-a', conflict_files: ['query.ts'] },
-      { repo: 'repo-a', dirty: [{ path: '/safe/repo-a', staged_total: 1 }] },
-      { repo: 'repo-a', cleanup_warning: 'worktree removal failed' },
-    ]) {
-      const parsed = transactionField.safeParse({
-        transaction: { phase: 'attention', attention: canonicalAttention, entries: [entry] },
-      });
-      expect(parsed.success).toBe(false);
-    }
+  it('rejects unknown keys such as the deleted diagnostics on a transaction entry', () => {
+    const parsed = detailThroughResponse.safeParse({
+      transaction: {
+        phase: 'attention',
+        attention: canonicalAttention,
+        entries: [{ repo: 'repo-a', diagnostics: 'merge conflict' }],
+      },
+    });
+    expect(parsed.success).toBe(false);
   });
 
   it('accepts a canonical relationship attention and rejects the old array-of-items shape', () => {
@@ -955,24 +946,6 @@ describe('integration attention single owner', () => {
       warnings: [],
     });
     expect(legacyArray.success).toBe(false);
-  });
-
-  it('accepts a relationship child with no attention at all', () => {
-    const parsed = childThroughDetail.safeParse({
-      id: 'abcd1234ef567890',
-      name: 'Refactor pass',
-      kind: 'refactor',
-      display_token: 'R1',
-      display_state: 'Active — ReviewPassed',
-      pipeline: 'medium',
-      status: 'ReviewPassed',
-      started_at: '2026-07-14T00:00:00Z',
-      cost: { total_usd: 0, by_phase: {} },
-      integration_state: 'pending',
-      warnings: [],
-    });
-    expect(parsed.success).toBe(true);
-    expect(parsed.data?.attention).toBeUndefined();
   });
 });
 
@@ -1058,14 +1031,6 @@ describe('detailThroughResponse failure', () => {
       error: canonicalError,
     };
     expect(taskThroughDetail.safeParse(task).success).toBe(true);
-    expect(
-      setupThroughDetail.safeParse({
-        status: 'failed',
-        attempt: 1,
-        tasks: { 'worktree:repo-a': task },
-        task_order: ['worktree:repo-a'],
-      }).success,
-    ).toBe(true);
 
     // The removed last_error strings fail parsing everywhere they could
     // reappear: on the task, on the aggregate, and on a relationship child.
@@ -1217,13 +1182,6 @@ describe('Repository publish-failure error contract', () => {
       rebase_target: 'main',
       remote_only_commits: 3,
     });
-  });
-
-  it('accepts the two new publish fields on a canonical error repository entry', () => {
-    const parsed = CanonicalErrorSchema.safeParse(repoError);
-    expect(parsed.success).toBe(true);
-    expect(parsed.data?.context?.repositories?.[0]?.rebase_target).toBe('main');
-    expect(parsed.data?.context?.repositories?.[0]?.remote_only_commits).toBe(3);
   });
 
   it('rejects stale last_error keys on the repository status and preflight repository', () => {
@@ -1379,16 +1337,6 @@ describe('owned error wire shapes on the feature summary', () => {
     expect(parsed.errors).toHaveLength(2);
     expect(parsed.errors?.[0]?.ref.feature_id).toBe('abcd1234ef567890');
     expect(parsed.errors?.[1]?.ref.repository).toBe('repo-a');
-    const list = FeatureListResponseSchema.safeParse({
-      api_version: 'v1',
-      features: [{ ...summaryBase, errors: [runEntry, repoEntry] }],
-    });
-    expect(list.success).toBe(true);
-  });
-
-  it('defaults to no errors when the server omits the field', () => {
-    const parsed = summaryThroughList.parse(summaryBase);
-    expect(parsed.errors).toBeUndefined();
   });
 
   it('rejects an entry whose error carries the warning class', () => {

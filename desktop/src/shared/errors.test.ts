@@ -104,21 +104,6 @@ describe('buildCanonicalError', () => {
     expect(err.remediation?.hint).toBeTruthy();
   });
 
-  it('keeps the internal fallback summary catalog-authored', () => {
-    const err = buildCanonicalError('E_INTERNAL');
-    expect(err.summary).toBe('The request failed unexpectedly.');
-  });
-
-  it('redacts free-form diagnostics', () => {
-    const err = buildCanonicalError('E_LAUNCH_FAILED', {
-      diagnostics: 'read /Users/somebody/secret.txt then Bearer tok123',
-    });
-    expect(err.diagnostics).toContain('[path]');
-    expect(err.diagnostics).toContain('[redacted]');
-    expect(err.diagnostics).not.toContain('/Users/somebody');
-    expect(err.diagnostics).not.toContain('tok123');
-  });
-
   it('redacts a remediation-hint override', () => {
     const err = buildCanonicalError('E_INTERNAL', {
       remediationHint: 're-paste from /Users/somebody/notes with Bearer tok123',

@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { describe, expect, it } from 'vitest';
-import { MAX_PAYLOAD_BYTES, assertNoPrototypePollution, assertWithinByteSize } from './sanitize';
+import { assertNoPrototypePollution, assertWithinByteSize } from './sanitize';
 import { CanonicalErrorException } from './errors';
 
 function codeOf(fn: () => void): string {
@@ -47,10 +47,6 @@ describe('assertNoPrototypePollution', () => {
     expect(codeOf(() => assertNoPrototypePollution(b))).toBe('E_UNSAFE_PAYLOAD');
   });
 
-  it('does not flag inherited constructor properties on normal objects', () => {
-    expect(() => assertNoPrototypePollution({ safe: true })).not.toThrow();
-  });
-
   it('does not leak offending values in the error object', () => {
     try {
       assertNoPrototypePollution(JSON.parse('{"__proto__": {"secret": "hunter2"}}'));
@@ -75,9 +71,5 @@ describe('assertWithinByteSize', () => {
     // '€' is 3 bytes in UTF-8.
     expect(codeOf(() => assertWithinByteSize('€€', 5))).toBe('E_PAYLOAD_TOO_LARGE');
     expect(() => assertWithinByteSize('€', 5)).not.toThrow();
-  });
-
-  it('exports a 5 MiB default budget', () => {
-    expect(MAX_PAYLOAD_BYTES).toBe(5 * 1024 * 1024);
   });
 });

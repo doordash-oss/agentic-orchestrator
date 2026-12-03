@@ -209,9 +209,16 @@ describe('ConfigService effort routing', () => {
   it('rejects an unknown chat default effort from the server', async () => {
     const { service } = makeService(() => ({
       status: 200,
-      body: { api_version: 'v1', chat_default_effort: { claude: 'impossible' } },
+      body: {
+        api_version: 'v1',
+        provider_order: ['claude'],
+        provider_models: { claude: [{ id: 'opus', display_name: 'Opus' }] },
+        phase_defaults: { implementation: 'opus' },
+        phase_provider_models: { implementation: { claude: ['opus'] } },
+        chat_default_effort: { claude: 'impossible' },
+      },
     }));
-    await expect(service.getModelCatalogue()).rejects.toThrow();
+    await expect(service.getModelCatalogue()).rejects.toThrow('E_MODEL_CATALOGUE');
   });
 
   it('refreshes one provider and converts the combined readiness and catalogue response', async () => {

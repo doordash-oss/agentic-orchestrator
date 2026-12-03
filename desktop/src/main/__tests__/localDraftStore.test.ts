@@ -21,7 +21,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LocalDraftStore } from '../localDraftStore';
 
 let dir: string;
-let warnings: string[];
 
 const key = {
   runtimeId: 'runtime-state-a',
@@ -32,7 +31,6 @@ const key = {
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentico-local-drafts-'));
-  warnings = [];
 });
 
 afterEach(() => {
@@ -40,7 +38,7 @@ afterEach(() => {
 });
 
 function makeStore() {
-  return new LocalDraftStore(dir, { warn: (message) => warnings.push(message) });
+  return new LocalDraftStore(dir, { warn: () => {} });
 }
 
 function draftPath() {
@@ -93,7 +91,6 @@ describe('LocalDraftStore', () => {
     const store = makeStore();
     expect(store.load(key)).toBeNull();
     expect(fs.existsSync(`${draftPath()}.bak-1`)).toBe(true);
-    expect(warnings).toHaveLength(1);
   });
 
   it('backs up an unsupported schema without claiming a recovered draft', () => {

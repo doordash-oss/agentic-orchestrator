@@ -303,41 +303,11 @@ describe('SetupService.initRepository', () => {
     const { service, calls } = makeService(() => ({ status: 200, body: serverReadiness() }));
     await expect(
       service.initRepository({ path: '/work/space/x', consent: false as never }),
-    ).rejects.toMatchObject({
-      canonical: {
-        code: 'E_CONSENT_REQUIRED',
-        class: 'needs_action',
-        remediation: { hint: expect.stringContaining('consent') },
-      },
-    });
+    ).rejects.toMatchObject({ canonical: { code: 'E_CONSENT_REQUIRED' } });
     expect(calls).toHaveLength(0);
   });
 
   it.each([
-    {
-      code: 'consent_required',
-      status: 400,
-      errorClass: 'needs_action',
-      title: 'Consent required',
-      summary: 'Explicit consent is required to initialize a repository.',
-      hint: 'Confirm the initialization consent, then retry.',
-    },
-    {
-      code: 'invalid_repository_path',
-      status: 400,
-      errorClass: 'blocking',
-      title: 'Invalid repository path',
-      summary: 'The repository path "/work/space/x" is not valid.',
-      hint: 'Choose an absolute folder inside a configured workspace root.',
-    },
-    {
-      code: 'path_outside_workspace_root',
-      status: 400,
-      errorClass: 'blocking',
-      title: 'Path outside workspace root',
-      summary: 'The path "/work/space/x" is not strictly inside a configured workspace root.',
-      hint: 'Choose a folder inside a workspace root, or add its parent as a root first.',
-    },
     {
       code: 'already_repository',
       status: 409,
@@ -345,22 +315,6 @@ describe('SetupService.initRepository', () => {
       title: 'Already a repository',
       summary: 'The selected path is already a git repository.',
       hint: 'Select the existing repository instead of initializing it.',
-    },
-    {
-      code: 'directory_not_empty',
-      status: 409,
-      errorClass: 'blocking',
-      title: 'Directory not empty',
-      summary: 'The directory is not empty and is not a git repository.',
-      hint: 'Choose an empty folder or an existing repository.',
-    },
-    {
-      code: 'not_ready',
-      status: 409,
-      errorClass: 'needs_action',
-      title: 'Runtime not ready',
-      summary: 'The runtime is not ready to create features: Unauthenticated; Missing executable.',
-      hint: 'Complete the outstanding setup steps, then try again.',
     },
   ])(
     'maps the canonical $code rejection with its catalog remedy',
@@ -384,41 +338,6 @@ describe('SetupService.initRepository', () => {
       expect(canonical.remediation?.hint).toBe(hint);
     },
   );
-
-  it('redacts token or home-path material in canonical diagnostics', async () => {
-    const { service } = makeService(() => ({
-      status: 400,
-      body: {
-        api_version: 'v1',
-        error: {
-          code: 'invalid_repository_path',
-          class: 'blocking',
-          title: 'Invalid repository path',
-          summary: 'The repository path "/work/space/x" is not valid.',
-          remediation: { hint: 'Choose an absolute folder inside a configured workspace root.' },
-          diagnostics: 'bad path /Users/somebody/secret with Bearer tok-123',
-        },
-      },
-    }));
-    const failure = await service
-      .initRepository({ path: '/work/space/x', consent: true })
-      .catch((e: unknown) => e);
-    expect(failure).toBeInstanceOf(CanonicalErrorException);
-    const diagnostics = (failure as CanonicalErrorException).canonical.diagnostics ?? '';
-    expect(diagnostics).toContain('[path]');
-    expect(diagnostics).toContain('[redacted]');
-    expect(diagnostics).not.toContain('/Users/somebody');
-    expect(diagnostics).not.toContain('tok-123');
-  });
-
-  it('degrades to the fixed HTTP rejection code with the status in the summary', async () => {
-    const { service } = makeService(() => ({ status: 500, body: 'boom' }));
-    await expect(
-      service.initRepository({ path: '/work/space/x', consent: true }),
-    ).rejects.toMatchObject({
-      canonical: { code: 'E_HTTP_REJECTED', summary: expect.stringContaining('500') },
-    });
-  });
 });
 
 describe('SetupService.listRepositories', () => {

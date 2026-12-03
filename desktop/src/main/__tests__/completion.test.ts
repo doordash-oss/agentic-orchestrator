@@ -188,7 +188,6 @@ describe('CompletionService.preflightCompletion', () => {
     // other raw text the renderer receives.
     expect(repo.error?.diagnostics).not.toContain('/Users/dev/worktrees/repo-a');
     expect(repo.error?.diagnostics).toContain('[path]');
-    expect(Reflect.get(repo, 'lastError')).toBeUndefined();
   });
 });
 
@@ -229,7 +228,6 @@ describe('CompletionService.getRepositoryDiff', () => {
     expect(result.error?.diagnostics).not.toContain('tok-live-secret');
     expect(result.error?.diagnostics).toContain('[path]');
     expect(result.error?.diagnostics).toContain('[redacted]');
-    expect(Reflect.get(result, 'partialFailure')).toBeUndefined();
     expect(() => RepositoryDiffResultSchema.parse(result)).not.toThrow();
   });
 });

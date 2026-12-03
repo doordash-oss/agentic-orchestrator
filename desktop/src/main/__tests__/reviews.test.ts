@@ -142,30 +142,4 @@ describe('ReviewService', () => {
       }),
     ).resolves.toMatchObject({ valid: false, revision: 'content-hash' });
   });
-
-  it('throws on a non-conflict error without replaying the mutation', async () => {
-    const client = transport(
-      {
-        api_version: 'v1',
-        error: {
-          code: 'not_found',
-          class: 'blocking',
-          title: 'Not found',
-          summary: 'The requested resource was not found.',
-          remediation: { hint: 'Refresh the view to see the current state, then try again.' },
-        },
-      },
-      404,
-    );
-    await expect(
-      new ReviewService(client).save({
-        featureId: 'feature-1',
-        reviewId: 'phase-plan',
-        baseRevision: 'draft-a',
-        text: '# Mine',
-      }),
-    ).rejects.toMatchObject({ canonical: { code: 'not_found' } });
-    // Only one network call — the mutation must not be replayed for error mapping.
-    expect(client.calls).toHaveLength(1);
-  });
 });

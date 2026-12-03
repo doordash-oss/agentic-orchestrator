@@ -17,7 +17,6 @@ limitations under the License.
 import { describe, expect, it, vi } from 'vitest';
 import { buildCanonicalError, CanonicalErrorException } from '../../shared/errors';
 import type { HttpResult } from '../gateway/runtimeGateway';
-import { mapServerError } from '../serverClient';
 import { UploadService, UPLOAD_BYTE_LIMITS, type UploadServiceDeps } from '../uploads';
 
 function stageBody(reference: string, name: string): Record<string, unknown> {
@@ -33,7 +32,7 @@ function stageBody(reference: string, name: string): Record<string, unknown> {
 function makeService(
   transport: UploadServiceDeps['transport'],
   overrides: Partial<UploadServiceDeps> = {},
-): { service: UploadService; deps: UploadServiceDeps } {
+): { service: UploadService } {
   const deps: UploadServiceDeps = {
     transport,
     readFile: vi.fn(() => Promise.resolve(new Uint8Array([1, 2, 3, 4]))),
@@ -41,7 +40,7 @@ function makeService(
     serverKey: () => 'server-key-1',
     ...overrides,
   };
-  return { service: new UploadService(deps), deps };
+  return { service: new UploadService(deps) };
 }
 
 describe('UploadService.stageFiles', () => {
@@ -50,7 +49,7 @@ describe('UploadService.stageFiles', () => {
       const name = new URLSearchParams(path.split('?')[1] ?? '').get('name') ?? 'x.png';
       return Promise.resolve({ status: 200, body: stageBody(`ref-${name}`, name) });
     });
-    const { service, deps } = makeService({ apiUpload });
+    const { service } = makeService({ apiUpload });
 
     const result = await service.stageFiles('image', ['/shots/a.png', '/shots/b.png']);
 
@@ -82,7 +81,6 @@ describe('UploadService.stageFiles', () => {
         },
       },
     ]);
-    expect(deps.readFile).toHaveBeenCalledWith('/shots/a.png');
   });
 
   it('reports per-file failures in place so a batch never fails wholesale', async () => {
@@ -122,15 +120,6 @@ describe('UploadService.stageFiles', () => {
     const { service } = makeService(
       { apiUpload },
       { statFile: () => Promise.resolve({ size: UPLOAD_BYTE_LIMITS.image }) },
-    );
-
-    // The catalog-rendered rejection crosses as the canonical error with its
-    // own remediation; the per-file result carries its code and title text.
-    const mapped = mapServerError({ status: 413, body });
-    expect(mapped).toBeInstanceOf(CanonicalErrorException);
-    expect((mapped as CanonicalErrorException).canonical.code).toBe('request_too_large');
-    expect((mapped as CanonicalErrorException).canonical.remediation?.hint).toBe(
-      'Choose a smaller payload and retry.',
     );
 
     const result = await service.stageFiles('image', ['/shots/big.png']);

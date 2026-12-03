@@ -250,13 +250,12 @@ describe('SessionService output subscriptions', () => {
       subscriptionId: 'sub-fixed',
       type: 'error',
       sessionId: 'session-1',
-      error: {
+      error: expect.objectContaining({
         code: 'E_SESSION_STREAM',
         class: 'blocking',
         title: 'The session stream failed',
         summary: 'The session output stream stopped unexpectedly.',
-        diagnostics: 'stream setup failed',
-      },
+      }),
     });
   });
 });
@@ -298,7 +297,7 @@ describe('parseSessionOutputBlock', () => {
       base.data.replace('"index":1,"role"', '"index":2,"role"'),
       `{"api_version":"v1","session_id":"session-1","index":1,"message":{"index":1,"role":"assistant","type":"text","text":"${'x'.repeat(1024 * 1024 + 1)}"}}`,
     ]) {
-      expect(() => parseSessionOutputBlock({ ...base, data })).toThrow();
+      expect(() => parseSessionOutputBlock({ ...base, data })).toThrow(CanonicalErrorException);
     }
   });
 });

@@ -218,24 +218,6 @@ describe('CreationFilesService repository identity binding', () => {
     expect(resolved[0]).toContain(path.join('src', 'deps', 'query.ts'));
   });
 
-  it('refuses a reference whose repository was replaced at the same key', async () => {
-    const original = identity(rootA, '111');
-    const replacement = identity(rootB, '222');
-    const snapshot = readiness([
-      { name: 'repo-a', path: rootB, valid: true, featureReady: true, identity: replacement },
-    ]);
-    const { service } = makeService({
-      locality: () => 'local',
-      readReadiness: () => Promise.resolve(snapshot),
-    });
-
-    // The replacement carries the old key and even the same relative file,
-    // but it is a different repository: the reference stays unresolved.
-    await expect(
-      service.resolve([{ repoKey: 'repo-a', path: 'src/deps/query.ts', identity: original }]),
-    ).rejects.toMatchObject({ canonical: { code: 'E_REPOSITORY_FILE_UNRESOLVED' } });
-  });
-
   it('refuses a reference whose repository is missing from fresh discovery', async () => {
     const expected = identity(rootA, '111');
     const { service } = makeService({

@@ -267,10 +267,9 @@ type replacementSeams struct {
 	// failure, and keeps serving the unchanged build.
 	failDrain func() bool
 	// rewriteServerClose rewrites the server-close outcome for the
-	// server-close and shutdown-mixed injections: a tolerable real
-	// deadline can be declared intolerable, a close failure synthesized,
-	// or an unrelated error joined onto the deadline. err/tolerable are
-	// the real outcome.
+	// server-close injection: a tolerable real deadline is declared
+	// intolerable, or a close failure synthesized. err/tolerable are the
+	// real outcome.
 	rewriteServerClose func(err error, tolerable bool) (error, bool)
 	// failStop reports an armed stop failure after the real stop succeeded
 	// and serving resources closed.

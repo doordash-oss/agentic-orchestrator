@@ -15,10 +15,13 @@
 package e2e
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/server"
@@ -190,6 +193,59 @@ func TestSupervisorStreamReplayIsBoundedAndPagingServesTheGap(t *testing.T) {
 	if reply.Kind != server.SupervisorRecordKindAssistant || recordText(reply) != want {
 		t.Fatalf("reply after seeding = %q, want %q", recordText(reply), want)
 	}
+}
+
+// TestSupervisorCorruptTranscriptRecoversAcrossRestart damages a complete
+// line mid-file while the server is down; the next boot keeps the valid
+// prefix, preserves the original and says so in the transcript.
+func TestSupervisorCorruptTranscriptRecoversAcrossRestart(t *testing.T) {
+	h := newSupervisorHarness(t, testutil.FakeClaudeInteractiveScriptBody())
+	h.chooseSettings()
+	for i := range 3 {
+		h.send(fmt.Sprintf("message %d", i+1), fmt.Sprintf("c%d", i+1))
+		h.waitLifecycle(server.SupervisorLifecycleIdle)
+	}
+	conversation := h.state().ConversationID
+	h.stopServer()
+	_ = h.coord.Close()
+
+	path := filepath.Join(h.conversationDir(conversation), "transcript.jsonl")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	lines[2] = []byte("{\"seq\":3,\"kind\":\"user\",\"data\":{\"text\":\n") // seq 3 of 6
+	original := bytes.Join(lines, nil)
+	if err := os.WriteFile(path, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+
+	st := h.state()
+	if st.Lifecycle != server.SupervisorLifecycleStopped || st.HeadSeq != 3 {
+		t.Fatalf("recovered state = %+v, want stopped with the 2-record prefix plus the marker", st)
+	}
+	page := h.transcript("")
+	markers := markerRecords(page, server.SupervisorMarkerTranscriptRecovered)
+	if len(markers) != 1 || markers[0].Seq != 3 || markers[0].Visibility != server.SupervisorVisibilityDisplayOnly {
+		t.Fatalf("recovered markers = %+v", markers)
+	}
+	copies, _ := filepath.Glob(path + ".corrupt-*")
+	if len(copies) != 1 {
+		t.Fatalf("preserved copies = %v", copies)
+	}
+	if preserved, _ := os.ReadFile(copies[0]); !bytes.Equal(preserved, original) {
+		t.Fatal("the preserved copy is not the untouched original")
+	}
+	text := markers[0].Marker.Text
+	if !strings.Contains(text, "4 transcript records after #2") || !strings.Contains(text, filepath.Base(copies[0])) {
+		t.Fatalf("marker text = %q", text)
+	}
+	if sent := h.send("after recovery", "c9"); !sent.Launched || sent.Record.Seq != 4 {
+		t.Fatalf("send after recovery = %+v", sent)
+	}
+	h.waitLifecycle(server.SupervisorLifecycleIdle)
 }
 
 // TestSupervisorProviderRecordsCarryDeterministicIDs checks the committed

@@ -1248,6 +1248,7 @@ describe('SupervisorPage harness switch', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Model' }));
     expect(within(dialog).getByRole('listbox', { name: 'Model' })).toBeVisible();
+    expect(within(dialog).getByRole('combobox', { name: 'Filter Model' })).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(within(dialog).queryByRole('listbox', { name: 'Model' })).toBeNull();
     expect(dialog).toBeVisible();

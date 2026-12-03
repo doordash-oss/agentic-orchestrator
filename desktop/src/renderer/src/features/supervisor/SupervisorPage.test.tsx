@@ -1192,7 +1192,7 @@ describe('SupervisorPage harness switch', () => {
     await user.click(screen.getByRole('button', { name: 'Switch to Codex…' }));
     const dialog = screen.getByRole('dialog', { name: 'Switch to Codex' });
     expect(within(dialog).getByText(/Sub-agents and background shells/)).toBeVisible();
-    expect(within(dialog).getByRole('combobox', { name: 'Model' })).toHaveValue('gpt-a');
+    expect(within(dialog).getByRole('button', { name: 'Model' })).toHaveTextContent('GPT A');
     await user.click(within(dialog).getByRole('button', { name: 'Switch' }));
     await waitFor(() =>
       expect(mock.api.updateSupervisorSettings).toHaveBeenCalledWith(
@@ -1234,6 +1234,26 @@ describe('SupervisorPage harness switch', () => {
         expect.objectContaining({ harness: 'codex', model: 'gpt-a', effort: 'medium' }),
       ),
     );
+  });
+
+  it('closes only the open model picker on Escape inside the switch dialog', async () => {
+    await renderPage(
+      { supervisorState: supervisorState({ settings: CHOSEN, headSeq: 2, lifecycle: 'idle' }) },
+      switchCatalogue,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('supervisor-model-chip'));
+    await user.click(screen.getByRole('button', { name: 'Switch to Codex…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Switch to Codex' });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Model' }));
+    expect(within(dialog).getByRole('listbox', { name: 'Model' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(within(dialog).queryByRole('listbox', { name: 'Model' })).toBeNull();
+    expect(dialog).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Switch to Codex' })).toBeNull();
   });
 
   it('routes a unique foreign /model match to confirmation', async () => {

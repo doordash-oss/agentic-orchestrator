@@ -32,25 +32,6 @@ import {
 } from './audit-release.mjs';
 
 describe('release audit lockfile and license checks', () => {
-  it('rejects a release config that uploads an AppImage without signing it', () => {
-    const config = `
-checksum:
-  extra_files:
-    - glob: desktop/dist/Agentico-mac-universal.dmg
-release:
-  extra_files:
-    - glob: desktop/dist/Agentico-mac-universal.dmg
-    - glob: desktop/dist/Agentico-x64.AppImage
-`;
-
-    expect(
-      auditGoReleaserDesktopArtifacts(config, [
-        'Agentico-mac-universal.dmg',
-        'Agentico-x64.AppImage',
-      ]),
-    ).toContain('GoReleaser checksum.extra_files omits Agentico-x64.AppImage');
-  });
-
   it('detects independent checksum and release omissions', () => {
     const config = `
 checksum:

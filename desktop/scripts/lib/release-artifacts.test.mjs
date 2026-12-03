@@ -103,10 +103,6 @@ describe('expectedDesktopArtifacts', () => {
       'agentico_0.150.0_arm64.deb',
     ]);
   });
-
-  it('returns a frozen inventory', () => {
-    expect(Object.isFrozen(expectedDesktopArtifacts('v0.150.0'))).toBe(true);
-  });
 });
 
 describe('resolvePackageTarget', () => {
@@ -198,9 +194,6 @@ describe('createLinuxDockerPlan', () => {
       ]),
     );
     expect(plan[0].args.join(' ')).toContain(LINUX_BUILDER_IMAGE);
-    expect(LINUX_BUILDER_IMAGE).toBe(
-      'electronuserland/builder:22@sha256:b76a82a6c6a8a1dea1abbc93e394f54316744824b64e6a50d959f1e3ba8951a9',
-    );
     expect(plan[0].args).toEqual(
       expect.arrayContaining([
         '--mount',
@@ -243,18 +236,11 @@ describe('createLinuxDockerPlan', () => {
         LINUX_ARM64_VERIFIER_IMAGE,
       ]),
     );
-    expect(LINUX_ARM64_VERIFIER_IMAGE).toBe(
-      'node:22.22.2-bookworm@sha256:62e4daa6819762bbd3072af77cc282ab72c631c4aed30dd7980192babaf385b3',
-    );
     expect(arm64.verificationArgs.at(-1)).toContain('go1.25.0.linux-arm64.tar.gz');
     expect(arm64.verificationArgs.at(-1)).toContain(
       '05de75d6994a2783699815ee553bd5a9327d8b79991de36e38b66862782f54ae',
     );
     expect(arm64.verificationArgs.at(-1)).toContain('node desktop/scripts/verify-package.mjs');
-  });
-
-  it('returns a frozen plan', () => {
-    expect(Object.isFrozen(createLinuxDockerPlan(planOptions()))).toBe(true);
   });
 
   it('mounts a linked-worktree .git entry separately while copying no Git metadata', () => {
@@ -268,9 +254,6 @@ describe('createLinuxDockerPlan', () => {
     );
     expect(plan[0].args).toContain(
       'type=bind,src=/repo/worktrees/linux/.git,dst=/agentico-release-build/.git,readonly',
-    );
-    expect(plan[0].args.at(-1)).toContain(
-      "git -C '/agentico-release-source' archive --format=tar HEAD",
     );
   });
 

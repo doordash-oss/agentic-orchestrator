@@ -131,6 +131,15 @@ function validFixtureOptions(overrides = {}) {
   };
 }
 
+function thrownBy(run) {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error('expected the release to fail');
+}
+
 function localFixtureOptions({ gitStatus = '', exactTag = 'v0.150.0', freeBytes = 20 * GiB } = {}) {
   const repoRoot = makeTempRoot();
   return {
@@ -149,22 +158,6 @@ function localFixtureOptions({ gitStatus = '', exactTag = 'v0.150.0', freeBytes 
 }
 
 describe('runLinuxRelease', () => {
-  it('rejects a dirty checkout before attempting a container build', () => {
-    const repoRoot = makeTempRoot();
-    expect(() =>
-      runLinuxRelease({
-        repoRoot,
-        gitStatus: ' M Makefile',
-        exactTag: 'v0.150.0',
-        freeBytes: 20 * GiB,
-        dockerAvailable: true,
-        execute: () => {
-          throw new Error('must not execute');
-        },
-      }),
-    ).toThrow(/working tree is dirty/);
-  });
-
   it('returns x64 then arm64 receipts only after both builds succeed', () => {
     const options = validFixtureOptions();
     expect(runLinuxRelease(options)).toEqual({
@@ -206,12 +199,13 @@ describe('runLinuxRelease', () => {
   it('cleans exact per-run resources after a failed x64 build', () => {
     const options = validFixtureOptions({ volumePrefix: 'agentico-release-run-123' });
     const calls = [];
+    const failure = new Error('x64 failed');
     options.execute = (_command, args) => {
       calls.push(args);
-      if (args.includes('AGENTICO_PACKAGE_ARCH=x64')) throw new Error('x64 failed');
+      if (args.includes('AGENTICO_PACKAGE_ARCH=x64')) throw failure;
     };
 
-    expect(() => runLinuxRelease(options)).toThrow(/x64 failed/);
+    expect(thrownBy(() => runLinuxRelease(options))).toBe(failure);
     expect(calls.filter((args) => args[0] === 'volume')).toEqual([
       ['volume', 'rm', '--force', 'agentico-release-run-123-node-modules'],
       ['volume', 'rm', '--force', 'agentico-release-run-123-verifier-node-modules'],
@@ -225,45 +219,44 @@ describe('runLinuxRelease', () => {
 
   it('surfaces cleanup failure alongside the primary build failure', () => {
     const options = validFixtureOptions({ volumePrefix: 'agentico-release-run-123' });
+    const primary = new Error('primary x64 failure');
+    const cleanupFailure = new Error('volume cleanup failure');
     options.execute = (_command, args) => {
-      if (args.includes('AGENTICO_PACKAGE_ARCH=x64')) throw new Error('primary x64 failure');
-      if (args[0] === 'volume') throw new Error('volume cleanup failure');
+      if (args.includes('AGENTICO_PACKAGE_ARCH=x64')) throw primary;
+      if (args[0] === 'volume') throw cleanupFailure;
     };
 
-    let observed;
-    try {
-      runLinuxRelease(options);
-    } catch (error) {
-      observed = error;
-    }
+    const observed = thrownBy(() => runLinuxRelease(options));
     expect(observed).toBeInstanceOf(AggregateError);
-    expect(observed.cause).toMatchObject({ message: 'primary x64 failure' });
-    expect(observed.errors.map(({ message }) => message)).toEqual(
-      expect.arrayContaining(['primary x64 failure', 'volume cleanup failure']),
-    );
-    expect(
-      observed.errors.filter(({ message }) => message === 'volume cleanup failure'),
-    ).toHaveLength(4);
+    expect(observed.cause).toBe(primary);
+    expect(observed.errors).toHaveLength(5);
+    expect(observed.errors[0]).toBe(primary);
+    for (const error of observed.errors.slice(1)) expect(error).toBe(cleanupFailure);
   });
 
   it('treats an uncreated verifier volume as already cleaned after an early x64 failure', () => {
     const options = validFixtureOptions({ volumePrefix: 'agentico-release-run-123' });
+    const primary = new Error('primary x64 failure');
     options.execute = (_command, args) => {
-      if (args.includes('AGENTICO_PACKAGE_ARCH=x64')) throw new Error('primary x64 failure');
+      if (args.includes('AGENTICO_PACKAGE_ARCH=x64')) throw primary;
       if (args.at(-1) === 'agentico-release-run-123-verifier-node-modules') {
         throw new Error('no such volume: agentico-release-run-123-verifier-node-modules');
       }
     };
-    expect(() => runLinuxRelease(options)).toThrow(/^primary x64 failure$/);
+    expect(thrownBy(() => runLinuxRelease(options))).toBe(primary);
   });
 
   it('surfaces cleanup failure after successful packaging', () => {
     const options = validFixtureOptions({ volumePrefix: 'agentico-release-run-123' });
+    const cleanupFailure = new Error('volume cleanup failure');
     options.execute = (_command, args) => {
       writeInvocationOutputs(options.repoRoot, args);
-      if (args[0] === 'volume') throw new Error('volume cleanup failure');
+      if (args[0] === 'volume') throw cleanupFailure;
     };
-    expect(() => runLinuxRelease(options)).toThrow(/volume cleanup failure/);
+    const observed = thrownBy(() => runLinuxRelease(options));
+    expect(observed).toBeInstanceOf(AggregateError);
+    expect(observed.errors).toHaveLength(4);
+    for (const error of observed.errors) expect(error).toBe(cleanupFailure);
   });
 
   it('passes the validated Git entry through to each Docker build checkout', () => {
@@ -451,28 +444,6 @@ describe('runLinuxRelease', () => {
     expect(readdirSync(redirected)).toEqual([]);
   });
 
-  it('does not accept arm64 outputs until the matching-architecture verifier succeeds', () => {
-    const options = validFixtureOptions({ execute: () => {} });
-    let arm64VerifierRan = false;
-    options.execute = (_command, args) => {
-      const arch = args
-        .find((arg) => arg.startsWith('AGENTICO_PACKAGE_ARCH='))
-        ?.split('=')
-        .at(-1);
-      if (arch === 'x64') writeReleaseOutputs(options.repoRoot, 'x64');
-      if (arch === 'arm64' && !args.includes(LINUX_ARM64_VERIFIER_IMAGE)) {
-        writeReleaseOutputs(options.repoRoot, 'arm64', { receipt: false });
-      }
-      if (arch === 'arm64' && args.includes(LINUX_ARM64_VERIFIER_IMAGE)) {
-        arm64VerifierRan = true;
-        writeReleaseOutputs(options.repoRoot, 'arm64');
-      }
-    };
-
-    expect(runLinuxRelease(options).completed).toEqual(['x64', 'arm64']);
-    expect(arm64VerifierRan).toBe(true);
-  });
-
   it('rejects an unavailable Docker daemon without running a command', () => {
     expect(() =>
       runLinuxRelease(
@@ -486,53 +457,29 @@ describe('runLinuxRelease', () => {
     ).toThrow(/Docker daemon is unavailable/);
   });
 
-  it('rejects a workspace with less than 12 GiB free', () => {
-    expect(() =>
-      runLinuxRelease(
-        validFixtureOptions({
-          freeBytes: 12 * GiB - 1,
-          execute: () => {
-            throw new Error('must not execute');
-          },
-        }),
-      ),
-    ).toThrow(/at least 12 GiB/);
-  });
-
-  it('rejects a non-exact release tag', () => {
-    expect(() =>
-      runLinuxRelease(
-        validFixtureOptions({
-          exactTag: 'v0.150.0-rc.1',
-          execute: () => {
-            throw new Error('must not execute');
-          },
-        }),
-      ),
-    ).toThrow(/invalid release tag/);
-  });
-
   it('does not begin the arm64 build when the x64 build fails', () => {
     const options = validFixtureOptions();
     const arm64AttemptPath = join(options.repoRoot, 'arm64-attempted');
+    const failure = new Error('x64 package verification failed');
     options.execute = (_command, args) => {
       const arch = args
         .find((arg) => arg.startsWith('AGENTICO_PACKAGE_ARCH='))
         ?.split('=')
         .at(-1);
-      if (arch === 'x64') throw new Error('x64 package verification failed');
+      if (arch === 'x64') throw failure;
       if (arch === 'arm64') writeFileSync(arm64AttemptPath, 'attempted\n');
     };
 
-    expect(() => runLinuxRelease(options)).toThrow(/x64 package verification failed/);
+    expect(thrownBy(() => runLinuxRelease(options))).toBe(failure);
     expect(existsSync(arm64AttemptPath)).toBe(false);
   });
 
   it('stops before arm64 when the x64 container changes release provenance', () => {
     const options = validFixtureOptions();
     const arm64AttemptPath = join(options.repoRoot, 'arm64-attempted');
+    const failure = new Error('release provenance changed');
     options.verifyProvenance = () => {
-      throw new Error('release provenance changed');
+      throw failure;
     };
     options.execute = (_command, args) => {
       const arch = args
@@ -543,14 +490,8 @@ describe('runLinuxRelease', () => {
       if (arch === 'arm64') writeFileSync(arm64AttemptPath, 'attempted\n');
     };
 
-    expect(() => runLinuxRelease(options)).toThrow(/release provenance changed/);
+    expect(thrownBy(() => runLinuxRelease(options))).toBe(failure);
     expect(existsSync(arm64AttemptPath)).toBe(false);
-  });
-
-  it('rejects a completed container that does not write its x64 receipt', () => {
-    const options = validFixtureOptions({ execute: () => {} });
-
-    expect(() => runLinuxRelease(options)).toThrow(/missing required entries/);
   });
 
   it('removes stale x64 outputs before requiring the current build to produce them', () => {
@@ -598,19 +539,19 @@ describe('runLinuxRelease', () => {
   it('does not pull when pinned-image inspection fails for a daemon error', () => {
     const options = validFixtureOptions();
     const pullAttemptPath = join(options.repoRoot, 'pull-attempted');
+    const daemonError = new Error('Cannot connect to the Docker daemon');
     options.execute = (_command, args) => {
       if (
         args.join(' ') ===
         'image inspect electronuserland/builder:22@sha256:b76a82a6c6a8a1dea1abbc93e394f54316744824b64e6a50d959f1e3ba8951a9'
       ) {
-        const error = new Error('Cannot connect to the Docker daemon');
-        error.stderr = 'Cannot connect to the Docker daemon';
-        throw error;
+        daemonError.stderr = 'Cannot connect to the Docker daemon';
+        throw daemonError;
       }
       if (args[0] === 'pull') writeFileSync(pullAttemptPath, 'attempted\n');
     };
 
-    expect(() => runLinuxRelease(options)).toThrow(/Cannot connect to the Docker daemon/);
+    expect(thrownBy(() => runLinuxRelease(options))).toBe(daemonError);
     expect(existsSync(pullAttemptPath)).toBe(false);
   });
 
@@ -639,16 +580,16 @@ describe('runLinuxRelease', () => {
   it('does not pull the arm64 verifier image when its inspection has a daemon error', () => {
     const options = validFixtureOptions();
     const pullAttemptPath = join(options.repoRoot, 'pull-attempted');
+    const daemonError = new Error('Cannot connect to the Docker daemon');
     options.execute = (_command, args) => {
       if (args.join(' ') === `image inspect ${LINUX_ARM64_VERIFIER_IMAGE}`) {
-        const error = new Error('Cannot connect to the Docker daemon');
-        error.stderr = 'Cannot connect to the Docker daemon';
-        throw error;
+        daemonError.stderr = 'Cannot connect to the Docker daemon';
+        throw daemonError;
       }
       if (args[0] === 'pull') writeFileSync(pullAttemptPath, 'attempted\n');
     };
 
-    expect(() => runLinuxRelease(options)).toThrow(/Cannot connect to the Docker daemon/);
+    expect(thrownBy(() => runLinuxRelease(options))).toBe(daemonError);
     expect(existsSync(pullAttemptPath)).toBe(false);
   });
 

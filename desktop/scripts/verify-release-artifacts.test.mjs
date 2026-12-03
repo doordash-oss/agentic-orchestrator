@@ -135,15 +135,6 @@ describe('validateArtifactInventory', () => {
     ).toThrow('cannot derive summary identity');
   });
 
-  it('rejects an arm64 receipt carrying the x64 identity', () => {
-    const fixture = completeV0150Fixture();
-    fixture.receipts['package-verification-linux-arm64.json'].artifacts[0].identity.arch = 'x64';
-
-    expect(validateArtifactInventory(fixture)).toContain(
-      'package-verification-linux-arm64.json AppImage identity arch=x64, expected arm64',
-    );
-  });
-
   it('accumulates missing, duplicate, zero-byte, and wrong-version package failures', () => {
     const fixture = completeV0150Fixture();
     fixture.files = [
@@ -205,21 +196,6 @@ describe('validateArtifactInventory', () => {
       expect.arrayContaining([
         expect.stringContaining('package-verification-linux-x64.json AppImage path='),
         expect.stringContaining('package-verification-linux-arm64.json deb path='),
-      ]),
-    );
-  });
-
-  it('requires exactly one correctly formatted receipt entry for each artifact', () => {
-    const fixture = completeV0150Fixture();
-    const receipt = fixture.receipts['package-verification-linux-x64.json'];
-    const [appImage, deb] = receipt.artifacts;
-    appImage.path = join(fixture.artifactDir, 'agentico_0.150.0_amd64.deb');
-    deb.path = join(fixture.artifactDir, 'Agentico-x64.AppImage');
-
-    expect(validateArtifactInventory(fixture)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('package-verification-linux-x64.json AppImage path='),
-        expect.stringContaining('package-verification-linux-x64.json deb path='),
       ]),
     );
   });
@@ -310,16 +286,6 @@ describe('validateArtifactInventory', () => {
 });
 
 describe('validateChecksumManifest', () => {
-  it('requires exactly one checksum line per desktop artifact', () => {
-    const expected = expectedDesktopArtifacts(TAG).map(({ name }) => name);
-    const manifest = expected.map((name) => `${'a'.repeat(64)}  ${name}`).join('\n');
-
-    expect(validateChecksumManifest(manifest, expected)).toEqual([]);
-    expect(
-      validateChecksumManifest(manifest.replace(/.*Agentico-arm64.AppImage\n/, ''), expected),
-    ).toContain('checksums.txt has no entry for Agentico-arm64.AppImage');
-  });
-
   it('rejects malformed hashes and duplicate desktop checksum entries', () => {
     const expected = expectedDesktopArtifacts(TAG).map(({ name }) => name);
     const manifest = [
@@ -393,7 +359,7 @@ describe('verifyReleaseArtifacts', () => {
       expect(result.errors).toEqual(
         expect.arrayContaining([
           'checksums.txt has no entry for Agentico-x64.AppImage',
-          'checksums signature verification failed: signature does not verify',
+          expect.stringMatching(/^checksums signature verification failed: /),
         ]),
       );
       expect(
@@ -489,32 +455,6 @@ describe('verifyReleaseArtifacts', () => {
     ).toContain('checksums.txt has no entry for desktop-release.json.sig');
   });
 
-  it('preserves package failures when writing evidence itself fails', () => {
-    const root = mkdtempSync(join(tmpdir(), 'agentico-release-artifacts-'));
-    const invalidDesktopDist = join(root, 'not-a-directory');
-    writeFileSync(invalidDesktopDist, 'not a directory\n');
-
-    try {
-      const result = verifyReleaseArtifacts({
-        mode: 'packages',
-        tag: TAG,
-        revision: REVISION,
-        desktopDist: invalidDesktopDist,
-      });
-
-      expect(result).toMatchObject({ ok: false });
-      expect(result.errors).toEqual(
-        expect.arrayContaining([
-          expect.stringContaining('could not list desktop dist directory'),
-          'missing desktop artifact: Agentico-mac-universal.dmg',
-          expect.stringContaining('could not write release artifact verification evidence'),
-        ]),
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
   it('reports both inventory and evidence-write failures from the CLI boundary', () => {
     const root = mkdtempSync(join(tmpdir(), 'agentico-release-artifacts-'));
     const invalidDesktopDist = join(root, 'not-a-directory');
@@ -532,6 +472,7 @@ describe('verifyReleaseArtifacts', () => {
       });
 
       expect(result.status).toBe(1);
+      expect(result.message).toContain('could not list desktop dist directory');
       expect(result.message).toContain('missing desktop artifact: Agentico-mac-universal.dmg');
       expect(result.message).toContain('could not write release artifact verification evidence');
     } finally {

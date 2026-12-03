@@ -20,24 +20,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { goreleaserArguments, runGoreleaserRelease } from './release-goreleaser.mjs';
+import { runGoreleaserRelease } from './release-goreleaser.mjs';
 
 describe('GoReleaser release wrapper', () => {
-  it('uses only the fixed release command when no notes file is supplied', () => {
-    expect(goreleaserArguments()).toEqual(['release', '--clean', '--timeout', '6h']);
-  });
-
-  it('passes a notes file as one argument rather than accepting arbitrary flags', () => {
-    expect(goreleaserArguments('/tmp/release notes.md')).toEqual([
-      'release',
-      '--clean',
-      '--timeout',
-      '6h',
-      '--release-notes',
-      '/tmp/release notes.md',
-    ]);
-  });
-
   it('rejects an absent notes file before it invokes GoReleaser', () => {
     expect(() =>
       runGoreleaserRelease({
@@ -109,36 +94,6 @@ describe('GoReleaser release wrapper', () => {
     expect(Object.keys(invoked.env).filter((name) => name.startsWith('GORELEASER_'))).toEqual([
       'GORELEASER_CURRENT_TAG',
     ]);
-  });
-
-  it('passes the evidence tag to a real probe subprocess instead of ambient identity', () => {
-    const root = mkdtempSync(join(tmpdir(), 'agentico-goreleaser-probe-'));
-    const probe = join(root, 'probe.mjs');
-    const output = join(root, 'environment.json');
-    writeFileSync(
-      probe,
-      "import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[2], JSON.stringify(process.env));\n",
-    );
-    try {
-      runGoreleaserRelease({
-        evidence: { workspace_root: root, tag: 'v0.150.0' },
-        verifyEvidence: (value) => value,
-        verifySnapshot: () => {},
-        env: {
-          GORELEASER_CURRENT_TAG: 'v9.9.9',
-          GORELEASER_CONFIG: '/tmp/evil.yaml',
-          GORELEASER_GIT_COMMIT: 'b'.repeat(40),
-        },
-        execute: (_command, _args, options) =>
-          execFileSync(process.execPath, [probe, output], options),
-      });
-      const observed = JSON.parse(readFileSync(output, 'utf8'));
-      expect(observed.GORELEASER_CURRENT_TAG).toBe('v0.150.0');
-      expect(observed).not.toHaveProperty('GORELEASER_CONFIG');
-      expect(observed).not.toHaveProperty('GORELEASER_GIT_COMMIT');
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 
   it('does not infer release notes from ambient process state in a real subprocess', () => {

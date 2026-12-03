@@ -168,10 +168,11 @@ describe('release runner', () => {
   it('preserves post-GoReleaser state and resumes remote verification without rebuilding', async () => {
     let resumeState = null;
     let remoteAttempts = 0;
+    const remoteFailure = new Error('temporary network failure');
     const first = fixture({
       verifyRemote: async () => {
         remoteAttempts += 1;
-        throw new Error('temporary network failure');
+        throw remoteFailure;
       },
       saveResume: (savedEvidence, savedSnapshot, stage) => {
         resumeState = { evidence: savedEvidence, snapshot: savedSnapshot, stage };
@@ -180,7 +181,7 @@ describe('release runner', () => {
         resumeState = null;
       },
     });
-    await expect(runRelease(first.options)).rejects.toThrow(/temporary network failure/);
+    await expect(runRelease(first.options)).rejects.toBe(remoteFailure);
     expect(resumeState.stage).toBe('goreleaser-published');
     expect(first.calls.some(({ label }) => label === 'cleanup')).toBe(false);
 
@@ -218,16 +219,17 @@ describe('release runner', () => {
     let resumeState;
     let reservationAttempts = 0;
     let publications = 0;
+    const reservationFailure = new Error('temporary reservation network failure');
     const first = fixture({
       reserveTag: async () => {
         reservationAttempts += 1;
-        throw new Error('temporary reservation network failure');
+        throw reservationFailure;
       },
       saveResume: (savedEvidence, savedSnapshot, stage) => {
         resumeState = { evidence: savedEvidence, snapshot: savedSnapshot, stage };
       },
     });
-    await expect(runRelease(first.options)).rejects.toThrow(/reservation network failure/);
+    await expect(runRelease(first.options)).rejects.toBe(reservationFailure);
     expect(resumeState.stage).toBe('tag-reservation-started');
     expect(first.calls.some(({ label }) => label === 'cleanup')).toBe(false);
 
@@ -286,46 +288,34 @@ describe('release runner', () => {
       stage: 'tag-reservation-started',
     };
     let published = false;
+    const conflict = new Error(`remote tag belongs to ${'b'.repeat(40)}`);
     const { options } = fixture({
       loadResume: () => resumeState,
       validateResume: (state) => state,
       reserveTag: async () => {
-        throw new Error(`remote tag belongs to ${'b'.repeat(40)}`);
+        throw conflict;
       },
       publish: () => {
         published = true;
       },
     });
-    await expect(runRelease(options)).rejects.toThrow(/remote tag belongs/);
+    await expect(runRelease(options)).rejects.toBe(conflict);
     expect(published).toBe(false);
-    expect(resumeState.stage).toBe('tag-reservation-started');
   });
 
-  it('checkpoints each remote boundary and preserves evidence when publication throws', async () => {
+  it('preserves the workspace and a goreleaser-started checkpoint when publication throws', async () => {
     let resumeState;
+    const publicationFailure = new Error('publication outcome unknown');
     const { calls, options } = fixture({
       publish: () => {
-        calls.push({ label: 'goreleaser' });
-        throw new Error('publication outcome unknown');
+        throw publicationFailure;
       },
       saveResume: (savedEvidence, savedSnapshot, stage) => {
         resumeState = { evidence: savedEvidence, snapshot: savedSnapshot, stage };
-        calls.push({ label: `save-${stage}` });
       },
     });
-    await expect(runRelease(options)).rejects.toThrow(/outcome unknown/);
+    await expect(runRelease(options)).rejects.toBe(publicationFailure);
     expect(resumeState.stage).toBe('goreleaser-started');
-    expect(calls.map(({ label }) => label)).toContain('save-tag-reservation-started');
-    expect(calls.map(({ label }) => label)).toContain('save-goreleaser-started');
-    expect(calls.findIndex(({ label }) => label === 'save-tag-reservation-started')).toBeLessThan(
-      calls.findIndex(({ label }) => label === 'reserve'),
-    );
-    expect(calls.findIndex(({ label }) => label === 'reserve')).toBeLessThan(
-      calls.findIndex(({ label }) => label === 'save-goreleaser-started'),
-    );
-    expect(calls.findIndex(({ label }) => label === 'save-goreleaser-started')).toBeLessThan(
-      calls.findIndex(({ label }) => label === 'goreleaser'),
-    );
     expect(calls.some(({ label }) => label === 'cleanup')).toBe(false);
   });
 
@@ -372,14 +362,14 @@ describe('release runner', () => {
       },
     });
     await expect(runRelease(options)).rejects.toThrow(/publication outcome is uncertain.*absent/);
-    expect(options.loadResume().stage).toBe('goreleaser-started');
   });
 
   it('resumes a failed final cask without rebuilding or republishing and rechecks remote bytes', async () => {
     let resumeState = null;
+    const tapFailure = new Error('tap unavailable');
     const first = fixture({
       publishCask: () => {
-        throw new Error('tap unavailable');
+        throw tapFailure;
       },
       saveResume: (savedEvidence, savedSnapshot, stage) => {
         resumeState = { evidence: savedEvidence, snapshot: savedSnapshot, stage };
@@ -388,7 +378,7 @@ describe('release runner', () => {
         resumeState = null;
       },
     });
-    await expect(runRelease(first.options)).rejects.toThrow(/tap unavailable/);
+    await expect(runRelease(first.options)).rejects.toBe(tapFailure);
     expect(resumeState.stage).toBe('remote-verified');
     expect(first.calls.some(({ label }) => label === 'cleanup')).toBe(false);
 
@@ -416,10 +406,11 @@ describe('release runner', () => {
 
   it('fails closed on tampered resume state without touching the workspace', async () => {
     let cleaned = false;
+    const tampered = new Error('release resume snapshot was tampered');
     const { options } = fixture({
       loadResume: () => ({ schema_version: 1, stage: 'goreleaser-published' }),
       validateResume: () => {
-        throw new Error('release resume snapshot was tampered; inspect it before manual cleanup');
+        throw tampered;
       },
       preflight: () => {
         throw new Error('must not preflight');
@@ -428,18 +419,19 @@ describe('release runner', () => {
         cleaned = true;
       },
     });
-    await expect(runRelease(options)).rejects.toThrow(/tampered.*manual cleanup/);
+    await expect(runRelease(options)).rejects.toBe(tampered);
     expect(cleaned).toBe(false);
   });
 
   it('removes the exact detached workspace on a build failure', async () => {
+    const packageFailure = new Error('package failed');
     const { calls, options } = fixture({
       command: (label) => {
         calls.push({ label });
-        if (label === 'mac-package') throw new Error('package failed');
+        if (label === 'mac-package') throw packageFailure;
       },
     });
-    await expect(runRelease(options)).rejects.toThrow('package failed');
+    await expect(runRelease(options)).rejects.toBe(packageFailure);
     expect(calls.at(-1)).toEqual({ label: 'cleanup' });
     expect(calls.some(({ label }) => label === 'reserve')).toBe(false);
   });

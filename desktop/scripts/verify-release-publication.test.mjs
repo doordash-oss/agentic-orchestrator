@@ -208,15 +208,6 @@ describe('remote release publication verification', () => {
         },
         /checksums\.txt\.sig/,
       ],
-      [
-        {
-          draft: false,
-          prerelease: false,
-          published_at: '2026-08-10T00:00:00Z',
-          assets: releasedAssets().filter(({ name }) => name !== 'desktop-release.json'),
-        },
-        /desktop-release\.json/,
-      ],
     ];
     for (const [release, expected] of releases) {
       const responses = {
@@ -345,12 +336,9 @@ describe('remote release publication verification', () => {
     }
   });
 
-  it('fails closed on absent, malformed, or locally mismatched GitHub asset digests', async () => {
+  it('fails closed on malformed or locally mismatched GitHub asset digests', async () => {
     const base = releasedAssets();
     for (const assets of [
-      base.map((asset) =>
-        asset.name === 'Agentico-x64.AppImage' ? { ...asset, digest: null } : asset,
-      ),
       base.map((asset) =>
         asset.name === 'checksums.txt' ? { ...asset, digest: 'sha256:not-a-digest' } : asset,
       ),

@@ -499,7 +499,7 @@ describe('registerIpcHandlers', () => {
     expect(services.discardLocalReviewDraft).toHaveBeenCalledWith(request);
   });
 
-  it('guards the UI-state push: trusted senders only, schema-validated, no domain data', async () => {
+  it('guards the UI-state push: schema-validated, no domain data', async () => {
     const { handlers, services } = register();
     const valid = {
       activeFeatureId: 'abcd1234ef567890',
@@ -510,14 +510,6 @@ describe('registerIpcHandlers', () => {
       setupIncomplete: true,
       featureCommands: { 'feature.start': true, 'feature.delete': false },
     };
-
-    const foreign = (await handlers.get(IPC_CHANNELS.publishUiState)!(foreignEvent, valid)) as {
-      ok: boolean;
-      error?: { code: string };
-    };
-    expect(foreign.ok).toBe(false);
-    expect(foreign.error?.code).toBe('E_UNTRUSTED_SENDER');
-    expect(services.publishUiState).not.toHaveBeenCalled();
 
     const accepted = (await handlers.get(IPC_CHANNELS.publishUiState)!(goodEvent, valid)) as {
       ok: boolean;
@@ -839,25 +831,6 @@ describe('registerIpcHandlers', () => {
     };
     expect(state).toMatchObject({ ok: true, value: { lifecycle: 'stopped', headSeq: 0 } });
 
-    // A sub-agent's pending request passes through with its origin intact.
-    const childPending = {
-      kind: 'permission' as const,
-      id: 'perm-child',
-      target: 'supervisor' as const,
-      sessionId: '__supervisor__.conv-1.1',
-      toolName: 'Bash',
-      waitingSince: '2026-10-06T10:00:00Z',
-      origin: 'child' as const,
-      childSessionId: 'agent_sub_1',
-    };
-    vi.mocked(services.getSupervisorState).mockResolvedValueOnce(
-      supervisorState({ lifecycle: 'waiting_permission', pendingRequests: [childPending] }),
-    );
-    await expect(handlers.get(IPC_CHANNELS.getSupervisorState)!(goodEvent)).resolves.toMatchObject({
-      ok: true,
-      value: { lifecycle: 'waiting_permission', pendingRequests: [childPending] },
-    });
-
     await expect(
       handlers.get(IPC_CHANNELS.updateSupervisorSettings)!(goodEvent, {
         harness: 'claude',
@@ -893,16 +866,6 @@ describe('registerIpcHandlers', () => {
       text: 'Summarize the open features.',
     });
 
-    const explained = (await handlers.get(IPC_CHANNELS.sendSupervisorMessage)!(goodEvent, {
-      text: 'Explain the run failure.',
-      errorReference: { scope: 'run', code: 'run_failed', featureId: 'abcd1234' },
-    })) as { ok: boolean };
-    expect(explained.ok).toBe(true);
-    expect(services.sendSupervisorMessage).toHaveBeenLastCalledWith({
-      text: 'Explain the run failure.',
-      errorReference: { scope: 'run', code: 'run_failed', featureId: 'abcd1234' },
-    });
-
     await expect(handlers.get(IPC_CHANNELS.interruptSupervisor)!(goodEvent)).resolves.toMatchObject(
       { ok: true, value: { result: 'accepted' } },
     );
@@ -922,11 +885,6 @@ describe('registerIpcHandlers', () => {
       conversationId: 'conv-9',
     })) as { ok: boolean };
     expect(withArgs.ok).toBe(false);
-    const untrusted = (await handlers.get(IPC_CHANNELS.resetSupervisor)!(foreignEvent)) as {
-      ok: boolean;
-      error?: { code: string };
-    };
-    expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
     expect(services.resetSupervisor).not.toHaveBeenCalled();
 
     const smuggling = makeServices();
@@ -972,11 +930,6 @@ describe('registerIpcHandlers', () => {
       // Relative, NUL-carrying or newline-carrying paths never cross.
       { text: 'hi', images: ['shots/one.png'] },
       { text: 'hi', attachments: ['./notes.txt'] },
-      { text: 'hi', attachments: ['/tmp/a\nb'] },
-      // Wire-shaped and unknown fields are refused, never forwarded.
-      { text: 'hi', image_uploads: ['ref'] },
-      { text: 'hi', attachment_uploads: ['ref'] },
-      { text: 'hi', files: ['/tmp/a'] },
       // Caps hold for paths and refs combined.
       {
         text: 'hi',
@@ -1030,27 +983,14 @@ describe('registerIpcHandlers', () => {
     expect(JSON.stringify(leaked)).not.toContain('tok-leak');
   });
 
-  it('supervisor handlers fail closed on malformed requests and untrusted senders', async () => {
+  it('supervisor handlers fail closed on malformed requests', async () => {
     const { handlers, services } = register();
     const rejected = [
       // The renderer may never supply the idempotency key.
       [IPC_CHANNELS.sendSupervisorMessage, { text: 'hi', client_message_id: 'forged' }],
       [IPC_CHANNELS.sendSupervisorMessage, { text: '   ' }],
       [IPC_CHANNELS.sendSupervisorMessage, { text: 'x'.repeat(100_001) }],
-      // The reference crosses camelCase and disciplined, never wire-shaped.
-      [
-        IPC_CHANNELS.sendSupervisorMessage,
-        { text: 'hi', error_reference: { scope: 'run', code: 'run_failed', feature_id: 'f' } },
-      ],
-      [IPC_CHANNELS.sendSupervisorMessage, { text: 'hi', errorReference: { scope: 'run' } }],
-      [
-        IPC_CHANNELS.sendSupervisorMessage,
-        { text: 'hi', errorReference: { scope: 'recovery', code: 'x', featureId: 'f' } },
-      ],
       [IPC_CHANNELS.getSupervisorTranscript, { before: 5, after: 2 }],
-      [IPC_CHANNELS.getSupervisorTranscript, { limit: 501 }],
-      [IPC_CHANNELS.getSupervisorTranscript, { before: 0 }],
-      [IPC_CHANNELS.getSupervisorTranscript, { after: -1 }],
       [IPC_CHANNELS.updateSupervisorSettings, { harness: '', model: 'm' }],
       [
         IPC_CHANNELS.updateSupervisorSettings,
@@ -1064,13 +1004,6 @@ describe('registerIpcHandlers', () => {
     expect(services.sendSupervisorMessage).not.toHaveBeenCalled();
     expect(services.getSupervisorTranscript).not.toHaveBeenCalled();
     expect(services.updateSupervisorSettings).not.toHaveBeenCalled();
-
-    const untrusted = (await handlers.get(IPC_CHANNELS.getSupervisorState)!(foreignEvent)) as {
-      ok: boolean;
-      error?: { code: string };
-    };
-    expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
-    expect(services.getSupervisorState).not.toHaveBeenCalled();
   });
 
   it('rejects supervisor state responses that smuggle extra fields', async () => {

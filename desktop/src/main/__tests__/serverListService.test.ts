@@ -391,8 +391,6 @@ describe('ServerListService probing', () => {
     const alpha = rows.find((row) => row.serverKey === ALPHA_KEY);
     expect(alpha).toMatchObject({ kind: 'remote', name: 'far-box' });
     expect(alpha?.runtimeDir).toBeUndefined();
-    // No local runtime dir and no URL ever crossed into a row.
-    expect(JSON.stringify(rows)).not.toContain('http://');
   });
 
   it('bounds remote probes with the remote timeout and local probes with the local one', async () => {

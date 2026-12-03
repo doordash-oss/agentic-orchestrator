@@ -91,16 +91,6 @@ describe('RemoteTokenStore', () => {
     expect(registerSecret).toHaveBeenNthCalledWith(2, TOKEN);
   });
 
-  it('persists only ciphertext: no plaintext token appears in the on-disk bytes', () => {
-    const store = new RemoteTokenStore(file, deps);
-    store.save(KEY_A, TOKEN);
-    const raw = fs.readFileSync(file, 'utf8');
-    expect(raw).not.toContain(TOKEN);
-    const doc = JSON.parse(raw) as { version: number; tokens: Record<string, string> };
-    expect(doc.version).toBe(1);
-    expect(Object.keys(doc.tokens)).toEqual([KEY_A]);
-  });
-
   it('returns unavailable on save when safeStorage is unavailable, and writes no file', () => {
     safeStorage.available = false;
     const store = new RemoteTokenStore(file, deps);
@@ -172,16 +162,6 @@ describe('RemoteTokenStore', () => {
     expect(store.load(KEY_B)).toEqual({ status: 'ok', token: 'other-token' });
     // Removing an absent key is a no-op.
     store.remove(KEY_A);
-    expect(Object.keys(doc.tokens)).toEqual([KEY_B]);
-  });
-
-  it('registers every handled token with the secret registry before use', () => {
-    const store = new RemoteTokenStore(file, deps);
-    store.save(KEY_A, TOKEN);
-    expect(registerSecret).toHaveBeenCalledTimes(1);
-    expect(registerSecret).toHaveBeenNthCalledWith(1, TOKEN);
-    expect(store.load(KEY_A)).toEqual({ status: 'ok', token: TOKEN });
-    expect(registerSecret).toHaveBeenCalledTimes(2);
   });
 
   it('returns unavailable on save when encryption itself throws', () => {

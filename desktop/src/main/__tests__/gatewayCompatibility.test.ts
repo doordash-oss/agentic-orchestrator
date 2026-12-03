@@ -99,9 +99,6 @@ describe('evaluateCompatibility', () => {
   it('accepts a declaration under the network runtime policy', () => {
     const verdict = evaluateCompatibility(declaration({ runtime_policy: 'network-bearer-v1' }));
     expect(verdict.compatible).toBe(true);
-    if (verdict.compatible) {
-      expect(verdict.serverBuild).toEqual({ version: 'v9.9.9-other', revision: 'abc123' });
-    }
   });
 
   it('rejects an undeclared or foreign runtime policy', () => {

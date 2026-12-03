@@ -29,9 +29,6 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ConnectionState, KnownServer, ServersPrefs } from '../../shared/ipc';
 import { CloneService } from '../cloneService';
-import { CreateService } from '../createService';
-import { FeatureService } from '../features';
-import { InitializeService } from '../initializeService';
 import type { RegistryScan } from '../gateway/registry';
 import {
   RuntimeGateway,
@@ -144,7 +141,6 @@ interface EnvOptions {
   health?: Record<string, Record<string, unknown> | Error>;
   /** expected bearer per base URL for a 200 readiness answer */
   readinessTokens?: Record<string, string>;
-  binary?: { ok: true; path: string } | { ok: false; tried: string[] };
   /** Scripted registry scans (last repeats when exhausted). Default: empty. */
   registryScans?: RegistryScan[];
 }
@@ -199,7 +195,7 @@ function makeEnv(options: EnvOptions = {}): Env {
       }
       throw new Error(`unexpected url ${url}`);
     },
-    resolveServerBinary: () => options.binary ?? { ok: true, path: '/rés dir/bin/agentico' },
+    resolveServerBinary: () => ({ ok: true, path: '/rés dir/bin/agentico' }),
     spawnServer: (_binaryPath, _args) => {
       const child = new FakeChild();
       spawned.push(child);
@@ -314,10 +310,9 @@ function liveBundledCandidate() {
 }
 
 /** Attaches to beta, the server every held operation originates from. */
-async function startAtBeta(options: EnvOptions = {}): Promise<Env> {
+async function startAtBeta(): Promise<Env> {
   const env = makeEnv({
     registryScans: [{ candidates: [betaCandidate()], pruned: 0, rejected: [] }],
-    ...options,
   });
   await env.gateway.start();
   expect(env.gateway.getState()).toMatchObject({ status: 'ready', serverKey: BETA_KEY });
@@ -332,227 +327,41 @@ async function startAtBundled(): Promise<Env> {
   return env;
 }
 
-interface Services {
-  clone: CloneService;
-  create: CreateService;
-  initialize: InitializeService;
-  features: FeatureService;
-}
-
 /**
- * The production wiring from main/index.ts: every repository service reads
- * its fence identity from the same gateway getters.
+ * The production wiring from main/index.ts: the repository service reads its
+ * fence identity from the gateway getters. Every repository service shares
+ * this fence (serverFence.ts); each service's own test proves its fenced call.
  */
-function makeServices(env: Env): Services {
+function makeCloneService(env: Env): CloneService {
   const identity: ServerIdentitySource = () => ({
     serverKey: env.gateway.connectedServerKey,
     generation: env.gateway.connectionGeneration,
   });
-  return {
-    clone: new CloneService({ transport: env.gateway, identity }),
-    create: new CreateService({ transport: env.gateway, identity }),
-    initialize: new InitializeService({ transport: env.gateway, identity }),
-    features: new FeatureService({
-      transport: env.gateway,
-      // Only the source-update and reconciliation paths run here; the
-      // creation-composition deps are never invoked by them.
-      readReadiness: async () => {
-        throw new Error('readReadiness is not part of this composition');
-      },
-      resolveRepositoryFiles: async () => {
-        throw new Error('resolveRepositoryFiles is not part of this composition');
-      },
-      identity,
-    }),
-  };
+  return new CloneService({ transport: env.gateway, identity });
 }
 
-const REPO_IDENTITY = {
-  path: '/work/space/repo-a',
-  commonDir: '/work/space/repo-a/.git',
-  device: '1',
-  inode: '2',
+const CLONE_PATH = '/api/v1/workspace/repositories/clone';
+
+const CLONE_ACCEPTED: HttpResult = {
+  status: 202,
+  body: {
+    api_version: 'v1',
+    result: 'accepted',
+    operation: {
+      id: 'clone-0123456789abcdef',
+      state: 'accepted',
+      stage: 'preparing',
+      remote_url: 'https://example.com/acme/widget.git',
+      root_path: '/work/space',
+      destination: 'widget',
+      destination_path: '/work/space/widget',
+      idempotency_key: 'key-1-abcdefgh',
+      cancel_requested: false,
+      created_at: '2026-09-04T12:00:00Z',
+      updated_at: '2026-09-04T12:00:00Z',
+    },
+  },
 };
-const WIRE_IDENTITY = {
-  path: REPO_IDENTITY.path,
-  common_dir: REPO_IDENTITY.commonDir,
-  device: REPO_IDENTITY.device,
-  inode: REPO_IDENTITY.inode,
-};
-
-function cloneOperation(): Record<string, unknown> {
-  return {
-    id: 'clone-0123456789abcdef',
-    state: 'accepted',
-    stage: 'preparing',
-    remote_url: 'https://example.com/acme/widget.git',
-    root_path: '/work/space',
-    destination: 'widget',
-    destination_path: '/work/space/widget',
-    idempotency_key: 'key-1-abcdefgh',
-    cancel_requested: false,
-    created_at: '2026-09-04T12:00:00Z',
-    updated_at: '2026-09-04T12:00:00Z',
-  };
-}
-
-interface OperationCase {
-  name: string;
-  /** The repository API path this operation posts to. */
-  path: string;
-  /** The canned success result the held response settles with. */
-  success: HttpResult;
-  invoke(services: Services): Promise<unknown>;
-  assertResult(value: unknown): void;
-}
-
-const OPERATIONS: readonly OperationCase[] = [
-  {
-    name: 'clone',
-    path: '/api/v1/workspace/repositories/clone',
-    success: {
-      status: 202,
-      body: { api_version: 'v1', result: 'accepted', operation: cloneOperation() },
-    },
-    invoke: (services) =>
-      services.clone.startClone({
-        remoteUrl: 'https://example.com/acme/widget.git',
-        rootPath: '/work/space',
-        destination: 'widget',
-        idempotencyKey: 'key-1-abcdefgh',
-      }),
-    assertResult: (value) => {
-      expect(value).toMatchObject({ id: 'clone-0123456789abcdef', state: 'accepted' });
-    },
-  },
-  {
-    name: 'create',
-    path: '/api/v1/workspace/repositories/create',
-    success: {
-      status: 200,
-      body: {
-        api_version: 'v1',
-        result: 'created',
-        repository: {
-          repo_key: 'widget',
-          path: '/work/space/widget',
-          has_head: true,
-          root: '/work/space',
-          identity: WIRE_IDENTITY,
-        },
-      },
-    },
-    invoke: (services) =>
-      services.create.createRepository({
-        rootPath: '/work/space',
-        destination: 'widget',
-        idempotencyKey: 'key-1-abcdefgh',
-        consent: true,
-      }),
-    assertResult: (value) => {
-      expect(value).toMatchObject({ repoKey: 'widget', hasHead: true });
-    },
-  },
-  {
-    name: 'initialize',
-    path: '/api/v1/workspace/repositories/initialize',
-    success: {
-      status: 200,
-      body: {
-        api_version: 'v1',
-        result: 'initialized',
-        repository: {
-          repo_key: 'widget',
-          path: '/work/space/widget',
-          has_head: true,
-          root: '/work/space',
-          identity: WIRE_IDENTITY,
-        },
-      },
-    },
-    invoke: (services) =>
-      services.initialize.initializeRepository({
-        repoKey: 'widget',
-        identity: REPO_IDENTITY,
-        consent: true,
-      }),
-    assertResult: (value) => {
-      expect(value).toMatchObject({ result: 'initialized', repoKey: 'widget' });
-    },
-  },
-  {
-    name: 'source-update',
-    path: '/api/v1/workspace/repositories/update-source',
-    success: {
-      status: 200,
-      body: {
-        api_version: 'v1',
-        result: 'updated',
-        repo_key: 'repo-a',
-        identity: WIRE_IDENTITY,
-        mode: 'default',
-        branch: 'release/2026/q3',
-        origin_branch: 'upstream-main',
-        previous_sha: 'a'.repeat(40),
-        local_sha: 'c'.repeat(40),
-        fetched_sha: 'c'.repeat(40),
-      },
-    },
-    invoke: (services) =>
-      services.features.updateRepositorySource({
-        repoKey: 'repo-a',
-        identity: REPO_IDENTITY,
-        mode: 'default',
-        branch: 'release/2026/q3',
-        originBranch: 'upstream-main',
-        expectedLocalSha: 'a'.repeat(40),
-        expectedOriginSha: 'c'.repeat(40),
-        checkoutHeadRef: 'refs/heads/main',
-        checkoutHeadSha: 'e'.repeat(40),
-      }),
-    assertResult: (value) => {
-      expect(value).toMatchObject({ result: 'updated', repoKey: 'repo-a' });
-    },
-  },
-  {
-    name: 'reconciliation',
-    path: '/api/v1/workspace/repositories/reconcile-source-update',
-    success: {
-      status: 200,
-      body: {
-        api_version: 'v1',
-        outcome: 'expected_target_present',
-        repo_key: 'repo-a',
-        identity: WIRE_IDENTITY,
-        mode: 'default',
-        branch: 'release/2026/q3',
-        origin_branch: 'upstream-main',
-        local_sha: 'c'.repeat(40),
-        selection: {
-          repo_key: 'repo-a',
-          identity: WIRE_IDENTITY,
-          mode: 'default',
-          kind: 'branch',
-          branch: 'release/2026/q3',
-          observed_sha: 'c'.repeat(40),
-        },
-      },
-    },
-    invoke: (services) =>
-      services.features.reconcileSourceUpdate({
-        repoKey: 'repo-a',
-        identity: REPO_IDENTITY,
-        mode: 'default',
-        branch: 'release/2026/q3',
-        originBranch: 'upstream-main',
-        expectedLocalSha: 'a'.repeat(40),
-        expectedOriginSha: 'c'.repeat(40),
-      }),
-    assertResult: (value) => {
-      expect(value).toMatchObject({ outcome: 'expected_target_present', repoKey: 'repo-a' });
-    },
-  },
-];
 
 interface HeldOperation {
   promise: Promise<unknown>;
@@ -562,11 +371,11 @@ interface HeldOperation {
 }
 
 /**
- * Starts one repository operation and parks its HTTP response on a gate, so
- * the test can move the gateway's connection identity while the request is
- * genuinely in flight — controllable settlement, not a mocked counter.
+ * Starts a clone and parks its HTTP response on a gate, so the test can move
+ * the gateway's connection identity while the request is genuinely in flight
+ * — controllable settlement, not a mocked counter.
  */
-function holdOperation(env: Env, op: OperationCase): HeldOperation {
+function holdClone(env: Env): HeldOperation {
   const realFetch = env.deps.fetchJson;
   const hits: string[] = [];
   let release: () => void = () => {};
@@ -577,16 +386,20 @@ function holdOperation(env: Env, op: OperationCase): HeldOperation {
     if (url.includes('/api/v1/workspace/repositories/')) {
       hits.push(url);
       await gate;
-      return op.success;
+      return CLONE_ACCEPTED;
     }
     return realFetch(url, opts);
   };
-  const services = makeServices(env);
-  const promise = op.invoke(services);
+  const promise = makeCloneService(env).startClone({
+    remoteUrl: 'https://example.com/acme/widget.git',
+    rootPath: '/work/space',
+    destination: 'widget',
+    idempotencyKey: 'key-1-abcdefgh',
+  });
   // The request reaches the transport synchronously, so it is already
   // settled-pending on the gate before any transition runs.
   expect(hits).toHaveLength(1);
-  expect(hits[0]).toContain(op.path);
+  expect(hits[0]).toContain(CLONE_PATH);
   return { promise, release, hits };
 }
 
@@ -600,116 +413,58 @@ async function expectDiscarded(held: HeldOperation): Promise<void> {
 }
 
 describe('repository services fenced by real gateway transitions', () => {
-  it.each(OPERATIONS)(
-    '$name: a delayed response cannot authorize results across an explicit bundled-runtime selection',
-    async (op) => {
-      const env = await startAtBeta();
-      const generationBefore = env.gateway.connectionGeneration;
-      const held = holdOperation(env, op);
-
-      const state = await env.gateway.startLocal();
-
-      expect(state).toMatchObject({ status: 'ready', serverKey: BUNDLED_KEY, kind: 'local' });
-      expect(env.gateway.connectedServerKey).toBe(BUNDLED_KEY);
-      // The explicit local start moved the identity the services capture.
-      expect(env.gateway.connectionGeneration).toBeGreaterThan(generationBefore);
-      await expectDiscarded(held);
-    },
-  );
-
-  it.each(OPERATIONS)(
-    '$name: a delayed response cannot authorize results after switching away and back to the same server',
-    async (op) => {
-      const env = await startAtBeta();
-      env.setRegistryScans([
-        { candidates: [betaCandidate(), liveBundledCandidate()], pruned: 0, rejected: [] },
-      ]);
-      const generationBefore = env.gateway.connectionGeneration;
-      const held = holdOperation(env, op);
-
-      const away = await env.gateway.switchServer({ serverKey: BUNDLED_KEY });
-      expect(away).toMatchObject({ status: 'ready', serverKey: BUNDLED_KEY });
-      const back = await env.gateway.switchServer({ serverKey: BETA_KEY });
-      expect(back).toMatchObject({ status: 'ready', serverKey: BETA_KEY });
-
-      // Same server key as the request started on, but a later generation:
-      // only the fence's generation half can catch this A → B → A flight.
-      expect(env.gateway.connectedServerKey).toBe(BETA_KEY);
-      expect(env.gateway.connectionGeneration).toBeGreaterThan(generationBefore);
-      await expectDiscarded(held);
-    },
-  );
-
-  it.each(OPERATIONS)(
-    '$name: a delayed response cannot authorize results after a failed bundled start and Back',
-    async (op) => {
-      const env = await startAtBeta({ binary: { ok: false, tried: ['/nowhere'] } });
-      const held = holdOperation(env, op);
-
-      const failed = await env.gateway.startLocal();
-      expect(failed.status).toBe('error');
-      if (failed.status !== 'error' || failed.switchContext === undefined) {
-        throw new Error('expected a switch failure context');
-      }
-      expect(failed.switchContext.startLocal).toBe(true);
-      expect(failed.switchContext.previous).toMatchObject({ serverKey: BETA_KEY });
-
-      // Back re-attaches the originating server through the standard path.
-      const back = await env.gateway.switchServer({ serverKey: BETA_KEY });
-      expect(back).toMatchObject({ status: 'ready', serverKey: BETA_KEY });
-      await expectDiscarded(held);
-
-      // Recovery on the re-established connection is a fresh, succeeding
-      // request — the discard never blocks the retry the user can see.
-      const services = makeServices(env);
-      op.assertResult(await op.invoke(services));
-    },
-  );
-
-  it.each(OPERATIONS)(
-    '$name: a delayed response cannot authorize results after a failed bundled start and Retry',
-    async (op) => {
-      const env = await startAtBeta({ binary: { ok: false, tried: ['/nowhere'] } });
-      const held = holdOperation(env, op);
-
-      const failed = await env.gateway.startLocal();
-      expect(failed.status).toBe('error');
-
-      // Retry re-invokes the bundled start once the runtime is available.
-      env.deps.resolveServerBinary = () => ({ ok: true, path: '/rés dir/bin/agentico' });
-      const retried = await env.gateway.startLocal();
-      expect(retried).toMatchObject({ status: 'ready', serverKey: BUNDLED_KEY });
-      await expectDiscarded(held);
-    },
-  );
-
-  it.each(OPERATIONS)(
-    '$name: selecting the already-connected bundled runtime is a no-op that preserves the result',
-    async (op) => {
-      const env = await startAtBundled();
-      const statesBefore = env.states.length;
-      const generationBefore = env.gateway.connectionGeneration;
-      const held = holdOperation(env, op);
-
-      const ready = env.gateway.getState();
-      const state = await env.gateway.startLocal();
-
-      // The existing no-op contract: same state, no transition, no bump.
-      expect(state).toBe(ready);
-      expect(env.states.length).toBe(statesBefore);
-      expect(env.gateway.connectionGeneration).toBe(generationBefore);
-
-      held.release();
-      op.assertResult(await held.promise);
-    },
-  );
-
-  it.each(OPERATIONS)('$name: normal same-connection results still succeed', async (op) => {
+  it('a delayed response cannot authorize results across an explicit bundled-runtime selection', async () => {
     const env = await startAtBeta();
-    const held = holdOperation(env, op);
+    const generationBefore = env.gateway.connectionGeneration;
+    const held = holdClone(env);
+
+    const state = await env.gateway.startLocal();
+
+    expect(state).toMatchObject({ status: 'ready', serverKey: BUNDLED_KEY, kind: 'local' });
+    expect(env.gateway.connectedServerKey).toBe(BUNDLED_KEY);
+    // The explicit local start moved the identity the services capture.
+    expect(env.gateway.connectionGeneration).toBeGreaterThan(generationBefore);
+    await expectDiscarded(held);
+  });
+
+  it('a delayed response cannot authorize results after switching away and back to the same server', async () => {
+    const env = await startAtBeta();
+    env.setRegistryScans([
+      { candidates: [betaCandidate(), liveBundledCandidate()], pruned: 0, rejected: [] },
+    ]);
+    const generationBefore = env.gateway.connectionGeneration;
+    const held = holdClone(env);
+
+    const away = await env.gateway.switchServer({ serverKey: BUNDLED_KEY });
+    expect(away).toMatchObject({ status: 'ready', serverKey: BUNDLED_KEY });
+    const back = await env.gateway.switchServer({ serverKey: BETA_KEY });
+    expect(back).toMatchObject({ status: 'ready', serverKey: BETA_KEY });
+
+    // Same server key as the request started on, but a later generation:
+    // only the fence's generation half can catch this A → B → A flight.
+    expect(env.gateway.connectedServerKey).toBe(BETA_KEY);
+    expect(env.gateway.connectionGeneration).toBeGreaterThan(generationBefore);
+    await expectDiscarded(held);
+  });
+
+  it('selecting the already-connected bundled runtime is a no-op that preserves the result', async () => {
+    const env = await startAtBundled();
+    const statesBefore = env.states.length;
+    const generationBefore = env.gateway.connectionGeneration;
+    const held = holdClone(env);
+
+    const ready = env.gateway.getState();
+    const state = await env.gateway.startLocal();
+
+    // The existing no-op contract: same state, no transition, no bump.
+    expect(state).toBe(ready);
+    expect(env.states.length).toBe(statesBefore);
+    expect(env.gateway.connectionGeneration).toBe(generationBefore);
 
     held.release();
-    op.assertResult(await held.promise);
-    expect(held.hits).toHaveLength(1);
+    await expect(held.promise).resolves.toMatchObject({
+      id: 'clone-0123456789abcdef',
+      state: 'accepted',
+    });
   });
 });

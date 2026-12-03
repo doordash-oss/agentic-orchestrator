@@ -152,12 +152,12 @@ describe('fetchJson', () => {
 
   it('leaves other transport failures unmapped', async () => {
     const original = globalThis.fetch;
-    globalThis.fetch = (() =>
-      Promise.reject(new Error('connect ECONNREFUSED'))) as unknown as typeof fetch;
+    const failure = new Error('connect ECONNREFUSED');
+    globalThis.fetch = (() => Promise.reject(failure)) as unknown as typeof fetch;
     try {
-      await expect(
-        fetchJson('http://127.0.0.1:9/api/v1/health', { timeoutMs: 1000 }),
-      ).rejects.toThrow('connect ECONNREFUSED');
+      await expect(fetchJson('http://127.0.0.1:9/api/v1/health', { timeoutMs: 1000 })).rejects.toBe(
+        failure,
+      );
     } finally {
       globalThis.fetch = original;
     }

@@ -945,82 +945,133 @@ body {
   margin-right: 6px;
 }
 
-/* Delegated sub-agents: one instrument lamp per task, folded live from
-   task_started/progress/notification rows. */
-.conversation__subagents {
+/* Delegated tasks (sub-agents, background commands, monitors) speak in the
+ * activity trace's voice: one line per task under a summary line, folded
+ * once every task has settled. */
+.conversation__tasks {
+  container-type: inline-size;
   align-self: stretch;
   flex-shrink: 0;
-  width: min(100%, 880px);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--raised) 92%, var(--content));
-  overflow: hidden;
-}
-
-.conversation__subagents-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 7px var(--space-3);
-  border-bottom: 1px solid var(--hairline);
+  min-width: 0;
+  max-width: min(100%, 880px);
+  color: var(--muted);
   font: 12px var(--bench-font-text);
 }
 
-.conversation__subagents-title {
-  color: var(--muted);
-  font: 500 12px var(--bench-font-text);
-}
-
-.conversation__subagents-tally {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.conversation__subagents-tally[data-live='true'] {
-  color: var(--accent);
-}
-
-.conversation__subagents-list {
+.conversation__tasks-summary {
   display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: var(--space-1) 0;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.conversation__tasks-summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.conversation__tasks-summary strong,
+.conversation__task-kind {
+  flex: none;
+  font-weight: 600;
+}
+
+.conversation__tasks[role='status'] .conversation__tasks-summary strong,
+.conversation__task[data-state='running'] .conversation__task-kind {
+  color: var(--text);
+}
+
+.conversation__tasks-suffix::before,
+.conversation__task-detail::before {
+  content: '·';
+  margin-right: 6px;
+}
+
+.conversation__tasks-chevron {
+  align-self: center;
+  font-size: 8px;
+  transition: transform 120ms ease;
+}
+
+.conversation__tasks-summary[aria-expanded='true'] .conversation__tasks-chevron {
+  transform: rotate(90deg);
+}
+
+.conversation__tasks-tree {
+  margin: 0 0 0 7px;
+  padding: 0;
   list-style: none;
 }
 
-.conversation__subagent {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 6px var(--space-3);
+/* Elbow connectors centred on each 22px row, joined down to the next. */
+.conversation__tasks-tree li {
+  position: relative;
+  padding-left: 14px;
 }
 
-.conversation__subagent-lamp {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
+.conversation__tasks-tree li::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 9px;
+  height: 11px;
+  border-bottom: var(--bench-hairline-width) solid var(--hairline);
+  border-left: var(--bench-hairline-width) solid var(--hairline);
+  border-bottom-left-radius: 4px;
 }
 
-.conversation__subagent[data-state='running'] .conversation__subagent-lamp {
-  animation: conversation-subagent-lamp 1.4s ease-in-out infinite;
+.conversation__tasks-tree li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 11px;
+  bottom: 0;
+  left: 0;
+  border-left: var(--bench-hairline-width) solid var(--hairline);
 }
 
-.conversation__subagent[data-state='done'] .conversation__subagent-lamp {
-  background: var(--ok);
+.conversation__task {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
 }
 
-.conversation__subagent[data-state='failed'] .conversation__subagent-lamp {
-  background: var(--bad);
+.conversation__task-mark {
+  flex: none;
+  width: 16px;
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
 }
 
-.conversation__subagent[data-state='cancelled'] .conversation__subagent-lamp {
-  background: var(--muted);
+.conversation__task-mark[data-state='running'] {
+  color: var(--accent);
+  animation: conversation-task-pulse 1.4s ease-in-out infinite;
 }
 
-.conversation__subagent-desc {
+.conversation__task-mark[data-state='failed'] {
+  color: var(--bad);
+}
+
+.conversation__task-mark[data-state='cancelled'],
+.conversation__task-mark[data-state='unknown'] {
+  color: var(--muted);
+}
+
+.conversation__task-label {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--text);
   font-size: 13px;
@@ -1028,35 +1079,51 @@ body {
   white-space: nowrap;
 }
 
-.conversation__subagent-detail {
+.conversation__task-label[data-shell='true'] {
+  font: 12px var(--bench-font-mono);
+}
+
+/* A 30% basis keeps the live tool visible beside a long label. */
+.conversation__task-detail {
+  flex: 1 1 30%;
+  min-width: 0;
   overflow: hidden;
-  max-width: 40%;
-  color: var(--muted);
-  font: 11px var(--bench-font-text);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.conversation__subagent[data-state='failed'] .conversation__subagent-detail {
+.conversation__task[data-state='failed'] .conversation__task-detail {
   color: var(--bad);
 }
 
-@keyframes conversation-subagent-lamp {
+/* Narrow columns keep the label; only a failure's reason stays beside it. */
+@container (max-width: 520px) {
+  .conversation__task:not([data-state='failed']) .conversation__task-detail {
+    display: none;
+  }
+}
+
+.conversation__task-meta {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  font: 11px var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes conversation-task-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
     opacity: 1;
   }
   50% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 0%, transparent);
-    opacity: 0.55;
+    opacity: 0.45;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conversation__subagent[data-state='running'] .conversation__subagent-lamp {
+  .conversation__task-mark[data-state='running'] {
     animation: none;
-    opacity: 0.85;
   }
 }
 
@@ -13974,11 +14041,16 @@ body {
   min-width: 0;
 }
 
-/* The model chip is the footer's one elastic item: it gives way (its label
- * ellipsizes) before Send/Stop is ever pushed out of the composer. */
+/* The model and background chips are the footer's elastic items: their
+ * labels ellipsize before Send/Stop is pushed out or the status loses its
+ * first word. */
 .supervisor-composer__footer .supervisor-chip {
   flex: 0 1 auto;
   min-width: 0;
+}
+
+.supervisor-composer__footer .supervisor-status {
+  min-width: 72px;
 }
 
 /*
@@ -14558,36 +14630,6 @@ body {
   padding: 3px 8px;
   overflow-wrap: anywhere;
 }
-.conversation__subagent-copy {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.conversation__subagent-desc {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.conversation__subagent-detail {
-  max-width: none;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.conversation__subagent-state {
-  font: 11px var(--bench-font-text);
-  color: var(--muted);
-}
-.conversation__subagent[data-state='running'] .conversation__subagent-state {
-  color: var(--accent);
-}
-.conversation__subagent[data-state='failed'] .conversation__subagent-state {
-  color: var(--bad);
-}
-
-.conversation__subagent[data-state='unknown'] .conversation__subagent-lamp {
-  background: var(--muted);
-}
-
 .conversation__diff-expand {
   width: 100%;
   border: 0;
@@ -14607,74 +14649,184 @@ body {
   outline-offset: -2px;
 }
 
-/* Background work remains at the composer across turns. Watching is a quiet
- * label; animation would imply continuous execution between monitor events. */
+/* Background work rides in the composer footer as a chip that opens an
+ * upward popover. Rows reuse the conversation task tree's marks; watching
+ * holds still, since animation would imply execution between monitor events. */
 .supervisor-background {
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: var(--bench-radius-control);
-  background: var(--raised);
-  font: 12px var(--bench-font-text);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.supervisor-background__chip {
+  gap: 6px;
+}
+
+.supervisor-background__chip[data-quiet='true'] {
   color: var(--muted);
 }
-.supervisor-background header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
+
+.supervisor-background__chip[data-state='failed'] {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--hairline));
 }
-.supervisor-background header strong {
-  color: var(--text);
+
+.supervisor-background__chip[data-state='interrupted'] {
+  border-color: color-mix(in srgb, var(--attention) 45%, var(--hairline));
 }
-.supervisor-background__body {
-  max-height: min(24vh, 220px);
-  overflow: auto;
+
+.supervisor-background__mark {
+  flex: none;
+  width: 12px;
+  color: var(--ok);
+  font: 700 10px var(--bench-font-text);
+  text-align: center;
 }
-.supervisor-background ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.supervisor-background__task {
-  border-top: var(--bench-hairline-width) solid var(--hairline);
-}
-.supervisor-background summary {
-  cursor: pointer;
-  padding: var(--space-2) var(--space-3);
-  overflow-wrap: anywhere;
-}
-.supervisor-background__state {
+
+.supervisor-background__mark[data-state='watching'],
+.supervisor-background__mark[data-state='running'] {
   color: var(--accent);
-  margin-right: var(--space-2);
 }
-.supervisor-background__task[data-state='interrupted'] .supervisor-background__state,
-.supervisor-background__task[data-state='failed'] .supervisor-background__state {
-  color: var(--text);
-  font-weight: 600;
+
+.supervisor-background__mark[data-state='running'] {
+  animation: supervisor-lamp 1.4s ease-in-out infinite;
 }
+
+.supervisor-background__mark[data-state='failed'] {
+  color: var(--bad);
+}
+
+.supervisor-background__mark[data-state='interrupted'] {
+  color: var(--attention);
+}
+
+.supervisor-background__mark[data-state='stopped'] {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .supervisor-background__mark[data-state='running'] {
+    animation: none;
+  }
+}
+
+.supervisor-background__popover {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  left: auto;
+  width: min(380px, 90vw);
+  max-height: min(440px, 70vh);
+  overflow-y: auto;
+  gap: var(--space-2);
+  font-size: 12px;
+}
+
+.supervisor-background__popover ul {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.supervisor-background__task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--space-2);
+}
+
+.supervisor-background__task summary,
+.supervisor-background__recent > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 var(--space-1);
+  border-radius: var(--bench-radius-control);
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.supervisor-background__task summary::-webkit-details-marker,
+.supervisor-background__recent > summary::-webkit-details-marker {
+  display: none;
+}
+
+.supervisor-background__task summary:hover,
+.supervisor-background__recent > summary:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
 .supervisor-background__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+.supervisor-background__state {
+  flex: none;
+  font-size: 11px;
+}
+
+.supervisor-background__task[data-state='failed'] .supervisor-background__state {
+  color: var(--bad);
+}
+
+.supervisor-background__task[data-state='interrupted'] .supervisor-background__state {
+  color: var(--attention);
+}
+
 .supervisor-background__activity {
-  padding: 0 var(--space-3) var(--space-2);
+  margin: 2px 0 var(--space-2) 24px;
+  padding-left: var(--space-2);
+  border-left: var(--bench-hairline-width) solid var(--hairline);
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
-.supervisor-background__activity p {
-  margin: var(--space-1) 0;
+
+.supervisor-background__activity :is(p, ol) {
+  margin: 2px 0;
 }
-.supervisor-background button {
-  font: inherit;
+
+.supervisor-background__activity ol {
+  padding-left: var(--space-4);
+}
+
+.supervisor-background__stop {
+  min-height: 26px;
+  padding: 0 var(--space-1);
+  border: 0;
   color: var(--accent);
   background: transparent;
-  border: 0;
-  padding: var(--space-1) 0;
+  font: 11px var(--bench-font-text);
   cursor: pointer;
 }
-.supervisor-background button:disabled {
+
+.supervisor-background__stop:disabled {
   opacity: 0.5;
   cursor: default;
 }
-.supervisor-background :is(summary, button):focus-visible {
-  outline: 2px solid var(--accent);
+
+.supervisor-background__recent > summary::before {
+  content: '▶';
+  font-size: 8px;
+  transition: transform 120ms ease;
+}
+
+.supervisor-background__recent[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.supervisor-background__recent ul {
+  margin-top: var(--space-1);
+}
+
+.supervisor-background__popover :is(summary, button):focus-visible {
+  outline: var(--focus-ring);
   outline-offset: -2px;
 }

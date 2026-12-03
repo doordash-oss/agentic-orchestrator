@@ -126,8 +126,10 @@ test('supervisor feed replays Markdown and every completed file diff in both the
     await expect(feed.getByRole('region', { name: 'Diff for src/welcome.test.ts' })).toContainText(
       'expect(greeting)',
     );
-    await expect(feed.getByText('Welcome screen reviewed')).toBeVisible();
-    await expect(feed.getByText('Completed', { exact: true })).toBeVisible();
+    const task = feed.getByRole('region', { name: 'Delegated tasks' });
+    await expect(task).toContainText('Review the welcome screen');
+    await expect(task.getByText('Welcome screen reviewed')).toBeVisible();
+    await expect(task.locator('.conversation__task-mark')).toHaveAttribute('data-state', 'done');
     // Keep the real renderer → preload → main validation path, replacing
     // only the final OS browser launch so this journey opens no real browser.
     await handle.app.evaluate(({ shell }) => {

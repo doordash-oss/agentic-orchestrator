@@ -371,7 +371,7 @@ describe('buildConversation', () => {
     ).toHaveLength(1);
   });
 
-  it('folds task lifecycle rows into a live sub-agent group', () => {
+  it('folds task lifecycle rows into a live task group', () => {
     const items = buildConversation([
       row({
         index: 0,
@@ -412,25 +412,32 @@ describe('buildConversation', () => {
     ]);
     expect(items).toEqual([
       {
-        kind: 'subagents',
-        key: 'subagents-0:0',
-        agents: [
+        kind: 'tasks',
+        key: 'tasks-0:0',
+        tasks: [
           {
             id: 'a',
+            kind: 'agent',
             state: 'done',
             description: 'Explore auth module',
             taskType: 'Explore',
             lastTool: 'Read',
             summary: 'Found 3 entry points',
           },
-          { id: 'b', state: 'failed', description: 'Map API surface', summary: 'Timed out' },
-          { id: 'c', state: 'cancelled' },
+          {
+            id: 'b',
+            kind: 'agent',
+            state: 'failed',
+            description: 'Map API surface',
+            summary: 'Timed out',
+          },
+          { id: 'c', kind: 'agent', state: 'cancelled' },
         ],
       },
     ]);
   });
 
-  it('updates a known sub-agent in place across interleaved messages', () => {
+  it('updates a known task in place across interleaved messages', () => {
     const items = buildConversation([
       row({
         index: 0,
@@ -448,8 +455,8 @@ describe('buildConversation', () => {
     ]);
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({
-      kind: 'subagents',
-      agents: [{ id: 'a', state: 'running', lastTool: 'Grep' }],
+      kind: 'tasks',
+      tasks: [{ id: 'a', state: 'running', lastTool: 'Grep' }],
     });
     expect(items[1]).toMatchObject({ kind: 'message' });
   });
@@ -497,29 +504,143 @@ describe('buildConversation', () => {
 
     expect(items).toEqual([
       {
-        kind: 'subagents',
-        key: 'subagents-0:0',
-        agents: [
+        kind: 'tasks',
+        key: 'tasks-0:0',
+        tasks: [
           {
             id: 'older-task',
+            kind: 'agent',
             state: 'done',
             description: 'Inspect the old path',
             summary: 'Inspection complete',
+            startedAt: '2026-07-28T12:00:00Z',
+            finishedAt: '2026-07-28T12:01:00Z',
           },
           {
             id: 'newer-task',
+            kind: 'agent',
             state: 'running',
             description: 'Run verification',
             lastTool: 'Bash',
+            startedAt: '2026-07-28T12:02:00Z',
           },
           {
             id: 'cancelled-task',
+            kind: 'agent',
             state: 'cancelled',
             description: 'Inspect a superseded path',
+            startedAt: '2026-07-28T12:04:00Z',
+            finishedAt: '2026-07-28T12:05:00Z',
           },
         ],
       },
     ]);
+  });
+
+  it('tells background commands and monitors apart from agents', () => {
+    const items = buildConversation(
+      [
+        row({
+          index: 0,
+          type: 'task_started',
+          redacted: true,
+          task: { id: 'shell', description: 'Run full task lint', taskType: 'local_bash' },
+        }),
+        row({
+          index: 1,
+          type: 'task_started',
+          redacted: true,
+          task: { id: 'agent', description: 'Explore auth', taskType: 'local_agent' },
+        }),
+      ],
+      {
+        taskActivities: [
+          {
+            taskId: 'watch',
+            description: 'Watch CI',
+            taskType: 'monitor',
+            state: 'running',
+            startedAt: '2026-07-28T12:00:00Z',
+            updatedAt: '2026-07-28T12:00:00Z',
+          },
+        ],
+      },
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: 'tasks',
+      tasks: [
+        { id: 'shell', kind: 'command' },
+        { id: 'agent', kind: 'agent' },
+        { id: 'watch', kind: 'monitor' },
+      ],
+    });
+  });
+
+  it('carries transcript usage and the last path onto the task', () => {
+    const items = buildConversation([
+      row({
+        index: 0,
+        type: 'task_progress',
+        redacted: true,
+        task: { id: 'a', lastToolName: 'Read', lastPath: 'docs/provider.md', toolUses: 3 },
+      }),
+      row({
+        index: 1,
+        type: 'task_notification',
+        redacted: true,
+        task: {
+          id: 'a',
+          status: 'completed',
+          toolUses: 6,
+          totalTokens: 12_400,
+          durationMs: 40_000,
+        },
+      }),
+    ]);
+    expect(items[0]).toMatchObject({
+      kind: 'tasks',
+      tasks: [
+        {
+          state: 'done',
+          lastPath: 'docs/provider.md',
+          toolUses: 6,
+          totalTokens: 12_400,
+          durationMs: 40_000,
+        },
+      ],
+    });
+  });
+
+  it('carries registry metrics and the last path onto the task', () => {
+    const items = buildConversation([], {
+      taskActivities: [
+        {
+          taskId: 'a',
+          description: 'Explore auth',
+          state: 'running',
+          lastToolName: 'Read',
+          lastPath: 'internal/auth/token.go',
+          toolUses: 14,
+          totalTokens: 31_200,
+          durationMs: 48_000,
+          startedAt: '2026-07-28T12:00:00Z',
+          updatedAt: '2026-07-28T12:00:48Z',
+        },
+      ],
+    });
+    expect(items[0]).toMatchObject({
+      kind: 'tasks',
+      tasks: [
+        {
+          lastTool: 'Read',
+          lastPath: 'internal/auth/token.go',
+          toolUses: 14,
+          totalTokens: 31_200,
+          durationMs: 48_000,
+        },
+      ],
+    });
   });
 
   it('keeps task rows without an id as plain activity labels', () => {

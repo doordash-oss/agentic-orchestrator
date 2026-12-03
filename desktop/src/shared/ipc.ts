@@ -2371,6 +2371,7 @@ const SessionTaskActivitySchema = z.strictObject({
   toolUseId: z.string().max(500).optional(),
   childSessionId: z.string().max(500).optional(),
   description: OptionalBoundedTextSchema,
+  taskType: z.string().max(200).optional(),
   state: z.enum(['running', 'completed', 'failed', 'cancelled']),
   lastToolName: z.string().max(500).optional(),
   lastPath: OptionalBoundedTextSchema,
@@ -2441,9 +2442,13 @@ const TranscriptTaskSchema = z.strictObject({
   taskType: z.string().max(200).optional(),
   prompt: OptionalBoundedTextSchema,
   lastToolName: z.string().max(500).optional(),
+  lastPath: OptionalBoundedTextSchema,
   status: z.string().max(200).optional(),
   summary: OptionalBoundedTextSchema,
   outputFile: OptionalBoundedTextSchema,
+  totalTokens: z.number().int().nonnegative().optional(),
+  toolUses: z.number().int().nonnegative().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
 });
 
 /** Original validated source record retained for semantic timeline/raw inspection. */

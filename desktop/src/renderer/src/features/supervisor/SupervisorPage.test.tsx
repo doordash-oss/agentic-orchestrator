@@ -2145,9 +2145,11 @@ it('asks to stop a confirmed monitor without discarding the composer draft', asy
   const user = userEvent.setup();
   const composer = screen.getByRole('textbox', { name: 'Message the supervisor' });
   await user.type(composer, 'Keep my draft');
+  expect(screen.getByTestId('supervisor-status')).toHaveTextContent('· 1 monitor watching');
+  await user.click(screen.getByRole('button', { name: 'Background work: 1 watching' }));
   const panel = screen.getByRole('region', { name: 'Background work' });
   await user.click(within(panel).getByText('Watch tests'));
-  await user.click(within(panel).getByRole('button', { name: 'Ask to stop' }));
+  await user.click(within(panel).getByRole('button', { name: 'Ask to stop Watch tests' }));
   await waitFor(() =>
     expect(mock.api.sendSupervisorMessage).toHaveBeenCalledWith({
       text: 'Stop "Watch tests" (background schedule watch). Confirm when it has stopped.',

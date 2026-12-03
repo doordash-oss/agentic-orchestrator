@@ -2396,6 +2396,8 @@ func TestSessionTranscriptIncludesTaskLifecycleAndDelegationMetadata(t *testing.
 			TaskID:       fixtureTaskID,
 			Description:  "inspect provider docs",
 			LastToolName: "Read",
+			LastPath:     "docs/provider.md",
+			Usage:        &llm.TaskUsage{ToolUses: 3},
 		}},
 		{Type: roleSystem, Subtype: transcriptTypeTaskNotification, TaskNotification: &llm.TaskNotificationMessage{
 			Type:    roleSystem,
@@ -2403,6 +2405,7 @@ func TestSessionTranscriptIncludesTaskLifecycleAndDelegationMetadata(t *testing.
 			TaskID:  fixtureTaskID,
 			Status:  "completed",
 			Summary: "found API transcript gaps",
+			Usage:   &llm.TaskUsage{TotalTokens: 12400, ToolUses: 6, DurationMs: 40000},
 		}},
 	}
 	sessions := fakeSessionManager{views: []ports.SessionView{&fakeSessionView{
@@ -2430,6 +2433,9 @@ func TestSessionTranscriptIncludesTaskLifecycleAndDelegationMetadata(t *testing.
 		`"task"`,
 		`"description":"inspect provider docs"`,
 		`"last_tool_name":"Read"`,
+		`"last_path":"docs/provider.md"`,
+		`"usage":{"tool_uses":3}`,
+		`"usage":{"duration_ms":40000,"tool_uses":6,"total_tokens":12400}`,
 		`"status":"completed"`,
 		`"summary":"found API transcript gaps"`,
 	} {

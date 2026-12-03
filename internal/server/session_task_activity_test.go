@@ -41,6 +41,7 @@ func TestSessionSummaryDTOExposesProviderNeutralTaskRegistry(t *testing.T) {
 			{
 				TaskID:       "task-running",
 				Description:  "Refactor execution",
+				TaskType:     "local_bash",
 				State:        llm.TaskActivityRunning,
 				LastToolName: "apply_patch",
 				StartedAt:    startedAt,
@@ -63,6 +64,7 @@ func TestSessionSummaryDTOExposesProviderNeutralTaskRegistry(t *testing.T) {
 	}
 	if got.TaskActivities[0].TaskID != "task-running" ||
 		got.TaskActivities[0].State != TaskActivityStateRunning ||
+		got.TaskActivities[0].TaskType != "local_bash" ||
 		got.TaskActivities[0].LastToolName != "apply_patch" {
 		t.Fatalf("running task DTO = %+v", got.TaskActivities[0])
 	}

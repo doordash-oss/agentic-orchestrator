@@ -137,6 +137,12 @@ export function modelLabel(catalogue: ModelCatalogue | null, harness: string, mo
   return displayName !== undefined && displayName !== '' ? displayName : model;
 }
 
+/** Whether a model filter (case-insensitive substring) matches any of a model's names. */
+export function matchesModelFilter(names: readonly string[], filter: string): boolean {
+  const needle = filter.trim().toLocaleLowerCase();
+  return needle === '' || names.some((name) => name.toLocaleLowerCase().includes(needle));
+}
+
 /** An empty effort is the harness default. */
 export function effortLabel(effort: string): string {
   if (effort === '') return SUPERVISOR_COPY.effortDefault;

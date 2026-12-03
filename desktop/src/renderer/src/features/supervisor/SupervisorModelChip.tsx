@@ -36,6 +36,7 @@ import { parseIpcError } from '../../wizard/ipcError';
 import {
   effortLabel,
   findCatalogueModel,
+  matchesModelFilter,
   modelLabel,
   settingsChosen,
   SUPERVISOR_COPY,
@@ -181,12 +182,11 @@ export function SupervisorModelChip({
                   <p className="supervisor-chip__note">{SUPERVISOR_COPY.noModels}</p>
                 ) : (
                   group.models
-                    .filter(
-                      (model) =>
-                        modelFilter === '' ||
-                        [model.id, model.displayName ?? '', ...(model.aliases ?? [])].some((name) =>
-                          name.toLocaleLowerCase().includes(modelFilter.toLocaleLowerCase()),
-                        ),
+                    .filter((model) =>
+                      matchesModelFilter(
+                        [model.id, model.displayName ?? '', ...(model.aliases ?? [])],
+                        modelFilter,
+                      ),
                     )
                     .map((model) => {
                       const current = shown.harness === group.harness && shown.model === model.id;

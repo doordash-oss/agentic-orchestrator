@@ -22,6 +22,7 @@ import type {
   SupervisorSettingsRequest,
 } from '../../../../shared/ipc';
 import { ErrorSurface } from '../../components/ErrorSurface';
+import { ModelPicker } from '../../components/ModelPicker';
 import { SettingsConfirmationDialog } from '../SettingsConfirmationDialog';
 import { parseIpcError } from '../../wizard/ipcError';
 import {
@@ -88,26 +89,27 @@ export function SupervisorSwitchDialog({
         {processExists(lifecycle) ? (
           <p>Sub-agents and background shells from the current harness will not carry over.</p>
         ) : null}
-        <label>
-          Model
-          <select
+        <div className="supervisor-switch-dialog__field">
+          <span>Model</span>
+          <ModelPicker
+            inline
+            label="Model"
             value={model}
             disabled={busy || models.length === 0}
-            onChange={(event) => {
-              setModel(event.target.value);
+            options={models.map((id, index) => ({
+              value: id,
+              label: modelLabel(catalogue, choice.harness, id),
+              keywords: [id, ...(findCatalogueModel(catalogue, choice.harness, id)?.aliases ?? [])],
+              recommended: index === 0,
+            }))}
+            onChange={(next) => {
+              setModel(next);
               setModelTouched(true);
               setEffort('');
               setEffortTouched(false);
             }}
-          >
-            {models.map((id, index) => (
-              <option key={id} value={id}>
-                {modelLabel(catalogue, choice.harness, id)}
-                {index === 0 ? ' ★' : ''}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+        </div>
         {models.length === 0 ? <p>No chat models available for {label}.</p> : null}
         <label>
           Effort

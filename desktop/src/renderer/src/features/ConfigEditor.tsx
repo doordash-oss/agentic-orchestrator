@@ -44,6 +44,10 @@ import type {
 } from '../../../shared/ipc';
 import { useModalDismiss } from '../components/useModalDismiss';
 import { ErrorSurface } from '../components/ErrorSurface';
+import {
+  ModelPicker as SharedModelPicker,
+  type ModelPickerOption,
+} from '../components/ModelPicker';
 import { retryAction, useIpcLoad } from '../hooks';
 import { parseIpcError } from '../wizard/ipcError';
 
@@ -225,69 +229,53 @@ function ModelPicker({ field, value, defaultModel, catalogue, onChange }: ModelP
     value !== '' && !canonicalValues.has(value)
       ? catalogueModelForSelection(catalogue, value)
       : undefined;
-  const selectedCanonical =
-    value !== '' && canonicalValues.has(value)
-      ? catalogueModelForSelection(catalogue, value)
-      : undefined;
-  // The select clamps long labels with an ellipsis; the title carries the
-  // full label of the current choice.
-  const selectedLabel =
-    value === ''
-      ? automaticReviewer
+  const options: ModelPickerOption[] = [
+    {
+      value: '',
+      label: automaticReviewer
         ? 'Automatic — Claude → OpenCode → Codex'
-        : `Default — ${effectiveDefault}${defaultUnavailable ? ' (unavailable)' : ''}`
-      : canonicalValues.has(value)
-        ? selectedCanonical === undefined
-          ? value
-          : modelDisplayName(catalogue, selectedCanonical.provider, selectedCanonical.model.id)
-        : selectedAlias === undefined
-          ? `${value} (unavailable)`
-          : `${modelDisplayName(catalogue, selectedAlias.provider, selectedAlias.model.id)} — ${value} (alias)`;
+        : `Default — ${effectiveDefault}${defaultUnavailable ? ' (unavailable)' : ''}`,
+      keywords: ['default', 'automatic'],
+    },
+    ...(value !== '' && !canonicalValues.has(value)
+      ? [
+          {
+            value,
+            label:
+              selectedAlias === undefined
+                ? `${value} (unavailable)`
+                : `${modelDisplayName(
+                    catalogue,
+                    selectedAlias.provider,
+                    selectedAlias.model.id,
+                  )} — ${value} (alias)`,
+          },
+        ]
+      : []),
+    ...groups.flatMap((group) =>
+      group.ids.map((id) => {
+        const optionValue = selectionValue(catalogue, group.provider, id);
+        const aliases = catalogue?.providerModels[group.provider]?.find(
+          (model) => model.id === id,
+        )?.aliases;
+        return {
+          value: optionValue,
+          label: modelDisplayName(catalogue, group.provider, id),
+          keywords: [id, optionValue, ...(aliases ?? [])],
+          group: group.provider,
+          recommended: recommended === id || recommended === optionValue,
+        };
+      }),
+    ),
+  ];
 
   return (
-    <select
-      className="config-editor__pick config-editor__pick--model"
-      aria-label={`${field.label} model`}
-      title={selectedLabel}
+    <SharedModelPicker
+      label={`${field.label} model`}
       value={value}
-      onChange={(event) => onChange(event.target.value)}
-    >
-      <option value="">
-        {automaticReviewer ? (
-          <>Automatic — Claude → OpenCode → Codex</>
-        ) : (
-          <>
-            Default — {effectiveDefault}
-            {defaultUnavailable ? ' (unavailable)' : ''}
-          </>
-        )}
-      </option>
-      {value !== '' && !canonicalValues.has(value) ? (
-        <option value={value}>
-          {selectedAlias === undefined
-            ? `${value} (unavailable)`
-            : `${modelDisplayName(
-                catalogue,
-                selectedAlias.provider,
-                selectedAlias.model.id,
-              )} — ${value} (alias)`}
-        </option>
-      ) : null}
-      {groups.map((group) => (
-        <optgroup key={group.provider} label={group.provider}>
-          {group.ids.map((id) => {
-            const optionValue = selectionValue(catalogue, group.provider, id);
-            const star = recommended === id || recommended === optionValue ? ' ★' : '';
-            return (
-              <option key={optionValue} value={optionValue}>
-                {modelDisplayName(catalogue, group.provider, id)}
-                {star}
-              </option>
-            );
-          })}
-        </optgroup>
-      ))}
-    </select>
+      options={options}
+      onChange={onChange}
+    />
   );
 }
 

@@ -100,7 +100,7 @@ test(
       const shell = handle.page.getByLabel('Agentico connection');
       await expect(shell).toBeVisible();
       await expect(
-        handle.page.locator('.shell-card__status-label[data-status="waiting-health"]'),
+        shell.getByRole('status').getByText('Waiting for health', { exact: true }),
       ).toBeVisible({ timeout: 30_000 });
       await evidenceShotBothThemes(handle, 'connection-shell');
       transcript.step(

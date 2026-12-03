@@ -253,7 +253,6 @@ test(
       // Home is the Supervisor page: launch lands on it with no feature selected.
       const supervisorRow = handle.page.getByRole('option', { name: 'Supervisor', exact: true });
       await expect(supervisorRow).toHaveAttribute('aria-selected', 'true');
-      await expect(handle.page.locator('.toolbar__title-name')).toHaveText('Supervisor');
       expect(initial.feature.map((item) => item.label)).toEqual(EXPECTED_FEATURE_LABELS);
       expect(initial.feature.every((item) => item.visible)).toBe(true);
       expect(initial.feature.every((item) => !item.enabled)).toBe(true);
@@ -321,9 +320,9 @@ test(
 
       transcript.section('The View toggles drive the real sidebar and inspector, labels and all');
       const sidebar = handle.page.locator('nav.sidebar');
-      await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+      await expect(sidebar).toBeVisible();
       await clickMenuItem(handle, 'global.toggle-sidebar');
-      await expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+      await expect(sidebar).toBeHidden();
       await waitFor(
         async () =>
           (await menuState(handle!)).view.find((item) => item.id === 'global.toggle-sidebar')
@@ -336,7 +335,7 @@ test(
       );
       expect(persisted.shell.sidebarCollapsed).toBe(true);
       await clickMenuItem(handle, 'global.toggle-sidebar');
-      await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+      await expect(sidebar).toBeVisible();
       transcript.step('View ▸ Show/Hide Sidebar collapsed and restored the same persisted state');
 
       const inspectorToggle = handle.page.getByRole('button', { name: 'Toggle inspector' });

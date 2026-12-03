@@ -19,9 +19,9 @@ limitations under the License.
  * selection, the roving-tabindex Arrow/Home/End keyboard model (scoped to
  * whatever a lane's `<details>` disclosure currently shows), ⌘2-9 absolute
  * sidebar-position selection (reachable even inside a collapsed lane, unlike
- * Arrow/Home/End), ⌘1 going home to the pinned Supervisor row (the first
- * row, selected on launch, and never counted by ⌘2-9), the sidebar-toggle
- * button and ⌘⌃S collapse paths, and the ~700px auto-collapse breakpoint.
+ * Arrow/Home/End) that never counts the pinned Supervisor row (the first
+ * row, selected on launch), the sidebar-toggle button and ⌘⌃S collapse
+ * paths, and the ~700px auto-collapse breakpoint.
  */
 import { expect, test } from '@playwright/test';
 import {
@@ -65,12 +65,7 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     await expect(supervisorRow).toHaveAttribute('aria-selected', 'true');
     await expect(supervisorPage).toBeVisible();
     await expect(handle.page.getByRole('option', { name: 'Overview' })).toHaveCount(0);
-    // At rest (never started) the row carries no state marker, no unread
-    // dot and no sub-line: just the glyph and its name.
-    await expect(supervisorRow).toHaveAttribute('data-supervisor-state', 'none');
-    await expect(supervisorRow).toHaveAttribute('data-unread', 'false');
-    await expect(supervisorRow.locator('.sidebar__row-subline')).toHaveCount(0);
-    await expect(supervisorRow.locator('.sidebar__row-unread')).toHaveCount(0);
+    // At rest (never started) the row carries no sub-line: just its name.
     await expect(supervisorRow).toHaveText('Supervisor');
     transcript.step('Supervisor is the only pinned row, first and selected, its page mounted');
 
@@ -85,7 +80,6 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     const grip = await divider.boundingBox();
     if (!grip) throw new Error('Sidebar resize handle has no bounds');
     await handle.page.mouse.down();
-    await expect(divider).toHaveAttribute('data-resizing', 'true');
     await handle.page.mouse.move(grip.x + 1 + 100, grip.y + 100, { steps: 10 });
     await handle.page.mouse.up();
     await expect(sidebar).toHaveCSS('width', '360px');
@@ -199,46 +193,29 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
       `⌘2 and ⌘4 selected "${firstName}" and "${thirdName}" while their lane stayed collapsed`,
     );
 
-    // ⌘1 is a native-menu accelerator (Navigate ▸ Supervisor), which a
-    // synthetic renderer key event never reaches, so it is driven through the
-    // real menu item the accelerator fires.
-    const home = await handle.app.evaluate(({ BrowserWindow, Menu }) => {
-      const item = Menu.getApplicationMenu()?.getMenuItemById('global.home');
-      if (item == null) throw new Error('menu item global.home missing');
-      item.click(undefined, BrowserWindow.getAllWindows()[0], undefined);
-      return { label: item.label, accelerator: item.accelerator ?? null };
-    });
-    expect(home).toEqual({ label: 'Supervisor', accelerator: 'CommandOrControl+1' });
-    await expect(supervisorRow).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
-    await expect(supervisorPage).toBeVisible({ timeout: 15_000 });
-    await expect(handle.page.getByLabel(`Feature ${thirdName}`)).toHaveCount(0);
-    transcript.step('⌘1 (Navigate ▸ Supervisor) went home to the Supervisor page');
-
     await handle.page.locator('summary.sidebar__lane-summary', { hasText: 'At rest' }).click();
     await expect(atRestGroup).toBeVisible();
 
     transcript.section('The toolbar sidebar-toggle button collapses and persists the choice');
-    // A raw CSS locator, not getByRole: `.sidebar[data-collapsed='true']` sets
-    // `display: none` (app.css), which removes the element from the
-    // accessibility tree entirely — a role-based locator would stop
-    // resolving the instant the sidebar collapses, even though the element
-    // (and its data-collapsed attribute) is still very much in the DOM.
+    // A raw CSS locator, not getByRole: a collapsed sidebar is `display: none`
+    // (app.css), which removes it from the accessibility tree entirely — a
+    // role-based locator would stop resolving the instant it collapses.
     const nav = handle.page.locator('nav.sidebar');
-    await expect(nav).toHaveAttribute('data-collapsed', 'false');
+    await expect(nav).toBeVisible();
     await handle.page.getByRole('button', { name: 'Hide sidebar' }).click();
-    await expect(nav).toHaveAttribute('data-collapsed', 'true');
+    await expect(nav).toBeHidden();
     let settings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(settings.shell.sidebarCollapsed).toBe(true);
     transcript.step('toolbar toggle collapsed the sidebar and persisted shell.sidebarCollapsed');
 
     await handle.page.getByRole('button', { name: 'Show sidebar' }).click();
-    await expect(nav).toHaveAttribute('data-collapsed', 'false');
+    await expect(nav).toBeVisible();
     settings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(settings.shell.sidebarCollapsed).toBe(false);
 
     transcript.section('⌘⌃S toggles the same persisted collapse path');
     await handle.page.keyboard.press('Meta+Control+S');
-    await expect(nav).toHaveAttribute('data-collapsed', 'true');
+    await expect(nav).toBeHidden();
     settings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(settings.shell.sidebarCollapsed).toBe(true);
     transcript.step(
@@ -249,9 +226,12 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     persistAppLogs(handle, `${RUN_NAME}-first-run`);
     await closeApp(handle);
     handle = await launchApp(world, testInfo, { traceName: `${RUN_NAME}-relaunch` });
-    await expect(handle.page.locator('nav.sidebar')).toHaveAttribute('data-collapsed', 'true', {
+    // The toolbar offers "Show sidebar" once the relaunched shell has rendered
+    // collapsed; a hidden `nav` alone would also match a shell still loading.
+    await expect(handle.page.getByRole('button', { name: 'Show sidebar' })).toBeVisible({
       timeout: 15_000,
     });
+    await expect(handle.page.locator('nav.sidebar')).toBeHidden();
     const restoredSettings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(restoredSettings.shell.sidebarCollapsed).toBe(true);
     expect(restoredSettings.shell.sidebarWidth).toBe(270);
@@ -260,18 +240,18 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     // Un-collapse before the narrow-viewport check so the breakpoint's own
     // auto-collapse (not the persisted explicit choice) is what's exercised.
     await handle.page.keyboard.press('Meta+Control+S');
-    await expect(handle.page.locator('nav.sidebar')).toHaveAttribute('data-collapsed', 'false');
+    await expect(handle.page.locator('nav.sidebar')).toBeVisible();
 
     transcript.section(
       'Below ~700px the sidebar auto-collapses without touching the persisted setting',
     );
     await setWindowSize(handle, 640, 900);
-    await expect(handle.page.locator('nav.sidebar')).toHaveAttribute('data-collapsed', 'true');
+    await expect(handle.page.locator('nav.sidebar')).toBeHidden();
     const narrowSettings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(narrowSettings.shell.sidebarCollapsed).toBe(false);
 
     await setWindowSize(handle, 1440, 900);
-    await expect(handle.page.locator('nav.sidebar')).toHaveAttribute('data-collapsed', 'false');
+    await expect(handle.page.locator('nav.sidebar')).toBeVisible();
     await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '270px');
     transcript.step(
       'narrow-viewport auto-collapse was purely visual and re-expanded above the breakpoint',

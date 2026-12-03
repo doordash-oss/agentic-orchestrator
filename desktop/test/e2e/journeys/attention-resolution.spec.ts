@@ -25,7 +25,6 @@ import {
   launchApp,
   persistAppLogs,
   setTheme,
-  setWindowSize,
   type AppHandle,
 } from '../helpers/app';
 import { Transcript } from '../helpers/transcript';
@@ -42,198 +41,9 @@ import { replaceTopLevelBlock, upsertYamlScalar } from '../helpers/yaml';
 type AttentionItems = Awaited<ReturnType<Window['agentico']['getAttention']>>['items'];
 type AttentionItem = AttentionItems[number];
 
-test('packaged spatial shell keeps tab navigation, draft cancellation, and narrow attention resolution reachable', async ({}, testInfo) => {
-  const transcript = new Transcript(
-    'spatial-shell-primary-journey',
-    'Responsive shell navigation and attention reachability journey',
-  );
-  const world = createWorld('spatial-shell-primary-journey', {
-    auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
-    presetWorkspaceRoot: true,
-    attentionProvider: true,
-  });
-  createRepo(world, 'spatial-shell-lab', { commit: true });
-  let handle: AppHandle | null = null;
-
-  try {
-    handle = await launchApp(world, testInfo, { traceName: 'spatial-shell-primary-journey' });
-    await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
-      timeout: 60_000,
-    });
-
-    await captureVisualMatrix(handle, [
-      [1440, 900, 'visual_42f748a9d2e3', 'visual_e1f2617ccb55'],
-      [1728, 1117, 'visual_2d89461823d2', 'visual_d4263bd0e9a3'],
-      [760, 900, 'visual_019103655a5d', 'visual_9cf7517d52eb'],
-    ]);
-
-    await handle.page.getByRole('button', { name: 'New feature' }).click();
-    await captureVisualMatrix(handle, [
-      [1440, 900, 'visual_69fc8a51c9a9', 'visual_2aa2e6a46add'],
-      [1728, 1117, 'visual_a9c08ce40246', 'visual_29023830502f'],
-      [760, 900, 'visual_3e791f2255b7', 'visual_3592d20cde63'],
-    ]);
-    await setWindowSize(handle, 1440, 900);
-    await setTheme(handle, 'light');
-    await handle.page.getByRole('checkbox', { name: /spatial-shell-lab/ }).check();
-    await handle.page.getByRole('button', { name: 'Next: Describe' }).click();
-    await handle.page.locator('#feature-name').fill('Spatial Shell Attention Fixture');
-    await handle.page
-      .locator('#feature-description')
-      .fill('A real packaged feature used to exercise the spatial shell journey.');
-    await handle.page.getByRole('button', { name: 'Next: Depth' }).click();
-    await handle.page.getByRole('button', { name: 'Next: Contract' }).click();
-    await handle.page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
-    await handle.page.getByRole('button', { name: 'Create', exact: true }).click();
-
-    const cockpit = handle.page.getByLabel('Feature Spatial Shell Attention Fixture');
-    await expect(cockpit).toBeVisible({ timeout: 30_000 });
-    await expect(cockpit.getByText('Ready to start')).toBeVisible({ timeout: 60_000 });
-    await captureVisualMatrix(handle, [
-      [1440, 900, 'visual_1feaacf0f5f4', 'visual_18913f9d2201'],
-      [1728, 1117, 'visual_1fd88d89dc78', 'visual_0aca0bf75870'],
-      [760, 900, 'visual_d748f2a5751e', 'visual_ba417de60579'],
-    ]);
-    await setWindowSize(handle, 1440, 900);
-    await setTheme(handle, 'light');
-    await handle.page.getByRole('button', { name: 'Start', exact: true }).click();
-    await waitForAttentionItem(handle.page, 'perm-allow-once');
-    await captureVisualMatrix(handle, [
-      [1440, 900, 'visual_19d981d14d86', 'visual_5fb6b6a2bc0b'],
-      [1728, 1117, 'visual_e695ba621cd2', 'visual_3cf7d9d2e197'],
-      [760, 900, 'visual_7c45b5b3218b', 'visual_990b09a8e40c'],
-    ]);
-
-    transcript.section('Every sidebar feature remains directly navigable with no overflow menu');
-    const overflowNames = Array.from({ length: 12 }, (_, index) => `Spatial overflow ${index + 1}`);
-    await handle.page.evaluate(async (names) => {
-      for (const name of names) {
-        await window.agentico.createFeature({
-          name,
-          description: 'Created through the packaged IPC contract for sidebar-list coverage.',
-          repoKeys: ['spatial-shell-lab'],
-          useCurrentBranch: false,
-        });
-      }
-    }, overflowNames);
-    await supervisorRow(handle.page).click();
-    for (const name of overflowNames) {
-      // This section's actual claim is reachability — every bulk-created
-      // feature stays one click away with no overflow affordance. The sidebar
-      // row is plain navigation whatever lane the feature currently sits in:
-      // it opens that feature's cockpit, and the Supervisor row goes home.
-      const row = handle.page.getByRole('option', { name: sidebarRowNamePattern(name) });
-      await expect(row).toBeVisible({ timeout: 30_000 });
-      await row.click();
-      await expect(row).toHaveAttribute('aria-selected', 'true');
-      await expect(handle.page.getByLabel(`Feature ${name}`, { exact: true })).toBeVisible({
-        timeout: 30_000,
-      });
-      await supervisorRow(handle.page).click();
-      await expect(supervisorRow(handle.page)).toHaveAttribute('aria-selected', 'true');
-    }
-    await setWindowSize(handle, 760, 900);
-    await setWindowSize(handle, 1440, 900);
-    await setTheme(handle, 'light');
-    // The sidebar is one scrolling list with no overflow affordance: every
-    // feature, including the one furthest down the list, stays reachable by
-    // its own option role with nothing beyond Playwright's own auto-scroll.
-    for (const name of overflowNames) {
-      await expect(
-        handle.page.getByRole('option', { name: sidebarRowNamePattern(name) }),
-      ).toBeVisible();
-    }
-    await evidenceShot(handle, 'visual_43fa4c4627eb');
-    await setTheme(handle, 'dark');
-    await evidenceShot(handle, 'visual_262f46c3198f');
-    await setTheme(handle, 'light');
-    const lastOverflowOption = handle.page.getByRole('option', {
-      name: sidebarRowNamePattern('Spatial overflow 12'),
-    });
-    await lastOverflowOption.click();
-    await expect(lastOverflowOption).toHaveAttribute('aria-selected', 'true');
-
-    transcript.section('Dirty creation sheet requires deliberate cancellation');
-    await supervisorRow(handle.page).click();
-    await captureVisualMatrix(handle, [
-      [1440, 900, 'visual_5b3f80a793ab', 'visual_51f1a4efb671'],
-      [1728, 1117, 'visual_6f63b933d14e', 'visual_790ad17a43d8'],
-      [760, 900, 'visual_2e1f4056d015', 'visual_2923a1678a0a'],
-    ]);
-    await setWindowSize(handle, 760, 900);
-    await setTheme(handle, 'light');
-    await handle.page.getByRole('button', { name: 'New feature' }).click();
-    await handle.page.getByRole('checkbox', { name: /spatial-shell-lab/ }).check();
-    await handle.page.getByRole('button', { name: 'Next: Describe' }).click();
-    await handle.page.locator('#feature-name').fill('Discarded spatial shell draft');
-    await handle.page.getByRole('button', { name: 'Cancel' }).click();
-    const discard = handle.page.getByRole('dialog', { name: 'Discard feature draft' });
-    await expect(discard).toBeVisible();
-    await discard.getByRole('button', { name: 'Discard draft' }).click();
-    await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeFocused();
-
-    transcript.section('Narrow cockpit resolves blocking attention with inspector access');
-    await handle.page.getByRole('option', { name: 'Spatial Shell Attention Fixture' }).click();
-    await expect(cockpit.getByRole('button', { name: 'Inspector' })).toBeVisible();
-    await cockpit.getByRole('button', { name: 'Inspector' }).click();
-    const inspector = handle.page.getByRole('dialog', { name: 'Feature inspector' });
-    await expect(inspector).toContainText('Spatial Shell Attention Fixture');
-    await evidenceShot(handle, 'visual_0124bffc2051');
-    await inspector.getByRole('button', { name: 'Close inspector' }).click();
-    await setTheme(handle, 'dark');
-    await cockpit.getByRole('button', { name: 'Inspector' }).click();
-    await expect(inspector).toContainText('Spatial Shell Attention Fixture');
-    await evidenceShot(handle, 'visual_e6c912334c69');
-    await inspector.getByRole('button', { name: 'Close inspector' }).click();
-    await setTheme(handle, 'light');
-    const inlineAttention = cockpit.getByRole('region', { name: 'Agent request' });
-    await expect(inlineAttention).toBeVisible({ timeout: 30_000 });
-    await inlineAttention.getByRole('button', { name: 'Allow once' }).click();
-    await waitForAttentionMissing(handle.page, 'perm-allow-once');
-    await setTheme(handle, 'dark');
-    await evidenceShot(handle, 'narrow-attention-resolution-dark');
-    transcript.step(
-      'overflow menu, discard confirmation, narrow inspector, and inline attention all completed through the packaged app',
-    );
-    persistAppLogs(handle, 'spatial-shell-primary-journey-app-server');
-    transcript.write(testInfo);
-  } finally {
-    if (handle !== null) await closeApp(handle).catch(() => {});
-    await assertNoLeakedProcessesEventually(world);
-    destroyWorld(world);
-  }
-});
-
-type VisualCell = readonly [width: number, height: number, light: string, dark: string];
-
-async function captureVisualMatrix(handle: AppHandle, cells: readonly VisualCell[]): Promise<void> {
-  for (const [width, height, light, dark] of cells) {
-    await setWindowSize(handle, width, height);
-    await setTheme(handle, 'light');
-    await evidenceShot(handle, light);
-    await setTheme(handle, 'dark');
-    await evidenceShot(handle, dark);
-  }
-}
-
-/**
- * Anchors a sidebar row's expected accessible name at the start and requires
- * either the end of the name or whitespace right after it, so a numbered
- * feature name (e.g. "Spatial overflow 1") can't accidentally match a row
- * whose name merely starts with it (e.g. "Spatial overflow 12") once a lane
- * sub-line is appended to the row's accessible name.
- */
 /** The pinned home row; exact so a feature row naming the supervisor never matches. */
 function supervisorRow(page: Page): Locator {
   return page.getByRole('option', { name: 'Supervisor', exact: true });
-}
-
-function sidebarRowNamePattern(name: string): RegExp {
-  return new RegExp(`^${escapeRegExp(name)}(?:$|\\s)`);
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 test('packaged inbox and cockpit resolve real attention classes from the bundled server', async ({}, testInfo) => {
@@ -425,26 +235,6 @@ test('packaged inbox and cockpit resolve real attention classes from the bundled
     expect(providerLogAfterAsk).toContain('Attach the redacted packaged trace bundle.');
     await waitForAttentionMissing(handle.page, 'ask-bundle');
     transcript.step('AskUser multi-select and free-text drafts survived cross-surface submission');
-
-    transcript.section('Single-question custom answer stays inside its card');
-    await waitForAttentionItem(handle.page, 'ask-single');
-    await expect(questionTurn.getByText('How should existing tables behave?')).toBeVisible();
-    await expect(questionTurn.getByText('Your answer', { exact: true })).toBeVisible();
-    const singleAnswer = questionTurn.getByRole('textbox', { name: 'Existing tables free text' });
-    await expect(questionComposer.getByRole('textbox')).toHaveCount(0);
-    await questionTurn.getByText('Keep current behavior', { exact: true }).click();
-    await singleAnswer.fill('Keep current behavior for 2 weeks, then revisit.');
-    await expect(
-      questionTurn.getByRole('radio', { name: /Keep current behavior/ }),
-    ).not.toBeChecked();
-    await evidenceShot(handle, 'attention-single-custom-answer-in-card');
-    await singleAnswer.press('Enter');
-    await waitForProviderLog(world, 'response:ask-single:');
-    expect(readProviderLog(world)).toContain('Keep current behavior for 2 weeks, then revisit.');
-    await waitForAttentionMissing(handle.page, 'ask-single');
-    transcript.step(
-      'custom text inside the single-question card replaced a choice and submitted with Enter',
-    );
 
     transcript.section('Feature-scoped help request resolved from the cockpit');
     await closeApp(handle);

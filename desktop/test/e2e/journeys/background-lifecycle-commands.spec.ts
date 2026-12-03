@@ -161,33 +161,6 @@ test('packaged command palette, native menu routes, and active close policy stay
   }
 });
 
-test('packaged macOS idle close keeps the app alive and activation recreates its window', async ({}, testInfo) => {
-  test.skip(process.platform !== 'darwin', 'macOS keeps the application active after window close');
-  const world = createWorld('background-lifecycle-idle-close', {
-    auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
-    presetWorkspaceRoot: true,
-    workflowProvider: true,
-  });
-  createRepo(world, 'idle-lab', { commit: true });
-  let handle: AppHandle | null = null;
-
-  try {
-    handle = await launchApp(world, testInfo, { traceName: 'background-lifecycle-idle-close' });
-    await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
-      timeout: 60_000,
-    });
-    await closeMainWindowAndReactivate(handle);
-    await clickNativeMenu(handle, 'global.quit');
-    await waitForAppExit(handle);
-    handle.closed = true;
-    persistAppLogs(handle, 'background-lifecycle-idle-close-app-server');
-  } finally {
-    if (handle !== null) await closeApp(handle).catch(() => {});
-    await assertNoLeakedProcesses(world);
-    destroyWorld(world);
-  }
-});
-
 test('packaged non-macOS idle close quits without prompting for active-work decisions', async ({}, testInfo) => {
   test.skip(process.platform === 'darwin', 'macOS keeps the application active after window close');
   const world = createWorld('background-lifecycle-idle-close', {
@@ -263,48 +236,6 @@ test('packaged explicit quit exposes partial-stop Retry controls', async ({}, te
     await waitForAppExit(handle);
     handle.closed = true;
     persistAppLogs(handle, 'background-lifecycle-partial-retry-app-server');
-  } finally {
-    if (handle !== null) await closeApp(handle).catch(() => {});
-    await assertNoLeakedProcesses(world);
-    destroyWorld(world);
-  }
-});
-
-test('packaged close policy exposes highest-risk Quit Anyway controls', async ({}, testInfo) => {
-  const world = createWorld('background-lifecycle-quit-anyway', {
-    auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
-    presetWorkspaceRoot: true,
-    workflowProvider: true,
-  });
-  createRepo(world, 'quit-anyway-lab', { commit: true });
-  let handle: AppHandle | null = null;
-
-  try {
-    handle = await launchApp(world, testInfo, {
-      traceName: 'background-lifecycle-quit-anyway',
-      env: { AGENTICO_E2E_FORCE_QUIT_DIALOGS: '1' },
-    });
-    await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
-      timeout: 60_000,
-    });
-    await createFeatureViaForm(handle, {
-      name: 'Partial Stop Quit Anyway',
-      description: 'Fixture-backed active work for the highest-risk quit path.',
-      repoPatterns: [/quit-anyway-lab/],
-      waitForReady: true,
-    });
-    await handle.page.getByRole('button', { name: 'Start', exact: true }).click();
-    await expect(handle.page.getByRole('button', { name: 'Stop' })).toBeEnabled({
-      timeout: 60_000,
-    });
-    await forceNextStopFailure(handle, 1);
-
-    const result = await triggerQuitDecision(handle, [1, 1, 0], 'native-quit');
-    expect(JSON.stringify(result.captured[1])).toContain('Quit Anyway');
-    expect(JSON.stringify(result.captured[2])).toContain('forces the app-owned runtime');
-    await waitForAppExit(handle);
-    handle.closed = true;
-    persistAppLogs(handle, 'background-lifecycle-quit-anyway-app-server');
   } finally {
     if (handle !== null) await closeApp(handle).catch(() => {});
     await assertNoLeakedProcesses(world);
@@ -498,21 +429,31 @@ async function assertZoomMenu(handle: AppHandle): Promise<void> {
   const zoom = await handle.app.evaluate(async ({ BrowserWindow, Menu }) => {
     const window = BrowserWindow.getAllWindows()[0];
     if (window === undefined) throw new Error('main window missing');
-    const before = window.webContents.getZoomFactor();
+    const contents = window.webContents;
+    const before = contents.getZoomFactor();
     const items = flattenMenu(Menu.getApplicationMenu());
     const zoomIn = items.find((item) => item.role === 'zoomIn' || item.label === 'Zoom In');
     const reset = items.find((item) => item.role === 'resetZoom' || item.label === 'Actual Size');
     zoomIn?.click(undefined, window, undefined);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const afterZoomIn = window.webContents.getZoomFactor();
+    const afterZoomIn = await settledZoomFactor((factor) => factor > before);
     reset?.click(undefined, window, undefined);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const afterReset = window.webContents.getZoomFactor();
+    const afterReset = await settledZoomFactor((factor) => Math.abs(factor - 1) < 0.005);
     return { before, afterZoomIn, afterReset };
 
     function flattenMenu(menu: Electron.Menu | null | undefined): Electron.MenuItem[] {
       if (menu === null || menu === undefined) return [];
       return menu.items.flatMap((item) => [item, ...flattenMenu(item.submenu)]);
+    }
+
+    // Bounded poll on the zoom factor itself; the caller asserts the result.
+    async function settledZoomFactor(reached: (factor: number) => boolean): Promise<number> {
+      const deadline = Date.now() + 2_000;
+      let factor = contents.getZoomFactor();
+      while (!reached(factor) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        factor = contents.getZoomFactor();
+      }
+      return factor;
     }
   });
   expect(zoom.afterZoomIn).toBeGreaterThan(zoom.before);

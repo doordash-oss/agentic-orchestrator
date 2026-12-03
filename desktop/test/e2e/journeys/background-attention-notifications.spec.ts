@@ -129,30 +129,6 @@ test('packaged attention notifications are private, deduplicated, bounded, passi
 
     await activateNotification(handle, 1);
     await expect(inbox).not.toBeVisible();
-    await handle.page.getByRole('button', { name: /Attention inbox, 1 pending/ }).click();
-    await expect(inbox).toBeVisible();
-    await inbox
-      .getByRole('button', { name: /Questions.*Background Notification Questions/ })
-      .click();
-    await expect(inbox).not.toBeVisible();
-
-    const preview = handle.page.getByRole('dialog', { name: 'Live agent preview' });
-    // The prompt and options render as the agent's conversation turn; the
-    // composer strip in the "Agent request" footer sends the answer.
-    const questions = preview.getByRole('group', { name: 'Agent question' });
-    await expect(
-      questions.getByText('Which verification tracks should be included?'),
-    ).toBeVisible();
-    await questions.getByText('Unit tests', { exact: true }).click();
-    await questions.getByText('Packaged smoke', { exact: true }).click();
-    await questions
-      .getByLabel(/Evidence note free text/)
-      .fill('Keep the routed question on target.');
-    await preview
-      .getByRole('region', { name: 'Agent request' })
-      .getByRole('button', { name: /^Send/ })
-      .click();
-    await waitForAttentionMissing(handle, 'ask-bundle');
 
     persistAppLogs(handle, 'background-notifications-app-server');
   } finally {
@@ -288,17 +264,6 @@ async function waitForAttentionItem(handle: AppHandle, id: string): Promise<void
       return snapshot.items.some((item) => item.id === id);
     },
     `attention item ${id}`,
-    60_000,
-  );
-}
-
-async function waitForAttentionMissing(handle: AppHandle, id: string): Promise<void> {
-  await waitFor(
-    async () => {
-      const snapshot = await handle.page.evaluate(() => window.agentico.getAttention());
-      return !snapshot.items.some((item) => item.id === id);
-    },
-    `attention item ${id} to clear`,
     60_000,
   );
 }

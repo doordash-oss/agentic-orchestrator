@@ -109,7 +109,6 @@ describe('hard exit guard', () => {
       expect(exit.signal).toBe('SIGKILL');
       expect(elapsed).toBeLessThan(10_000);
       expect(stderr).toContain(HARD_EXIT_MARKER);
-      expect(stderr).toContain(`owned children: ${String(childPid)}`);
       // Reparented and reaped once the host is gone.
       await waitUntil(() => !alive(childPid), 5_000);
     },

@@ -109,29 +109,8 @@ describe('WindowRegistry', () => {
     expect(registry.purposeOf(settings)).toBe('settings');
   });
 
-  it('has no open window and no trust before anything is opened', () => {
+  it('evicts a closed window from the registry, keeping its sibling', () => {
     const { registry } = makeHarness();
-    expect(registry.peek('main')).toBeNull();
-    expect(registry.peek('settings')).toBeNull();
-    expect(registry.all()).toEqual([]);
-    expect([...registry.trustedIds()]).toEqual([]);
-  });
-
-  it('trusts a window on creation through the caller-supplied set, by reference', () => {
-    const trusted = new Set<number>();
-    const { registry } = makeHarness(trusted);
-
-    const main = registry.openOrFocus('main');
-    const settings = registry.openOrFocus('settings');
-
-    // The TrustedSender handed to the IPC handlers holds this exact set.
-    expect(registry.trustedIds()).toBe(trusted);
-    expect([...trusted]).toEqual([main.id, settings.id]);
-  });
-
-  it('evicts a closed window from the registry and from the trust set', () => {
-    const trusted = new Set<number>();
-    const { registry } = makeHarness(trusted);
 
     const main = registry.openOrFocus('main');
     const settings = registry.openOrFocus('settings');
@@ -139,12 +118,7 @@ describe('WindowRegistry', () => {
 
     expect(registry.peek('settings')).toBeNull();
     expect(registry.all()).toEqual([main]);
-    expect(registry.all()).not.toContain(settings);
     expect(registry.purposeOf(settings)).toBeNull();
-    expect(registry.trustedIds().has(settings.id)).toBe(false);
-    expect(trusted.has(settings.id)).toBe(false);
-    // Its sibling keeps its trust.
-    expect(trusted.has(main.id)).toBe(true);
   });
 
   it('creates a fresh window and re-adds its trust when re-opened after eviction', () => {

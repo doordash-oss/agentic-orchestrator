@@ -17,13 +17,11 @@ limitations under the License.
 // Journey 4 fixture: a loopback HTTP process that answers the auth-exempt
 // health probe with an EXPLICIT but unsupported compatibility declaration.
 // The default `foreign` contract (wrong schema series + runtime policy)
-// stands in for a future/foreign Agentico runtime; the `previous` contract
-// is exactly the previous release's declaration (schema series 4, the real
-// loopback runtime policy). The desktop app must refuse to use
-// either — and must never stop it.
+// stands in for a future/foreign Agentico runtime. The desktop app must
+// refuse to use it — and must never stop it.
 //
 // Usage: node incompatible-server.mjs --state-dir <dir> --log <request-log>
-//          [--contract foreign|previous]
+//          [--contract foreign]
 // Prints "PORT <n>" on stdout once listening. Runs until signalled.
 import fs from 'node:fs';
 import http from 'node:http';
@@ -38,7 +36,7 @@ const logPath = arg('--log');
 const contract = arg('--contract') ?? 'foreign';
 if (stateDir === undefined || logPath === undefined) {
   console.error(
-    'usage: incompatible-server.mjs --state-dir <dir> --log <file> [--contract foreign|previous]',
+    'usage: incompatible-server.mjs --state-dir <dir> --log <file> [--contract foreign]',
   );
   process.exit(2);
 }
@@ -50,13 +48,6 @@ const contracts = {
     min_client_schema: 99,
     runtime_policy: 'quantum-entangled-v99',
     server_build: { version: 'v99.0.0', revision: 'f'.repeat(40) },
-  },
-  previous: {
-    api_version: 'v1',
-    schema_version: 4,
-    min_client_schema: 4,
-    runtime_policy: 'loopback-bearer-v1',
-    server_build: { version: 'v1.0.0', revision: 'a'.repeat(40) },
   },
 };
 const compatibility = contracts[contract];

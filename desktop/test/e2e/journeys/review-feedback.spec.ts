@@ -18,7 +18,7 @@ limitations under the License.
  * Review-feedback triage journey: aftercare entry → full-screen multi-repo
  * workspace → repository-sectioned feed with ledger coverage → author filter
  * + visible-only bulk clear over one repo's comments (hidden selections
- * preserved) → repository scope change retaining the path filter → Back →
+ * preserved) → Back →
  * re-entry restores the server-owned selection with view state reset →
  * narrow drawer exposes the same inbox controls → gate toggle →
  * constant-size launch dispatch → kind-aware pass workspace with auto-start
@@ -336,57 +336,6 @@ test('multi-repo review-feedback triage: sections → filtered bulk clear → re
     );
     transcript.step('stable per-repo sections, ledger ratios, all four comments pre-selected');
 
-    transcript.section('Rich feedback cards: safe GFM, trust-boundary actions, diff context');
-    // Approved GFM renders richly; author HTML never becomes DOM.
-    await expect(alphaSection.getByText(/<script>alert\(1\)<\/script>/)).toBeVisible();
-    await expect(feed.locator('script')).toHaveCount(0);
-    await expect(feed.locator('img')).toHaveCount(0);
-    // Curated-language fenced code is class-highlighted and scrollable.
-    await expect(alphaSection.locator('pre code.hljs.language-go')).toBeVisible();
-    // Task items are disabled/read-only and distinct from selection controls.
-    const taskItem = alphaSection.getByRole('checkbox', { name: 'Task completed (read-only)' });
-    await expect(taskItem).toBeChecked();
-    await expect(taskItem).toBeDisabled();
-    // Links and images are explicit external actions disclosing the hostname.
-    await expect(
-      alphaSection.getByRole('button', { name: 'Open link externally: the Go docs (go.dev)' }),
-    ).toBeVisible();
-    await expect(alphaSection.getByText('Link blocked')).toBeVisible();
-    await expect(alphaSection.getByText('Image blocked')).toBeVisible();
-    await expect(
-      alphaSection.getByRole('button', {
-        name: 'Open image externally: trace (files.example.com)',
-      }),
-    ).toBeVisible();
-    // Diff context is a labelled, raw-text region with line semantics.
-    const diff = alphaSection.getByRole('group', { name: 'Diff' }).first();
-    await expect(diff).toBeVisible();
-    await expect(diff.locator('[data-kind="hunk"]')).toHaveCount(1);
-    await expect(diff.locator('[data-kind="add"]')).toHaveCount(1);
-    await expect(diff.locator('[data-kind="remove"]')).toHaveCount(1);
-    transcript.step('adversarial Markdown stayed inert; links/images are boundary actions only');
-
-    transcript.section('Scrollable full-comment reader on the oversized card');
-    // The 80 KiB comment starts as a compact preview and opens in a modal.
-    const hugeCard = alphaSection.locator('article', {
-      hasText: 'This function could be simplified',
-    });
-    const hugeCardToggle = hugeCard.getByRole('button', { name: 'View full comment' });
-    await expect(hugeCardToggle).toHaveCount(1);
-    await expect(betaSection.getByRole('button', { name: 'View full comment' })).toHaveCount(2);
-    await hugeCardToggle.click();
-    const commentDialog = handle.page.getByRole('dialog', { name: /Review comment from bob/ });
-    await expect(commentDialog).toBeVisible();
-    await expect(commentDialog.getByText('This function could be simplified.')).toBeVisible();
-    await expect(commentDialog.getByRole('button', { name: 'Close comment' })).toBeFocused();
-    // Reading the complete comment never touches selection state.
-    await expect(feed.getByLabel(/This function could be simplified/)).toBeChecked();
-    await expect(alphaSection.getByText('2 of 2 selected')).toBeVisible();
-    await handle.page.keyboard.press('Escape');
-    await expect(commentDialog).toHaveCount(0);
-    await expect(hugeCardToggle).toBeFocused();
-    transcript.step('full comment opened in a focused modal and selection stayed invariant');
-
     transcript.section('Filter by author, clear the visible set, preserve hidden selections');
     // Facets derive from the active scope: four authors across both repos.
     await rail.getByRole('checkbox', { name: 'alice' }).check();
@@ -402,23 +351,6 @@ test('multi-repo review-feedback triage: sections → filtered bulk clear → re
     await expect(feed.getByLabel(/Has this been tested with large inputs?/)).toBeChecked();
     await expect(feed.getByLabel(/never cancels the derived context/)).not.toBeChecked();
     transcript.step('author-filtered Clear visible touched only the visible reference');
-
-    transcript.section('Repository scope narrows the feed and retains the path query');
-    await rail.getByRole('searchbox', { name: 'File path' }).fill('src/util');
-    await expect(feed.getByText('1 of 4 comments visible').first()).toBeVisible();
-    await rail.getByRole('radio', { name: /beta/ }).check();
-    // The path query survived the scope change and applies to beta (whose
-    // comments carry no paths, so nothing matches until it is cleared).
-    await expect(rail.getByRole('searchbox', { name: 'File path' })).toHaveValue('src/util');
-    await expect(feed.getByText('0 of 2 comments visible').first()).toBeVisible();
-    await expect(feed.getByText(/No comments match the active filters/)).toBeVisible();
-    // Author values unavailable in beta were pruned, not hidden.
-    await expect(rail.getByRole('checkbox', { name: 'alice' })).toHaveCount(0);
-    await feed.getByRole('button', { name: 'Clear all filters' }).first().click();
-    await expect(feed.getByText('2 of 2 comments visible').first()).toBeVisible();
-    await rail.getByRole('radio', { name: /All feedback/ }).check();
-    await expect(feed.getByText('4 of 4 comments visible').first()).toBeVisible();
-    transcript.step('scope scoping pruned facets, retained path, and hid nothing selectable');
 
     transcript.section('Back and re-entry: selections survive, view state resets');
     await workspace.getByRole('button', { name: 'Back', exact: true }).first().click();

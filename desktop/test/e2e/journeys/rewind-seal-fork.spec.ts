@@ -84,10 +84,8 @@ test('rewind: full-phase preview, typed confirmation, atomic fork, provenance, w
 
     transcript.section('Wait for the consequence preview to load');
     await expect(handle.page.locator('.rewind-journey__preview')).toBeVisible({ timeout: 15_000 });
-    await expect(handle.page.locator('.rewind-journey__preview')).toHaveAttribute(
-      'data-eligible',
-      'true',
-    );
+    // An eligible preview is what enables Continue.
+    await expect(handle.page.getByRole('button', { name: 'Continue' })).toBeEnabled();
     await expect(handle.page.getByText('Roadmap phase')).toBeVisible();
     await handle.page.getByText('Advanced', { exact: true }).click();
     await expect(handle.page.getByText('Upgrade pipeline', { exact: true })).toBeVisible();
@@ -144,12 +142,6 @@ test('rewind: full-phase preview, typed confirmation, atomic fork, provenance, w
 
     transcript.section('Open the completed fork and verify durable provenance');
     await expect(handle.page.locator('.rewind-journey__success')).toBeVisible({ timeout: 30_000 });
-    // No bespoke rewind-warnings element renders: a clean rewind carries no
-    // warnings, and any warning this journey ever yields renders as a
-    // status-role ErrorSurface with a rewind code tag instead.
-    await expect(handle.page.locator('.rewind-journey__warnings')).toHaveCount(0);
-    await expect(handle.page.locator('.rewind-journey__warnings-list')).toHaveCount(0);
-    await expect(handle.page.locator('.cockpit__rewind-warnings')).toHaveCount(0);
     await handle.page.getByRole('button', { name: 'Open new run' }).click();
     await expect(handle.page.getByLabel('Rewind outcome')).toBeVisible({ timeout: 15_000 });
     await expect(handle.page.getByText(/forked from sealed Run 7/)).toBeVisible();

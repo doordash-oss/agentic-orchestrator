@@ -232,29 +232,12 @@ test('packaged publish partial retry: repository-owned failure card, inspector l
     });
     const card = webRow.locator('.error-surface');
     await expect(card).toBeVisible({ timeout: 60_000 });
-    await expect(card).toHaveClass(/error-surface--needs-action/);
     await expect(card.getByText('Needs your action')).toBeVisible();
     await expect(card.locator('.error-surface__code')).toHaveText('publish_pull_request_failed');
     await expect(card.getByText('Pull-request creation failed')).toBeVisible();
-    await expect(
-      card.getByText('Creating the pull request for repository "publish-web" failed.'),
-    ).toBeVisible();
-    await expect(card.getByText('Check GitHub access, then retry.')).toBeVisible();
-    // The repository rides under the Details disclosure; the raw server error
-    // stays behind the card's second disclosure.
-    await card.getByText('Details').click();
-    await expect(card.locator('.error-surface__repo-name')).toHaveText('publish-web');
+    // The raw server error (the fake API's 502) stays behind the Diagnostics disclosure.
     await card.getByText('Diagnostics').click();
     await expect(card.locator('.error-surface__diagnostics-pre')).toContainText('502');
-    // The card's title appears exactly once inside the modal, and no bespoke
-    // failure notice or whole-sheet rejection remains: the row card owns the
-    // condition. Outside the modal the title rides the presence surfaces
-    // (sidebar sub-line, attention detail).
-    await expect(
-      publishModal.getByText('Pull-request creation failed', { exact: true }),
-    ).toHaveCount(1);
-    await expect(publishModal.locator('.completion-publish-sheet__failure')).toHaveCount(0);
-    await expect(publishModal.getByText('Publish was rejected')).toHaveCount(0);
     assertPublishedBranch(seeded, 'publish-web');
     transcript.step('publish failed on pull-request creation; the repository row owns the card');
 

@@ -149,9 +149,11 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
     await expect(
       handle.page.getByRole('status').filter({ hasText: 'Saved to the server.' }),
     ).toBeVisible();
-    // Wait for the debounced validation to complete before checking Approve.
-    await handle.page.waitForTimeout(2000);
-    await expect(handle.page.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    // Approve stays disabled until the debounced validation reports on the
+    // saved revision; wait on that observable result.
+    await expect(handle.page.getByRole('button', { name: 'Approve' })).toBeEnabled({
+      timeout: 15_000,
+    });
     await handle.page.getByRole('button', { name: 'Approve' }).click();
     await waitForFeatureStatus(handle.page, followUpFeatureId, 'Implementing');
     transcript.step('fresh authoritative snapshot cleared the review and resumed implementation');

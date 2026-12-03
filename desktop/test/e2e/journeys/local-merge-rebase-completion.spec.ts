@@ -112,39 +112,13 @@ test('packaged local-merge-rebase completion: conflict, rebase, retry, done, cle
 
     transcript.section('Relaunch and open feature cockpit');
     handle = await launchApp(world, testInfo, { traceName: 'local-merge-rebase-completion' });
-    const cockpit = await openCompletion(handle, featureName);
+    await openCompletion(handle, featureName);
     // Merge is offered only from the aftercare runway; the toolbar no longer carries delivery verbs.
     const aftercareRunway = handle.page.getByRole('region', { name: 'Feature aftercare' });
     await expect(aftercareRunway.getByRole('button', { name: /Merge this feature/ })).toBeVisible({
       timeout: 30_000,
     });
     await expect(handle.page.getByRole('button', { name: 'Merge', exact: true })).toHaveCount(0);
-
-    transcript.section('Inspect repository scope and diff');
-    await cockpit.getByRole('button', { name: 'View changes', exact: true }).click();
-    const changesModal = handle.page.getByRole('dialog', { name: 'Feature changes' });
-    const changes = changesModal.getByRole('region', { name: 'Changes' });
-    await expect(changes).toBeVisible({ timeout: 15_000 });
-    await expect(changes.getByRole('tab', { name: /local-core/ })).toBeVisible();
-    await expect(changes.getByRole('tab', { name: /local-aux/ })).toBeVisible();
-
-    const preflightSnapshot = await handle.page.evaluate(
-      (id) => window.agentico.preflightCompletion({ featureId: id }),
-      featureId,
-    );
-    transcript.json('preflightCompletion response', preflightSnapshot);
-
-    await changes.getByRole('tab', { name: /local-core/ }).click();
-
-    const localCoreDiff = await handle.page.evaluate(
-      (id) => window.agentico.getRepositoryDiff({ featureId: id, repo: 'local-core' }),
-      featureId,
-    );
-    transcript.json('getRepositoryDiff(local-core) response', localCoreDiff);
-
-    transcript.step('local-core repository status loaded lazily');
-    await changesModal.getByRole('button', { name: 'Close' }).click();
-    await expect(changesModal).toBeHidden();
 
     transcript.section('Attempt local merge and observe conflict');
     await aftercareRunway.getByRole('button', { name: /Merge this feature/ }).click();

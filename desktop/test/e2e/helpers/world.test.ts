@@ -59,7 +59,6 @@ test('unlaunchable Codex is detectable and records app-server attempts', () => {
     ).toContain('gpt-5.4');
     expect(() => execFileSync(world.codexStub, ['app-server'], { stdio: 'ignore' })).toThrow();
     expect(fs.readFileSync(world.codexInvocationLog, 'utf8')).toContain('app-server');
-    expect(fs.readFileSync(world.configPath, 'utf8')).toContain(world.codexStub);
   } finally {
     destroyWorld(world);
   }

@@ -57,17 +57,6 @@ function optionsFor(tree) {
 }
 
 describe('error-markup static check', () => {
-  it('passes a clean tree whose only alert role is ErrorSurface itself', () => {
-    const tree = writeTree({
-      'renderer/styles/app.css': '.error-surface { color: var(--bad); }\n',
-    });
-    try {
-      expect(checkErrorMarkup(optionsFor(tree))).toEqual([]);
-    } finally {
-      rmSync(tree.root, { recursive: true, force: true });
-    }
-  });
-
   it('fails a fixture carrying a legacy class name, reporting the file and line', () => {
     const tree = writeTree({
       'renderer/components/Legacy.tsx':

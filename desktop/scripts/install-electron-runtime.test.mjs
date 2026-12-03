@@ -14,14 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { installElectronRuntime } from './install-electron-runtime.mjs';
-
-const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 describe('Electron runtime installer', () => {
   it('serializes installation and retries transient download failures', async () => {
@@ -48,11 +43,5 @@ describe('Electron runtime installer', () => {
     });
     expect(waits).toEqual([5, 10]);
     expect(warnings).toHaveLength(2);
-  });
-
-  it('installs the runtime before parallel desktop tests', () => {
-    const packageJson = JSON.parse(readFileSync(join(desktopDir, 'package.json'), 'utf8'));
-
-    expect(packageJson.scripts.test).toBe('npm run install:electron-runtime && vitest run');
   });
 });

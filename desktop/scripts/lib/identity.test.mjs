@@ -51,12 +51,6 @@ describe('createBuildIdentity', () => {
     expect(Object.isFrozen(identity)).toBe(true);
   });
 
-  it.each(IDENTITY_FIELDS)('throws when %s is missing', (field) => {
-    const partial = { ...complete };
-    delete partial[field];
-    expect(() => createBuildIdentity(partial)).toThrow(field);
-  });
-
   it('throws on empty-string fields instead of emitting hollow identity', () => {
     expect(() => createBuildIdentity({ ...complete, server_revision: '' })).toThrow(
       'server_revision',

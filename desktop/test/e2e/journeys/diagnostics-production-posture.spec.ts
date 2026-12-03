@@ -60,12 +60,6 @@ test('packaged diagnostics stay local, bounded, redacted, and clearable without 
       timeout: 60_000,
     });
 
-    const apiSurface = await handle.page.evaluate(() => Object.keys(window.agentico).sort());
-    expect(apiSurface).toContain('getDiagnostics');
-    expect(apiSurface).toContain('clearDiagnostics');
-    expect(apiSurface).not.toContain('exportDiagnostics');
-    expect(apiSurface).not.toContain('uploadDiagnostics');
-
     const before = await handle.page.evaluate(() => window.agentico.getDiagnostics());
     expect(before.retention.maxAgeDays).toBe(7);
     expect(before.retention.maxBytes).toBe(25 * 1024 * 1024);

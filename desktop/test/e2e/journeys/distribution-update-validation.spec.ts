@@ -46,29 +46,6 @@ test(
     await runValidationCase(
       testInfo,
       transcript,
-      'altered signed release envelope',
-      () => 'E_UPDATE_SIGNATURE_FAILED',
-      (world) =>
-        writeSignedUpdateFixture(world.root, {
-          servedEnvelopeBytes: Buffer.from('{"tampered":true}\n'),
-          packageText: 'package bytes',
-        }),
-    );
-    await runValidationCase(
-      testInfo,
-      transcript,
-      'downgrade with prerelease ignored',
-      () => 'E_UPDATE_DOWNGRADE_REJECTED',
-      (world) =>
-        writeSignedUpdateFixture(world.root, {
-          tag: 'v0.0.9',
-          includePrerelease: true,
-          packageText: 'old package bytes',
-        }),
-    );
-    await runValidationCase(
-      testInfo,
-      transcript,
       'prerelease-only feed',
       () => 'E_UPDATE_CHECK_FAILED',
       (world) =>

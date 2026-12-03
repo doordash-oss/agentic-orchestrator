@@ -17,12 +17,11 @@ limitations under the License.
 /**
  * Journey 4 — incompatible external runtime: a live loopback process
  * presents a health response whose compatibility declaration this app does
- * not support, with a matching owner-only discovery record. Two contracts
- * are covered: a foreign one (unknown schema series + runtime policy) and
- * exactly the previous release's (schema series 4 with the real loopback
- * runtime policy). Either way the app must hard-block with guidance,
- * offer no way to stop the foreign process, never present credentials to
- * it, and leave it running.
+ * not support (unknown schema series + runtime policy), with a matching
+ * owner-only discovery record. The app must hard-block with guidance, offer
+ * no way to stop the foreign process, never present credentials to it, and
+ * leave it running. The declaration matrix (including the previous release's
+ * schema series 4) is pinned by gatewayCompatibility.test.ts.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -52,7 +51,7 @@ const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 /** One incompatible contract the stub runtime can present on health. */
 interface StubContract {
   /** The fixture's `--contract` selector. */
-  name: 'foreign' | 'previous';
+  name: 'foreign';
   /** The declaration the stub presents, recorded in the transcript. */
   declaration: Record<string, unknown>;
   /** Transcript journey title. */
@@ -72,20 +71,6 @@ test('incompatible external runtime: blocked with guidance, never stopped', asyn
     },
     title: 'Journey 4 — incompatible external runtime is blocked and never stopped',
     slug: 'incompatible',
-  });
-});
-
-test('previous-release runtime (schema series 4): blocked with guidance, never stopped', async ({}, testInfo) => {
-  await runIncompatibleJourney(testInfo, {
-    name: 'previous',
-    declaration: {
-      api_version: 'v1',
-      schema_version: 4,
-      min_client_schema: 4,
-      runtime_policy: 'loopback-bearer-v1',
-    },
-    title: 'Journey 4 — a previous-release runtime (schema series 4) is blocked and never stopped',
-    slug: 'incompatible-previous',
   });
 });
 
@@ -140,11 +125,8 @@ async function runIncompatibleJourney(testInfo: TestInfo, contract: StubContract
     handle = await launchApp(world, testInfo, { traceName: `${contract.slug}-block` });
     const shell = handle.page.getByLabel('Agentico connection');
     await expect(shell).toBeVisible();
-    await expect(
-      handle.page.locator('.shell-card__status-label[data-status="incompatible"]'),
-    ).toBeVisible({ timeout: 30_000 });
-    await expect(shell).toContainText('Incompatible');
-    await expect(shell.locator('[data-ownership="external"]')).toBeVisible();
+    await expect(shell).toContainText('Incompatible', { timeout: 30_000 });
+    await expect(shell).toContainText('External runtime');
     await expect(shell).toContainText('E_INCOMPATIBLE_SERVER');
     await expect(shell).toContainText('This app never shuts down a runtime it does not own');
     // Recovery offers retry or another server, without a disconnected chat action.

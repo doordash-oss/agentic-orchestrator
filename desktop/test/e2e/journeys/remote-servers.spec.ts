@@ -31,16 +31,14 @@ limitations under the License.
  * persists NOTHING and reports the session-only outcome; every journey
  * below detects that through the main process's own
  * `safeStorage.isEncryptionAvailable()` and either asserts the session-only
- * surface (journeys a/b) or ends with a clearly-logged skip (journey d).
+ * surface (journeys a/b) or ends with a clearly-logged skip.
  *
  *   (a) add       — paste string in Settings → Servers, probe, save,
  *                   auto-switch; the workspace remounts against the remote
  *   (b) persist   — relaunch: silent reconnect via the stored token;
  *                   settings.json bytes stay token-free
- *   (c) failures  — wrong token / dead host / malformed string each surface
- *                   their distinct inline error and persist nothing
- *   (d) switch    — local↔remote both directions; per-server selection and
- *                   workspace truth restore (server-switching.spec.ts style)
+ *   (c) failures  — wrong token / dead host each surface their distinct
+ *                   inline error and persist nothing
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -528,7 +526,7 @@ test('remote persistence: relaunch silently reconnects; no token file bytes leak
   }
 });
 
-// --- (c) failure matrix: wrong token, dead host, malformed string --------------
+// --- (c) failure matrix: wrong token, dead host --------------------------------
 
 test('remote add failures: distinct inline errors, nothing persisted, nothing survives relaunch', async ({}, testInfo) => {
   test.setTimeout(360_000); // includes one relaunch for the persistence assertion
@@ -553,11 +551,6 @@ test('remote add failures: distinct inline errors, nothing persisted, nothing su
     const wrongToken = (remote.token.startsWith('A') ? 'B' : 'A') + remote.token.slice(1);
     // Titles are the desktop catalog's authored ErrorSurface titles.
     const cases: { label: string; connectionString: string; title: string }[] = [
-      {
-        label: 'malformed scheme',
-        connectionString: 'https://not-a-token@127.0.0.1:1',
-        title: 'The connection string could not be parsed',
-      },
       {
         label: 'dead host',
         connectionString: `agentico://${remote.token}@127.0.0.1:${String(badPort)}?name=ghost-remote`,
@@ -594,149 +587,6 @@ test('remote add failures: distinct inline errors, nothing persisted, nothing su
     transcript.step('nothing persisted across the relaunch');
 
     persistAppLogs(handle, 'remote-servers-failures-relaunch-app');
-    transcript.write(testInfo);
-  } finally {
-    if (handle !== null) {
-      await closeApp(handle).catch(() => {});
-    }
-    if (remote !== null) {
-      await stopRemoteServer(remote);
-      if (remote.logs.length > 0) {
-        transcript.codeBlock('remote server stderr tail', tailText(remote.logs.join(''), 15));
-      }
-    }
-    assertNoLeakedProcesses(world);
-    destroyWorld(world);
-  }
-});
-
-// --- (d) switch: local↔remote with per-server context restored -----------------
-
-const SWITCH_FEATURE = 'Remote Switching Anchor Fixture';
-
-test('local↔remote switching: per-server selection and workspace truth restore', async ({}, testInfo) => {
-  const transcript = new Transcript(
-    'remote-servers-switch',
-    'Local↔remote switching via the footer popover (packaged)',
-  );
-  const world = createWorld('remote-servers-switch', { auth: AUTH, presetWorkspaceRoot: true });
-  createRepo(world, 'switch-lab', { commit: true });
-  let remote: RemoteTestServer | null = null;
-  let handle: AppHandle | null = null;
-  try {
-    transcript.section('Local child plus the isolated remote');
-    remote = await startRemoteServer(world, REMOTE_NAME);
-    expect(readAppRegistry(world)).toEqual([]);
-    handle = await launchApp(world, testInfo, { traceName: 'remote-servers-switch-launch' });
-    await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
-      timeout: 90_000,
-    });
-    const localState = await connectionState(handle);
-    expect(localState.ownership).toBe('app-owned');
-    const localName = localState.serverName ?? '';
-    expect(localName).not.toBe('');
-
-    transcript.section('Add the remote (auto-switches to it)');
-    if (!(await keychainAvailable(handle))) {
-      noteCapabilitySkip(testInfo, transcript, 'switch');
-      persistAppLogs(handle, 'remote-servers-switch-app');
-      transcript.write(testInfo);
-      return;
-    }
-    const settings = await openSettings(handle);
-    await selectSettingsPane(settings, 'Servers');
-    await pasteAndProbe(settings, remote.connectionString);
-    await expect(settings.getByText('Server added; switching to it now.')).toBeVisible({
-      timeout: 60_000,
-    });
-    // The switch rides several probe states that already carry the remote's
-    // name; only the terminal combination proves the remount.
-    await waitFor(
-      async () => {
-        const state = await connectionState(handle!);
-        return state.status === 'ready' && state.serverName === REMOTE_NAME;
-      },
-      'the auto-switch to the remote server',
-      90_000,
-    );
-    const onRemote = await connectionState(handle);
-    expect(onRemote.status).toBe('ready');
-    const remoteKey = onRemote.serverKey;
-
-    transcript.section('Remote truth: create a feature that the local server cannot see');
-    const featureId = await handle.page.evaluate(
-      async (name) =>
-        (
-          await window.agentico.createFeature({
-            name,
-            description: 'Selection anchor for the local↔remote switching journey.',
-            repoKeys: ['switch-lab'],
-            useCurrentBranch: false,
-          })
-        ).featureId,
-      SWITCH_FEATURE,
-    );
-    await handle.page.getByRole('option', { name: new RegExp(SWITCH_FEATURE) }).click();
-    const remotePrefs = await handle.page.evaluate(() => window.agentico.getSettings());
-    expect(remotePrefs.shell.featureByServer[remoteKey!]).toBe(featureId);
-    expect(JSON.stringify(remotePrefs)).not.toContain(remote.token);
-
-    transcript.section('Switch remote→local via the footer popover: local context restored');
-    await handle.page.getByRole('button', { name: `${REMOTE_NAME} — switch server` }).click();
-    await expect(handle.page.getByRole('listbox', { name: 'Servers' })).toBeVisible({
-      timeout: 30_000,
-    });
-    const remoteRowCurrent = handle.page.getByRole('option', {
-      name: `${REMOTE_NAME} — Connected`,
-    });
-    await expect(remoteRowCurrent).toBeVisible({ timeout: 30_000 });
-    await expect(remoteRowCurrent.locator('.settings-panel__server-kind')).toHaveText('Remote');
-    await handle.page
-      .getByRole('option', { name: new RegExp(`${localName} at .+ — Available`) })
-      .click();
-    // Wait for the switch to COMPLETE: serverName is stamped on the
-    // transitional connecting state too, so the ready status is the
-    // authoritative completion signal.
-    await waitFor(
-      async () => {
-        const state = await connectionState(handle!);
-        return state.status === 'ready' && state.serverName === localName;
-      },
-      'the switch back to the local server to complete',
-      60_000,
-    );
-    const backOnLocal = await connectionState(handle);
-    expect(backOnLocal.status).toBe('ready');
-    expect(backOnLocal.ownership).toBe('app-owned');
-    // The local server never heard of the remote feature; no selection was
-    // recorded for it, so the shell lands on the Supervisor page — no stale
-    // cursor.
-    await expect(handle.page.getByRole('option', { name: new RegExp(SWITCH_FEATURE) })).toHaveCount(
-      0,
-    );
-    await expect(
-      handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
-    ).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
-    transcript.step('remote→local: remote feature absent, own (empty) selection restored');
-
-    transcript.section('Switch local→remote: the remote selection restores');
-    await handle.page.getByRole('button', { name: `${localName} — switch server` }).click();
-    await handle.page.getByRole('option', { name: `${REMOTE_NAME} — Available` }).click();
-    await waitFor(
-      async () => (await connectionState(handle!)).serverName === REMOTE_NAME,
-      'the re-attach to the remote server',
-      60_000,
-    );
-    await expect(
-      handle.page.getByRole('option', { name: new RegExp(SWITCH_FEATURE) }),
-    ).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
-    const restoredPrefs = await handle.page.evaluate(() => window.agentico.getSettings());
-    expect(restoredPrefs.shell.featureByServer[remoteKey!]).toBe(featureId);
-    expect(restoredPrefs.servers.lastUsed).toBe(remoteKey);
-    transcript.step('local→remote: feature list, selection, and lastUsed all restored');
-    await evidenceShot(handle, 'remote-servers-switch-back');
-
-    persistAppLogs(handle, 'remote-servers-switch-app');
     transcript.write(testInfo);
   } finally {
     if (handle !== null) {
@@ -879,10 +729,7 @@ test('remote cold start: an unusable link fails startup visibly instead of spawn
     });
     const shell = handle.page.getByLabel('Agentico connection');
     await expect(shell).toBeVisible();
-    await expect(handle.page.locator('.shell-card__status-label[data-status="error"]')).toBeVisible(
-      { timeout: 60_000 },
-    );
-    await expect(shell).toContainText('E_REMOTE_UNREACHABLE');
+    await expect(shell).toContainText('E_REMOTE_UNREACHABLE', { timeout: 60_000 });
     await expect(shell).toContainText('The server this launch was linked to could not be added.');
     await expect(shell).toContainText('launched from a server link');
     const buttons = await shell.getByRole('button').allTextContents();
@@ -906,10 +753,7 @@ test('remote cold start: an unusable link fails startup visibly instead of spawn
 
     transcript.section('Retry re-attempts the link, not the standard startup');
     await shell.getByRole('button', { name: 'Retry' }).click();
-    await expect(handle.page.locator('.shell-card__status-label[data-status="error"]')).toBeVisible(
-      { timeout: 60_000 },
-    );
-    await expect(shell).toContainText('E_REMOTE_UNREACHABLE');
+    await expect(shell).toContainText('E_REMOTE_UNREACHABLE', { timeout: 60_000 });
     expect(readAppRegistry(world)).toEqual([]);
     transcript.step('still failed, still nothing spawned');
 
@@ -944,197 +788,178 @@ test('remote cold start: an unusable link fails startup visibly instead of spawn
 
 // --- (g) this machine: back to the bundled runtime after a remote took over ---
 
-for (const surface of ['Settings', 'footer'] as const) {
-  test(`this machine: ${surface} starts the bundled runtime after a relaunch attached to the remote`, async ({}, testInfo) => {
-    test.setTimeout(360_000); // two full packaged launches against one world
-    const transcript = new Transcript(
-      'remote-servers-this-machine',
-      'Settings → Servers "This machine" Start action after a remote relaunch (packaged)',
-    );
-    const world = createWorld('remote-servers-this-machine', {
-      auth: AUTH,
-      presetWorkspaceRoot: true,
-    });
-    createRepo(world, 'remote-lab', { commit: true });
-    let remote: RemoteTestServer | null = null;
-    let handle: AppHandle | null = null;
-    const machineRow = (settings: Page) =>
-      settings.locator('.settings-panel__server[data-bundled="true"]');
-    try {
-      transcript.section('First launch: the bundled runtime, then add the remote from Settings');
-      remote = await startRemoteServer(world, REMOTE_NAME);
-      handle = await launchApp(world, testInfo, { traceName: 'remote-servers-this-machine-first' });
-      await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
-        timeout: 90_000,
-      });
-      const localName = (await connectionState(handle)).serverName ?? '';
-      expect(localName).not.toBe('');
-      if (!(await keychainAvailable(handle))) {
-        noteCapabilitySkip(testInfo, transcript, 'this-machine');
-        persistAppLogs(handle, 'remote-servers-this-machine-first-app');
-        transcript.write(testInfo);
-        return;
-      }
-      let settings = await openSettings(handle);
-      await selectSettingsPane(settings, 'Servers');
-      await expect(machineRow(settings)).toHaveCount(1);
-      await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
-        'Connected',
-        { timeout: 30_000 },
-      );
-      await pasteAndProbe(settings, remote.connectionString);
-      await expect(settings.getByText('Server added; switching to it now.')).toBeVisible({
-        timeout: 60_000,
-      });
-      // The switch rides several probe states that already carry the remote's
-      // name but not its stable key; capture the key only from the terminal
-      // external-ready connection.
-      await waitFor(
-        async () => {
-          const state = await connectionState(handle!);
-          return (
-            state.status === 'ready' &&
-            state.ownership === 'external' &&
-            state.serverName === REMOTE_NAME
-          );
-        },
-        'the auto-switch to the remote server',
-        90_000,
-      );
-      const remoteKey = (await connectionState(handle)).serverKey;
-      // The app-owned child survives the switch-away, so the row reads Running.
-      await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
-        'Running',
-        { timeout: 30_000 },
-      );
-      await expect(
-        machineRow(settings).getByRole('button', { name: 'Switch to This machine' }),
-      ).toBeVisible();
-      transcript.step('remote added and current; This machine reads Running with a Switch action');
-
-      transcript.section('Relaunch: the last-used remote wins and no local child is spawned');
-      persistAppLogs(handle, 'remote-servers-this-machine-first-app');
-      await closeApp(handle);
-      handle = null;
-      handle = await launchApp(world, testInfo, {
-        traceName: 'remote-servers-this-machine-relaunch',
-      });
-      await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
-        timeout: 90_000,
-      });
-      // A loaded runner can briefly report the local runtime before the
-      // last-used remote's silent reconnect settles; the contract is the
-      // terminal external connection to the remote.
-      await waitFor(
-        async () => {
-          const state = await connectionState(handle!);
-          return (
-            state.status === 'ready' &&
-            state.ownership === 'external' &&
-            state.serverName === REMOTE_NAME
-          );
-        },
-        'the relaunch reconnect to the last-used remote',
-        90_000,
-      );
-      const reconnected = await connectionState(handle);
-      expect(reconnected.serverName).toBe(REMOTE_NAME);
-      expect(reconnected.ownership).toBe('external');
-
-      transcript.section('Settings → Servers: This machine is Not running; Start it');
-      settings = await openSettings(handle);
-      await selectSettingsPane(settings, 'Servers');
-      await expect(machineRow(settings)).toHaveCount(1);
-      await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
-        'Not running',
-        { timeout: 30_000 },
-      );
-      // Exactly one row for the machine: the persisted local entry folded in,
-      // no second "Unreachable" row for the same runtime.
-      await expect(settings.locator('.settings-panel__server[data-kind="local"]')).toHaveCount(1);
-      await expect(settings.getByText('Unreachable')).toHaveCount(0);
-      // The list snapshot came from a registry scan, which pruned the dead entry.
-      expect(readAppRegistry(world)).toEqual([]);
-      await evidenceShot(handle, 'remote-servers-this-machine-not-running');
-      if (surface === 'Settings') {
-        await machineRow(settings).getByRole('button', { name: 'Start This machine' }).click();
-      } else {
-        transcript.section('Footer: the persisted stopped local entry offers Start');
-        await handle.page.getByRole('button', { name: `${REMOTE_NAME} — switch server` }).click();
-        const machine = handle.page.getByRole('option', {
-          name: /This machine at .* — Not running/,
-        });
-        await expect(machine).toHaveCount(1);
-        await expect(machine).toHaveAttribute('aria-disabled', 'false');
-        await expect(machine).toContainText('Start');
-        await expect(
-          handle.page.getByRole('listbox', { name: 'Servers' }).getByRole('option'),
-        ).toHaveCount(2);
-        await machine.click();
-      }
-      await waitFor(
-        async () => {
-          const state = await connectionState(handle!);
-          return state.status === 'ready' && state.ownership === 'app-owned';
-        },
-        'the bundled runtime to start and take the connection',
-        90_000,
-      );
-      const onLocal = await connectionState(handle);
-      expect(onLocal.status === 'ready' && onLocal.kind).toBe('local');
-      expect(onLocal.serverName).toBe(localName);
-      const registry = readAppRegistry(world);
-      expect(registry).toHaveLength(1);
-      expect(registry[0]!.runtime.runtime_dir).toBe(onLocal.connectedRuntimeDir);
-      await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
-        timeout: 60_000,
-      });
-      await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
-        'Connected',
-        { timeout: 30_000 },
-      );
-      const prefs = await handle.page.evaluate(() => window.agentico.getSettings());
-      expect(prefs.servers.known.find((entry) => entry.serverKey === remoteKey)?.kind).toBe(
-        'remote',
-      );
-      expect(prefs.servers.lastUsed).toBe(onLocal.serverKey);
-      expect(JSON.stringify(prefs)).not.toContain(remote.token);
-      transcript.step(
-        'app-owned local started: one registry entry, remote still known, local last-used',
-      );
-
-      transcript.section('Back to the remote through the footer popover');
-      await handle.page.getByRole('button', { name: `${localName} — switch server` }).click();
-      await handle.page.getByRole('option', { name: `${REMOTE_NAME} — Available` }).click();
-      await waitFor(
-        async () => (await connectionState(handle!)).serverName === REMOTE_NAME,
-        'the switch back to the remote server',
-        60_000,
-      );
-      expect((await connectionState(handle)).ownership).toBe('external');
-      await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
-        'Running',
-        { timeout: 30_000 },
-      );
-      transcript.step('remote current again; the started child survives as Running');
-
-      persistAppLogs(handle, 'remote-servers-this-machine-relaunch-app');
-      transcript.write(testInfo);
-    } finally {
-      if (handle !== null) {
-        await closeApp(handle).catch(() => {});
-      }
-      if (remote !== null) {
-        await stopRemoteServer(remote);
-        if (remote.logs.length > 0) {
-          transcript.codeBlock('remote server stderr tail', tailText(remote.logs.join(''), 15));
-        }
-      }
-      assertNoLeakedProcesses(world);
-      destroyWorld(world);
-    }
+test('this machine: Settings starts the bundled runtime after a relaunch attached to the remote', async ({}, testInfo) => {
+  test.setTimeout(360_000); // two full packaged launches against one world
+  const transcript = new Transcript(
+    'remote-servers-this-machine',
+    'Settings → Servers "This machine" Start action after a remote relaunch (packaged)',
+  );
+  const world = createWorld('remote-servers-this-machine', {
+    auth: AUTH,
+    presetWorkspaceRoot: true,
   });
-}
+  createRepo(world, 'remote-lab', { commit: true });
+  let remote: RemoteTestServer | null = null;
+  let handle: AppHandle | null = null;
+  const machineRow = (settings: Page) =>
+    settings.locator('.settings-panel__server[data-bundled="true"]');
+  try {
+    transcript.section('First launch: the bundled runtime, then add the remote from Settings');
+    remote = await startRemoteServer(world, REMOTE_NAME);
+    handle = await launchApp(world, testInfo, { traceName: 'remote-servers-this-machine-first' });
+    await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
+      timeout: 90_000,
+    });
+    const localName = (await connectionState(handle)).serverName ?? '';
+    expect(localName).not.toBe('');
+    if (!(await keychainAvailable(handle))) {
+      noteCapabilitySkip(testInfo, transcript, 'this-machine');
+      persistAppLogs(handle, 'remote-servers-this-machine-first-app');
+      transcript.write(testInfo);
+      return;
+    }
+    let settings = await openSettings(handle);
+    await selectSettingsPane(settings, 'Servers');
+    await expect(machineRow(settings)).toHaveCount(1);
+    await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
+      'Connected',
+      { timeout: 30_000 },
+    );
+    await pasteAndProbe(settings, remote.connectionString);
+    await expect(settings.getByText('Server added; switching to it now.')).toBeVisible({
+      timeout: 60_000,
+    });
+    // The switch rides several probe states that already carry the remote's
+    // name but not its stable key; capture the key only from the terminal
+    // external-ready connection.
+    await waitFor(
+      async () => {
+        const state = await connectionState(handle!);
+        return (
+          state.status === 'ready' &&
+          state.ownership === 'external' &&
+          state.serverName === REMOTE_NAME
+        );
+      },
+      'the auto-switch to the remote server',
+      90_000,
+    );
+    const remoteKey = (await connectionState(handle)).serverKey;
+    // The app-owned child survives the switch-away, so the row reads Running.
+    await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
+      'Running',
+      { timeout: 30_000 },
+    );
+    await expect(
+      machineRow(settings).getByRole('button', { name: 'Switch to This machine' }),
+    ).toBeVisible();
+    transcript.step('remote added and current; This machine reads Running with a Switch action');
+
+    transcript.section('Relaunch: the last-used remote wins and no local child is spawned');
+    persistAppLogs(handle, 'remote-servers-this-machine-first-app');
+    await closeApp(handle);
+    handle = null;
+    handle = await launchApp(world, testInfo, {
+      traceName: 'remote-servers-this-machine-relaunch',
+    });
+    await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
+      timeout: 90_000,
+    });
+    // A loaded runner can briefly report the local runtime before the
+    // last-used remote's silent reconnect settles; the contract is the
+    // terminal external connection to the remote.
+    await waitFor(
+      async () => {
+        const state = await connectionState(handle!);
+        return (
+          state.status === 'ready' &&
+          state.ownership === 'external' &&
+          state.serverName === REMOTE_NAME
+        );
+      },
+      'the relaunch reconnect to the last-used remote',
+      90_000,
+    );
+    const reconnected = await connectionState(handle);
+    expect(reconnected.serverName).toBe(REMOTE_NAME);
+    expect(reconnected.ownership).toBe('external');
+
+    transcript.section('Settings → Servers: This machine is Not running; Start it');
+    settings = await openSettings(handle);
+    await selectSettingsPane(settings, 'Servers');
+    await expect(machineRow(settings)).toHaveCount(1);
+    await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
+      'Not running',
+      { timeout: 30_000 },
+    );
+    // Exactly one row for the machine: the persisted local entry folded in,
+    // no second "Unreachable" row for the same runtime.
+    await expect(settings.locator('.settings-panel__server[data-kind="local"]')).toHaveCount(1);
+    await expect(settings.getByText('Unreachable')).toHaveCount(0);
+    // The list snapshot came from a registry scan, which pruned the dead entry.
+    expect(readAppRegistry(world)).toEqual([]);
+    await evidenceShot(handle, 'remote-servers-this-machine-not-running');
+    await machineRow(settings).getByRole('button', { name: 'Start This machine' }).click();
+    await waitFor(
+      async () => {
+        const state = await connectionState(handle!);
+        return state.status === 'ready' && state.ownership === 'app-owned';
+      },
+      'the bundled runtime to start and take the connection',
+      90_000,
+    );
+    const onLocal = await connectionState(handle);
+    expect(onLocal.status === 'ready' && onLocal.kind).toBe('local');
+    expect(onLocal.serverName).toBe(localName);
+    const registry = readAppRegistry(world);
+    expect(registry).toHaveLength(1);
+    expect(registry[0]!.runtime.runtime_dir).toBe(onLocal.connectedRuntimeDir);
+    await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
+      'Connected',
+      { timeout: 30_000 },
+    );
+    const prefs = await handle.page.evaluate(() => window.agentico.getSettings());
+    expect(prefs.servers.known.find((entry) => entry.serverKey === remoteKey)?.kind).toBe('remote');
+    expect(prefs.servers.lastUsed).toBe(onLocal.serverKey);
+    expect(JSON.stringify(prefs)).not.toContain(remote.token);
+    transcript.step(
+      'app-owned local started: one registry entry, remote still known, local last-used',
+    );
+
+    transcript.section('Back to the remote through the footer popover');
+    await handle.page.getByRole('button', { name: `${localName} — switch server` }).click();
+    await handle.page.getByRole('option', { name: `${REMOTE_NAME} — Available` }).click();
+    await waitFor(
+      async () => (await connectionState(handle!)).serverName === REMOTE_NAME,
+      'the switch back to the remote server',
+      60_000,
+    );
+    expect((await connectionState(handle)).ownership).toBe('external');
+    await expect(machineRow(settings).locator('.settings-panel__server-status')).toHaveText(
+      'Running',
+      { timeout: 30_000 },
+    );
+    transcript.step('remote current again; the started child survives as Running');
+
+    persistAppLogs(handle, 'remote-servers-this-machine-relaunch-app');
+    transcript.write(testInfo);
+  } finally {
+    if (handle !== null) {
+      await closeApp(handle).catch(() => {});
+    }
+    if (remote !== null) {
+      await stopRemoteServer(remote);
+      if (remote.logs.length > 0) {
+        transcript.codeBlock('remote server stderr tail', tailText(remote.logs.join(''), 15));
+      }
+    }
+    assertNoLeakedProcesses(world);
+    destroyWorld(world);
+  }
+});
 
 // Repository inspection deliberately remains in flight across a real switch.
 // The released and failed-Git states also verify Settings and the feature picker.

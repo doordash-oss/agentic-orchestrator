@@ -33,8 +33,8 @@ limitations under the License.
  *       carried server references only — never a client local path
  *
  * Drag-and-drop is NOT exercised: webUtils.getPathForFile resolves no path
- * for a synthetic DataTransfer File (the packaged-window limitation
- * remote-degradation.spec.ts documents), so a scripted drop can stage
+ * for a synthetic DataTransfer File (a packaged-window limitation), so a
+ * scripted drop can stage
  * nothing; the composer path it would take is identical to the paste import
  * exercised here.
  *

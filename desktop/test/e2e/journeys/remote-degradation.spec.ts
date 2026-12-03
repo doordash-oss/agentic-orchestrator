@@ -21,8 +21,7 @@ limitations under the License.
  * degrades with an explanation instead of silently misbehaving:
  *
  *   (1) creation composer gating: no native browse dialog, typed path entry,
- *       attach affordances disabled with the shared explanation, a dropped
- *       file intercepted with a notice, '@'-mention explains instead of
+ *       attach stages via server upload, '@'-mention explains instead of
  *       searching
  *   (2) the create→run→complete cycle runs against the remote-profile
  *       server, and the completion surface swaps Reveal in Finder for Copy
@@ -32,7 +31,7 @@ limitations under the License.
  *       entry point (typed path, chooser or add/remove/reorder) exists
  *   (4) the negative invariant: a request-capturing proxy between the app
  *       and the server records every mutation body — none may carry a
- *       local staged-artifact path
+ *       file:// URL
  *   (5) switching back to the local server restores every affordance
  *
  * [agentico capability: macOS Keychain availability; probe: `security list-keychains`]
@@ -79,8 +78,6 @@ const AUTH = { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid'
 const REMOTE_NAME = 'degradation-remote';
 const REPO = 'degradation-lab';
 const FEATURE_NAME = 'Remote degradation feature';
-/** Sentinel: a staged-artifact name that must NEVER reach the server. */
-const DROP_SENTINEL = 'remote-degradation-drop-sentinel.png';
 
 interface RecordedRequest {
   method: string;
@@ -242,9 +239,7 @@ function assertKind(
   expect(state.kind).toBe(expected);
 }
 function assertNoLocalPathPayloads(requests: RecordedRequest[]): void {
-  const leaked = requests.filter(
-    (request) => request.body.includes(DROP_SENTINEL) || request.body.includes('file://'),
-  );
+  const leaked = requests.filter((request) => request.body.includes('file://'));
   expect(leaked.map((request) => `${request.method} ${request.url}: ${request.body}`)).toEqual([]);
 }
 
@@ -353,7 +348,7 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     assertKind(remoteState, 'remote');
     transcript.step('ready connection state carries kind=remote');
 
-    transcript.section('Composer gating: browse, typed paths, attach, drop, @-mention');
+    transcript.section('Composer gating: browse, typed paths, attach, @-mention');
     await handle.page.getByRole('button', { name: 'New feature' }).click();
     await expect(handle.page.getByRole('form', { name: 'Create a feature' })).toBeVisible();
     const createDialog = handle.page.getByRole('dialog', { name: 'New feature' });
@@ -373,17 +368,6 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     );
     await evidenceShot(handle, 'remote-degradation-composer-gated');
 
-    // A synthetic dropped file resolves no local path for the preload
-    // (webUtils), so nothing stages; real drops stage upload chips.
-    await createDialog.locator('.composer').evaluate((composer, sentinel) => {
-      const dataTransfer = new DataTransfer();
-      dataTransfer.items.add(new File(['sentinel-bytes'], sentinel, { type: 'image/png' }));
-      composer.dispatchEvent(
-        new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }),
-      );
-    }, DROP_SENTINEL);
-    await expect(createDialog.getByLabel('Attached files')).toHaveCount(0);
-
     // The @-mention popover still opens and explains instead of searching.
     await handle.page.locator('#feature-description').fill('Look at @read');
     const mention = handle.page.getByRole('listbox', { name: 'Repository files' });
@@ -392,7 +376,7 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     // Clearing the trigger closes the popover; Escape belongs to the sheet.
     await handle.page.locator('#feature-description').fill('');
     await expect(mention).toHaveCount(0);
-    transcript.step('browse/attach/drop/mention all degrade with the shared explanation');
+    transcript.step('browse/attach/mention all degrade with the shared explanation');
 
     transcript.section('Create the feature against the remote server and run it through setup');
     await handle.page.locator('#feature-description').fill('Remote degradation coverage.');

@@ -43,6 +43,27 @@ func shellRepo(t *testing.T) string {
 	return root
 }
 
+// statModTime returns path's current modification time.
+func statModTime(t *testing.T, path string) time.Time {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime()
+}
+
+// moveModTimePast sets path's mtime a second past before. The snapshot
+// reuses a file whose size and mtime are unchanged, and a same-size rewrite
+// can land in the same coarse mtime tick as the content it replaces.
+func moveModTimePast(t *testing.T, path string, before time.Time) {
+	t.Helper()
+	after := before.Add(time.Second)
+	if err := os.Chtimes(path, after, after); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCoordinatorShellWritesStreamDiffBeforeToolReturns(t *testing.T) {
 	root := shellRepo(t)
 	// Pre-existing dirty content must be the baseline, not an agent change.
@@ -57,11 +78,13 @@ func TestCoordinatorShellWritesStreamDiffBeforeToolReturns(t *testing.T) {
 	sess := launcher.session(0)
 	input, _ := json.Marshal(map[string]string{"command": "python3 rewrite.py", "cwd": root})
 	sess.emit(llm.SDKMessage{Type: "assistant", Assistant: &llm.AssistantMessage{Message: llm.ConversationMsg{Content: []llm.ContentBlock{{Type: "tool_use", Name: "Bash", ID: "shell-1", Input: input}}}}})
+	baseline := statModTime(t, filepath.Join(root, "app.go"))
 	cmd := exec.Command("sh", "-c", "printf 'package app\nconst Value = 3\n' > app.go; printf 'new file\n' > new.txt")
 	cmd.Dir = root
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
+	moveModTimePast(t, filepath.Join(root, "app.go"), baseline)
 	deadline := time.Now().Add(8 * time.Second)
 	var changes []llm.FileChangeEvent
 	for time.Now().Before(deadline) {
@@ -106,7 +129,9 @@ func TestShellObserverIncrementalSnapshotsAndExclusions(t *testing.T) {
 	if !ok {
 		t.Fatal("baseline failed")
 	}
+	baseline := statModTime(t, filepath.Join(root, "app.go"))
 	os.WriteFile(filepath.Join(root, "app.go"), []byte("package app\nconst Value = 9\n"), 0600)
+	moveModTimePast(t, filepath.Join(root, "app.go"), baseline)
 	os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET=after"), 0600)
 	os.WriteFile(filepath.Join(root, "ignored.txt"), []byte("ignored"), 0600)
 	os.WriteFile(outside, []byte("private after"), 0600)
@@ -201,7 +226,9 @@ func TestShellObserverNativeCreationHasOneOwnerAndLaterShellEditsRemainVisible(t
 		t.Fatalf("creation reported more than once: native=%+v observed=%+v", native, observed)
 	}
 
+	baseline := statModTime(t, path)
 	write("created.ts", "export const value = 2;\n")
+	moveModTimePast(t, path, baseline)
 	emitResult("shell-2", false)
 	if _, observed := changes(); len(observed) != 2 || !strings.Contains(observed[1].Detail, "-export const value = 1;") || !strings.Contains(observed[1].Detail, "+export const value = 2;") {
 		t.Fatalf("later shell edit lost or used pre-native baseline: %+v", observed)

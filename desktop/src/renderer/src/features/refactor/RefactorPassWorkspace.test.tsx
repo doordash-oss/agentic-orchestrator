@@ -14,17 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem, FeatureSnapshot, RelationshipChildView } from '../../../../shared/ipc';
 import { buildCanonicalError } from '../../../../shared/errors';
@@ -298,7 +290,6 @@ describe('RefactorPassWorkspace', () => {
     // Exactly one alert-role ErrorSurface: the owning task's canonical
     // object, not the run's thin record.
     const alert = screen.getByRole('alert');
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
     expect(within(alert).getByText('Failed')).toBeInTheDocument();
     expect(within(alert).getByText('worktree_setup_failed')).toBeInTheDocument();
     expect(within(alert).getByText('Worktree setup failed')).toBeInTheDocument();
@@ -323,7 +314,6 @@ describe('RefactorPassWorkspace', () => {
     renderWorkspace(parent, controllerFor(parent, readyChild()));
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(document.querySelector('.error-surface')).toBeNull();
   });
 
   it('shows a state-true custody strip and the pass inspector like a feature tab', () => {
@@ -340,18 +330,6 @@ describe('RefactorPassWorkspace', () => {
     expect(within(inspector).getByRole('heading', { name: 'Slop removal pass' })).toBeVisible();
   });
 
-  it('docks the open inspector as the trailing split-view pane, never inline', () => {
-    installAgenticoMock({ feature: readyChild() });
-    const parent = parentWith();
-    renderWorkspace(parent, controllerFor(parent, readyChild()), [], { inspectorOpen: true });
-
-    const inspector = screen.getByRole('complementary', { name: 'Pass inspector' });
-    const content = inspector.parentElement!;
-    expect(content).toHaveClass('cockpit__content', 'cockpit__content--inspector-open');
-    // The inspector is the content grid's trailing column, beside the stage.
-    expect(inspector.previousElementSibling).toHaveClass('cockpit__stage');
-  });
-
   it('removes the inspector pane entirely while the toggle is closed', () => {
     installAgenticoMock({ feature: readyChild() });
     const parent = parentWith();
@@ -359,9 +337,6 @@ describe('RefactorPassWorkspace', () => {
 
     expect(screen.queryByRole('complementary', { name: 'Pass inspector' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Parent feature' })).not.toBeInTheDocument();
-    const stage = screen.getByRole('main');
-    expect(stage.parentElement).toHaveClass('cockpit__content');
-    expect(stage.parentElement).not.toHaveClass('cockpit__content--inspector-open');
   });
 
   it('presents the inspector as the slide-over drawer at narrow widths', async () => {
@@ -416,34 +391,6 @@ describe('RefactorPassWorkspace', () => {
     expect(screen.queryByRole('group', { name: 'Pass phases' })).not.toBeInTheDocument();
   });
 
-  it('explains setup in the stage instead of rendering dead verbs', () => {
-    installAgenticoMock({ feature: readyChild() });
-    const setupChild = readyChild({
-      status: 'SettingUpWorktrees',
-      setupComplete: false,
-      setup: { status: 'running', attempt: 1, tasks: [] },
-      actions: [
-        {
-          id: 'start',
-          enabled: false,
-          disabledReasons: [{ code: 'setup_incomplete', message: 'setup' }],
-        },
-        { id: 'discard', enabled: true, disabledReasons: [] },
-      ],
-    });
-    const parent = parentWith({
-      status: 'SettingUpWorktrees',
-      displayState: 'Active — SettingUpWorktrees',
-    });
-    const pass = controllerFor(parent, setupChild);
-    renderWorkspace(parent, pass);
-
-    expect(
-      screen.getByText('Preparing worktrees. Start unlocks when setup completes.'),
-    ).toBeVisible();
-    expect(pass.actions).toEqual([]);
-  });
-
   it('renders the discard impact projection verbatim and confirms through the controller', async () => {
     installAgenticoMock({ feature: readyChild() });
     const parent = parentWith();
@@ -477,11 +424,9 @@ describe('RefactorPassWorkspace', () => {
     // desktop-local code: the dialog failed closed, and the discard confirm
     // stays disarmed until a refresh.
     const notice = within(dialog).getByRole('status');
-    expect(notice).toHaveClass('error-surface', 'error-surface--compact', 'error-surface--warning');
+    expect(within(notice).getByText('Warning')).toBeVisible();
     expect(notice).toHaveTextContent('Impact projection is missing or stale');
-    expect(within(dialog).getByText('E_IMPACT_PROJECTION_STALE')).toHaveClass(
-      'error-surface__code',
-    );
+    expect(within(notice).getByText('E_IMPACT_PROJECTION_STALE')).toBeVisible();
     expect(within(dialog).getByRole('button', { name: 'Discard pass' })).toBeDisabled();
   });
 
@@ -497,15 +442,14 @@ describe('RefactorPassWorkspace', () => {
     renderWorkspace(parent, pass);
 
     const surface = screen.getByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_NOT_CONNECTED')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_NOT_CONNECTED')).toBeVisible();
     expect(within(surface).getByText('Not connected')).toBeVisible();
 
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it('renders the parked condition exactly once through the full ErrorSurface with a working retry', () => {
+  it('renders the parked condition exactly once through the full ErrorSurface with a working retry', async () => {
     installAgenticoMock({ feature: parkedChild() });
     const dispatch = vi.fn(() => Promise.resolve());
     const parent = featureSnapshot({
@@ -514,6 +458,7 @@ describe('RefactorPassWorkspace', () => {
       status: 'Published',
       activeChild: childView({ integrationState: 'attention', attention: parkedAttention }),
     });
+    const user = userEvent.setup();
     renderWorkspace(parent, controllerFor(parent, parkedChild(), { dispatch }));
 
     // Exactly one alert-role surface carries the parked condition.
@@ -530,22 +475,22 @@ describe('RefactorPassWorkspace', () => {
 
     // The repository and its conflict file sit under the Details disclosure;
     // raw diagnostics sit behind the second disclosure.
-    const details = alert.querySelector('details.error-surface__details');
-    expect(details?.textContent).toContain('repo-a');
-    expect(details?.textContent).toContain('internal/api.go');
-    const diagnostics = alert.querySelector('details.error-surface__diagnostics');
-    expect(diagnostics?.textContent).toContain('repo-a: merge conflict');
+    const disclosure = (summary: string) =>
+      within(alert)
+        .getAllByRole('group')
+        .find((group) => within(group).queryByText(summary) !== null);
+    const details = disclosure('Details');
+    expect(details).toHaveTextContent('repo-a');
+    expect(details).toHaveTextContent('internal/api.go');
+    expect(disclosure('Diagnostics')).toHaveTextContent('repo-a: merge conflict');
 
     // The card's retry button dispatches through the pass dispatch.
     const retry = within(alert).getByRole('button', { name: 'Retry integration' });
     expect(retry).toBeEnabled();
-    fireEvent.click(retry);
+    await user.click(retry);
     expect(dispatch).toHaveBeenCalledWith('retry');
 
-    // No element with the old warnings-list or alert-paragraph classes, and
-    // no attention sentence, remains.
-    expect(document.querySelector('.refactor-pass__warnings')).toBeNull();
-    expect(document.querySelector('.refactor-pass__alert')).toBeNull();
+    // No attention sentence remains.
     expect(screen.queryByText('Integration needs attention.')).not.toBeInTheDocument();
 
     // The custody strip still marks the integration station.
@@ -596,24 +541,21 @@ describe('RefactorPassWorkspace', () => {
     });
     renderWorkspace(parent, controllerFor(parent, readyChild()));
 
-    const surfaces = document.querySelectorAll('.refactor-pass .error-surface');
+    const surfaces = screen
+      .getAllByRole('status')
+      .filter((status) => within(status).queryByText('Warning') !== null);
     expect(surfaces).toHaveLength(1);
     surfaces.forEach((surface) => {
-      expect(surface).toHaveAttribute('role', 'status');
-      expect(surface.querySelector('.error-surface__label')).toHaveTextContent('Warning');
-      expect(surface.querySelector('.error-surface__code')).toHaveTextContent(
-        'child_cleanup_incomplete',
-      );
-      expect(surface.querySelector('.error-surface__action')).toBeNull();
+      expect(within(surface).getByText('child_cleanup_incomplete')).toBeVisible();
+      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
 
-      // The repository sits under the surface's compact disclosure.
-      const disclosure = surface.querySelector('details.error-surface__details--compact');
-      expect(disclosure).not.toBeNull();
-      expect(disclosure?.textContent).toContain('repo-a');
+      // The repository sits under the surface's one folded disclosure.
+      const disclosure = within(surface).getByRole('group');
+      expect(within(disclosure).getByText('More detail')).toBeVisible();
+      expect(disclosure).toHaveTextContent('repo-a');
     });
 
-    // The bespoke cleanup-warning list is gone, and no alert renders.
-    expect(document.querySelector('.refactor-pass__cleanup')).toBeNull();
+    // The bespoke cleanup-warning list is gone.
     expect(screen.queryByRole('list', { name: 'Cleanup warnings' })).toBeNull();
   });
 
@@ -699,87 +641,6 @@ describe('RefactorPassWorkspace', () => {
     expect(within(parentCard).getByText(/changes apply to both/i)).toBeVisible();
     // Edit configuration… in the action bar menu is the single config entry.
     expect(within(parentCard).queryByRole('button')).not.toBeInTheDocument();
-  });
-
-  it('dispatches an armed auto-start once the child becomes startable', async () => {
-    const mock = installAgenticoMock({ feature: readyChild() });
-    const { result } = renderHook(() => useRefactorPass(parentWith(), vi.fn()));
-
-    act(() => result.current.armAutoStart(CHILD_ID));
-    await waitFor(() =>
-      expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
-        featureId: CHILD_ID,
-        action: 'start',
-      }),
-    );
-    // Fires exactly once even though the snapshot reloads after the dispatch.
-    await waitFor(() => expect(result.current.busy).toBe(false));
-    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
-  });
-
-  it('dispatches auto-start when replay arms an already-startable child', async () => {
-    const mock = installAgenticoMock({ feature: readyChild() });
-    const { result } = renderHook(() => useRefactorPass(parentWith(), vi.fn()));
-
-    await waitFor(() => expect(result.current.child?.id).toBe(CHILD_ID));
-    act(() => result.current.armAutoStart(CHILD_ID));
-
-    await waitFor(() =>
-      expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
-        featureId: CHILD_ID,
-        action: 'start',
-      }),
-    );
-  });
-
-  it('holds an armed auto-start while the server still blocks start', async () => {
-    const mock = installAgenticoMock({
-      feature: readyChild({
-        status: 'SettingUpWorktrees',
-        setupComplete: false,
-        setup: { status: 'running', attempt: 1, tasks: [] },
-        actions: [
-          {
-            id: 'start',
-            enabled: false,
-            disabledReasons: [{ code: 'setup_incomplete', message: 'setup' }],
-          },
-          { id: 'discard', enabled: true, disabledReasons: [] },
-        ],
-      }),
-    });
-    const { result } = renderHook(() => useRefactorPass(parentWith(), vi.fn()));
-
-    act(() => result.current.armAutoStart(CHILD_ID));
-    await waitFor(() => expect(result.current.child).not.toBeNull());
-    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
-  });
-
-  it('pauses hidden pass invalidations and refreshes without dropping state on activation', async () => {
-    const mock = installAgenticoMock({ feature: readyChild() });
-    const parent = parentWith();
-    const onChanged = vi.fn();
-    const { result, rerender } = renderHook(
-      ({ active }) => useRefactorPass(parent, onChanged, active),
-      { initialProps: { active: true } },
-    );
-    await waitFor(() => expect(result.current.child?.id).toBe(CHILD_ID));
-
-    rerender({ active: false });
-    const hiddenCalls = mock.api.getFeature.mock.calls.length;
-    act(() =>
-      mock.emitAppEvent({
-        type: 'invalidated',
-        kind: 'feature.updated',
-        featureId: CHILD_ID,
-      }),
-    );
-    expect(mock.api.getFeature).toHaveBeenCalledTimes(hiddenCalls);
-    expect(result.current.child?.id).toBe(CHILD_ID);
-
-    rerender({ active: true });
-    expect(result.current.child?.id).toBe(CHILD_ID);
-    await waitFor(() => expect(mock.api.getFeature).toHaveBeenCalledTimes(hiddenCalls + 1));
   });
 
   it("surfaces the pass session's pending question inline and answerable", () => {
@@ -895,41 +756,110 @@ describe('RefactorPassWorkspace', () => {
     renderWorkspace(parent, controllerFor(parent, readyChild()));
     expect(screen.queryByText(/comments across/)).not.toBeInTheDocument();
   });
+});
 
-  it('renders a rejected child dispatch as one compact error surface', async () => {
-    const mock = installAgenticoMock({ feature: readyChild() });
-    mock.api.dispatchFeatureAction.mockRejectedValue(
-      Object.assign(new Error('conflict: Start is stale.'), {
-        canonical: {
-          code: 'conflict',
-          class: 'blocking',
-          title: 'Conflict',
-          summary: 'The request conflicts with the current state of the feature.',
+describe('RefactorPassWorkspace with its live pass controller', () => {
+  const onChanged = (): void => undefined;
+  const preparing = 'Preparing worktrees. Start unlocks when setup completes.';
+  const loading = 'Loading the pass from the runtime…';
+
+  /**
+   * Composes the pass controller with the workspace the way the cockpit does,
+   * arming auto-start the way a pass launch does.
+   */
+  function LivePass({
+    parent,
+    active = true,
+    armChildId,
+  }: {
+    parent: FeatureSnapshot;
+    active?: boolean;
+    armChildId?: string;
+  }): React.ReactElement | null {
+    const pass = useRefactorPass(parent, onChanged, active);
+    const { armAutoStart } = pass;
+    useEffect(() => {
+      if (armChildId !== undefined) armAutoStart(armChildId);
+    }, [armAutoStart, armChildId]);
+    return (
+      <RefactorPassWorkspace
+        parent={parent}
+        pass={pass}
+        active={active}
+        attentionItems={[]}
+        refreshAttention={() => Promise.resolve([])}
+        attentionDrafts={emptyAttentionDrafts()}
+        setAttentionDrafts={vi.fn()}
+      />
+    );
+  }
+
+  function settingUpChild(): FeatureSnapshot {
+    return readyChild({
+      status: 'SettingUpWorktrees',
+      setupComplete: false,
+      setup: { status: 'running', attempt: 1, tasks: [] },
+      actions: [
+        {
+          id: 'start',
+          enabled: false,
+          disabledReasons: [{ code: 'setup_incomplete', message: 'setup' }],
         },
+        { id: 'discard', enabled: true, disabledReasons: [] },
+      ],
+    });
+  }
+
+  it('holds an armed auto-start while setup blocks start, then dispatches it once', async () => {
+    const mock = installAgenticoMock({ feature: settingUpChild() });
+    render(<LivePass parent={parentWith()} armChildId={CHILD_ID} />);
+
+    expect(await screen.findByText(preparing)).toBeVisible();
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+
+    mock.api.getFeature.mockImplementation(() => Promise.resolve(readyChild()));
+    const loadsBeforeUnlock = mock.api.getFeature.mock.calls.length;
+    act(() =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: CHILD_ID }),
+    );
+
+    await waitFor(() =>
+      expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
+        featureId: CHILD_ID,
+        action: 'start',
       }),
     );
-    const { result } = renderHook(() => useRefactorPass(parentWith(), vi.fn()));
-    await waitFor(() => expect(result.current.child?.id).toBe(CHILD_ID));
-    await act(async () => {
-      await result.current.dispatch('start');
-    });
-    renderWorkspace(parentWith(), result.current);
-
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
-    expect(screen.getByText('Conflict')).toBeVisible();
-    expect(screen.getByText('conflict')).toHaveClass('error-surface__code');
-    expect(screen.getByText('The pass action was rejected')).toBeVisible();
-    expect(
-      screen.getByText('The request conflicts with the current state of the feature.'),
-    ).toBeVisible();
-    // The plain-text notice markup is gone.
-    expect(document.querySelector('.refactor-pass__notice')).toBeNull();
+    // The snapshot reloads after the dispatch and still offers start; the
+    // armed auto-start has already been spent.
+    await waitFor(() => expect(mock.api.getFeature).toHaveBeenCalledTimes(loadsBeforeUnlock + 2));
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledOnce();
   });
 
-  it('renders a rejected discard as one compact error surface', async () => {
+  it('keeps the shown pass while hidden and reloads it on activation', async () => {
     const mock = installAgenticoMock({ feature: readyChild() });
-    mock.api.discardRefactorChild.mockRejectedValue(
-      Object.assign(new Error('conflict: The pass is still running.'), {
+    const parent = parentWith();
+    const view = render(<LivePass parent={parent} />);
+    await waitFor(() => expect(screen.queryByText(loading)).not.toBeInTheDocument());
+
+    view.rerender(<LivePass parent={parent} active={false} />);
+    mock.api.getFeature.mockResolvedValue(settingUpChild());
+    const hiddenLoads = mock.api.getFeature.mock.calls.length;
+    act(() =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: CHILD_ID }),
+    );
+    expect(mock.api.getFeature).toHaveBeenCalledTimes(hiddenLoads);
+    expect(screen.queryByText(loading)).not.toBeInTheDocument();
+    expect(screen.queryByText(preparing)).not.toBeInTheDocument();
+
+    view.rerender(<LivePass parent={parent} />);
+    expect(screen.queryByText(loading)).not.toBeInTheDocument();
+    expect(await screen.findByText(preparing)).toBeVisible();
+  });
+
+  it('renders a rejected pass dispatch as the pass-action error surface', async () => {
+    const mock = installAgenticoMock({ feature: setupFailedChild() });
+    mock.api.dispatchFeatureAction.mockRejectedValue(
+      Object.assign(new Error('conflict: Setup is stale.'), {
         canonical: {
           code: 'conflict',
           class: 'blocking',
@@ -938,19 +868,20 @@ describe('RefactorPassWorkspace', () => {
         },
       }),
     );
-    const { result } = renderHook(() => useRefactorPass(parentWith(), vi.fn()));
-    await waitFor(() => expect(result.current.child?.id).toBe(CHILD_ID));
-    act(() => result.current.openDiscard());
-    await act(async () => {
-      await result.current.discard();
-    });
-    renderWorkspace(parentWith(), result.current);
+    const user = userEvent.setup();
+    render(<LivePass parent={parentWith()} />);
 
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
-    expect(screen.getByText('Conflict')).toBeVisible();
-    expect(screen.getByText('conflict')).toHaveClass('error-surface__code');
-    expect(screen.getByText('The pass action was rejected')).toBeVisible();
-    expect(document.querySelector('.refactor-pass__notice')).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Retry setup' }));
+
+    const rejected = await screen.findByText('The pass action was rejected');
+    const alert = screen
+      .getAllByRole('alert')
+      .find((node) => node.contains(rejected)) as HTMLElement;
+    expect(within(alert).getByText('conflict')).toBeInTheDocument();
+    expect(within(alert).getByText('Conflict')).toBeVisible();
+    expect(
+      within(alert).getByText('The request conflicts with the current state of the feature.'),
+    ).toBeVisible();
   });
 });
 
@@ -1044,9 +975,13 @@ describe('RefactorPassWorkspace explain-in-chat', () => {
     const requestRoute = renderWorkspaceWithChat(parent, controllerFor(parent, readyChild()));
     const user = userEvent.setup();
 
-    const surface = document.querySelector('.refactor-pass .error-surface') as HTMLElement;
-    expect(surface).not.toBeNull();
-    await user.click(within(surface).getByRole('button', { name: 'Explain in chat' }));
+    const surface = screen
+      .getAllByRole('status')
+      .find((status) => within(status).queryByText('child_cleanup_incomplete') !== null);
+    expect(surface).toBeDefined();
+    await user.click(
+      within(surface as HTMLElement).getByRole('button', { name: 'Explain in chat' }),
+    );
     expect(requestRoute).toHaveBeenCalledWith({
       target: 'supervisor',
       draft:

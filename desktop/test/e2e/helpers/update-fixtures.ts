@@ -24,13 +24,10 @@ MC4CAQAwBQYDK2VwBCIEINZMXBFPD1S98rCr5jnAqC4oCAf7E+GQBz6NrbxOncAr
 -----END PRIVATE KEY-----`;
 
 export interface UpdateFixtureOptions {
-  tag?: string;
   packageName?: string;
   packageText?: string;
   packageBytes?: Buffer;
   servedPackageBytes?: Buffer;
-  servedEnvelopeBytes?: Buffer;
-  includePrerelease?: boolean;
   onlyPrerelease?: boolean;
   malformedFeed?: boolean;
 }
@@ -38,7 +35,7 @@ export interface UpdateFixtureOptions {
 export function writeSignedUpdateFixture(root: string, options: UpdateFixtureOptions = {}): string {
   const dir = path.join(root, 'update-fixture');
   fs.mkdirSync(dir, { recursive: true });
-  const tag = options.tag ?? 'v0.2.0';
+  const tag = 'v0.2.0';
   const version = tag.replace(/^v/, '');
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const packageName =
@@ -75,10 +72,7 @@ export function writeSignedUpdateFixture(root: string, options: UpdateFixtureOpt
   const envelopeSignature = Buffer.from(`agentico-ed25519:${signature}`);
 
   fs.writeFileSync(path.join(dir, packageName), servedPackageBytes);
-  fs.writeFileSync(
-    path.join(dir, 'desktop-release.json'),
-    options.servedEnvelopeBytes ?? envelopeBytes,
-  );
+  fs.writeFileSync(path.join(dir, 'desktop-release.json'), envelopeBytes);
   fs.writeFileSync(path.join(dir, 'desktop-release.json.sig'), envelopeSignature);
 
   const assets = [
@@ -90,9 +84,7 @@ export function writeSignedUpdateFixture(root: string, options: UpdateFixtureOpt
   const releases = options.malformedFeed
     ? [{ tag_name: tag, draft: false, prerelease: false, assets }]
     : [
-        ...(options.includePrerelease || options.onlyPrerelease
-          ? [release('v0.3.0', assets, { prerelease: true })]
-          : []),
+        ...(options.onlyPrerelease ? [release('v0.3.0', assets, { prerelease: true })] : []),
         ...(options.onlyPrerelease ? [] : [release(tag, assets)]),
       ];
   const feedPath = path.join(dir, 'release-feed.json');

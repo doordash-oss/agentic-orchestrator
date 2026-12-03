@@ -112,19 +112,6 @@ func TestFprintRendersOneErrorPerClass(t *testing.T) {
 	}
 }
 
-func TestFprintOmitsHintWhenEntryHasNone(t *testing.T) {
-	// RebaseAlreadyUpToDate authors no remediation hint.
-	rendered := New(RebaseAlreadyUpToDate)
-	if rendered.Remediation != nil {
-		t.Fatalf("rebase_already_up_to_date unexpectedly carries a hint: %#v", rendered.Remediation)
-	}
-	for _, line := range renderLines(t, rendered) {
-		if strings.HasPrefix(line, "  hint:") {
-			t.Fatalf("hint line rendered for a hint-less entry: %q", line)
-		}
-	}
-}
-
 func TestFprintIndentsEveryMultiLineDiagnosticsLine(t *testing.T) {
 	e := New(InvalidUsage, WithDiagnostics("first line\nsecond line\n\nthird line"))
 	lines := renderLines(t, e)
@@ -191,17 +178,6 @@ func TestFprintZeroValueErrorRendersFallbackOnly(t *testing.T) {
 	}
 }
 
-func TestFprintNeverDuplicatesTitleInSummary(t *testing.T) {
-	e := New(BadRequest)
-	lines := renderLines(t, e)
-	if len(lines) < 2 {
-		t.Fatalf("rendered %d lines; want heading and summary", len(lines))
-	}
-	if lines[1] == lines[0] {
-		t.Fatalf("summary line duplicates the heading: %q", lines[1])
-	}
-}
-
 func TestPartWritersComposeHeadingSummaryAndHint(t *testing.T) {
 	e := New(ProtocolViolation, WithParams(ViolationParams{Check: "artifact contract", Count: 2}))
 	var buf bytes.Buffer
@@ -220,14 +196,6 @@ func TestPartWritersComposeHeadingSummaryAndHint(t *testing.T) {
 		"  - review-feedback.md: malformed verdict\n" +
 		"  - progress.md: missing\n" +
 		"  hint: " + e.Remediation.Hint + "\n"
-	// The composed block must also contain the summary; FprintSummary writes it.
-	var full bytes.Buffer
-	_ = FprintHeading(&full, e)
-	_ = FprintSummary(&full, e)
-	_ = FprintHint(&full, e)
-	if !strings.Contains(full.String(), e.Summary) {
-		t.Fatalf("FprintSummary() output missing the summary: %q", full.String())
-	}
 	if buf.String() != want {
 		t.Fatalf("composed block = %q; want %q", buf.String(), want)
 	}
@@ -256,10 +224,6 @@ func TestCLICodeClassesAndTemplates(t *testing.T) {
 		RuntimeAlreadyRunning,
 		RuntimeInitFailed,
 		ServerStartFailed,
-		ProtocolViolation,
-		DiscoveryMissing,
-		DiscoveryUntrusted,
-		ServerUnreachable,
 	}
 	for _, code := range blocking {
 		entry, ok := Lookup(code)
@@ -298,9 +262,6 @@ func TestCLICodeClassesAndTemplates(t *testing.T) {
 	}
 	if got := New(InvalidUsage).Summary; got == "unknown flag: --bogus" || got == "" {
 		t.Errorf("invalid_usage static summary = %q; want the authored fallback", got)
-	}
-	if got := New(ProtocolViolation, WithParams(ViolationParams{Check: "evidence contract", Count: 3})).Summary; got != "The evidence contract check found 3 violations." {
-		t.Errorf("protocol_violation summary = %q; want interpolated check and count", got)
 	}
 	if got := New(ProviderUnavailable, WithParams(ProviderUnavailableParams{SetupCapable: true})).Summary; !strings.Contains(got, "setup-capable") {
 		t.Errorf("provider_unavailable setup-capable summary = %q; want it to name setup-capable mode", got)

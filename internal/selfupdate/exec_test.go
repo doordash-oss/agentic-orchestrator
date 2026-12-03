@@ -121,18 +121,6 @@ func TestCLOEXECToggle(t *testing.T) {
 	if !fdIsCLOEXEC(t, fd) {
 		t.Fatal("fd not close-on-exec after setCLOEXEC")
 	}
-
-	closed, err := os.Create(filepath.Join(t.TempDir(), "closed"))
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	closedFD := int(closed.Fd())
-	if err := closed.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	if _, err := unix.FcntlInt(uintptr(closedFD), unix.F_GETFD, 0); err == nil {
-		t.Fatal("F_GETFD on closed fd: expected error")
-	}
 }
 
 func TestExecReplaceErrorRestoresCLOEXEC(t *testing.T) {
@@ -177,9 +165,16 @@ func TestExecReplaceErrorRestoresCLOEXEC(t *testing.T) {
 	}
 
 	// An empty extra entry must not add anything to the environment.
-	err = ExecReplace("/installed", nil, env, "", fd, func(string, []string, []string) error { return execErr })
+	gotEnv = nil
+	err = ExecReplace("/installed", nil, env, "", fd, func(_ string, _ []string, ee []string) error {
+		gotEnv = ee
+		return execErr
+	})
 	if !errors.Is(err, execErr) {
 		t.Fatalf("ExecReplace error = %v, want %v", err, execErr)
+	}
+	if want := []string{"PATH=/usr/bin", "HOME=/home"}; !reflect.DeepEqual(gotEnv, want) {
+		t.Fatalf("exec env with empty extra entry = %v, want %v", gotEnv, want)
 	}
 }
 
@@ -424,28 +419,5 @@ func TestBuildRecoveryEnvDropsStaleEntriesAndAppendsOneGuard(t *testing.T) {
 	parsed, present, err := ParseRecoveryGuardEnv(out)
 	if err != nil || !present || !reflect.DeepEqual(parsed, g) {
 		t.Fatalf("ParseRecoveryGuardEnv(recovery env) = (%+v, %v, %v), want the appended guard", parsed, present, err)
-	}
-}
-
-func TestExecRecoveryUsesSeam(t *testing.T) {
-	t.Parallel()
-	execErr := errors.New("exec boom")
-	var gotPath string
-	var gotArgv, gotEnv []string
-	err := ExecRecovery("/installed", []string{"argv0", "flag"}, []string{"PATH=/usr/bin"}, func(path string, argv, env []string) error {
-		gotPath, gotArgv, gotEnv = path, argv, env
-		return execErr
-	})
-	if !errors.Is(err, execErr) {
-		t.Fatalf("ExecRecovery error = %v, want %v", err, execErr)
-	}
-	if gotPath != "/installed" {
-		t.Fatalf("exec path = %q, want /installed", gotPath)
-	}
-	if !reflect.DeepEqual(gotArgv, []string{"argv0", "flag"}) {
-		t.Fatalf("exec argv = %v", gotArgv)
-	}
-	if !reflect.DeepEqual(gotEnv, []string{"PATH=/usr/bin"}) {
-		t.Fatalf("exec env = %v", gotEnv)
 	}
 }

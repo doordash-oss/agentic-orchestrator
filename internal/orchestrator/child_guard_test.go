@@ -308,11 +308,3 @@ func TestRelationshipGuardDeleteDuringDiscardReturnsCascadeError(t *testing.T) {
 		t.Fatalf("Config during discard: err = %v, want nil", err)
 	}
 }
-
-// TestRelationshipLockSerializesMutationsWithChildCreation verifies that the
-// relationship read lock (held by mutation guards) and the write lock (held by
-// child creation) are mutually exclusive. A child creation attempt must block
-// while a mutation is in progress, and a mutation must block while a child is
-// being created. This closes the time-of-check/time-of-use gap where a
-// standalone RelationshipGuard read could pass, then CreateChildLocked creates
-// a child, then the mutation lands on a parent that now has an active child.

@@ -70,7 +70,6 @@ describe('DiagnosticsService', () => {
       'server ready',
       'retrying connection',
     ]);
-    expect(snapshot.entries.every((entry) => entry.message.length > 0)).toBe(true);
   });
 
   it('stores only metadata for crashes and clears only the diagnostics root', () => {

@@ -523,23 +523,6 @@ func TestRebaseGate_OnlyBehindReposGated(t *testing.T) {
 	}
 }
 
-// TestRebaseGate_NonRebaseKindNotGated verifies refactor and review-feedback
-// integration journeys flow through unchanged (no gate applied).
-func TestRebaseGate_NonRebaseKindNotGated(t *testing.T) {
-	// Reuse the existing refactor integration fixture: a refactor child that
-	// does not contain any "target" must still integrate, proving the gate is
-	// not applied to non-rebase kinds.
-	fx := newChildIntegrationFixture(t, feature.StatusPublished, true)
-	o := fx.orchestrator()
-	if err := o.RunChildIntegration(fx.child.ID); err != nil {
-		t.Fatalf("RunChildIntegration() error = %v; want nil for refactor child", err)
-	}
-	_, child := fx.reload()
-	if child.Parent.Transaction == nil || child.Parent.Transaction.Phase != feature.TransactionPhaseMerged {
-		t.Fatalf("refactor transaction phase = %+v, want merged (gate must not apply)", child.Parent.Transaction)
-	}
-}
-
 // rgGateMerge merges a commit into the current branch of the worktree with a
 // no-ff merge commit, using the test git identity.
 func rgGateMerge(t *testing.T, worktreePath, commit, message string) {

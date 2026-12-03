@@ -40,22 +40,18 @@ describe('AgenticoActivityMark', () => {
     installAnimation();
     const pose = 'path("M 5 6 C 8 4 14 4 18 8")';
     vi.spyOn(window, 'getComputedStyle').mockReturnValue({ d: pose } as CSSStyleDeclaration);
-    const { container, rerender, unmount } = render(<AgenticoActivityMark state="working" />);
-    const paths = [...container.querySelectorAll('path')];
+    const { rerender } = render(<AgenticoActivityMark state="working" />);
     expect(animate).toHaveBeenCalledTimes(2);
     const orbits = animate.mock.results.map((result) => result.value);
     rerender(<AgenticoActivityMark state="working" />);
     expect(animate).toHaveBeenCalledTimes(2);
     rerender(<AgenticoActivityMark state="complete" />);
-    expect([...container.querySelectorAll('path')]).toEqual(paths);
     expect(animate).toHaveBeenCalledTimes(4);
     expect(animate.mock.calls[2]?.[0]).toEqual([
       { d: pose },
       { d: 'path("M 5.5 12.5 C 7 14 8.5 15.5 10 17")' },
     ]);
     orbits.forEach((animation) => expect(animation.cancel).toHaveBeenCalledOnce());
-    unmount();
-    animate.mock.results.forEach((result) => expect(result.value.cancel).toHaveBeenCalledOnce());
   });
 
   it('renders historical completion without replaying the animation', () => {

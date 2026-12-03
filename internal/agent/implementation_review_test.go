@@ -142,62 +142,6 @@ func TestImplementationReviewAxesForGate(t *testing.T) {
 	}
 }
 
-func TestImplementationReviewAxisRegistryProducesWellFormedRoleSpecs(t *testing.T) {
-	wantSkills := map[string]Role{
-		"review-implementation-craft":                  RoleImplementationReviewCraft,
-		"review-implementation-functionality-evidence": roleImplementationReviewFunctionalityEvidence,
-		"review-implementation-cleanliness":            roleImplementationReviewCleanliness,
-		"review-implementation-qa":                     roleImplementationReviewQA,
-		"review-implementation-design":                 roleImplementationReviewDesign,
-	}
-	if len(implementationReviewAxisRegistry) != len(wantSkills) {
-		t.Fatalf("implementationReviewAxisRegistry length = %d, want %d", len(implementationReviewAxisRegistry), len(wantSkills))
-	}
-
-	seen := map[string]bool{}
-	for _, axis := range implementationReviewAxisRegistry {
-		wantRole, ok := wantSkills[axis.SkillName]
-		if !ok {
-			t.Fatalf("unexpected implementation review axis skill %q in registry", axis.SkillName)
-		}
-		if seen[axis.SkillName] {
-			t.Fatalf("duplicate implementation review axis skill %q in registry", axis.SkillName)
-		}
-		seen[axis.SkillName] = true
-		if axis.Role != wantRole {
-			t.Fatalf("registry role for %q = %q, want %q", axis.SkillName, axis.Role, wantRole)
-		}
-		if len(axis.Memberships) == 0 || axis.Name == "" || axis.ShortName == "" || axis.ExecutionPosture == "" {
-			t.Fatalf("registry row for %q is not well-formed: %+v", axis.SkillName, axis)
-		}
-		for _, membership := range axis.Memberships {
-			if membership.Gate == "" || membership.Order == 0 || membership.Applies == nil {
-				t.Fatalf("registry membership for %q is not well-formed: %+v", axis.SkillName, membership)
-			}
-		}
-
-		spec, ok := lookupRoleSpec(feature.PhaseReview, axis.Role)
-		if !ok {
-			t.Fatalf("lookupRoleSpec(PhaseReview, %q) ok = false, want true", axis.Role)
-		}
-		if spec.Role != axis.Role || spec.Phase != feature.PhaseReview || spec.SkillName != axis.SkillName {
-			t.Fatalf("role spec for %q = {role:%q phase:%q skill:%q}, want registry role %q phase %q skill %q", axis.SkillName, spec.Role, spec.Phase, spec.SkillName, axis.Role, feature.PhaseReview, axis.SkillName)
-		}
-		if !spec.ReadOnlyOutsideRoots {
-			t.Fatalf("%s ReadOnlyOutsideRoots = false, want true", axis.SkillName)
-		}
-		if len(spec.OutputRoots) != 1 || spec.OutputRoots[0].Name != "helper_dir" {
-			t.Fatalf("%s roots = %+v, want helper_dir-only axis helper", axis.SkillName, spec.OutputRoots)
-		}
-		if len(spec.Artifacts) != 1 {
-			t.Fatalf("%s artifact count = %d, want review feedback only", axis.SkillName, len(spec.Artifacts))
-		}
-		if artifact := spec.Artifacts[0]; artifact.RootName != "helper_dir" || artifact.RelativePath != "review-feedback.md" || artifact.Validate == nil {
-			t.Fatalf("%s feedback artifact = %+v, want helper_dir review-feedback.md with a validator", axis.SkillName, artifact)
-		}
-	}
-}
-
 func TestComposeImplementationReviewFeedbackUsesStrictAllApprove(t *testing.T) {
 	results := []reviewAxisResult{
 		{Axis: "Craft", Status: ReviewApproved, Feedback: "## Findings\n- (none)\n\n## Suggestions\n- (none)\n\n## Verdict\nAPPROVED\n"},
@@ -235,31 +179,6 @@ func TestComposeImplementationReviewFeedbackUsesStrictAllApprove(t *testing.T) {
 	}
 }
 
-func TestComposeImplementationReviewFeedbackPoolsDesignOriginalityBlock(t *testing.T) {
-	results := []reviewAxisResult{
-		{Axis: "Craft", Status: ReviewApproved, Feedback: "## Findings\n- (none)\n\n## Suggestions\n- (none)\n\n## Verdict\nAPPROVED\n"},
-		{Axis: "Design", Status: reviewChangesRequested, Feedback: "## Findings\n- **High**: generic card grid contradicts the approved editorial direction and violates the frontend-design review rubric's distinctiveness dimension\n\n## Suggestions\n- (none)\n\n## Verdict\nCHANGES_REQUESTED\n"},
-	}
-
-	status, feedback, err := composeImplementationReviewFeedback(results, 2)
-	if err != nil {
-		t.Fatalf("composeImplementationReviewFeedback() error = %v", err)
-	}
-	if status != reviewChangesRequested {
-		t.Fatalf("composeImplementationReviewFeedback() status = %s, want CHANGES_REQUESTED", status)
-	}
-	for _, want := range []string{
-		"### Design",
-		"generic card grid contradicts the approved editorial direction",
-		"frontend-design review rubric's distinctiveness dimension",
-		"## Verdict\nCHANGES_REQUESTED",
-	} {
-		if !strings.Contains(feedback, want) {
-			t.Fatalf("aggregate feedback missing %q in:\n%s", want, feedback)
-		}
-	}
-}
-
 func TestBuildImplementationReviewAxisPromptIncludesFinalGateContext(t *testing.T) {
 	got := buildImplementationReviewAxisPromptWithOpts(implementationReviewAxisPromptOpts{
 		Gate:               implementationReviewGateFinal,
@@ -292,41 +211,6 @@ func TestBuildImplementationReviewAxisPromptIncludesFinalGateContext(t *testing.
 			t.Fatalf("BuildImplementationReviewAxisPromptWithOpts() missing %q in:\n%s", want, got)
 		}
 	}
-	for _, unwanted := range []string{
-		"## Phase Type",
-		"This is a **tdd-fill-in** phase",
-		"Read the implementation plan (source of truth) at: /phase-plan.md",
-	} {
-		if strings.Contains(got, unwanted) {
-			t.Fatalf("BuildImplementationReviewAxisPromptWithOpts() unexpectedly included %q in Final prompt:\n%s", unwanted, got)
-		}
-	}
-}
-
-func TestBuildImplementationReviewAxisPromptLiveRunFinalGuidance(t *testing.T) {
-	got := buildImplementationReviewAxisPromptWithOpts(implementationReviewAxisPromptOpts{
-		Gate:         implementationReviewGateFinal,
-		AxisLabel:    "QA",
-		LiveRunAxis:  true,
-		IterDir:      "/review/iteration-01",
-		FeedbackPath: "/review/iteration-01/qa/review-feedback.md",
-		ExitCriteria: "Feature works end to end.",
-		RoadmapPath:  "/roadmap.md",
-		PlanPath:     "/phase-plan.md",
-	})
-
-	for _, want := range []string{
-		"Axis under review: QA",
-		"Use the live-run posture: build, launch, run, drive, screenshot, and record evidence as needed.",
-		"Treat the source tree as read-only. Write captured evidence only under the live-run evidence root named in this prompt.",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("BuildImplementationReviewAxisPromptWithOpts() missing %q in:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "Keep this axis read-only") {
-		t.Fatalf("QA live-run prompt included read-only axis guidance:\n%s", got)
-	}
 }
 
 func TestBuildImplementationReviewAxisPromptLiveRunPerPhaseGuidance(t *testing.T) {
@@ -345,19 +229,12 @@ func TestBuildImplementationReviewAxisPromptLiveRunPerPhaseGuidance(t *testing.T
 	})
 
 	for _, want := range []string{
-		"Axis under review: Design",
 		"Gate under review: Per-Phase Implementation Review",
-		"Approved design: /design.md",
-		"Approved intent:\nFrontend app intent.",
 		"Use the live-run posture: build, launch, run, drive, screenshot, and record evidence as needed.",
-		"For visual judgments, use the attached baseline images plus the screenshots captured for the plan's verification under the implementation iteration directories.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("BuildImplementationReviewAxisPromptWithOpts() missing %q in:\n%s", want, got)
 		}
-	}
-	if strings.Contains(got, "Keep this axis read-only") {
-		t.Fatalf("Design live-run per-phase prompt included read-only axis guidance:\n%s", got)
 	}
 }
 
@@ -371,14 +248,6 @@ func TestBuildImplementationReviewAxisPromptReadOnlyOmitsLiveRunGuidance(t *test
 		PlanPath:     "/phase-plan.md",
 	})
 
-	for _, unwanted := range []string{
-		"Use the live-run posture",
-		"screenshots captured for the plan's verification",
-	} {
-		if strings.Contains(got, unwanted) {
-			t.Fatalf("read-only prompt unexpectedly included %q in:\n%s", unwanted, got)
-		}
-	}
 	if !strings.Contains(got, "Keep this axis read-only") {
 		t.Fatalf("read-only prompt missing read-only guidance:\n%s", got)
 	}

@@ -611,18 +611,32 @@ export async function setWindowSize(
   width: number,
   height: number,
 ): Promise<void> {
-  await handle.app.evaluate(
+  const applied = await handle.app.evaluate(
     ({ BrowserWindow }, size) => {
       // By id, not by index: an open Settings window can come first.
       const window = BrowserWindow.getAllWindows().find(
         (candidate) => candidate.webContents.id === size.mainId,
       );
       window?.setContentSize(size.width, size.height);
+      // The size the window actually took: a minimum size can clamp the request.
+      return window?.getContentSize() ?? null;
     },
     { width, height, mainId: handle.mainWebContentsId },
   );
-  // Let the renderer re-layout (media queries, narrow-mode attributes).
-  await handle.page.waitForTimeout(250);
+  if (applied === null) throw new Error('main window missing');
+  const [appliedWidth, appliedHeight] = applied;
+  // The renderer has re-laid out once its viewport reports the new size and a
+  // frame has rendered at it (media queries, narrow-mode attributes).
+  await handle.page.waitForFunction(
+    ([w, h]) => window.innerWidth === w && window.innerHeight === h,
+    [appliedWidth, appliedHeight] as const,
+  );
+  await handle.page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
 }
 
 /**
@@ -654,7 +668,19 @@ export async function setTheme(handle: AppHandle, theme: 'light' | 'dark'): Prom
     window.dispatchEvent(new CustomEvent('agentico-theme-sync', { detail: info }));
   }, theme);
   await expect(handle.page.locator(`html[data-theme="${theme}"]`)).toBeAttached();
-  await handle.page.waitForTimeout(150); // let colors settle before screenshots
+  // Colours have settled once no theme-driven CSS transition is still running.
+  // `getAnimations()` flushes style first, so transitions the flip starts count.
+  await expect
+    .poll(() =>
+      handle.page.evaluate(
+        () =>
+          document
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition)
+            .filter((animation) => animation.playState === 'running').length,
+      ),
+    )
+    .toBe(0);
 }
 
 // --- the Settings window --------------------------------------------------------

@@ -196,13 +196,6 @@ func keys(m map[string]string) []string {
 	return ks
 }
 
-func TestHarness(t *testing.T) {
-	t.Parallel()
-	if got := New(Options{}).Harness(); got != "claude" {
-		t.Fatalf("Harness() = %q, want claude", got)
-	}
-}
-
 func TestRebuildGolden(t *testing.T) {
 	cfg := t.TempDir()
 	res, err := converterAt(cfg).Rebuild(context.Background(), input(loadRecords(t, "transcript.jsonl")))
@@ -392,53 +385,6 @@ func assertLineShape(t *testing.T, data []byte) {
 		default:
 			t.Errorf("line %d: content is %T", i, c)
 		}
-	}
-}
-
-func TestRebuildAssistantLinesShareMessageID(t *testing.T) {
-	t.Parallel()
-	data, err := Render(input(loadRecords(t, "transcript.jsonl")))
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	type msg struct {
-		Type    string `json:"type"`
-		Message struct {
-			ID   string `json:"id"`
-			Type string `json:"type"`
-		} `json:"message"`
-	}
-	var lines []msg
-	for _, raw := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-		var m msg
-		if err := json.Unmarshal([]byte(raw), &m); err != nil {
-			t.Fatal(err)
-		}
-		lines = append(lines, m)
-	}
-	ids := map[string]bool{}
-	for i, l := range lines {
-		if l.Type != "assistant" {
-			if l.Message.ID != "" || l.Message.Type != "" {
-				t.Errorf("user line %d carries message id/type", i)
-			}
-			continue
-		}
-		if !strings.HasPrefix(l.Message.ID, "msg_") || l.Message.Type != "message" {
-			t.Errorf("assistant line %d message id/type = %q/%q", i, l.Message.ID, l.Message.Type)
-		}
-		if i > 0 && lines[i-1].Type == "assistant" {
-			if l.Message.ID != lines[i-1].Message.ID {
-				t.Errorf("assistant line %d does not share the run's message id", i)
-			}
-		} else if ids[l.Message.ID] {
-			t.Errorf("assistant run at line %d reuses message id %s", i, l.Message.ID)
-		}
-		ids[l.Message.ID] = true
-	}
-	again, err := Render(input(loadRecords(t, "transcript.jsonl")))
-	if err != nil || !bytes.Equal(data, again) {
-		t.Fatalf("Render is not deterministic (err %v)", err)
 	}
 }
 

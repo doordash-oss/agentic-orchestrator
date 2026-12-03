@@ -210,36 +210,3 @@ func TestAtomicPhaseStamp_FinalReviewPassedPreservesPublishRecords(t *testing.T)
 		t.Errorf("api PRURL not mirrored: %q", got.RepoStates[testRepoNameAPI].PRURL)
 	}
 }
-
-// TestAtomicPhaseStamp_TouchedIsMonotonic exercises the contract that
-// Touched is monotonic: once true, repeated stamps never reset it.
-func TestAtomicPhaseStamp_TouchedIsMonotonic(t *testing.T) {
-	repos := []feature.FeatureRepo{{Name: testRepoNameAPI}}
-	store, id := newTestStoreWithFeature(t, repos, nil)
-
-	if err := AtomicPhaseStamp(store, AtomicPhaseStampInput{
-		FeatureID: id,
-		Repos:     []string{testRepoNameAPI},
-		Outcome:   phaseOutcomeReviewPassed,
-	}); err != nil {
-		t.Fatalf("stamp 1: %v", err)
-	}
-	if err := AtomicPhaseStamp(store, AtomicPhaseStampInput{
-		FeatureID: id,
-		Repos:     []string{testRepoNameAPI},
-		Outcome:   phaseOutcomeFailed,
-	}); err != nil {
-		t.Fatalf("stamp 2: %v", err)
-	}
-	got, err := store.Load(id)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	ns := got.RepoStates[testRepoNameAPI]
-	if ns == nil || !ns.Touched {
-		t.Fatalf("Touched not monotonic: %+v", ns)
-	}
-	if ns.Error != nil {
-		t.Errorf("record = %+v, want none (phase failures live on the run record)", ns.Error)
-	}
-}

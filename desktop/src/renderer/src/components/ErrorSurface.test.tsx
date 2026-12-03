@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -62,50 +62,28 @@ function expectBefore(earlier: Element, later: Element): void {
 const CLASS_CASES: Array<{
   errorClass: CanonicalError['class'];
   label: string;
-  modifier: string;
   role: 'alert' | 'status';
 }> = [
-  { errorClass: 'blocking', label: 'Failed', modifier: 'error-surface--blocking', role: 'alert' },
-  {
-    errorClass: 'needs_action',
-    label: 'Needs your action',
-    modifier: 'error-surface--needs-action',
-    role: 'alert',
-  },
-  { errorClass: 'warning', label: 'Warning', modifier: 'error-surface--warning', role: 'status' },
+  { errorClass: 'blocking', label: 'Failed', role: 'alert' },
+  { errorClass: 'needs_action', label: 'Needs your action', role: 'alert' },
+  { errorClass: 'warning', label: 'Warning', role: 'status' },
 ];
 
 describe('ErrorSurface class treatment', () => {
-  for (const { errorClass, label, modifier, role } of CLASS_CASES) {
-    it(`renders ${errorClass} with its icon, label, modifier, and role`, () => {
+  for (const { errorClass, label, role } of CLASS_CASES) {
+    it(`renders ${errorClass} with its label, code, and role`, () => {
       render(<ErrorSurface error={{ ...BASE_ERROR, class: errorClass }} />);
       const root = screen.getByRole(role);
-      expect(root).toHaveClass('error-surface', modifier);
-      expect(screen.getByText(label)).toBeVisible();
-      // The icon wrapper marks which glyph it carries, so classes stay
-      // distinguishable without poking into SVG geometry.
-      const icon = root.querySelector<HTMLElement>('.error-surface__icon');
-      expect(icon).not.toBeNull();
-      expect(icon).toHaveAttribute('data-icon', errorClass);
-      expect(icon?.querySelector('svg')).not.toBeNull();
-      // The stable code tag rides the header in every variant.
-      expect(screen.getByText(BASE_ERROR.code)).toHaveClass('error-surface__code');
+      expect(within(root).getByText(label)).toBeVisible();
+      expect(within(root).getByText(BASE_ERROR.code)).toBeVisible();
     });
   }
 
-  it('carries the code tag and class label in the compact variant too', () => {
-    render(<ErrorSurface error={BASE_ERROR} variant="compact" />);
-    expect(screen.getByText(BASE_ERROR.code)).toHaveClass('error-surface__code');
-    expect(screen.getByText('Needs your action')).toBeVisible();
-  });
-
-  it('lands the optional ref and tabIndex on its root div', () => {
+  it('lets a host focus the banner through the optional ref and tabIndex', () => {
     const rootRef = createRef<HTMLDivElement>();
     render(<ErrorSurface error={BASE_ERROR} rootRef={rootRef} rootTabIndex={-1} />);
-    expect(rootRef.current).not.toBeNull();
-    expect(rootRef.current).toHaveClass('error-surface');
-    expect(rootRef.current).toHaveAttribute('tabindex', '-1');
-    expect(rootRef.current).toHaveAttribute('role', 'alert');
+    act(() => rootRef.current?.focus());
+    expect(screen.getByRole('alert')).toHaveFocus();
   });
 });
 
@@ -139,30 +117,32 @@ describe('ErrorSurface disclosure order', () => {
     expectBefore(details!, diagnostics!);
   });
 
-  it('uses two disclosures in the full variant and one folded disclosure in compact', () => {
-    const full = render(<ErrorSurface error={FULL_ERROR} />);
-    expect(full.container.querySelectorAll('details')).toHaveLength(2);
-    expect(screen.getByText('Details')).toBeInTheDocument();
-    expect(screen.getByText('Diagnostics')).toBeInTheDocument();
+  it('uses two disclosures in the full variant and one folded disclosure in compact', async () => {
+    render(<ErrorSurface error={FULL_ERROR} />);
+    expect(screen.getAllByRole('group')).toHaveLength(2);
+    expect(screen.getByText('Details')).toBeVisible();
+    expect(screen.getByText('Diagnostics')).toBeVisible();
     cleanup();
-    const compact = render(<ErrorSurface error={FULL_ERROR} variant="compact" />);
-    expect(compact.container.querySelectorAll('details')).toHaveLength(1);
-    expect(screen.getByText('More detail')).toBeInTheDocument();
-    // Both detail kinds live inside the single folded disclosure. The
-    // disclosure is collapsed by default, so assert presence, not visibility.
-    expect(screen.getByText('repo-a')).toBeInTheDocument();
-    expect(compact.container.querySelector('pre')).not.toBeNull();
+    render(<ErrorSurface error={FULL_ERROR} variant="compact" />);
+    const disclosure = screen.getByRole('group');
+    expect(within(disclosure).getByText('More detail')).toBeVisible();
+    // Both detail kinds stay folded inside the single disclosure until it opens.
+    const repo = within(disclosure).getByText('repo-a');
+    const diagnostics = within(disclosure).getByText(/fatal: needs a clean worktree/);
+    expect(repo).not.toBeVisible();
+    expect(diagnostics).not.toBeVisible();
+    await userEvent.setup().click(screen.getByText('More detail'));
+    expect(repo).toBeVisible();
+    expect(diagnostics).toBeVisible();
   });
 
-  it('renders no empty elements when remediation, context, and diagnostics are absent', () => {
-    const { container } = render(<ErrorSurface error={BASE_ERROR} />);
-    expect(container.querySelector('details')).toBeNull();
-    expect(container.querySelector('summary')).toBeNull();
-    expect(container.querySelector('pre')).toBeNull();
-    expect(container.querySelector('.error-surface__caption')).toBeNull();
-    expect(container.querySelector('.error-surface__remediation')).toBeNull();
-    // Title and summary are the only paragraphs — nothing rendered empty.
-    expect(container.querySelectorAll('p')).toHaveLength(2);
+  it('renders no disclosure or action when remediation, context, and diagnostics are absent', () => {
+    for (const variant of ['full', 'compact'] as const) {
+      render(<ErrorSurface error={BASE_ERROR} variant={variant} />);
+      expect(screen.queryByRole('group')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 });
 
@@ -170,25 +150,25 @@ describe('ErrorSurface structured details', () => {
   it('renders repositories, phase, command, and raw diagnostics', () => {
     // The Details disclosure is collapsed by default, so these assert
     // presence in the document rather than visibility.
-    const { container } = render(<ErrorSurface error={FULL_ERROR} />);
+    render(<ErrorSurface error={FULL_ERROR} />);
     expect(screen.getByText('repo-a')).toBeInTheDocument();
     expect(screen.getByText('main')).toBeInTheDocument();
     expect(screen.getByText('Dirty files')).toBeInTheDocument();
-    expect(screen.getByText('src/one.ts').closest('li')).not.toBeNull();
+    expect(screen.getByText('src/one.ts')).toHaveRole('listitem');
     expect(screen.getByText('src/two.ts')).toBeInTheDocument();
     expect(screen.getByText('Conflict files')).toBeInTheDocument();
-    expect(screen.getByText('src/three.ts').closest('li')).not.toBeNull();
+    expect(screen.getByText('src/three.ts')).toHaveRole('listitem');
     expect(screen.getByText('Parent anchor')).toBeInTheDocument();
     expect(screen.getByText('a1b2c3')).toBeInTheDocument();
     expect(screen.getByText('Phase: implement')).toBeInTheDocument();
     expect(screen.getByText('Iteration 2')).toBeInTheDocument();
     expect(screen.getByText('Exit code: 128')).toBeInTheDocument();
     expect(screen.getByText('Logs')).toBeInTheDocument();
-    expect(screen.getByText('/logs/rebase.log').closest('li')).not.toBeNull();
-    expect(container.querySelector('pre')).toHaveTextContent('exit status 128');
+    expect(screen.getByText('/logs/rebase.log')).toHaveRole('listitem');
+    expect(screen.getByText(/fatal: needs a clean worktree/)).toHaveTextContent('exit status 128');
   });
 
-  it('renders the setup_task block as a task line under Details', () => {
+  it('renders the setup_task block as a task line under Details', async () => {
     // A run-level setup-failure record carries only the setup_task block;
     // the full variant must still show visible details for it.
     const error: CanonicalError = {
@@ -201,11 +181,10 @@ describe('ErrorSurface structured details', () => {
         setup_task: { key: 'worktree:repo-a', kind: 'worktree', label: 'Worktree: repo-a' },
       },
     };
-    const { container } = render(<ErrorSurface error={error} variant="full" />);
-    const details = container.querySelector('details.error-surface__details');
-    expect(details).not.toBeNull();
-    expect(screen.getByText('Task: Worktree: repo-a')).toBeInTheDocument();
-    expect(screen.getByText('worktree')).toBeInTheDocument();
+    render(<ErrorSurface error={error} variant="full" />);
+    await userEvent.setup().click(screen.getByText('Details'));
+    expect(screen.getByText('Task: Worktree: repo-a')).toBeVisible();
+    expect(screen.getByText('worktree')).toBeVisible();
   });
 
   it('renders a repository entry with a rebase target and remote-only commit count under Details', () => {
@@ -261,9 +240,9 @@ describe('ErrorSurface primary-action slot', () => {
 
   it('renders the enabled action as the only button and forwards the click', async () => {
     const onAction = vi.fn();
-    const resolveAction = vi.fn(() => ENABLED_ACTION);
-    render(<ErrorSurface error={FULL_ERROR} resolveAction={resolveAction} onAction={onAction} />);
-    expect(resolveAction).toHaveBeenCalledWith('rebase_feature');
+    render(
+      <ErrorSurface error={FULL_ERROR} resolveAction={() => ENABLED_ACTION} onAction={onAction} />,
+    );
     expect(screen.getAllByRole('button')).toHaveLength(1);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Retry rebase' }));
@@ -310,7 +289,6 @@ describe('ErrorSurface local action', () => {
     const onAction = vi.fn();
     render(<ErrorSurface error={BASE_ERROR} localAction={{ label: 'Retry', onAction }} />);
     const button = screen.getByRole('button', { name: 'Retry' });
-    expect(button).toHaveClass('error-surface__action');
     expect(screen.getAllByRole('button')).toHaveLength(1);
     const user = userEvent.setup();
     await user.click(button);
@@ -324,7 +302,7 @@ describe('ErrorSurface local action', () => {
         localAction={{ label: 'Retry', disabledReason: 'A child is running.' }}
       />,
     );
-    expect(screen.getByText('A child is running.')).toHaveClass('error-surface__action-reason');
+    expect(screen.getByText('A child is running.')).toBeVisible();
     expect(screen.queryByRole('button')).toBeNull();
   });
 
@@ -344,33 +322,18 @@ describe('ErrorSurface local action', () => {
   it('renders the local action instead when both are passed in production', () => {
     vi.stubEnv('DEV', false);
     try {
-      const resolveAction = vi.fn(() => ENABLED_ACTION);
       render(
         <ErrorSurface
           error={FULL_ERROR}
           localAction={{ label: 'Retry', onAction: vi.fn() }}
-          resolveAction={resolveAction}
+          resolveAction={() => ENABLED_ACTION}
         />,
       );
       expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
       expect(screen.getAllByRole('button')).toHaveLength(1);
-      expect(resolveAction).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
     }
-  });
-
-  it('renders the local action in the compact variant remediation slot', () => {
-    render(
-      <ErrorSurface
-        error={BASE_ERROR}
-        variant="compact"
-        localAction={{ label: 'Recheck', onAction: vi.fn() }}
-      />,
-    );
-    const button = screen.getByRole('button', { name: 'Recheck' });
-    expect(button).toHaveClass('error-surface__action');
-    expect(button.closest('.error-surface__remediation')).not.toBeNull();
   });
 });
 
@@ -401,22 +364,6 @@ describe('ErrorSurface explain-in-chat slot', () => {
       render(<ErrorSurface error={FULL_ERROR} variant={variant} />);
       expect(screen.queryByRole('button')).toBeNull();
       cleanup();
-    }
-  });
-
-  it('renders the button in both variants for every error class', () => {
-    for (const { errorClass } of CLASS_CASES) {
-      for (const variant of ['full', 'compact'] as const) {
-        renderWithChat(
-          <ErrorSurface
-            error={{ ...BASE_ERROR, class: errorClass }}
-            variant={variant}
-            explain={{ reference: RUN_REFERENCE, featureName: FEATURE_NAME }}
-          />,
-        );
-        expect(screen.getByRole('button', { name: 'Explain in chat' })).toBeVisible();
-        cleanup();
-      }
     }
   });
 

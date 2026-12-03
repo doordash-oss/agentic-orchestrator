@@ -141,10 +141,15 @@ while true; do sleep 1; done
 	case <-time.After(10 * time.Second):
 		t.Fatal("Terminate did not observe exit within its bound")
 	}
-	// The whole tree, including the pipe-holding descendant, is gone.
-	time.Sleep(100 * time.Millisecond)
-	if err := syscall.Kill(childPID, 0); err == nil {
-		t.Errorf("descendant %d survived process-tree termination", childPID)
+	// The whole tree, including the pipe-holding descendant, is gone. The
+	// orphaned descendant is reaped asynchronously, so poll until its pid no
+	// longer exists rather than sampling once after a fixed delay.
+	reapDeadline := time.Now().Add(10 * time.Second)
+	for syscall.Kill(childPID, 0) == nil {
+		if time.Now().After(reapDeadline) {
+			t.Fatalf("descendant %d still exists 10s after process-tree termination", childPID)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

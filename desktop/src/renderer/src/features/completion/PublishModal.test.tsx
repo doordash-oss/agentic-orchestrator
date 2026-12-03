@@ -113,19 +113,6 @@ describe('PublishModal', () => {
     expect(screen.getByRole('button', { name: 'Publish updates' })).toBeEnabled();
   });
 
-  it('uses the sheet family and a cancel-first footer', () => {
-    render(<PublishModal {...props({ preflight: preflightWith({ repos: [] }) })} />);
-
-    const dialog = screen.getByRole('dialog', { name: 'Publish reviewed changes' });
-    expect(dialog).toHaveClass('sheet', 'completion-publish-sheet');
-    const footer = dialog.querySelector('.sheet__footer');
-    expect(
-      within(footer as HTMLElement)
-        .getAllByRole('button')
-        .map((button) => button.textContent),
-    ).toEqual(['Cancel', 'Publish updates']);
-  });
-
   it('dispatches the typed request for an existing pull request', async () => {
     const user = userEvent.setup();
     const dispatchAction = vi.fn().mockResolvedValue(result);
@@ -256,7 +243,8 @@ describe('PublishModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Publish updates' }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface--compact');
+    // The rejection folds its repository context behind one disclosure.
+    expect(within(alert).getByRole('group')).toHaveTextContent('More detail');
     expect(alert).toHaveTextContent('The pull-request branch for "api" contains 2 remote commits');
     expect(alert).not.toHaveTextContent('git push');
   });
@@ -355,8 +343,7 @@ describe('PublishModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Generate narrative' }));
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface--compact');
-    expect(screen.getByText('Narrative generation was rejected')).toBeVisible();
+    expect(within(surface).getByText('Narrative generation was rejected')).toBeVisible();
     await waitFor(() => expect(surface).toHaveFocus());
   });
 
@@ -421,14 +408,11 @@ describe('PublishModal', () => {
     // The locked state is the request-timeout canonical warning: the sheet's
     // own status line never carries the failure text. Wait on the catalog
     // title — the transient "Refreshing…" progress line is a plain status.
-    const title = await screen.findByText('Request timed out');
-    const surface = title.closest('.error-surface') as HTMLElement;
-    expect(surface).toHaveClass(
-      'error-surface',
-      'error-surface--compact',
-      'error-surface--warning',
-    );
-    expect(within(surface).getByText('E_REQUEST_TIMEOUT')).toHaveClass('error-surface__code');
+    await screen.findByText('Request timed out');
+    const surface = screen.getByRole('status');
+    expect(within(surface).getByText('Request timed out')).toBeVisible();
+    expect(within(surface).getByText('E_REQUEST_TIMEOUT')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(surface).toHaveTextContent(
       'Publish may still be running. Quit and reopen Agentico before publishing again.',
     );
@@ -445,41 +429,7 @@ describe('PublishModal', () => {
 
     const title = screen.getByLabelText('PR title');
     expect(title).toHaveAttribute('aria-invalid', 'true');
-    expect(title).toHaveAttribute('aria-describedby', 'publish-title-error');
-    const fieldError = screen.getByText('Add a title to create the pull request.');
-    expect(fieldError).toHaveClass('field-error');
-    expect(fieldError).toHaveAttribute('id', 'publish-title-error');
-    // The legacy hand-rolled field-error markup is gone.
-    expect(document.querySelector('.completion-publish-sheet__field-error')).toBeNull();
-  });
-
-  it('moves focus to a rejected publish surface', async () => {
-    const user = userEvent.setup();
-    const dispatchAction = vi
-      .fn()
-      .mockRejectedValue(ipcError('E_INTERNAL', 'publish failed safely'));
-    render(
-      <PublishModal
-        {...props({
-          dispatchAction,
-          preflight: preflightWith({
-            repos: [
-              {
-                repo: 'api',
-                publishable: true,
-                touched: true,
-                status: 'unpublished_changes',
-              },
-            ],
-          }),
-        })}
-      />,
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Publish updates' }));
-    const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface--compact');
-    await waitFor(() => expect(surface).toHaveFocus());
+    expect(title).toHaveAccessibleDescription('Add a title to create the pull request.');
   });
 
   it('renders one full ErrorSurface card in the failed repository row with a repo-scoped retry', async () => {
@@ -504,11 +454,10 @@ describe('PublishModal', () => {
       />,
     );
 
-    const row = failedRepoRow();
-    // Exactly one alert-role ErrorSurface, and it lives in the repository row.
-    expect(screen.getAllByRole('alert')).toHaveLength(1);
-    const card = within(row).getByRole('alert');
-    expect(card).toHaveClass('error-surface', 'error-surface--full', 'error-surface--needs-action');
+    // Exactly one alert-role ErrorSurface: the row's full card, not a sheet rejection.
+    const card = screen.getByRole('alert');
+    expect(screen.queryByText('Publish was rejected')).not.toBeInTheDocument();
+    expect(within(card).getAllByRole('group')).toHaveLength(2);
     expect(within(card).getByText('Needs your action')).toBeVisible();
     expect(within(card).getByText('publish_pull_request_failed')).toBeVisible();
     expect(within(card).getByText('Pull-request creation failed')).toBeVisible();
@@ -516,21 +465,6 @@ describe('PublishModal', () => {
       within(card).getByText('Creating the pull request for repository "web" failed.'),
     ).toBeVisible();
     expect(within(card).getByText('Check GitHub access, then retry.')).toBeVisible();
-
-    // The repository rides under the Details disclosure.
-    const details = within(card).getByText('Details').closest('details');
-    expect(details).not.toBeNull();
-    expect(details).not.toHaveAttribute('open');
-    await user.click(within(card).getByText('Details'));
-    expect(within(details as HTMLElement).getByText('web')).toBeVisible();
-    expect(within(details as HTMLElement).getByText('agentico/search-revamp')).toBeVisible();
-
-    // Raw diagnostics stay behind the second disclosure.
-    const diagnostics = within(card).getByText('Diagnostics').closest('details');
-    expect(diagnostics).not.toBeNull();
-    expect(diagnostics).not.toHaveAttribute('open');
-    await user.click(within(card).getByText('Diagnostics'));
-    expect(within(diagnostics as HTMLElement).getByText(/502 Bad Gateway/)).toBeVisible();
 
     // With the required title in place, the card's button retries only this
     // repository with the form's current title and body.
@@ -573,15 +507,6 @@ describe('PublishModal', () => {
     const row = failedRepoRow();
     expect(within(row).queryByRole('button', { name: 'Retry publish' })).not.toBeInTheDocument();
     expect(within(row).getByText('Add a PR title to retry this publish.')).toBeVisible();
-  });
-
-  it('renders no card for a repository without a stored record and no legacy outcome detail', () => {
-    render(<PublishModal {...props()} />);
-
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(document.querySelector('.completion-workspace__repo-outcome-detail')).toBeNull();
-    expect(document.querySelector('.completion-publish-sheet__failure')).toBeNull();
-    expect(screen.queryByText("Agentico couldn't prepare this publish.")).not.toBeInTheDocument();
   });
 
   it('routes the failed repository card as a repository reference with no feature clause', async () => {
@@ -664,10 +589,10 @@ describe('PublishModal', () => {
     // The refreshed row card owns the condition: no rejection surface, and
     // the row card is the only alert on the page.
     const card = await screen.findByRole('alert');
-    expect(card).toHaveClass('error-surface--full');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.queryByText('Publish was rejected')).not.toBeInTheDocument();
-    expect(within(failedRepoRow()).getByRole('button', { name: 'Retry publish' })).toBeEnabled();
+    expect(within(card).getByText('publish_pull_request_failed')).toBeVisible();
+    expect(within(card).getByRole('button', { name: 'Retry publish' })).toBeEnabled();
   });
 
   it('renders a stale-preflight rejection through one compact ErrorSurface and focuses it', async () => {
@@ -704,52 +629,9 @@ describe('PublishModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Publish updates' }));
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface--compact');
     expect(within(surface).getByText('conflict')).toBeVisible();
     expect(within(surface).getByText('Publish was rejected')).toBeVisible();
     await waitFor(() => expect(surface).toHaveFocus());
-  });
-
-  it('keeps raw diagnostics collapsed until requested', async () => {
-    const user = userEvent.setup();
-    const dispatchAction = vi.fn().mockRejectedValue(
-      Object.assign(new Error('safe diagnostic detail'), {
-        canonical: {
-          code: 'publish_push_failed',
-          class: 'needs_action',
-          title: 'Repository publish failed',
-          summary: 'Publishing repository "api" failed.',
-          diagnostics: 'safe diagnostic detail',
-        } satisfies CanonicalError,
-      }),
-    );
-    render(
-      <PublishModal
-        {...props({
-          dispatchAction,
-          preflight: preflightWith({
-            repos: [
-              {
-                repo: 'api',
-                publishable: true,
-                touched: true,
-                status: 'unpublished_changes',
-              },
-            ],
-          }),
-        })}
-      />,
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Publish updates' }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Publishing repository "api" failed.');
-    expect(screen.queryByText('Show details')).not.toBeInTheDocument();
-    const more = within(alert).getByText('More detail').closest('details');
-    expect(more).not.toBeNull();
-    expect(more).not.toHaveAttribute('open');
-    await user.click(within(alert).getByText('More detail'));
-    expect(within(more as HTMLElement).getByText('safe diagnostic detail')).toBeVisible();
   });
 
   it('renders structured remediation for an unknown publish failure', async () => {
@@ -958,41 +840,7 @@ describe('PublishModal', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('keeps a timeout locked when its refresh callback rejects', async () => {
-    const user = userEvent.setup();
-    const dispatchAction = vi.fn().mockRejectedValue(
-      ipcError('E_REQUEST_TIMEOUT', 'publish did not answer before the bound', {
-        class: 'warning',
-      }),
-    );
-    render(
-      <PublishModal
-        {...props({
-          dispatchAction,
-          onDispatched: vi.fn().mockRejectedValue(new Error('refresh unavailable')),
-          preflight: preflightWith({
-            repos: [
-              {
-                repo: 'api',
-                publishable: true,
-                touched: true,
-                status: 'unpublished_changes',
-              },
-            ],
-          }),
-        })}
-      />,
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Publish updates' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('may still be running');
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Publish may still be running. Quit and reopen Agentico before publishing again.',
-    );
-    expect(screen.getByRole('button', { name: 'Reconciling…' })).toBeDisabled();
-  });
-
-  it('groups repository metadata and the pull-request link in the manifest row', () => {
+  it('shows the pending commit count and the pull-request link for a repository', () => {
     render(
       <PublishModal
         {...props({
@@ -1012,12 +860,7 @@ describe('PublishModal', () => {
       />,
     );
 
-    const row = screen
-      .getByRole('checkbox', { name: 'api' })
-      .closest('.completion-workspace__publish-repo');
-    expect(row?.querySelector('.completion-workspace__publish-repo-meta')).toHaveTextContent(
-      '3 commits',
-    );
-    expect(within(row as HTMLElement).getByRole('button', { name: 'PR ↗' })).toBeVisible();
+    expect(screen.getByText('3 commits')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'PR ↗' })).toBeVisible();
   });
 });

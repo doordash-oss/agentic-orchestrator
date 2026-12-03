@@ -50,7 +50,9 @@ func (s reviewStatus) String() string {
 	}
 }
 
-// reviewUserInput is the data passed to review.user.tmpl.
+// reviewUserInput is the shared review context embedded in
+// implementationReviewAxisUserInput and rendered by
+// implementation_review_axis.user.tmpl.
 type reviewUserInput struct {
 	Iteration int
 	IterDir   string

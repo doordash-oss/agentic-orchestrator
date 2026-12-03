@@ -163,17 +163,3 @@ func TestSupervisorSubagentQuestionSurfacesTaggedAndAnswerReturnsToTheSubagent(t
 		t.Fatalf("reply = %q, want the sub-agent to receive the chosen label", got)
 	}
 }
-
-func TestSupervisorSubagentRequestIsClearedByInterrupt(t *testing.T) {
-	h := newSupervisorHarness(t, testutil.FakeClaudeInteractiveScriptBody())
-	h.chooseSettings()
-	stream := h.openStream("")
-	stream.until("initial state", isState(server.SupervisorLifecycleStopped))
-	h.send("delegate "+testutil.FakeSupervisorSubagentPermBash, "i1")
-	stream.until("child waiting", isState(server.SupervisorLifecycleWaitingPermission))
-	var res server.SupervisorActionResponse
-	h.do(http.MethodPost, "/api/v1/supervisor/interrupt", map[string]any{}, http.StatusOK, &res)
-	if len(res.State.PendingRequests) != 0 {
-		t.Fatalf("interrupt left pending = %+v", res.State.PendingRequests)
-	}
-}

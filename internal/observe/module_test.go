@@ -95,37 +95,6 @@ func TestModuleFxWiring(t *testing.T) {
 		}
 	})
 
-	t.Run("config_with_explicit_observability_yaml", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		cfgPath := filepath.Join(tmpDir, "config.yaml")
-		os.WriteFile(cfgPath, []byte("observability:\n  events: true\n  otel_service_name: custom\n"), 0644)
-
-		cfg, err := config.Load(cfgPath)
-		if err != nil {
-			t.Fatalf("config.Load failed: %v", err)
-		}
-		if cfg.Observability.OTelServiceName != "custom" {
-			t.Errorf("OTelServiceName = %q, want custom", cfg.Observability.OTelServiceName)
-		}
-
-		stateDir := t.TempDir()
-		var obs *observe.Observer
-		app := fxtest.New(t,
-			fx.Supply(
-				cfg,
-				fx.Annotate(stateDir, fx.ResultTags(`name:"stateDir"`)),
-			),
-			observe.Module,
-			fx.Populate(&obs),
-		)
-		app.RequireStart()
-		defer app.RequireStop()
-
-		if obs == nil {
-			t.Fatal("expected non-nil Observer")
-		}
-	})
-
 	t.Run("disabled_via_yaml", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		cfgPath := filepath.Join(tmpDir, "config.yaml")

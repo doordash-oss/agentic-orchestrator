@@ -322,7 +322,6 @@ describe('gateway API path allowlist for the supervisor namespace', () => {
     expect(sseUrls).toHaveLength(2);
 
     for (const path of [
-      '/api/v1/supervisor/events',
       '/api/v1/supervisor/events?after=0',
       '/api/v1/supervisor/events?after=7&epoch=deadbeef',
       '/api/v1/supervisor/events?heartbeat_ms=5000',

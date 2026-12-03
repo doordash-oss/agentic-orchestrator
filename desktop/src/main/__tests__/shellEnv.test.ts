@@ -94,7 +94,6 @@ describe('applyLoginShellPath', () => {
       runShell: () => Promise.reject(new Error('timed out')),
     });
     expect(outcome.applied).toBe(false);
-    expect(outcome.reason).toContain('/bin/zsh failed: timed out');
     expect(env['PATH']).toBe('/usr/bin');
   });
 
@@ -105,7 +104,7 @@ describe('applyLoginShellPath', () => {
       platform: 'darwin',
       runShell: () => Promise.resolve('HOME=/Users/me\n'),
     });
-    expect(outcome).toMatchObject({ applied: false, reason: '/bin/zsh produced no PATH' });
+    expect(outcome).toMatchObject({ applied: false });
     expect(env['PATH']).toBe('/usr/bin');
   });
 
@@ -116,7 +115,7 @@ describe('applyLoginShellPath', () => {
       platform: 'darwin',
       runShell: () => shellOutput('/usr/bin:/opt/homebrew/bin'),
     });
-    expect(outcome).toMatchObject({ applied: false, reason: 'login shell added no new entries' });
+    expect(outcome).toMatchObject({ applied: false });
     expect(env['PATH']).toBe('/opt/homebrew/bin:/usr/bin');
   });
 

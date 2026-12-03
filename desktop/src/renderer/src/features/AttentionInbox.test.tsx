@@ -202,10 +202,6 @@ describe('permission auto mode split button', () => {
       name: 'Enable auto mode (this feature only)',
     });
     expect(main).toHaveAttribute('title', expect.stringContaining('safe build and test fast path'));
-    // The split button sits in the same row as the other decisions.
-    expect(main.closest('.attention-detail__actions')).toBe(
-      screen.getByRole('button', { name: 'Deny' }).closest('.attention-detail__actions'),
-    );
 
     await user.click(main);
     expect(mock.api.answerPermission).toHaveBeenLastCalledWith({
@@ -215,11 +211,10 @@ describe('permission auto mode split button', () => {
       autoApproveScope: 'feature',
     });
 
-    const menu = split.querySelector('details');
-    expect(menu?.open).toBe(false);
-    await user.click(within(split).getByLabelText('More auto mode options'));
-    expect(menu?.open).toBe(true);
     const all = within(split).getByRole('menuitem', { name: /Enable auto mode \(all features\)/ });
+    expect(all).not.toBeVisible();
+    await user.click(within(split).getByLabelText('More auto mode options'));
+    expect(all).toBeVisible();
     await user.click(all);
     expect(mock.api.answerPermission).toHaveBeenLastCalledWith({
       requestId: 'perm-1',
@@ -299,8 +294,7 @@ describe('AttentionInbox popover presentation', () => {
 
     // Recovery is contextual priority, never a pending answer.
     expect(bell()).toHaveAccessibleName('Attention inbox, 2 pending');
-    expect(bell()).toHaveAttribute('data-empty', 'false');
-    expect(bell().querySelector('.attention-bell__count')).toHaveTextContent('2');
+    expect(bell()).toHaveTextContent('2');
 
     await userEvent.click(bell());
     expect(screen.getByText('2 waiting')).toBeVisible();
@@ -316,8 +310,8 @@ describe('AttentionInbox popover presentation', () => {
       />,
     );
     expect(bell()).toHaveAccessibleName('Attention inbox, 0 pending');
-    expect(bell()).toHaveAttribute('data-empty', 'true');
-    expect(bell().querySelector('.attention-bell__count')).toBeNull();
+    // Quiet at zero: no badge at all, rather than one reading "0".
+    expect(bell()).not.toHaveTextContent(/\d/);
     expect(screen.getByRole('status')).toHaveTextContent('No blocking input is waiting.');
   });
 
@@ -438,9 +432,8 @@ describe('AttentionInbox popover presentation', () => {
 
     await user.click(bell());
     const [childRow, rootRow] = screen.getAllByRole('button', { name: /Permission/ });
-    const tag = within(childRow!).getByText('Sub-agent');
-    expect(tag).toBeVisible();
-    expect(tag.parentElement).toHaveTextContent(/^SupervisorSub-agent$/);
+    expect(within(childRow!).getByText('Supervisor')).toBeVisible();
+    expect(within(childRow!).getByText('Sub-agent')).toBeVisible();
     expect(within(rootRow!).getByText('Supervisor')).toBeVisible();
     expect(within(rootRow!).queryByText('Sub-agent')).toBeNull();
   });
@@ -663,18 +656,15 @@ describe('AttentionInbox question detail', () => {
     ).toBeVisible();
     const options = screen.getAllByRole('radio');
     expect(options).toHaveLength(3);
-    const recommendedCard = screen.getByText('Recommended').closest('.attention-option');
-    expect(recommendedCard).toHaveTextContent('Harden the review pipeline');
-    expect(recommendedCard).not.toHaveTextContent('(Recommended)');
-    expect(recommendedCard).toHaveAttribute('data-recommended');
+    // The recommendation renders as one tag on its option, never as the raw label suffix.
+    const recommended = screen.getByRole('radio', { name: /^Harden the review pipeline/ });
+    expect(recommended).toHaveAccessibleName(expect.stringContaining('Recommended'));
+    expect(recommended).not.toHaveAccessibleName(expect.stringContaining('(Recommended)'));
     expect(screen.getAllByText('Recommended')).toHaveLength(1);
     expect(screen.queryByText('86%')).not.toBeInTheDocument();
-    expect(screen.getByText('1', { selector: '.attention-option__number' })).toHaveAttribute(
-      'aria-hidden',
-      'true',
-    );
+    expect(screen.getByText('1')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByPlaceholderText('Type your own answer here')).toBeVisible();
-    expect(screen.getByText('4', { selector: '.attention-option__number' })).toBeVisible();
+    expect(screen.getByText('4')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
   });
 
@@ -685,7 +675,7 @@ describe('AttentionInbox question detail', () => {
 
     const selected = screen.getByRole('radio', { name: /Harden the review pipeline/ });
     await user.click(selected);
-    expect(selected.closest('.attention-option')).toHaveAttribute('data-selected');
+    expect(selected).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Submit' }));
     expect(mock.api.answerQuestions).toHaveBeenLastCalledWith({
       requestId: questionsItem.id,
@@ -697,7 +687,6 @@ describe('AttentionInbox question detail', () => {
 
     const freeText = screen.getByPlaceholderText('Type your own answer here');
     await user.type(freeText, 'Focus on speed');
-    expect(freeText.closest('.attention-option')).toHaveAttribute('data-selected');
     expect(selected.closest('.attention-option')).not.toHaveAttribute('data-selected');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
     expect(mock.api.answerQuestions).toHaveBeenLastCalledWith({
@@ -825,19 +814,6 @@ describe('error items', () => {
     expect(needsActionRow).toHaveTextContent('Search revamp');
   });
 
-  it('shows the catalog title in the detail with no remediation, and jumps with the item id', async () => {
-    const onJump = vi.fn();
-    render(<Harness items={[blockingErrorItem]} onJump={onJump} />);
-    const user = userEvent.setup();
-
-    await user.click(bell());
-    const row = screen.getByRole('button', { name: /Failed/ });
-    await user.click(row);
-    // The row click closes the popover and jumps with owner and item id.
-    expect(onJump).toHaveBeenCalledWith('feature-1', blockingErrorItem.id);
-    expect(popover()).not.toBeInTheDocument();
-  });
-
   it('jumps from the detail Open control with the item id', async () => {
     const onJump = vi.fn();
     const [drafts, setDrafts] = [{ questions: {}, help: {} } as AttentionDrafts, undefined];
@@ -880,13 +856,13 @@ describe('error items', () => {
     await user.click(screen.getByRole('button', { name: 'Send reply' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(within(alert).getByText('Help could not be sent')).toBeVisible();
-    expect(within(alert).getByText('send_help_failed')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('send_help_failed')).toBeVisible();
     expect(within(alert).getByText('The help message could not be delivered.')).toBeVisible();
     // The sentinel wire text never renders.
     expect(alert).not.toHaveTextContent('E_CANONICAL_ERROR');
-    expect(document.querySelector('.attention-status')).toBeNull();
+    // The canonical surface replaces the plain status line rather than joining it.
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });
 

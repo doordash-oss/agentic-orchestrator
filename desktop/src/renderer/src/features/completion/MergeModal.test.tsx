@@ -15,9 +15,9 @@ limitations under the License.
 */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MergeModalBody } from './MergeModal';
-import { STATUS_LABELS } from './completionShared';
 import { ipcError } from '../../test/agenticoMock';
 import type { CompletionPreflightResult } from '../../../../shared/ipc';
 
@@ -60,20 +60,18 @@ describe('MergeModalBody', () => {
     const dispatchAction = vi.fn(() =>
       Promise.reject(ipcError('merge_conflict', 'The merge conflicted with the base branch.')),
     );
+    const user = userEvent.setup();
     render(<MergeModalBody {...props({ dispatchAction })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    await user.click(screen.getByRole('button', { name: 'Merge' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
-    expect(screen.getByText('merge_conflict')).toHaveClass('error-surface__code');
-    expect(screen.getByText('The merge conflicted with the base branch.')).toBeVisible();
+    expect(within(alert).getByText('merge_conflict')).toBeVisible();
+    expect(within(alert).getByText('The merge conflicted with the base branch.')).toBeVisible();
     // The hand-written rebase handoff prose is now the failure card's remediation hint.
-    const hint = screen.getByText(/Use Start rebase pass in the feature's aftercare workspace/);
-    expect(hint).toHaveClass('error-surface__remediation-hint');
+    expect(
+      within(alert).getByText(/Use Start rebase pass in the feature's aftercare workspace/),
+    ).toBeVisible();
     expect(screen.queryByRole('button', { name: /Hand off to rebase/i })).not.toBeInTheDocument();
-    // The legacy failure-result markup is gone.
-    expect(document.querySelector('.completion-workspace__result--failure')).toBeNull();
-    expect(document.querySelector('.completion-workspace__merge-handoff-hint')).toBeNull();
   });
 
   it('shows the empty state when nothing is mergeable', () => {
@@ -111,10 +109,5 @@ describe('MergeModalBody', () => {
     // The status chip must read as prose, never as the wire token.
     expect(screen.getByText('Unmerged changes')).toBeInTheDocument();
     expect(screen.queryByText('unmerged_changes')).not.toBeInTheDocument();
-  });
-
-  it('labels every undelivered-work status without falling back to the token', () => {
-    expect(STATUS_LABELS.unpublished_changes).toBe('Unpublished changes');
-    expect(STATUS_LABELS.unmerged_changes).toBe('Unmerged changes');
   });
 });

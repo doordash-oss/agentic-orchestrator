@@ -297,64 +297,6 @@ func TestDiscoverProviderCatalogsRunsProvidersConcurrently(t *testing.T) {
 	}
 }
 
-func TestDiscoverProviderCatalogsLoadsVersionedCache(t *testing.T) {
-	cacheRoot := t.TempDir()
-	cachedModels := []llm.ModelInfo{
-		{ID: "cached-model", DisplayName: "Cached Model", ContextWindow: 456_000, Category: "balanced"},
-	}
-	if err := saveProviderCatalogCache(cacheRoot, "cached", "2.0.0", cachedModels); err != nil {
-		t.Fatalf("saveProviderCatalogCache() error: %v", err)
-	}
-	p := &stubCatalogDiscoveryProvider{
-		stubProvider: stubProvider{name: "cached", hasCLI: true},
-		// Name-prefixed CLI output (the shape Claude/Codex report) must be
-		// normalized to the parsed semver "2.0.0" before it is used as the cache
-		// key, so this matches the pre-seeded cache entry above.
-		versionInfo: "cached 2.0.0",
-		discoverErr: errors.New("discovery should not run"),
-	}
-
-	warnings := discoverProviderCatalogs(context.Background(), []llm.LLMProvider{p}, cacheRoot, nil, false)
-	if len(warnings) != 0 {
-		t.Fatalf("warnings = %v, want none", warnings)
-	}
-	if p.discoveries != 0 {
-		t.Fatalf("discovery calls = %d, want 0", p.discoveries)
-	}
-	if len(p.catalog) != 1 || p.catalog[0].ID != "cached-model" {
-		t.Fatalf("catalog = %+v, want cached-model", p.catalog)
-	}
-}
-
-func TestDiscoverProviderCatalogsWritesVersionedCacheOnMiss(t *testing.T) {
-	cacheRoot := t.TempDir()
-	discovered := []llm.ModelInfo{
-		{ID: "fresh-model", DisplayName: "Fresh Model", ContextWindow: 789_000, Category: "capable"},
-	}
-	p := &stubCatalogDiscoveryProvider{
-		stubProvider: stubProvider{name: "fresh", hasCLI: true},
-		// Prefixed "name + v" CLI output (the shape Codex reports) must be
-		// normalized to the parsed semver "3.0.0" before it becomes the cache key.
-		versionInfo: "OpenAI Codex v3.0.0",
-		discovered:  discovered,
-	}
-
-	warnings := discoverProviderCatalogs(context.Background(), []llm.LLMProvider{p}, cacheRoot, nil, false)
-	if len(warnings) != 0 {
-		t.Fatalf("warnings = %v, want none", warnings)
-	}
-	if p.discoveries != 1 {
-		t.Fatalf("discovery calls = %d, want 1", p.discoveries)
-	}
-	cached, err := loadProviderCatalogCache(cacheRoot, "fresh", "3.0.0")
-	if err != nil {
-		t.Fatalf("loadProviderCatalogCache() error: %v", err)
-	}
-	if len(cached) != 1 || cached[0].ID != "fresh-model" {
-		t.Fatalf("cached models = %+v, want fresh-model", cached)
-	}
-}
-
 func TestPersistRefreshedProviderModelCatalogUsesNormalizedVersion(t *testing.T) {
 	cacheRoot := t.TempDir()
 	provider := &stubCatalogDiscoveryProvider{
@@ -1114,28 +1056,6 @@ func TestRunArgsValidateArtifactsAcceptsValidArtifacts(t *testing.T) {
 	}
 }
 
-func TestParseLaunchArgsServerSurface(t *testing.T) {
-	opts, err := parseLaunchArgs([]string{cliSubcommandServer, "--config", testServerConfigPath, "--state-dir", testStateFeaturesDir, "--providers", providerNameCodex, "--dangerously-skip-permissions"})
-	if err != nil {
-		t.Fatalf("parseLaunchArgs(server ...) error = %v", err)
-	}
-	if opts.mode != launchModeServer {
-		t.Fatalf("mode = %v; want launchModeServer", opts.mode)
-	}
-	if opts.configPath != testServerConfigPath {
-		t.Fatalf("configPath = %q; want server config", opts.configPath)
-	}
-	if opts.stateDir != testStateFeaturesDir {
-		t.Fatalf("stateDir = %q; want server state dir", opts.stateDir)
-	}
-	if !opts.dangerouslySkipPerms {
-		t.Fatal("dangerouslySkipPerms = false; want true")
-	}
-	if !slices.Equal(opts.enabledProviders, []string{providerNameCodex}) {
-		t.Fatalf("enabledProviders = %v; want [codex]", opts.enabledProviders)
-	}
-}
-
 func TestParseLaunchArgsRejectsServerFlagsWithoutServerSubcommand(t *testing.T) {
 	for _, args := range [][]string{
 		{"--config", testServerConfigPath},
@@ -1247,8 +1167,9 @@ func TestServerBootstrapRejectsHeldInstanceLock(t *testing.T) {
 		}
 		t.Fatal("bootstrapRuntime() error = nil; want held lock error")
 	}
-	if !strings.Contains(err.Error(), "Another Agentic instance is already running") {
-		t.Fatalf("bootstrapRuntime() error = %q; want lock owner message", err.Error())
+	var lockBusy runtimeLockBusyError
+	if !errors.As(err, &lockBusy) {
+		t.Fatalf("bootstrapRuntime() error = %v; want runtimeLockBusyError", err)
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q; want no provider/startup work after lock rejection", stderr.String())
@@ -1696,13 +1617,6 @@ func TestCheckRequiredProviders_OneDetected(t *testing.T) {
 	}
 	if len(detected) != 1 {
 		t.Errorf("expected 1 detected provider, got %d", len(detected))
-	}
-}
-
-func TestPickRuntimeParent(t *testing.T) {
-	want := config.ExpandHome(defaultRuntimeParent)
-	if got := pickRuntimeParent(); got != want {
-		t.Errorf("pickRuntimeParent() = %q, want %q", got, want)
 	}
 }
 

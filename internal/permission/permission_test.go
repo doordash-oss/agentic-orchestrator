@@ -445,22 +445,6 @@ func TestDefaultGlobalRules_MatchReadOnlyCommands(t *testing.T) {
 	}
 }
 
-func TestDefaultGlobalRules_MatchAgenticoValidateArtifacts(t *testing.T) {
-	cache := newCache(nil)
-	cache.mu.Lock()
-	cache.rules = append(cache.rules, defaultGlobalRules()...)
-	cache.mu.Unlock()
-
-	command := `{"command":"\"$AGENTICO_BIN\" validate-artifacts --phase review --role final_reviewer --dir /tmp/iteration-01"}`
-	rule, found := cache.check(toolNameBash, command, "any-repo")
-	if !found {
-		t.Fatalf("cache.check(%q) found = false, want true", command)
-	}
-	if rule.Effect != DecisionAllow {
-		t.Fatalf("cache.check(%q) effect = %q, want allow", command, rule.Effect)
-	}
-}
-
 func TestDefaultGlobalRules_DoNotMatchMutatingCommands(t *testing.T) {
 	cache := newCache(nil)
 	cache.mu.Lock()
@@ -655,47 +639,6 @@ func TestCacheRememberAllowPatternPersistenceErrorDoesNotMutateMemory(t *testing
 	}
 }
 
-func TestCache_Check_Empty(t *testing.T) {
-	c := newCache(nil)
-	_, found := c.check(toolNameBash, "ls", "repo")
-	if found {
-		t.Errorf("expected no match in empty cache")
-	}
-}
-
-func TestCache_Check_AllowMatch(t *testing.T) {
-	c := newCache(nil)
-	c.RememberAllow(toolNameBash, "ls", "repo")
-
-	rule, found := c.check(toolNameBash, "ls", "repo")
-	if !found {
-		t.Fatal("expected match for allow rule")
-	}
-	if rule.Effect != DecisionAllow {
-		t.Errorf("effect = %q, want allow", rule.Effect)
-	}
-}
-
-func TestCache_Check_DenyMatch(t *testing.T) {
-	c := newCache(nil)
-	// Manually add a deny rule since RememberAllow only adds allow rules.
-	c.mu.Lock()
-	c.rules = append(c.rules, rule{
-		ToolPattern: "Bash(rm -rf /)",
-		Effect:      decisionDeny,
-		RepoName:    "repo",
-	})
-	c.mu.Unlock()
-
-	rule, found := c.check(toolNameBash, testRmRfRoot, "repo")
-	if !found {
-		t.Fatal("expected match for deny rule")
-	}
-	if rule.Effect != decisionDeny {
-		t.Errorf("effect = %q, want deny", rule.Effect)
-	}
-}
-
 func TestCache_Check_DenyWinsOverAllow(t *testing.T) {
 	c := newCache(nil)
 	// Add an allow rule.
@@ -767,32 +710,6 @@ func TestCache_RememberAllow(t *testing.T) {
 	}
 }
 
-func TestCache_RememberAllow_CrossSession(t *testing.T) {
-	c := newCache(nil)
-
-	// Add a rule via the shared cache.
-	c.RememberAllow(toolNameBash, "pytest", "shared-repo")
-
-	// Handler 2 shares the same cache and should find the rule.
-	h2 := &CachingHandler{
-		Inner:    &mockHandler{behavior: ""},
-		Cache:    c,
-		RepoName: "shared-repo",
-	}
-	req := ports.ToolPermissionRequest{
-		RequestID: "req_1",
-		ToolName:  toolNameBash,
-		Input:     "pytest",
-	}
-	decision, err := h2.CanUseTool(req)
-	if err != nil {
-		t.Fatalf("CanUseTool: %v", err)
-	}
-	if decision.Behavior != DecisionAllow {
-		t.Errorf("behavior = %q, want allow (cross-session cache hit)", decision.Behavior)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // CachingHandler tests
 // ---------------------------------------------------------------------------
@@ -855,147 +772,6 @@ func TestCachingHandler_InnerError(t *testing.T) {
 	}
 	if !errors.Is(err, innerErr) {
 		t.Errorf("err = %v, want %v", err, innerErr)
-	}
-}
-
-func TestCachingHandler_CacheHit(t *testing.T) {
-	cache := newCache(nil)
-	cache.RememberAllow(toolNameBash, testNpmTest, "repo")
-
-	h := &CachingHandler{
-		Inner:    &mockHandler{behavior: ""}, // inner defers
-		Cache:    cache,
-		RepoName: "repo",
-	}
-	req := ports.ToolPermissionRequest{
-		RequestID: "req_1",
-		ToolName:  toolNameBash,
-		Input:     testNpmTest,
-	}
-	decision, err := h.CanUseTool(req)
-	if err != nil {
-		t.Fatalf("CanUseTool: %v", err)
-	}
-	if decision.Behavior != DecisionAllow {
-		t.Errorf("behavior = %q, want allow (cache hit)", decision.Behavior)
-	}
-}
-
-func TestCachingHandler_CacheMiss(t *testing.T) {
-	h := &CachingHandler{
-		Inner:    &mockHandler{behavior: ""}, // inner defers
-		Cache:    newCache(nil),              // empty cache
-		RepoName: "repo",
-	}
-	req := ports.ToolPermissionRequest{
-		RequestID: "req_1",
-		ToolName:  toolNameBash,
-		Input:     "unknown command",
-	}
-	decision, err := h.CanUseTool(req)
-	if err != nil {
-		t.Fatalf("CanUseTool: %v", err)
-	}
-	if decision.Behavior != "" {
-		t.Errorf("behavior = %q, want empty (defer to desktop app)", decision.Behavior)
-	}
-}
-
-func TestCachingHandler_DenyWins(t *testing.T) {
-	cache := newCache(nil)
-	// Add an allow rule.
-	cache.RememberAllow(toolNameBash, testNpmTest, "repo")
-	// Add a deny rule for the same pattern.
-	cache.mu.Lock()
-	cache.rules = append(cache.rules, rule{
-		ToolPattern: "Bash(npm test)",
-		Effect:      decisionDeny,
-		RepoName:    "repo",
-	})
-	cache.mu.Unlock()
-
-	h := &CachingHandler{
-		Inner:    &mockHandler{behavior: ""}, // inner defers
-		Cache:    cache,
-		RepoName: "repo",
-	}
-	req := ports.ToolPermissionRequest{
-		RequestID: "req_1",
-		ToolName:  toolNameBash,
-		Input:     testNpmTest,
-	}
-	decision, err := h.CanUseTool(req)
-	if err != nil {
-		t.Fatalf("CanUseTool: %v", err)
-	}
-	if decision.Behavior != decisionDeny {
-		t.Errorf("behavior = %q, want deny (deny wins over allow)", decision.Behavior)
-	}
-}
-
-// TestSingleRepoPermissionScoping is a regression test ensuring that
-// single-repo features scope permissions to the repo name, not globally.
-// This mirrors the derive-permRepoName logic in implement.go where
-// cfg.RepoName is empty (PID naming compat) but the feature's first repo
-// name is used for permission scoping.
-func TestSingleRepoPermissionScoping(t *testing.T) {
-	cache := newCache(nil)
-
-	// Simulate single-repo feature: cfg.RepoName is "" but the feature has a repo.
-	cfgRepoName := "" // empty for single-repo features (PID naming compat)
-	featureRepoName := "my-service"
-
-	// Derive the permission repo name — same logic as implement.go
-	permRepoName := cfgRepoName
-	if permRepoName == "" {
-		permRepoName = featureRepoName
-	}
-
-	// Create handler with the derived repo name.
-	h := &CachingHandler{
-		Inner:    &mockHandler{behavior: ""}, // inner defers (AcceptEditsHandler for Bash)
-		Cache:    cache,
-		RepoName: permRepoName,
-	}
-
-	// Simulate a remembered allow decision.
-	cache.RememberAllow(toolNameBash, testNpmTest, permRepoName)
-
-	// The rule should be scoped to "my-service", NOT to "".
-	rules := cache.Rules()
-	if len(rules) != 1 {
-		t.Fatalf("expected 1 rule, got %d", len(rules))
-	}
-	if rules[0].RepoName != "my-service" {
-		t.Errorf("rule.RepoName = %q, want %q (must be per-repo, not global)", rules[0].RepoName, "my-service")
-	}
-
-	// Handler should auto-approve the cached command.
-	req := ports.ToolPermissionRequest{
-		RequestID: "req_1",
-		ToolName:  toolNameBash,
-		Input:     testNpmTest,
-	}
-	decision, err := h.CanUseTool(req)
-	if err != nil {
-		t.Fatalf("CanUseTool: %v", err)
-	}
-	if decision.Behavior != DecisionAllow {
-		t.Errorf("behavior = %q, want allow (cached rule)", decision.Behavior)
-	}
-
-	// A handler for a DIFFERENT repo must NOT auto-approve.
-	h2 := &CachingHandler{
-		Inner:    &mockHandler{behavior: ""},
-		Cache:    cache,
-		RepoName: "other-service",
-	}
-	decision2, err := h2.CanUseTool(req)
-	if err != nil {
-		t.Fatalf("CanUseTool (other repo): %v", err)
-	}
-	if decision2.Behavior != "" {
-		t.Errorf("behavior = %q, want empty (rule scoped to my-service, not other-service)", decision2.Behavior)
 	}
 }
 
@@ -1064,29 +840,6 @@ func TestGlobalScopeSessionRememberAllow(t *testing.T) {
 // LoadAndMerge tests
 // ---------------------------------------------------------------------------
 
-func TestCache_LoadAndMerge_GlobalOnly(t *testing.T) {
-	dir := t.TempDir()
-	s := newStore(dir)
-	rules := []rule{{ToolPattern: patternBashEcho, Effect: DecisionAllow}}
-	if err := s.save(globalScope, rules); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	c := newCache(s)
-	c.LoadAndMerge("")
-
-	cached := c.Rules()
-	if len(cached) != 1 {
-		t.Fatalf("expected 1 rule, got %d", len(cached))
-	}
-	if cached[0].ToolPattern != patternBashEcho {
-		t.Errorf("rule pattern = %q, want %q", cached[0].ToolPattern, patternBashEcho)
-	}
-	if cached[0].RepoName != "" {
-		t.Errorf("rule RepoName = %q, want empty (global)", cached[0].RepoName)
-	}
-}
-
 func TestCache_LoadAndMerge_GlobalAndRepo(t *testing.T) {
 	dir := t.TempDir()
 	s := newStore(dir)
@@ -1147,36 +900,21 @@ func TestCache_LoadAndMerge_Deduplicates(t *testing.T) {
 
 func TestCache_LoadAndMerge_NoStore(t *testing.T) {
 	c := newCache(nil)
-	// Should not panic
+	c.RememberAllow(toolNameBash, testGoTestDotDotDot, testMyRepo)
+
 	c.LoadAndMerge(testMyRepo)
-	if len(c.Rules()) != 0 {
-		t.Errorf("expected 0 rules with nil store")
+
+	if rules := c.Rules(); len(rules) != 1 {
+		t.Fatalf("Rules() after LoadAndMerge without store = %+v, want the in-memory rule only", rules)
+	}
+	if _, found := c.check(toolNameBash, testGoTestDotDotDot, testMyRepo); !found {
+		t.Error("in-memory rule no longer matches after LoadAndMerge without store")
 	}
 }
 
 // ---------------------------------------------------------------------------
 // RememberAllow persistence tests
 // ---------------------------------------------------------------------------
-
-func TestCache_RememberAllow_Persists(t *testing.T) {
-	dir := t.TempDir()
-	s := newStore(dir)
-	c := newCache(s)
-
-	c.RememberAllow(toolNameBash, testGoTestDotDotDot, testMyRepo)
-
-	// Load directly from store to verify persistence
-	loaded, err := s.load(testMyRepo)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if len(loaded) != 1 {
-		t.Fatalf("expected 1 rule on disk, got %d", len(loaded))
-	}
-	if loaded[0].ToolPattern != patternBashGoTest {
-		t.Errorf("persisted pattern = %q, want %q", loaded[0].ToolPattern, patternBashGoTest)
-	}
-}
 
 func TestCache_RememberAllow_ConcurrentSafety(t *testing.T) {
 	dir := t.TempDir()
@@ -1434,15 +1172,27 @@ func TestSessionGuardHandler_AllowsReceiptReadThroughReadOnlyTool(t *testing.T) 
 }
 
 func TestGuarded_UsesDefaultThreshold(t *testing.T) {
-	inner := &mockHandler{behavior: DecisionAllow}
-	guard, ok := Guarded(inner).(*SessionGuardHandler)
-	if !ok {
-		t.Fatalf("Guarded returned %T, want *SessionGuardHandler", guard)
-	}
-	if guard.MaxWriteBytes != defaultWriteGuardBytes {
-		t.Errorf("MaxWriteBytes = %d, want %d", guard.MaxWriteBytes, defaultWriteGuardBytes)
-	}
-	if guard.Inner != inner {
-		t.Error("Guarded did not preserve inner handler")
+	handler := Guarded(&mockHandler{behavior: DecisionAllow})
+	for _, tc := range []struct {
+		name string
+		size int
+		want string
+	}{
+		{name: "at threshold delegates to inner", size: defaultWriteGuardBytes, want: DecisionAllow},
+		{name: "over threshold denied", size: defaultWriteGuardBytes + 1, want: decisionDeny},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decision, err := handler.CanUseTool(ports.ToolPermissionRequest{
+				ToolName:     toolNameWrite,
+				Input:        writeInput(strings.Repeat("a", tc.size)),
+				ProviderName: providerNameClaude,
+			})
+			if err != nil {
+				t.Fatalf("CanUseTool() error = %v", err)
+			}
+			if decision.Behavior != tc.want {
+				t.Fatalf("Behavior = %q, want %q", decision.Behavior, tc.want)
+			}
+		})
 	}
 }

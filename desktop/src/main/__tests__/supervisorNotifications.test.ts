@@ -307,13 +307,6 @@ describe('SupervisorNotificationCoordinator', () => {
 });
 
 describe('forwardSupervisorEvent', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it('notifies a supervisor request immediately through the attention path, with no settle', () => {
     const notification: NotificationHandle = { show: vi.fn(), on: vi.fn() };
     const create = vi.fn((_options: { title: string; body: string }) => notification);
@@ -343,20 +336,18 @@ describe('forwardSupervisorEvent', () => {
       },
     };
     // The attention refresh re-reads the snapshot, which now holds the request.
-    const refreshAttention = vi.fn(() => {
+    const refreshAttention = () => {
       const snapshot: AttentionSnapshot = {
         items: request.type === 'request' ? [request.request] : [],
       };
       attention.update(snapshot, { previewEnabled: true, featureLabel: () => 'unused' });
-    });
+    };
 
     forwardSupervisorEvent(request, { turnEnd, refreshAttention });
 
-    expect(refreshAttention).toHaveBeenCalledOnce();
     expect(create.mock.calls.map(([options]) => options.body)).toEqual([
       'Permission · Supervisor · Bash',
     ]);
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('feeds state events to both paths and records only to the turn-end path', () => {

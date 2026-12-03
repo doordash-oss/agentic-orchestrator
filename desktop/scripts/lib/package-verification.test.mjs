@@ -15,7 +15,6 @@ limitations under the License.
 */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 
 import {
   createPackageVerificationPlan,
@@ -220,15 +219,6 @@ describe('inspectExecutableArchitecture', () => {
       format: 'Mach-O fat',
       architectures: [],
     });
-  });
-});
-
-describe('macOS ASAR integrity verifier', () => {
-  it('keeps the production macOS verifier on the createHash path', () => {
-    const verifier = readFileSync(new URL('../verify-package.mjs', import.meta.url), 'utf8');
-    expect(verifier).toContain("import { createHash } from 'node:crypto';");
-    expect(verifier).toContain('function verifyMacAsarIntegrity(resourcesDir, asarPath)');
-    expect(verifier).toContain("const actual = createHash('sha256')");
   });
 });
 

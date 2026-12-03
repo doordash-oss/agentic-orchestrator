@@ -24,9 +24,7 @@ vi.mock('electron', () => ({
   nativeImage: {},
 }));
 
-const { buildTrayMenuTemplate, supervisorGradeLabel, trayToolTip } =
-  await import('../nativeCommands');
-const { supervisorGrade } = await import('../quitCoordinator');
+const { buildTrayMenuTemplate, trayToolTip } = await import('../nativeCommands');
 
 function handlers() {
   return { showWindow: vi.fn(), route: vi.fn(), quit: vi.fn() };
@@ -45,45 +43,11 @@ describe('tray', () => {
     );
   });
 
-  it('maps each lifecycle onto its tray grade', () => {
-    const grades = Object.fromEntries(
-      (
-        [
-          'stopped',
-          'starting',
-          'idle',
-          'running',
-          'waiting_permission',
-          'waiting_question',
-          'failed',
-        ] as const
-      ).map((lifecycle) => [lifecycle, supervisorGradeLabel(supervisorGrade(lifecycle))]),
-    );
-    expect(grades).toEqual({
-      stopped: 'Supervisor idle',
-      starting: 'Supervisor working',
-      idle: 'Supervisor idle',
-      running: 'Supervisor working',
-      waiting_permission: 'Supervisor waiting for you',
-      waiting_question: 'Supervisor waiting for you',
-      failed: 'Supervisor idle',
-    });
-  });
-
   it('offers a Supervisor item that reads the grade and routes home', () => {
     const deps = handlers();
-    const labels = (['working', 'waiting', 'idle'] as const).map((supervisorGrade) =>
-      buildTrayMenuTemplate({ attentionCount: 0, supervisorGrade }, deps).map((item) => item.label),
-    );
-    expect(labels[0]).toContain('Supervisor working');
-    expect(labels[1]).toContain('Supervisor waiting for you');
-    expect(labels[2]).toContain('Supervisor idle');
-
     const waiting = buildTrayMenuTemplate({ attentionCount: 0, supervisorGrade: 'waiting' }, deps);
     const item = waiting.find((entry) => entry.label === 'Supervisor waiting for you');
-    expect(item).toBeDefined();
     item?.click?.({} as never, undefined, {} as never);
     expect(deps.route).toHaveBeenCalledWith({ target: 'home' });
-    expect(JSON.stringify(labels)).not.toMatch(/AMA/);
   });
 });

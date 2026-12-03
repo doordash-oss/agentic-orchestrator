@@ -79,30 +79,6 @@ func TestLoadReviewFeedbackOutcomesValidFile(t *testing.T) {
 	}
 }
 
-func TestLoadReviewFeedbackOutcomesPartialEntries(t *testing.T) {
-	t.Parallel()
-	stateDir := t.TempDir()
-	f := &feature.Feature{ID: "child-1", ActiveRun: 1}
-	path := feature.ReviewFeedbackOutcomesPath(stateDir, f)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	entries := []feature.ReviewFeedbackOutcome{
-		{ID: 11, Disposition: feature.ReviewFeedbackOutcomeDispositionAddressed, Explanation: "fixed"},
-	}
-	data, _ := json.Marshal(entries)
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	outcomes := feature.LoadReviewFeedbackOutcomes(stateDir, f)
-	if len(outcomes) != 1 {
-		t.Fatalf("outcomes = %v, want 1 entry (partial)", outcomes)
-	}
-	if _, ok := outcomes[99]; ok {
-		t.Errorf("outcomes has entry for ID 99, want missing (partial)")
-	}
-}
-
 func TestReviewFeedbackReplyBody(t *testing.T) {
 	t.Parallel()
 	mergeSHA := "abc123"

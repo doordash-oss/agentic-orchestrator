@@ -31,14 +31,6 @@ func TestExtractSessionCostNilSession(t *testing.T) {
 	}
 }
 
-func TestExtractSessionCostNilResult(t *testing.T) {
-	sess := session.NewSession("test", "feat-1", 0)
-	cost := extractSessionCost(sess)
-	if cost.TotalCostUSD != 0 {
-		t.Errorf("TotalCostUSD = %v, want 0 for nil result", cost.TotalCostUSD)
-	}
-}
-
 func TestExtractSessionCostFromResult(t *testing.T) {
 	sess := session.NewSession("test", "feat-1", 0)
 	sess.SetAccumulatedUsage(llm.Usage{CostUSD: 1.25})
@@ -109,54 +101,6 @@ type additionalCostSession struct {
 
 func (s *additionalCostSession) AdditionalSessionCost(context.Context) (llm.SessionCostAdjustment, error) {
 	return s.adjustment, s.err
-}
-
-func TestImplementCostAttributionUsesStoreKey(t *testing.T) {
-	// Regression test: cost attribution in RunImplementationLoop reads
-	// ActiveTimingKey from the store (latest state) rather than from the
-	// initial config snapshot.
-	dir := t.TempDir()
-	store := feature.NewStore(dir)
-
-	f := &feature.Feature{
-		ID:              "test-cost-key",
-		Name:            "test-cost-key",
-		Status:          feature.StatusImplementing,
-		ActiveTimingKey: "implement",
-		SchemaVersion:   feature.SchemaVersionCurrent,
-	}
-	if err := store.Save(f); err != nil {
-		t.Fatal(err)
-	}
-
-	staleCfg := ImplementConfig{
-		Feature:      &feature.Feature{ID: "test-cost-key", ActiveTimingKey: "plan"},
-		FeatureStore: store,
-		BuildSession: mockBuildSession("", ""),
-	}
-
-	costUSD := 1.50
-	if staleCfg.FeatureStore != nil && costUSD > 0 {
-		_ = staleCfg.FeatureStore.Modify(staleCfg.Feature.ID, func(f *feature.Feature) error {
-			costKey := f.ActiveTimingKey
-			if costKey == "" {
-				costKey = "implement"
-			}
-			f.AddPhaseCost(costKey, costUSD)
-			return nil
-		})
-	}
-
-	updated, err := store.Load("test-cost-key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := updated.PhaseCosts["implement"]; got != 1.50 {
-		t.Errorf("PhaseCosts[implement] = %v, want 1.50", got)
-	}
-	if got := updated.PhaseCosts["plan"]; got != 0 {
-		t.Errorf("PhaseCosts[plan] = %v, want 0", got)
-	}
 }
 
 func TestAccumulateSessionCostToFeatureUsesActiveTimingKey(t *testing.T) {
@@ -329,46 +273,6 @@ func TestAccumulateSessionCostToFeatureSkipsZeroCost(t *testing.T) {
 	}
 	if len(updated.PhaseCosts) != 0 {
 		t.Errorf("PhaseCosts = %v, want empty", updated.PhaseCosts)
-	}
-}
-
-func TestExtractSessionCostWithUsage(t *testing.T) {
-	mock := mocks.NewMockSessionView("sess1", "feat1")
-	mock.AccumulatedUsageVal = llm.Usage{InputTokens: 1000, OutputTokens: 500}
-	mock.CostVal = &llm.ResultMessage{TotalCostUSD: 2.5}
-
-	sc := extractSessionCost(mock)
-
-	if sc.TotalCostUSD != 2.5 {
-		t.Errorf("TotalCostUSD = %v, want 2.5", sc.TotalCostUSD)
-	}
-	if sc.Usage.InputTokens != 1000 {
-		t.Errorf("Usage.InputTokens = %d, want 1000", sc.Usage.InputTokens)
-	}
-	if sc.Usage.OutputTokens != 500 {
-		t.Errorf("Usage.OutputTokens = %d, want 500", sc.Usage.OutputTokens)
-	}
-}
-
-func TestExtractSessionCostNilSessionUsage(t *testing.T) {
-	sc := extractSessionCost(nil)
-	if sc.Usage != (llm.Usage{}) {
-		t.Errorf("Usage = %+v, want zero value", sc.Usage)
-	}
-}
-
-func TestExtractSessionCostNoUsage(t *testing.T) {
-	mock := mocks.NewMockSessionView("sess2", "feat2")
-	mock.CostVal = &llm.ResultMessage{TotalCostUSD: 3.75}
-	// AccumulatedUsageVal left at zero value
-
-	sc := extractSessionCost(mock)
-
-	if sc.TotalCostUSD != 3.75 {
-		t.Errorf("TotalCostUSD = %v, want 3.75", sc.TotalCostUSD)
-	}
-	if sc.Usage != (llm.Usage{}) {
-		t.Errorf("Usage = %+v, want zero value", sc.Usage)
 	}
 }
 

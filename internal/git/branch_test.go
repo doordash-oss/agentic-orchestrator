@@ -47,15 +47,6 @@ func (r *scriptedBranchProbeRunner) Run(_ context.Context, _ string, args []stri
 	return result
 }
 
-func TestBranchName(t *testing.T) {
-	t.Parallel()
-
-	got := BranchName("fix-query")
-	if got != "feature/fix-query" {
-		t.Errorf("BranchName = %q, want %q", got, "feature/fix-query")
-	}
-}
-
 func TestProbeRemoteBranchDistinguishesCollisionAndAbsence(t *testing.T) {
 	t.Parallel()
 

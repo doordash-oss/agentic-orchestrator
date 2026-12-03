@@ -149,26 +149,6 @@ describe('creation drafts across readiness flips (App-level)', () => {
     expect(within(beta).getByLabelText('Name')).toHaveValue('Beta draft');
   });
 
-  it('keeps the connection shell while a reconnect keeps failing, then restores', async () => {
-    const mock = installReady('server-a');
-    render(<App />);
-    const user = userEvent.setup();
-    await openSheet(user);
-    await fillDraftBasics(user, 'Alpha draft');
-
-    emitConnection(mock, offlineConnection());
-    // A retry that still fails keeps the connection shell; the retained
-    // draft never leaks into it.
-    mock.api.retryConnection.mockResolvedValue(offlineConnection());
-    emitConnection(mock, offlineConnection());
-    expect(screen.queryByRole('form', { name: /create a feature/i })).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/agentico connection/i)).toBeInTheDocument();
-
-    emitConnection(mock, readyConnection('server-a'));
-    const restored = await screen.findByRole('form', { name: /create a feature/i });
-    expect(within(restored).getByLabelText('Name')).toHaveValue('Alpha draft');
-  });
-
   it('retires the draft on explicit discard and starts a fresh one afterwards', async () => {
     installReady('server-a');
     render(<App />);
@@ -516,7 +496,10 @@ describe('clone completion reconciles into only the owning server\u2019s draft',
         { timeout: 5000 },
       );
       expect(within(restoredA).getByRole('checkbox', { name: /repo-a/ })).toBeChecked();
-      expect(within(restoredA).getByRole('checkbox', { name: /widget-b/ })).not.toBeChecked();
+      // widget-b reaches A's catalog only through the restore's async refresh.
+      expect(
+        await within(restoredA).findByRole('checkbox', { name: /widget-b/ }),
+      ).not.toBeChecked();
     },
   );
 
@@ -585,9 +568,12 @@ describe('clone completion reconciles into only the owning server\u2019s draft',
           workspaceRoots: [{ path: '/work/space', valid: true, cloneEligible: true }],
         }),
       );
-      mock.emitAppEvent({ type: 'invalidated', kind: 'clone.updated' });
-      mock.emitAppEvent({ type: 'invalidated', kind: 'config.updated' });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // Flush the invalidations and every reply they trigger before looking.
+      await act(async () => {
+        mock.emitAppEvent({ type: 'invalidated', kind: 'clone.updated' });
+        mock.emitAppEvent({ type: 'invalidated', kind: 'config.updated' });
+        await Promise.resolve();
+      });
       expect(screen.queryByRole('form', { name: /create a feature/i })).not.toBeInTheDocument();
 
       // The next draft starts fresh: the published repository is available

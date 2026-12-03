@@ -200,43 +200,6 @@ func TestBuildHooks_OnFeatureCreated_FiresPermissionImport(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// T13. OnFeatureStarted emits feature.started via observer.
-// ---------------------------------------------------------------------------
-
-func TestBuildHooks_OnFeatureStarted_FiresObserver(t *testing.T) {
-	tmp := t.TempDir()
-	obs, stop := newTestObserver(t, tmp)
-	defer stop()
-
-	if err := os.MkdirAll(filepath.Join(tmp, "f1"), 0o755); err != nil {
-		t.Fatalf("mkdir feature dir: %v", err)
-	}
-
-	f := &feature.Feature{
-		ID:   "f1",
-		Name: "My feature",
-		Repos: []feature.FeatureRepo{
-			{Name: "repoA", Path: "/tmp/repoA"},
-		},
-	}
-	fs := newHookStore(t, f)
-
-	h := orchestrator.BuildHooks(obs, nil, fs)
-	if h.OnFeatureStarted == nil {
-		t.Fatal("OnFeatureStarted hook is nil")
-	}
-	h.OnFeatureStarted("f1")
-
-	// Force the emitter to flush by shutting the observer down. The defer
-	// above will call it again but Shutdown is idempotent.
-	stop()
-	events := readEvents(t, filepath.Join(tmp, "f1", "events.jsonl"))
-	if !containsEventType(events, "feature.started") {
-		t.Errorf("expected feature.started event, got events: %+v", events)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // T14. Populated hooks emit their expected events.
 // ---------------------------------------------------------------------------
 

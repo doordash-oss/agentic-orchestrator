@@ -14,101 +14,139 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { render, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { installAgenticoMock } from '../test/agenticoMock';
-import { useAftercareEvidence } from './useAftercareEvidence';
-import type { AftercareEvidence } from './useAftercareEvidence';
+import type { FeatureSnapshot, RepositoryDiffResult } from '../../../shared/ipc';
+import { featureSnapshot, installAgenticoMock } from '../test/agenticoMock';
+import { emptyAttentionDrafts } from './AttentionInbox';
+import { FeatureCockpit } from './FeatureCockpit';
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+afterEach(cleanup);
 
-function Probe({
-  repos,
-  hasPullRequest = true,
-  enabled = true,
-  onRender,
-}: {
-  repos: string[];
-  hasPullRequest?: boolean;
-  enabled?: boolean;
-  onRender(evidence: AftercareEvidence): void;
-}) {
-  onRender(useAftercareEvidence('abcd1234ef567890', repos, hasPullRequest, enabled));
-  return null;
+const FEATURE_ID = 'abcd1234ef567890';
+const API_PR = 'https://example.test/api/pull/12';
+
+/** Per-repository diffs, so the aggregated row shows which repos were read. */
+const diffs: Record<string, RepositoryDiffResult> = {
+  api: {
+    featureId: FEATURE_ID,
+    repo: 'api',
+    files: [{ path: 'a.ts', operation: 'modify', addedLines: 5 }],
+  },
+  web: {
+    featureId: FEATURE_ID,
+    repo: 'web',
+    files: [
+      { path: 'b.ts', operation: 'add', addedLines: 7 },
+      { path: 'c.ts', operation: 'modify', removedLines: 3 },
+    ],
+  },
+};
+
+function publishedFeature(overrides: Partial<FeatureSnapshot> = {}): FeatureSnapshot {
+  return featureSnapshot({
+    status: 'Published',
+    actions: [],
+    repos: ['api', 'web'],
+    repoStatus: [{ name: 'api', publishable: true, prUrl: API_PR }],
+    ...overrides,
+  });
 }
 
-describe('useAftercareEvidence', () => {
-  it('fetches each repository diff and the review feedback once per mount', async () => {
-    const { api } = installAgenticoMock();
-    const getRepositoryDiff = api.getRepositoryDiff.mockImplementation(
-      (request: { featureId: string; repo: string }) =>
-        Promise.resolve({ featureId: request.featureId, repo: request.repo, files: [] }),
-    );
-    const fetchReviewFeedback = api.fetchReviewFeedback.mockResolvedValue({
-      featureId: 'abcd1234ef567890',
-      repos: [],
-    });
-    let latest: AftercareEvidence = { diffs: [], reviewFeedback: null };
-    const view = render(
-      <Probe
-        repos={['api', 'web']}
-        onRender={(evidence) => {
-          latest = evidence;
-        }}
-      />,
-    );
+function installEvidence(feature: FeatureSnapshot) {
+  const mock = installAgenticoMock({ feature });
+  mock.api.getRepositoryDiff.mockImplementation((request: { repo: string }) =>
+    Promise.resolve(diffs[request.repo]),
+  );
+  mock.api.fetchReviewFeedback.mockResolvedValue({
+    featureId: FEATURE_ID,
+    revision: 1,
+    snapshotId: 'snap-1',
+    repos: [
+      {
+        repo: 'api',
+        prUrl: API_PR,
+        comments: [
+          { stableRef: 'api:review:1', selected: true, repo: 'api', id: 1, type: 'review' },
+        ],
+      },
+    ],
+  });
+  return mock;
+}
 
-    await waitFor(() => expect(latest.diffs).toHaveLength(2));
-    await waitFor(() => expect(latest.reviewFeedback).not.toBeNull());
-    expect(getRepositoryDiff).toHaveBeenCalledTimes(2);
-    expect(fetchReviewFeedback).toHaveBeenCalledTimes(1);
+function renderCockpit() {
+  render(
+    <FeatureCockpit
+      featureId={FEATURE_ID}
+      titleHint="Search revamp"
+      onClose={vi.fn()}
+      onLoadedName={vi.fn()}
+      attentionItems={[]}
+      refreshAttention={() => Promise.resolve([])}
+      attentionDrafts={emptyAttentionDrafts()}
+      setAttentionDrafts={vi.fn()}
+      active
+    />,
+  );
+}
 
-    // A poll cycle re-renders with a fresh repository array; the fetches key on
-    // the names, so nothing refetches.
-    view.rerender(
-      <Probe
-        repos={['api', 'web']}
-        onRender={(evidence) => {
-          latest = evidence;
-        }}
-      />,
+describe('FeatureCockpit aftercare evidence', () => {
+  it('shows every repository diff and the review feedback, fetched once across a refresh', async () => {
+    const mock = installEvidence(publishedFeature());
+    renderCockpit();
+
+    const shipped = await screen.findByRole('region', { name: 'What shipped' });
+    expect(await within(shipped).findByText('3 files')).toBeVisible();
+    expect(within(shipped).getByText('+12')).toBeVisible();
+    expect(within(shipped).getByText('−3')).toBeVisible();
+    expect(await within(shipped).findByText(/1 unresolved comment/)).toBeVisible();
+
+    // A refresh hands back a fresh snapshot with the same repositories; the
+    // fetches key on the names, so nothing refetches.
+    mock.api.getFeature.mockResolvedValue(
+      publishedFeature({
+        repoStatus: [{ name: 'api', publishable: true, prUrl: API_PR, freshness: 'in sync' }],
+      }),
     );
-    expect(getRepositoryDiff).toHaveBeenCalledTimes(2);
-    expect(fetchReviewFeedback).toHaveBeenCalledTimes(1);
+    mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: FEATURE_ID });
+    expect(await within(shipped).findByText(/in sync · 1 unresolved comment/)).toBeVisible();
+    expect(within(shipped).getByText('3 files')).toBeVisible();
+    expect(mock.api.getRepositoryDiff).toHaveBeenCalledTimes(2);
+    expect(mock.api.fetchReviewFeedback).toHaveBeenCalledTimes(1);
   });
 
-  it('degrades to omission when a fetch rejects', async () => {
-    const { api } = installAgenticoMock();
-    api.getRepositoryDiff.mockRejectedValue(new Error('worktree reclaimed'));
-    api.fetchReviewFeedback.mockRejectedValue(new Error('offline'));
-    let latest: AftercareEvidence = { diffs: [], reviewFeedback: null };
-    render(
-      <Probe
-        repos={['api']}
-        onRender={(evidence) => {
-          latest = evidence;
-        }}
-      />,
+  it('leaves a failed fetch out of What shipped', async () => {
+    const mock = installEvidence(publishedFeature());
+    mock.api.getRepositoryDiff.mockImplementation((request: { repo: string }) =>
+      request.repo === 'api'
+        ? Promise.reject(new Error('worktree reclaimed'))
+        : Promise.resolve(diffs[request.repo]),
     );
-    await waitFor(() => expect(latest.diffs).toEqual([]));
-    expect(latest.reviewFeedback).toBeNull();
+    mock.api.fetchReviewFeedback.mockRejectedValue(new Error('offline'));
+    renderCockpit();
+
+    const shipped = await screen.findByRole('region', { name: 'What shipped' });
+    expect(await within(shipped).findByText('2 files')).toBeVisible();
+    expect(within(shipped).getByText('#12')).toBeVisible();
+    expect(shipped).not.toHaveTextContent(/unresolved/);
   });
 
-  it('fetches nothing while the surface is not aftercare, or without a pull request', async () => {
-    const { api } = installAgenticoMock();
-    const getRepositoryDiff = api.getRepositoryDiff.mockResolvedValue({
-      featureId: 'abcd1234ef567890',
-      repo: 'api',
-      files: [],
-    });
-    const fetchReviewFeedback = api.fetchReviewFeedback;
-    render(<Probe repos={['api']} enabled={false} onRender={() => undefined} />);
-    expect(getRepositoryDiff).not.toHaveBeenCalled();
+  it('fetches no evidence while the feature is not in aftercare', async () => {
+    const mock = installEvidence(publishedFeature({ status: 'Implementing' }));
+    renderCockpit();
 
-    render(<Probe repos={['api']} hasPullRequest={false} onRender={() => undefined} />);
-    await waitFor(() => expect(getRepositoryDiff).toHaveBeenCalledTimes(1));
-    expect(fetchReviewFeedback).not.toHaveBeenCalled();
+    expect(await screen.findByRole('region', { name: 'Feature Search revamp' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'What shipped' })).not.toBeInTheDocument();
+    expect(mock.api.getRepositoryDiff).not.toHaveBeenCalled();
+  });
+
+  it('fetches no review feedback for a feature without a pull request', async () => {
+    const mock = installEvidence(publishedFeature({ repoStatus: [] }));
+    renderCockpit();
+
+    const shipped = await screen.findByRole('region', { name: 'What shipped' });
+    expect(await within(shipped).findByText('3 files')).toBeVisible();
+    expect(mock.api.fetchReviewFeedback).not.toHaveBeenCalled();
   });
 });

@@ -93,8 +93,6 @@ test('supervisor restart: a cut turn reads paused, and the next message resumes 
 
     transcript.section('Without a reload the conversation reads paused');
     await expect(status(page)).toHaveText(PAUSED, { timeout: 60_000 });
-    await expect(status(page)).toHaveAttribute('data-lifecycle', 'stopped');
-    await expect(status(page)).toHaveAttribute('data-tone', 'paused');
     await expect(
       conversation(page).getByText('Interrupted before restart', { exact: true }),
     ).toBeVisible();

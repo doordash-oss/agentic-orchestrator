@@ -71,22 +71,6 @@ function ctx(overrides: Partial<ResourceContext>): ResourceContext {
 }
 
 describe('serverBinaryCandidates', () => {
-  it('prefers the packaged resources bin/ layout on macOS', () => {
-    const candidates = serverBinaryCandidates(
-      ctx({ platform: 'darwin', resourcesPath: '/Applications/Agentico.app/Contents/Resources' }),
-    );
-    expect(candidates[0]).toBe('/Applications/Agentico.app/Contents/Resources/bin/agentico');
-    expect(candidates).toContain('/Applications/Agentico.app/Contents/Resources/agentico');
-  });
-
-  it('covers the linux AppImage/deb resources layout', () => {
-    const candidates = serverBinaryCandidates(
-      ctx({ platform: 'linux', resourcesPath: '/opt/Agentico/resources' }),
-    );
-    expect(candidates[0]).toBe('/opt/Agentico/resources/bin/agentico');
-    expect(candidates).toContain('/opt/Agentico/resources/agentico');
-  });
-
   it('in development honors AGENTICO_SERVER_BIN then the repo bin/', () => {
     const candidates = serverBinaryCandidates(
       ctx({

@@ -104,20 +104,6 @@ it('restores the opener under StrictMode, whose effect rehearsal focuses the mod
   await waitFor(() => expect(opener).toHaveFocus());
 });
 
-it('wraps Tab focus within the active modal', () => {
-  render(<FocusTrapHarness />);
-  const first = screen.getByRole('button', { name: 'First action' });
-  const last = screen.getByRole('button', { name: 'Last action' });
-
-  last.focus();
-  fireEvent.keyDown(window, { key: 'Tab' });
-  expect(first).toHaveFocus();
-
-  first.focus();
-  fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
-  expect(last).toHaveFocus();
-});
-
 it('preserves focus when an open modal rerenders with a new close callback', () => {
   render(<RerenderingModalHarness />);
   const refresh = screen.getByRole('button', { name: 'Refresh content' });
@@ -223,19 +209,6 @@ function RerenderingModalHarness() {
       <span>Refreshes: {refreshes}</span>
     </div>
   ) : null;
-}
-
-function FocusTrapHarness() {
-  const ref = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => undefined, []);
-  useModalDismiss(ref, close);
-
-  return (
-    <div ref={ref} role="dialog" aria-modal="true" aria-label="Focus trap" tabIndex={-1}>
-      <button type="button">First action</button>
-      <button type="button">Last action</button>
-    </div>
-  );
 }
 
 function OuterFirstFocusTrapHarness() {

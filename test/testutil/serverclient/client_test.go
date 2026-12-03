@@ -20,7 +20,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/errcat"
@@ -35,30 +34,6 @@ const (
 	testAuthToken         = "test-token"
 	contentTypeJSON       = "application/json"
 )
-
-func TestClientExportsOnlyJourneyUsedMethods(t *testing.T) {
-	t.Parallel()
-
-	want := []string{
-		"FetchReviewFeedback",
-		"LivePreview",
-		"RebaseFeature",
-		"RefactorFeature",
-		"ReviewFeedbackFeature",
-		"SubscribeSessionOutput",
-		"Transcript",
-		"UpdateFeatureConfig",
-		"UpdateReviewFeedbackSelection",
-	}
-	typeOfClient := reflect.TypeOf((*Client)(nil))
-	got := make([]string, 0, typeOfClient.NumMethod())
-	for i := 0; i < typeOfClient.NumMethod(); i++ {
-		got = append(got, typeOfClient.Method(i).Name)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("exported Client methods = %v, want %v", got, want)
-	}
-}
 
 func TestClientFetchReviewFeedbackReturnsTypedGroups(t *testing.T) {
 	t.Parallel()

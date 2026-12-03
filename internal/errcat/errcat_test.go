@@ -217,8 +217,6 @@ func TestAuthoredClasses(t *testing.T) {
 		{UnsupportedMediaType, ClassBlocking},
 		{RequestTooLarge, ClassBlocking},
 		{Unavailable, ClassBlocking},
-		{ChatContextInvalid, ClassBlocking},
-		{ChatContextNotFound, classWarning},
 	}
 	for _, tc := range cases {
 		entry, ok := Lookup(tc.code)

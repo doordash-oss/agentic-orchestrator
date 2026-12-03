@@ -64,13 +64,13 @@ test('shell edits appear as live diff nuggets before the command completes', asy
       'data-lifecycle',
       'running',
     );
-    await expect(feed.locator('.conversation__file-change')).toHaveCount(2);
+    await expect(feed.getByRole('article', { name: /\.ts$/ })).toHaveCount(2);
     await evidenceShotBothThemes(handle, 'supervisor-live-shell-diffs');
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await expect(page.getByTestId('supervisor-status')).toHaveAttribute('data-lifecycle', 'idle');
-    await expect(feed.locator('.conversation__file-change')).toHaveCount(2);
+    await expect(feed.getByRole('article', { name: /\.ts$/ })).toHaveCount(2);
     await page.reload();
-    await expect(feed.locator('.conversation__file-change')).toHaveCount(2);
+    await expect(feed.getByRole('article', { name: /\.ts$/ })).toHaveCount(2);
     await expect(feed.getByRole('region', { name: /Diff for .*app.ts/ })).toContainText(
       'const value = 2;',
     );

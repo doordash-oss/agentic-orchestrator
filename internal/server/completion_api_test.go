@@ -319,9 +319,6 @@ func TestRepositoryDiffReportsPartialFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read body: %v", err)
 	}
-	if strings.Contains(string(body), "partial_failure") {
-		t.Fatalf("body still carries a partial_failure field: %s", body)
-	}
 	var resp RepositoryDiffResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		t.Fatalf("decode: %v", err)

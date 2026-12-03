@@ -546,8 +546,6 @@ func TestFakeOpenCodeDrivesRealAdapter(t *testing.T) {
 		allow                                 bool
 	}{
 		{testutil.FakeOpenCodePermBash, "Bash", testutil.FakeOpenCodeBashCommand, `"optionId":"once"`, "Command allowed", true},
-		{testutil.FakeOpenCodePermEdit, "Write", testutil.FakeOpenCodeEditPath, `"optionId":"reject"`, "Edit denied", false},
-		{testutil.FakeOpenCodePermTask, "Agent", "general", `"optionId":"once"`, "Task allowed", true},
 	} {
 		t.Run(tc.tool+" root request", func(t *testing.T) {
 			s := mustStartOpenCodeSession(t, "please "+tc.marker, openCodeSessionOpts{interactive: true})

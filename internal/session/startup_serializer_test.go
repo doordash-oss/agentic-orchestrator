@@ -70,7 +70,7 @@ func TestStartSessionSerializesProviderStartupUntilHandshakeEnds(t *testing.T) {
 
 	firstErr := make(chan error, 1)
 	go func() {
-		_, err := sm.StartSession("first", "feat-1", feature.PhaseDesign, []string{"sleep", "30"}, t.TempDir(), nil,
+		_, err := sm.StartSession("first", "feat-1", feature.PhaseDesign, []string{"cat"}, t.TempDir(), nil,
 			&SessionOpts{Protocol: first, CodexHandshakeTimeout: time.Minute})
 		firstErr <- err
 	}()
@@ -79,7 +79,7 @@ func TestStartSessionSerializesProviderStartupUntilHandshakeEnds(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "spawned")
 	secondErr := make(chan error, 1)
 	go func() {
-		_, err := sm.StartSession("second", "feat-1", feature.PhaseDesign, []string{"sh", "-c", "touch \"$0\"; exec sleep 30", marker}, t.TempDir(), nil,
+		_, err := sm.StartSession("second", "feat-1", feature.PhaseDesign, []string{"sh", "-c", "touch \"$0\"; exec cat", marker}, t.TempDir(), nil,
 			&SessionOpts{Protocol: second, CodexHandshakeTimeout: time.Minute})
 		secondErr <- err
 	}()

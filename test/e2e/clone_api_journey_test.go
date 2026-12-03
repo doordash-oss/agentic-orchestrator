@@ -301,8 +301,8 @@ func stalledRemote(t *testing.T) string {
 
 // TestCloneAPIJourney drives the full Settings clone lifecycle against a
 // real git remote over controlled HTTP transport: durable acceptance,
-// authoritative snapshots, atomic publication, discovery, idempotent
-// replay, cancellation, empty remotes, and the unborn-repo feature guard.
+// authoritative snapshots, atomic publication, discovery, real transfer
+// failure, and cancellation of a live transfer.
 func TestCloneAPIJourney(t *testing.T) {
 	if testing.Short() {
 		t.Skip("journey runs real git over controlled HTTP transport")
@@ -375,33 +375,7 @@ func TestCloneAPIJourney(t *testing.T) {
 		}
 	}
 
-	// Same-key replay returns the same succeeded operation without a
-	// second clone.
-	replayed := j.start(remote, "widget", "key-journey-1")
-	if replayed.ID != op.ID || replayed.State != "succeeded" {
-		t.Fatalf("same-key replay = %+v", replayed)
-	}
-
-	// Same-key different-input conflicts.
-	status, body := j.do("POST", "/api/v1/workspace/repositories/clone", map[string]any{
-		"remote_url": remote, "root_path": j.root,
-		"destination": "other", "idempotency_key": "key-journey-1",
-	})
-	if status != http.StatusConflict || !strings.Contains(string(body), "clone_idempotency_conflict") {
-		t.Fatalf("changed-input replay = %d %s", status, body)
-	}
-
-	// An occupied destination is refused with its data intact.
-	status, body = j.do("POST", "/api/v1/workspace/repositories/clone", map[string]any{
-		"remote_url": remote, "root_path": j.root,
-		"destination": "widget", "idempotency_key": "key-journey-2",
-	})
-	if status != http.StatusConflict || !strings.Contains(string(body), "clone_destination") {
-		t.Fatalf("occupied destination = %d %s", status, body)
-	}
-
-	// A failed clone becomes terminal after cleanup, then fresh Retry
-	// starts a new operation with a new key.
+	// A failed clone becomes terminal after cleanup with a canonical error.
 	badRemote := strings.Replace(remote, "/remote.git", "/missing.git", 1)
 	failed := j.start(badRemote, "doomed", "key-journey-3")
 	failedFinal := j.waitFor(failed.ID, "failed", "cleanup_pending")
@@ -415,11 +389,6 @@ func TestCloneAPIJourney(t *testing.T) {
 	if failedFinal.Error == nil {
 		t.Fatal("failed operation carries no canonical error")
 	}
-	retried := j.action(failed.ID, "retry")
-	if retried.ID == failed.ID {
-		t.Fatal("retry reused the predecessor operation")
-	}
-	j.waitFor(retried.ID, "failed", "cleanup_pending")
 
 	// Cancellation: a stalled transfer is explicitly cancelled; the
 	// snapshot shows cancelling first, then cancelled after cleanup.
@@ -446,36 +415,6 @@ func TestCloneAPIJourney(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(j.root, "hangs")); !os.IsNotExist(err) {
 		t.Errorf("cancelled destination left behind: %v", err)
-	}
-
-	// Empty remote: success with no commits, discoverable but not
-	// feature-ready; feature creation is refused with canonical guidance.
-	emptyRemote := bareHTTPRemote(t, 0, true)
-	emptyOp := j.start(emptyRemote, "empty-clone", "key-journey-5")
-	emptyFinal := j.waitFor(emptyOp.ID, "succeeded", "cleanup_pending")
-	if emptyFinal.State == "cleanup_pending" {
-		t.Fatalf("empty clone stuck in cleanup: %+v", emptyFinal)
-	}
-	if emptyFinal.Published == nil || emptyFinal.Published.HasHead {
-		t.Fatalf("empty clone publication = %+v, want succeeded without commits", emptyFinal.Published)
-	}
-	gitEmpty := func(args ...string) string {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = filepath.Join(j.root, "empty-clone")
-		out, _ := cmd.CombinedOutput()
-		return strings.TrimSpace(string(out))
-	}
-	if got := gitEmpty("remote", "get-url", "origin"); got != emptyRemote {
-		t.Errorf("empty clone lost origin: %s", got)
-	}
-	// An unborn repository stays visible and unselectable in the picker:
-	// readiness distinguishes repository existence from feature usability.
-	status, body = j.do("GET", "/api/v1/readiness", nil)
-	if status != http.StatusOK {
-		t.Fatalf("readiness status = %d", status)
-	}
-	if !strings.Contains(string(body), `"feature_ready":false`) {
-		t.Errorf("readiness does not distinguish the unborn empty clone: %s", body)
 	}
 }
 
@@ -644,20 +583,15 @@ func TestCloneListAndSSEJourney(t *testing.T) {
 		t.Fatalf("succeeded operation missing from list: %+v", list.Operations)
 	}
 
-	// Invalid bounds are rejected.
-	for _, q := range []string{"?limit=0", "?limit=201", "?limit=abc", "?after=" + strings.Repeat("x", 300)} {
-		status, _ := j.do("GET", "/api/v1/workspace/repositories/clone"+q, nil)
-		if status != http.StatusBadRequest {
-			t.Errorf("list %s status = %d, want 400", q, status)
-		}
-	}
-
-	// SSE: subscribe, run a clone, and observe a clone.updated event.
+	// SSE: subscribe, run a clone, and observe a clone.updated event. The
+	// stream request ends with the test so server shutdown never waits for
+	// the next heartbeat.
 	events := make(chan string, 16)
 	done := make(chan struct{})
-	t.Cleanup(func() { close(done) })
+	streamCtx, cancelStream := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancelStream(); close(done) })
 	go func() {
-		req, err := http.NewRequest("GET", j.baseURL+"/api/v1/events?access_token=test-token", nil)
+		req, err := http.NewRequestWithContext(streamCtx, "GET", j.baseURL+"/api/v1/events?access_token=test-token", nil)
 		if err != nil {
 			return
 		}

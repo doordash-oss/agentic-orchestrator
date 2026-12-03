@@ -157,12 +157,6 @@ type PriorAxisApprovalsInput struct {
 	Approvals    []AxisApprovalView
 }
 
-// summaryUserInput is the data passed to summary.user.tmpl.
-type summaryUserInput struct {
-	Name        string
-	Description string
-}
-
 // SupervisorSystemInput is the data passed to supervisor.system.tmpl. Every
 // path is absolute; HelperCommand is the agentico binary path plus `api`.
 type SupervisorSystemInput struct {
@@ -184,19 +178,4 @@ type PRDescriptionUserInput struct {
 	Roadmap            string
 	CommitBodies       string
 	DiffStat           string
-}
-
-// scoutUserInput is the data passed to scout.user.tmpl. Files carries
-// pre-read contents (the scout consumes them inline rather than spawning
-// exploration sub-agents).
-type scoutUserInput struct {
-	Query string
-	Files []scoutFile
-}
-
-// scoutFile is a per-file entry for the scout prompt.
-type scoutFile struct {
-	Path    string
-	Purpose string
-	Content string
 }

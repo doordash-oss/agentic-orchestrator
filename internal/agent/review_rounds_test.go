@@ -134,13 +134,6 @@ func TestReviewRoundHistoryApprovalWithoutLaterFixNeedsNoConfirmation(t *testing
 	requirePlan(t, h, stateAt("aaa"))
 }
 
-func TestReviewRoundHistoryRoundOneApprovalIsFinal(t *testing.T) {
-	t.Parallel()
-	h := &reviewRoundHistory{axes: map[string]*reviewAxisRecord{}}
-	h.recordReview(1, map[string]string{"craft": verdictApproved, "cleanliness": verdictApproved, "qa": verdictApproved}, stateAt("aaa"))
-	requirePlan(t, h, stateAt("aaa"))
-}
-
 func TestReviewRoundHistoryStallsAtThreeConsecutiveRounds(t *testing.T) {
 	t.Parallel()
 	axes := finalGateAxesForTest()
@@ -444,7 +437,6 @@ func TestClassifyHandoffAnswerWithTrailingText(t *testing.T) {
 		"Stop, I'll fix it myself":                    handoffStop,
 		"Accept and finish the phase. Ship it.":       handoffAccept,
 		"Fix the tests first, then stop":              handoffContinue,
-		"Accept and proceed to Publish, Stop":         handoffUnanswered,
 		"Continue with guidance: add the CSV export.": handoffContinue,
 	} {
 		if got := classifyHandoffAnswer(answer); got != want {

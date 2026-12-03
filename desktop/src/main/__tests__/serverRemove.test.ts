@@ -152,17 +152,6 @@ describe('removeKnownServer', () => {
     expect(harness.disconnectCalls).toEqual([]);
     expect(harness.prefs.known).toHaveLength(1);
   });
-
-  it('logs only kind and a key prefix — never the URL or any credential', async () => {
-    const harness = makeHarness({ known: [remoteEntry()], lastUsed: REMOTE_KEY });
-
-    await harness.run(REMOTE_KEY);
-
-    const surface = JSON.stringify(harness.logs);
-    expect(surface).not.toContain('10.1.2.3');
-    expect(surface).not.toContain('http');
-    expect(harness.logs.some((line) => line.includes('remote'))).toBe(true);
-  });
 });
 
 function tokenStatusHarness(

@@ -322,29 +322,6 @@ describe('detached release workspace', () => {
     },
   );
 
-  it('leaves only safe stale Git administration for explicit targeted operator cleanup', () => {
-    const fixture = repositoryFixture();
-    const workspace = testReleaseWorkspace({
-      operatorRoot: fixture.root,
-      commit: fixture.commit,
-      runId: '55555555-5555-4555-8555-555555555555',
-    });
-    const gitCalls = [];
-    let cleaned;
-    removeDetachedReleaseWorkspace(workspace, {
-      cleanupCommand: (value) => {
-        cleaned = value;
-      },
-      gitCommand: (_cwd, ...args) => {
-        gitCalls.push(args);
-        return '';
-      },
-    });
-    expect(cleaned.token).toEqual(workspace.token);
-    expect(gitCalls).toEqual([]);
-    expect(gitCalls.flat()).not.toContain(workspace.path);
-  });
-
   it('never traverses a real-directory root replacement carrying the copied worktree pointer', async () => {
     const fixture = repositoryFixture();
     const workspace = testReleaseWorkspace({

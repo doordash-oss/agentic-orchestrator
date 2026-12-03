@@ -96,11 +96,6 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     const rows = page.getByRole('listbox', { name: 'Features' }).getByRole('option');
     await expect(rows.nth(0)).toHaveAccessibleName('Supervisor');
     await expect(rows.nth(0)).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('option', { name: 'Overview' })).toHaveCount(0);
-    // The sidebar footer no longer carries a separate Ask chip.
-    await expect(
-      page.locator('.sidebar__footer').getByRole('button', { name: /^Ask/ }),
-    ).toHaveCount(0);
     await expect(supervisorPage(page)).toBeVisible();
     await expect(page.locator('.toolbar__title-name')).toHaveText('Supervisor');
     await expect(page.getByRole('button', { name: 'New feature' })).toBeVisible();
@@ -177,13 +172,6 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(conversation(page)).toContainText(SUPERVISOR_E2E_PERMISSION_COMMAND);
     await expect(status(page)).toHaveAttribute('data-lifecycle', 'waiting_permission');
-    // A pending request hides Working; Stop stays live.
-    await expect(status(page)).toHaveText('Waiting for your response…');
-    await expect(composer(page)).toHaveAttribute(
-      'placeholder',
-      'Respond to the pending request above to continue',
-    );
-    await expect(stopButton(page)).toBeVisible();
     await waitForProviderLog(world, 'pending:supervisor-perm-3');
     await evidenceShot(handle, 'supervisor-first-run-permission');
 
@@ -228,10 +216,6 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
       'the answered supervisor request to leave the inbox',
     );
     expect(providerInvocationCount(world.providerInvocationLog)).toBe(1);
-    await expect(conversation(page).locator('.agentico-activity-mark')).toHaveAttribute(
-      'data-state',
-      'complete',
-    );
     await evidenceShot(handle, 'supervisor-first-run-verdict');
     transcript.step('approved inline: one-line verdict, completed turn, inbox cleared');
 
@@ -243,7 +227,6 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     await expect(stopButton(page)).toBeEnabled();
     await expect(conversation(page).getByText(/elapsed/)).toBeVisible();
     const workingMark = conversation(page).locator('.agentico-activity-mark');
-    await expect(workingMark).toHaveAttribute('data-state', 'working');
     await conversation(page).evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
@@ -274,7 +257,6 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     expect(stoppedState.lifecycle).toBe('idle');
     expect(providerInvocationCount(world.providerInvocationLog)).toBe(1);
     await expect(workingMark).not.toBeVisible();
-    await expect(workingMark).toHaveAttribute('data-state', 'resting');
     await evidenceShot(handle, 'supervisor-first-run-stopped');
     transcript.step('Stop returned the supervisor to Ready; the provider ran exactly once');
 

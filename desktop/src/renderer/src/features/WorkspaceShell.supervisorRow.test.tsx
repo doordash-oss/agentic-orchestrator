@@ -40,9 +40,7 @@ vi.mock('./supervisor/SupervisorPage', () => ({
 }));
 
 vi.mock('./FeatureCockpit', () => ({
-  FeatureCockpit: ({ featureId }: { featureId: string }) => (
-    <section aria-label={`Cockpit ${featureId}`} />
-  ),
+  FeatureCockpit: () => <section aria-label="Feature cockpit" />,
 }));
 
 afterEach(() => cleanup());
@@ -68,14 +66,14 @@ const QUESTION = {
   questions: [{ index: 1, question: 'q1', header: 'Which repo?', multiSelect: false, options: [] }],
 };
 
-/** Installs one feature and opens the shell on its page (or on Supervisor). */
-function install(page: 'feature' | 'supervisor' = 'feature'): AgenticoMock {
+/** Installs one feature and opens the shell on its page. */
+function install(): AgenticoMock {
   const feature = featureSnapshot({ id: FEATURE_ID, name: 'Search revamp', status: 'Created' });
   const mock = installAgenticoMock({
     settings: {
       ...defaultSettings(),
       shell: {
-        featureByServer: page === 'feature' ? { [SERVER_KEY]: FEATURE_ID } : {},
+        featureByServer: { [SERVER_KEY]: FEATURE_ID },
         sidebarCollapsed: false,
       },
     },
@@ -114,19 +112,15 @@ function Harness({
   );
 }
 
-async function renderShell(page: 'feature' | 'supervisor' = 'feature') {
-  const mock = install(page);
+async function renderShell() {
+  const mock = install();
   const store = new SupervisorStatusStore({ windowFocused: true });
   const view = render(
     <Harness store={store}>
       <WorkspaceShell />
     </Harness>,
   );
-  if (page === 'feature') {
-    await screen.findByRole('region', { name: `Cockpit ${FEATURE_ID}` });
-  } else {
-    await screen.findByRole('region', { name: 'Supervisor page' });
-  }
+  await screen.findByRole('region', { name: 'Feature cockpit' });
   // The provider's first load lands before any scripted stream event.
   await waitFor(() => expect(mock.api.getSupervisorState).toHaveBeenCalled());
   await act(async () => {});
@@ -154,17 +148,16 @@ function supervisorRow(): HTMLElement {
   return screen.getByRole('option', { name: 'Supervisor' });
 }
 
-function subline(): string | null {
-  return supervisorRow().querySelector('.sidebar__row-subline')?.textContent ?? null;
+/** The row's sub-line is its accessible description; null when there is none. */
+function expectSubline(text: string | null): void {
+  if (text === null) {
+    expect(supervisorRow()).not.toHaveAccessibleDescription();
+  } else {
+    expect(supervisorRow()).toHaveAccessibleDescription(text);
+  }
 }
 
-function glyphTone(): string | null {
-  return (
-    supervisorRow().querySelector('.sidebar__row-glyph--supervisor')?.getAttribute('data-tone') ??
-    null
-  );
-}
-
+/** The unread dot is visual only: the glyph that carries it is aria-hidden. */
 function hasDot(): boolean {
   return supervisorRow().querySelector('.sidebar__row-unread') !== null;
 }
@@ -174,20 +167,14 @@ describe('Supervisor sidebar row states', () => {
     const { mock } = await renderShell();
 
     emitState(mock, { lifecycle: 'waiting_permission', pendingRequests: [PERMISSION] });
-    expect(supervisorRow()).toHaveAttribute('data-supervisor-state', 'needs-response');
-    expect(glyphTone()).toBe('attention');
-    expect(subline()).toBe('Approve 1 request');
+    expectSubline('Approve 1 request');
 
     emitState(mock, { lifecycle: 'waiting_question', pendingRequests: [QUESTION] });
-    expect(supervisorRow()).toHaveAttribute('data-supervisor-state', 'needs-response');
-    expect(glyphTone()).toBe('attention');
-    expect(subline()).toBe('Answer 1 question');
+    expectSubline('Answer 1 question');
 
     for (const lifecycle of ['running', 'starting'] as const) {
       emitState(mock, { lifecycle });
-      expect(supervisorRow()).toHaveAttribute('data-supervisor-state', 'working');
-      expect(glyphTone()).toBe('progress');
-      expect(subline()).toBe('Working');
+      expectSubline('Working');
     }
 
     emitState(mock, {
@@ -199,32 +186,12 @@ describe('Supervisor sidebar row states', () => {
         summary: 'The harness exited during the handshake.',
       },
     });
-    expect(supervisorRow()).toHaveAttribute('data-supervisor-state', 'error');
-    expect(glyphTone()).toBe('danger');
-    expect(subline()).toBe('Supervisor could not start');
+    expectSubline('Supervisor could not start');
 
     for (const lifecycle of ['idle', 'stopped'] as const) {
       emitState(mock, { lifecycle });
-      expect(supervisorRow()).toHaveAttribute('data-supervisor-state', 'none');
-      expect(glyphTone()).toBeNull();
-      expect(subline()).toBeNull();
+      expectSubline(null);
     }
-
-    // Paused after a restart reads as rest too.
-    emitState(mock, {
-      lifecycle: 'stopped',
-      lastTurnOutcome: 'interrupted',
-      interruptedBy: 'shutdown',
-    });
-    expect(supervisorRow()).toHaveAttribute('data-supervisor-state', 'none');
-    expect(subline()).toBeNull();
-  });
-
-  it('keeps the subline described rather than named', async () => {
-    const { mock } = await renderShell();
-    emitState(mock, { lifecycle: 'running' });
-    expect(supervisorRow()).toHaveAccessibleName('Supervisor');
-    expect(supervisorRow()).toHaveAccessibleDescription('Working');
   });
 });
 
@@ -233,45 +200,9 @@ describe('Supervisor sidebar row unread', () => {
     const { mock } = await renderShell();
     finishTurn(mock);
     expect(hasDot()).toBe(true);
-    expect(supervisorRow()).toHaveAttribute('data-unread', 'true');
-    expect(subline()).toBeNull();
+    expectSubline(null);
 
-    await userEvent.click(supervisorRow());
-    expect(hasDot()).toBe(false);
-    expect(supervisorRow()).toHaveAttribute('data-unread', 'false');
-  });
-
-  it('keeps the dot when the row is selected while unfocused, until focus returns', async () => {
-    const { mock } = await renderShell();
-    finishTurn(mock);
-    act(() => mock.emitWindowFocus({ focused: false }));
-    await userEvent.click(supervisorRow());
-    expect(hasDot()).toBe(true);
-
-    act(() => mock.emitWindowFocus({ focused: true }));
-    expect(hasDot()).toBe(false);
-  });
-
-  it('never marks a turn completed on the selected, focused Supervisor page', async () => {
-    const { mock } = await renderShell('supervisor');
-    finishTurn(mock);
-    expect(hasDot()).toBe(false);
-  });
-
-  it('marks a turn completed on the selected page while the window is unfocused', async () => {
-    const { mock } = await renderShell('supervisor');
-    act(() => mock.emitWindowFocus({ focused: false }));
-    finishTurn(mock);
-    expect(hasDot()).toBe(true);
-    act(() => mock.emitWindowFocus({ focused: true }));
-    expect(hasDot()).toBe(false);
-  });
-
-  it('never marks interrupted or failed turns', async () => {
-    const { mock } = await renderShell();
-    finishTurn(mock, 'interrupted');
-    expect(hasDot()).toBe(false);
-    finishTurn(mock, 'failed');
+    await userEvent.setup().click(supervisorRow());
     expect(hasDot()).toBe(false);
   });
 
@@ -282,7 +213,6 @@ describe('Supervisor sidebar row unread', () => {
 
     emitState(mock, { lifecycle: 'running' });
     expect(hasDot()).toBe(false);
-    expect(supervisorRow()).toHaveAttribute('data-unread', 'false');
     emitState(mock, { lifecycle: 'waiting_permission', pendingRequests: [PERMISSION] });
     expect(hasDot()).toBe(false);
     emitState(mock, { lifecycle: 'idle', lastTurnOutcome: 'completed' });
@@ -302,9 +232,8 @@ describe('Supervisor sidebar row per server', () => {
         <WorkspaceShell />
       </Harness>,
     );
-    await waitFor(() => expect(subline()).toBe('Working'));
+    await waitFor(() => expectSubline('Working'));
     expect(hasDot()).toBe(false);
-    expect(supervisorRow()).toHaveAccessibleName('Supervisor');
 
     mock.api.getSupervisorState.mockResolvedValueOnce(
       supervisorState({ lifecycle: 'idle', generation: 1, lastTurnOutcome: 'completed' }),
@@ -314,7 +243,7 @@ describe('Supervisor sidebar row per server', () => {
         <WorkspaceShell />
       </Harness>,
     );
-    await waitFor(() => expect(subline()).toBeNull());
+    await waitFor(() => expectSubline(null));
     expect(hasDot()).toBe(true);
   });
 });

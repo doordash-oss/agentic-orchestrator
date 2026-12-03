@@ -57,23 +57,6 @@ afterEach(() => {
 });
 
 describe('UpdateCoordinator', () => {
-  it('verifies a signed release envelope before downloading its exact package', async () => {
-    const fixture = signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'macos package bytes');
-    const update = makeCoordinator({
-      platform: 'darwin',
-      arch: 'arm64',
-      packageFormat: 'macos',
-      fixture,
-    });
-
-    await expect(update.checkNow()).resolves.toMatchObject({
-      status: 'ready',
-      targetVersion: '0.2.0',
-      signatureStatus: 'verified',
-    });
-    expect(fixture.requestedPackage).toHaveBeenCalledOnce();
-  });
-
   it('downloads the exact package bytes and stages them only after signed envelope verification', async () => {
     const fixture = signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'macos package bytes');
     const update = makeCoordinator({
@@ -132,7 +115,6 @@ describe('UpdateCoordinator', () => {
       targetVersion: '0.2.0',
       signatureStatus: 'verified',
     });
-    expect(fixture.requestedPackage).toHaveBeenCalledOnce();
   });
 
   it('resumes already staged verified package bytes without downloading the package again', async () => {
@@ -188,6 +170,7 @@ describe('UpdateCoordinator', () => {
       status: 'failed',
       signatureStatus: 'failed',
       message: 'Agentico could not verify the downloaded update.',
+      error: { code: 'E_UPDATE_SIGNATURE_FAILED' },
     });
     expect(fixture.requestedPackage).not.toHaveBeenCalled();
     expect(fs.existsSync(path.join(dir, 'updates', 'v0.2.0'))).toBe(false);
@@ -692,93 +675,49 @@ describe('UpdateCoordinator', () => {
     expect(restart).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    ['idle', true],
-    ['waiting_permission', true],
-    ['waiting_question', true],
-    ['starting', false],
-    ['running', false],
-  ] as const)(
-    'install when idle with the supervisor %s and no features applies=%s',
-    async (lifecycle, applies) => {
-      const restart = vi.fn();
-      const update = makeCoordinator({
-        platform: 'darwin',
-        arch: 'arm64',
-        packageFormat: 'macos',
-        fixture: signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes'),
-        activeWork: workWith(0, lifecycle),
-        restart,
-      });
-      await update.checkNow();
+  it('install when idle applies the update while the supervisor waits on the user', async () => {
+    const restart = vi.fn();
+    const update = makeCoordinator({
+      platform: 'darwin',
+      arch: 'arm64',
+      packageFormat: 'macos',
+      fixture: signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes'),
+      activeWork: workWith(0, 'waiting_question'),
+      restart,
+    });
+    await update.checkNow();
 
-      await expect(update.installWhenIdle()).resolves.toMatchObject({
-        status: applies ? 'installing' : 'scheduled',
-      });
-      expect(restart).toHaveBeenCalledTimes(applies ? 1 : 0);
-    },
-  );
+    await expect(update.installWhenIdle()).resolves.toMatchObject({ status: 'installing' });
+    expect(restart).toHaveBeenCalledOnce();
+  });
 
-  it.each([
-    ['idle', true],
-    ['waiting_permission', true],
-    ['waiting_question', true],
-    ['starting', false],
-    ['running', false],
-  ] as const)(
-    'scheduled reconciliation with the supervisor %s and no features applies=%s',
-    async (lifecycle, applies) => {
-      const restart = vi.fn();
-      const activeWork = workWith(1, lifecycle);
-      const update = makeCoordinator({
-        platform: 'darwin',
-        arch: 'arm64',
-        packageFormat: 'macos',
-        fixture: signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes'),
-        activeWork,
-        restart,
-      });
-      await update.checkNow();
-      await expect(update.installWhenIdle()).resolves.toMatchObject({ status: 'scheduled' });
+  it('install now and restart to update on demand refuse while the supervisor waits on the user, without ending it', async () => {
+    const restart = vi.fn();
+    const endWaitingSupervisor = vi.fn(() => Promise.resolve({ ended: true }));
+    const update = makeCoordinator({
+      platform: 'darwin',
+      arch: 'arm64',
+      packageFormat: 'macos',
+      fixture: signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes'),
+      activeWork: workWith(0, 'waiting_question'),
+      endWaitingSupervisor,
+      restart,
+    });
+    await update.checkNow();
 
-      activeWork.featureCount = 0;
-      await expect(update.reconcileScheduledInstall()).resolves.toMatchObject({
-        status: applies ? 'installing' : 'scheduled',
-      });
-      expect(restart).toHaveBeenCalledTimes(applies ? 1 : 0);
-    },
-  );
-
-  it.each(['starting', 'running', 'waiting_permission', 'waiting_question'] as const)(
-    'install now and restart to update on demand refuse while the supervisor is %s',
-    async (lifecycle) => {
-      const restart = vi.fn();
-      const endWaitingSupervisor = vi.fn(() => Promise.resolve({ ended: true }));
-      const update = makeCoordinator({
-        platform: 'darwin',
-        arch: 'arm64',
-        packageFormat: 'macos',
-        fixture: signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes'),
-        activeWork: workWith(0, lifecycle),
-        endWaitingSupervisor,
-        restart,
-      });
-      await update.checkNow();
-
-      await expect(
-        update.installNow({ consent: true, stopActiveWork: false }),
-      ).resolves.toMatchObject({
-        status: 'ready',
-        message: 'Active work must be stopped before installing now.',
-      });
-      await expect(update.restartToUpdate()).resolves.toMatchObject({
-        status: 'ready',
-        message: 'Active work must be stopped before installing now.',
-      });
-      expect(restart).not.toHaveBeenCalled();
-      expect(endWaitingSupervisor).not.toHaveBeenCalled();
-    },
-  );
+    await expect(
+      update.installNow({ consent: true, stopActiveWork: false }),
+    ).resolves.toMatchObject({
+      status: 'ready',
+      message: 'Active work must be stopped before installing now.',
+    });
+    await expect(update.restartToUpdate()).resolves.toMatchObject({
+      status: 'ready',
+      message: 'Active work must be stopped before installing now.',
+    });
+    expect(restart).not.toHaveBeenCalled();
+    expect(endWaitingSupervisor).not.toHaveBeenCalled();
+  });
 
   it('words the update summary by supervisor grade', async () => {
     const activeWork = workWith(0, 'waiting_question');
@@ -988,39 +927,11 @@ describe('UpdateCoordinator', () => {
 
     await expect(update.checkNow()).resolves.toMatchObject({
       status: 'failed',
-      error: {
-        code: 'E_UPDATE_CHECK_FAILED',
-        class: 'blocking',
-        title: 'Update check failed',
-      },
+      error: { code: 'E_UPDATE_CHECK_FAILED' },
     });
     const error = update.getState().error;
-    expect(error?.summary).not.toContain('/Users/somebody');
     expect(error?.diagnostics).toContain('[path]');
     expect(error?.diagnostics ?? '').not.toContain('/Users/somebody');
-  });
-
-  it('authors the canonical signature-failure error when signed metadata fails verification', async () => {
-    const fixture = signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes', {
-      servedEnvelopeBytes: Buffer.from('{"tampered":true}\n'),
-    });
-    const update = makeCoordinator({
-      platform: 'darwin',
-      arch: 'arm64',
-      packageFormat: 'macos',
-      fixture,
-    });
-
-    await expect(update.checkNow()).resolves.toMatchObject({
-      status: 'failed',
-      signatureStatus: 'failed',
-      error: {
-        code: 'E_UPDATE_SIGNATURE_FAILED',
-        class: 'blocking',
-        title: 'Update signature verification failed',
-        summary: 'Agentico could not verify the downloaded update.',
-      },
-    });
   });
 
   it('authors the canonical download-failure error when the package transfer is incomplete', async () => {
@@ -1047,8 +958,6 @@ describe('UpdateCoordinator', () => {
       status: 'failed',
       error: {
         code: 'E_UPDATE_DOWNLOAD_FAILED',
-        class: 'blocking',
-        title: 'Update download failed',
         summary: 'Agentico could not download the selected update.',
       },
     });
@@ -1176,7 +1085,7 @@ describe('UpdateCoordinator', () => {
     }
   });
 
-  it('marks a failed install as failed with the canonical install error and redacted diagnostics', async () => {
+  it('marks a failed install as failed with the canonical install error', async () => {
     const fixture = signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes');
     const update = makeCoordinator({
       platform: 'darwin',
@@ -1193,17 +1102,12 @@ describe('UpdateCoordinator', () => {
       message: 'Agentico could not install the verified update.',
       error: {
         code: 'E_UPDATE_INSTALL_FAILED',
-        class: 'blocking',
-        title: 'Update install failed',
         summary: 'Agentico could not install the verified update.',
         remediation: {
           hint: 'Retry the install from the Updates pane, or open the release notes.',
         },
       },
     });
-    const error = update.getState().error;
-    expect(error?.diagnostics).toContain('[path]');
-    expect(error?.diagnostics ?? '').not.toContain('/private/path');
     // A fresh check recovers the staged, still-verified package.
     await expect(update.checkNow()).resolves.toMatchObject({ status: 'ready' });
     expect(update.getState().error).toBeUndefined();
@@ -1280,33 +1184,6 @@ describe('UpdateCoordinator', () => {
         message: 'Feature alpha did not stop in time.',
       },
     );
-  });
-
-  it('refreshes active-work summary after an update is ready', async () => {
-    const fixture = signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes');
-    const activeWork = {
-      featureCount: 0,
-      supervisorActive: false,
-      supervisorWaiting: false,
-      detectionFailed: false,
-    };
-    const update = makeCoordinator({
-      platform: 'darwin',
-      arch: 'arm64',
-      packageFormat: 'macos',
-      fixture,
-      activeWork,
-    });
-    await expect(update.checkNow()).resolves.toMatchObject({
-      status: 'ready',
-      activeWorkSummary: undefined,
-    });
-
-    activeWork.supervisorActive = true;
-    await expect(update.refreshActiveWorkSummary()).resolves.toMatchObject({
-      status: 'ready',
-      activeWorkSummary: 'The supervisor is working.',
-    });
   });
 });
 

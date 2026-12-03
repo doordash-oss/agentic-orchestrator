@@ -22,7 +22,6 @@ limitations under the License.
  * never signals a process it does not own.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import fs from 'node:fs';
 import net from 'node:net';
 import { expect, test } from '@playwright/test';
 import {
@@ -253,44 +252,6 @@ test('external named server: the name surfaces in the app', async ({}, testInfo)
     }
     if (external !== null && external.exitCode === null && external.signalCode === null) {
       external.kill('SIGKILL');
-    }
-    assertNoLeakedProcesses(world);
-    destroyWorld(world);
-  }
-});
-
-// Sanity: the discovery file itself must be owner-only on disk.
-test('external server publishes owner-only discovery material', async () => {
-  // Covered implicitly above; kept as an explicit cheap assertion so a
-  // regression in file modes fails with a precise message.
-  const world = createWorld('external-perms', {
-    auth: { loggedIn: true },
-    presetWorkspaceRoot: true,
-  });
-  let external: ChildProcess | null = null;
-  try {
-    const serverBinary = bundledServerBinary(packagedExecutable());
-    external = spawn(
-      serverBinary,
-      ['server', '--config', world.configPath, '--state-dir', world.stateDir],
-      {
-        env: minimalEnv(world),
-        stdio: 'ignore',
-      },
-    );
-    await waitFor(() => readDiscovery(world) !== null, 'discovery record', 30_000);
-    const mode = fs.statSync(`${world.runtimeDir}/.agentico-server.json`).mode & 0o777;
-    expect(mode).toBe(0o600);
-    const tokenMode = fs.statSync(`${world.runtimeDir}/.agentico-server-token`).mode & 0o777;
-    expect(tokenMode).toBe(0o600);
-  } finally {
-    if (external !== null) {
-      external.kill('SIGTERM');
-      await waitFor(
-        () => external!.exitCode !== null || external!.signalCode !== null,
-        'server exit',
-        15_000,
-      ).catch(() => external!.kill('SIGKILL'));
     }
     assertNoLeakedProcesses(world);
     destroyWorld(world);

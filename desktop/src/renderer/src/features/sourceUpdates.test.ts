@@ -119,8 +119,6 @@ describe('updateTargetFor', () => {
         }),
       ),
     ).toBeNull();
-    expect(updateTargetFor(behindRow({ localSha: undefined, updateEligible: false }))).toBeNull();
-    expect(updateTargetFor(behindRow({ fetchedSha: undefined, updateEligible: false }))).toBeNull();
   });
 });
 

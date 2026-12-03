@@ -91,12 +91,3 @@ func TestCloneOutcomeCodesContract(t *testing.T) {
 		}
 	}
 }
-
-func TestCloneDestinationParamsRenderWithoutEchoingRemote(t *testing.T) {
-	rendered := New(CloneDestinationExists, WithParams(cloneDestinationParams{Destination: "widget"}))
-	if rendered.Title == "" || rendered.Summary == "" {
-		t.Fatalf("render incomplete: %#v", rendered)
-	}
-	// The param set carries only the destination: no API surface can echo
-	// a rejected secret-bearing remote through it.
-}

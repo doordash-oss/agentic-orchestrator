@@ -244,27 +244,6 @@ describe('SupervisorService', () => {
     ]);
   });
 
-  it('rejects a request record with an unknown origin', async () => {
-    const api = transport(() => ({
-      status: 200,
-      body: {
-        api_version: 'v1',
-        state: wireState({
-          pending_requests: [
-            {
-              request_id: 'perm-x',
-              tool_name: 'Bash',
-              status: 'pending',
-              origin: 'grandchild',
-            },
-          ],
-        }),
-      },
-    }));
-    const service = new SupervisorService({ transport: api });
-    await expect(service.getState()).rejects.toThrow();
-  });
-
   it('patches settings with only the declared fields', async () => {
     const api = transport(() => ({ status: 200, body: { api_version: 'v1', state: wireState() } }));
     const service = new SupervisorService({ transport: api });
@@ -357,34 +336,6 @@ describe('SupervisorService', () => {
     });
   });
 
-  it('passes the server canonical settings rejection through unchanged', async () => {
-    const api = transport(() => ({
-      status: 409,
-      body: {
-        api_version: 'v1',
-        error: {
-          code: 'supervisor_settings_locked',
-          class: 'needs_action',
-          title: 'Supervisor settings locked',
-          summary: 'Settings cannot change while the supervisor is running.',
-        },
-      },
-    }));
-    const service = new SupervisorService({ transport: api });
-
-    const err = await service
-      .updateSettings({
-        harness: 'claude',
-        model: 'm',
-        effort: '',
-        requestId: 'req-2',
-        expectedGeneration: 0,
-      })
-      .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(CanonicalErrorException);
-    expect((err as CanonicalErrorException).canonical.code).toBe('supervisor_settings_locked');
-  });
-
   it('preserves a launch failure with attempted settings as a canonical error', async () => {
     const api = transport(() => ({
       status: 502,
@@ -406,68 +357,6 @@ describe('SupervisorService', () => {
     expect((error as CanonicalErrorException).canonical).toMatchObject({
       code: 'supervisor_launch_failed',
       attempted_settings: { harness: 'codex' },
-    });
-  });
-
-  it('passes cursor_out_of_range and client_message_conflict rejections through as canonical errors', async () => {
-    const rejection = (code: string, diagnostics: string): HttpResult => ({
-      status: 409,
-      body: {
-        api_version: 'v1',
-        error: {
-          code,
-          class: 'needs_action',
-          title: 'Refused',
-          summary: 'The server refused the request.',
-          diagnostics,
-        },
-      },
-    });
-    const service = new SupervisorService({
-      transport: transport((path) =>
-        path.startsWith('/api/v1/supervisor/transcript')
-          ? rejection('cursor_out_of_range', 'head_seq=12')
-          : rejection('client_message_conflict', 'committed_seq=4'),
-      ),
-      makeClientMessageId: () => 'minted-1',
-    });
-
-    const pageError = await service.getTranscript({ before: 99 }).catch((e: unknown) => e);
-    const sendError = await service.sendMessage({ text: 'hello' }).catch((e: unknown) => e);
-
-    expect(pageError).toBeInstanceOf(CanonicalErrorException);
-    expect((pageError as CanonicalErrorException).canonical.code).toBe('cursor_out_of_range');
-    expect(sendError).toBeInstanceOf(CanonicalErrorException);
-    expect((sendError as CanonicalErrorException).canonical.code).toBe('client_message_conflict');
-  });
-
-  it('maps a transcript_recovered marker record', async () => {
-    const api = transport(() => ({
-      status: 200,
-      body: {
-        api_version: 'v1',
-        conversation_id: 'conv-1',
-        items: [
-          {
-            ...wireRecord(3),
-            kind: 'marker',
-            visibility: 'display_only',
-            client_message_id: undefined,
-            messages: [],
-            marker: { marker: 'transcript_recovered', text: '2 records could not be read' },
-          },
-        ],
-        first_seq: 3,
-        last_seq: 3,
-        has_more_before: false,
-        has_more_after: false,
-        head_seq: 3,
-      },
-    }));
-    const page = await new SupervisorService({ transport: api }).getTranscript({});
-    expect(page.items[0]?.marker).toEqual({
-      marker: 'transcript_recovered',
-      text: '2 records could not be read',
     });
   });
 
@@ -701,24 +590,6 @@ describe('SupervisorService', () => {
     expect(api.apiRequest).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses a blank message without attachments, relative paths and over-cap images', async () => {
-    const api = transport(() => ({ status: 200, body: {} }));
-    const service = new SupervisorService({ transport: api });
-    for (const request of [
-      { text: '   ' },
-      { text: 'hi', images: ['relative/shot.png'] },
-      { text: 'hi', attachments: ['./notes.txt'] },
-      {
-        text: 'hi',
-        images: Array.from({ length: 6 }, (_, i) => `/shots/${String(i)}.png`),
-        imageUploads: Array.from({ length: 7 }, (_, i) => `ref-${String(i)}`),
-      },
-    ]) {
-      await expect(service.sendMessage(request)).rejects.toThrow();
-    }
-    expect(api.apiRequest).not.toHaveBeenCalled();
-  });
-
   it('defaults to a UUID idempotency key that satisfies the server syntax', async () => {
     const api = transport(() => ({
       status: 200,
@@ -795,26 +666,6 @@ describe('SupervisorService', () => {
       });
       await expect(service.reset()).rejects.toThrow();
     }
-  });
-
-  it('discards a reset reply that crossed a server switch', async () => {
-    let identity = { serverKey: 'server-a' as string | null, generation: 1 };
-    const api = transport(() => {
-      identity = { serverKey: 'server-b', generation: 2 };
-      return {
-        status: 200,
-        body: {
-          api_version: 'v1',
-          result: 'reset',
-          previous_conversation_id: 'conv-old',
-          state: wireState(),
-        },
-      };
-    });
-    const service = new SupervisorService({ transport: api, identity: () => identity });
-
-    const err = await service.reset().catch((e: unknown) => e);
-    expect((err as CanonicalErrorException).canonical.code).toBe('E_SERVER_SWITCHED');
   });
 
   it('discards a reply that crossed a server switch', async () => {

@@ -97,14 +97,6 @@ describe('RefactorLauncher', () => {
     expect(screen.getByRole('checkbox', { name: /Inquiry review/ })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /Manual publish/ })).toBeChecked();
     expect(screen.getByLabelText('Planning model')).toBeVisible();
-    // The model and effort pickers share one trailing unit in the grouped row.
-    const picksUnit = screen
-      .getByLabelText('Planning model')
-      .closest('.config-editor__phase-row-picks');
-    expect(picksUnit).not.toBeNull();
-    expect(
-      screen.getByLabelText('Planning effort').closest('.config-editor__phase-row-picks'),
-    ).toBe(picksUnit);
 
     expect(screen.getByRole('checkbox', { name: /Start immediately/ })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Launch and start' }));
@@ -158,32 +150,27 @@ describe('RefactorLauncher', () => {
       },
     });
 
-    expect(mock.api.importDroppedCreationFiles).toHaveBeenCalledWith('image', expect.any(Array));
     expect(await screen.findByText(/pasted\.png/)).toBeVisible();
   });
 
   it('offers @ file mentions scoped to the inherited repositories', async () => {
     const { mock, user } = await renderLauncher();
-    mock.api.searchCreationFiles.mockImplementation((request) =>
-      Promise.resolve({
-        requestId: request.requestId,
-        files: [{ repoKey: 'repo-a', path: 'src/query.ts' }],
-        truncated: false,
-        cancelled: false,
-      }),
+    // The double answers from every repository the search was scoped to.
+    mock.api.searchCreationFiles.mockImplementation(
+      (request: { requestId: string; repositories: { key: string }[] }) =>
+        Promise.resolve({
+          requestId: request.requestId,
+          files: request.repositories.map(({ key }) => ({ repoKey: key, path: 'src/query.ts' })),
+          truncated: false,
+          cancelled: false,
+        }),
     );
 
     await user.type(screen.getByLabelText('Brief'), 'Refactor @que');
-    const option = await screen.findByRole('option', { name: /repo-a.*src\/query\.ts/ });
-    await user.click(option);
+    expect(await screen.findByRole('option', { name: /repo-b.*src\/query\.ts/ })).toBeVisible();
+    await user.click(screen.getByRole('option', { name: /repo-a.*src\/query\.ts/ }));
 
     expect(screen.getByLabelText('Brief')).toHaveValue('Refactor @repo-a/src/query.ts ');
-    expect(mock.api.searchCreationFiles).toHaveBeenCalledWith(
-      expect.objectContaining({
-        repositories: [{ key: 'repo-a' }, { key: 'repo-b' }],
-        query: 'que',
-      }),
-    );
   });
 
   it('preserves the full draft after a dirty-parent launch rejection and retries it unchanged', async () => {
@@ -226,15 +213,16 @@ describe('RefactorLauncher', () => {
     // the dirty repository list rides the compact disclosure (presence, not
     // visibility — it is folded by default).
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface--needs-action');
-    expect(screen.getByText('Needs your action')).toBeVisible();
+    expect(within(surface).getByText('Needs your action')).toBeVisible();
     expect(
-      screen.getByText('Commit or stash the listed changes in each repository, then retry.'),
+      within(surface).getByText(
+        'Commit or stash the listed changes in each repository, then retry.',
+      ),
     ).toBeVisible();
     expect(within(surface).getByText('repo-a')).toBeInTheDocument();
     expect(within(surface).getByText('src/one.ts')).toBeInTheDocument();
     expect(within(surface).getByText('src/two.ts')).toBeInTheDocument();
-    expect(screen.getByText('parent_worktrees_dirty')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('parent_worktrees_dirty')).toBeVisible();
     // The rejection banner still takes focus through the forwarded root ref.
     expect(surface).toHaveFocus();
     expect(screen.getByText(/repo-a, repo-b \(inherited\)/)).toBeVisible();
@@ -271,15 +259,12 @@ describe('RefactorLauncher', () => {
     expect(screen.getByText('Enter a child name.')).toBeVisible();
     // Client-side validation is a per-field message exposed as the input's
     // description — no form-level error surface.
-    expect(screen.getByText('Enter a child name.')).toHaveClass('field-error');
-    expect(screen.getByText('Enter a child name.')).toHaveAttribute(
-      'id',
-      'refactor-child-name-error',
-    );
-    const input = document.getElementById('refactor-child-name') as HTMLElement;
-    expect(input).toHaveAttribute('aria-describedby', 'refactor-child-name-error');
+    // The label wraps the message, so match the name by its prefix.
+    const input = screen.getByLabelText(/^Child name/);
+    expect(input).toHaveAccessibleDescription('Enter a child name.');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(document.querySelector('.error-surface')).toBeNull();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(input).toHaveFocus();
   });
 });

@@ -18,7 +18,6 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
@@ -532,15 +531,6 @@ func TestGoldenSnapshots(t *testing.T) {
 			},
 		},
 		{
-			name: "summary_user",
-			render: func() string {
-				return MustRender(templateSummaryUser, summaryUserInput{
-					Name:        "Add OAuth login",
-					Description: "Sign in with Google.",
-				})
-			},
-		},
-		{
 			name: "supervisor_system",
 			render: func() string {
 				return SupervisorSystemPrompt(supervisorSystemFixture)
@@ -780,17 +770,6 @@ func TestGoldenSnapshots(t *testing.T) {
 			},
 		},
 		{
-			name: "scout_user",
-			render: func() string {
-				return MustRender(templateScoutUser, scoutUserInput{
-					Query: "How does the auth module wrap errors?",
-					Files: []scoutFile{
-						{Path: "auth/login.go", Purpose: "login flow", Content: "package auth\n\nfunc Login() error { ... }"},
-					},
-				})
-			},
-		},
-		{
 			name: "validate_specialized_grounding",
 			render: func() string {
 				return MustRender(TemplateValidateSpecializedUser, ValidateSpecializedUserInput{
@@ -835,25 +814,6 @@ func TestGoldenSnapshots(t *testing.T) {
 	}
 }
 
-func TestRoleSystemPromptGatesSubagentClause(t *testing.T) {
-	const clause = "Sub-agents are available."
-	base := RoleSystemInput{
-		OutputRoots: []OutputRootView{{Name: "phase_dir", Path: "/state/feat-x/x"}},
-	}
-
-	avail := base
-	avail.SubagentsAvailable = true
-	if !strings.Contains(MustRender(TemplateSystem, avail), clause) {
-		t.Errorf("SubagentsAvailable=true: subagent clause missing")
-	}
-
-	unavail := base
-	unavail.SubagentsAvailable = false
-	if strings.Contains(MustRender(TemplateSystem, unavail), clause) {
-		t.Errorf("SubagentsAvailable=false: subagent clause should be omitted (helper has no subagents)")
-	}
-}
-
 var supervisorSystemFixture = SupervisorSystemInput{
 	RuntimeDir:    "/home/u/.agentic-orchestrator",
 	StateDir:      "/home/u/.agentic-orchestrator/state",
@@ -862,52 +822,4 @@ var supervisorSystemFixture = SupervisorSystemInput{
 	DiscoveryPath: "/home/u/.agentic-orchestrator/.agentico-server.json",
 	SkillPath:     "/home/u/.agentic-orchestrator/skills/supervisor/SKILL.md",
 	HelperCommand: "/opt/agentico/bin/agentico api",
-}
-
-// TestSupervisorSystemPromptNamesPathsSkillAndHelper pins the content the
-// supervisor needs on its launch channel, and the retired chat-era
-// constraints it must no longer carry.
-func TestSupervisorSystemPromptNamesPathsSkillAndHelper(t *testing.T) {
-	in := supervisorSystemFixture
-	got := SupervisorSystemPrompt(in)
-	for _, want := range []string{in.RuntimeDir, in.StateDir, in.WorkDir, in.ConfigPath, in.DiscoveryPath, in.SkillPath, in.HelperCommand + " METHOD /api/v1/"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("supervisor system prompt missing %q:\n%s", want, got)
-		}
-	}
-	lower := strings.ToLower(got)
-	for _, banned := range []string{"read-only", "read only", "do not delegate", "never delegate", "current features"} {
-		if strings.Contains(lower, banned) {
-			t.Errorf("supervisor system prompt carries retired language %q", banned)
-		}
-	}
-}
-
-func TestLegacyPromptSurfacesAreRemoved(t *testing.T) {
-	removedPaths := []string{
-		filepath.Join("templates", "system_completion_protocol.tmpl"),
-		filepath.Join("templates", "system_implement_completion_protocol.tmpl"),
-		filepath.Join("templates", "system_validator.tmpl"),
-		filepath.Join("templates", "system_final_review.tmpl"),
-		filepath.Join("templates", "chat.system.tmpl"),
-		filepath.Join("partials", "design_reference.tmpl"),
-		filepath.Join("partials", "skill_instruction.tmpl"),
-		filepath.Join("partials", "preflight.tmpl"),
-		filepath.Join("testdata", "completion_protocol_with_clause.golden"),
-		filepath.Join("testdata", "implement_completion_protocol.golden"),
-		filepath.Join("testdata", "system_validator.golden"),
-		filepath.Join("testdata", "system_final_review.golden"),
-		filepath.Join("testdata", "skill_instruction.golden"),
-		filepath.Join("testdata", "preflight_kb_and_skills.golden"),
-		filepath.Join("testdata", "preflight_all_three.golden"),
-		filepath.Join("templates", "kb_build.user.tmpl"),
-		filepath.Join("testdata", "kb_build_full.golden"),
-	}
-	for _, path := range removedPaths {
-		if _, err := os.Stat(path); err == nil {
-			t.Errorf("legacy prompt surface %s still exists", path)
-		} else if !os.IsNotExist(err) {
-			t.Errorf("checking %s: %v", path, err)
-		}
-	}
 }

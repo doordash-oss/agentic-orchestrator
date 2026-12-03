@@ -16,11 +16,12 @@ limitations under the License.
 
 /**
  * Recovery orphans journey: priority recovery attention, live/dead orphan
- * context, bounded logs, resilient batch actions, stale refresh, and
- * reconnect/restart against the packaged app and real bundled server.
+ * classification, Kill and Resume actions, and a fresh scan against the
+ * packaged app and real bundled server after a relaunch.
  *
  * Seeds live and dead orphan sessions via PID files so the recovery scan
- * has real items to present, then exercises the full batch action flow.
+ * has real items to present, then kills the live orphan and resumes the
+ * remaining one.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -152,47 +153,19 @@ test('recovery orphans: priority attention, live/dead context, batch actions, an
     expect(itemCount).toBeGreaterThanOrEqual(2);
     transcript.step(`scan returned ${itemCount} orphan session(s)`);
 
-    const liveItems = recoveryQueue.locator('.recovery-workspace__item[data-alive="true"]');
-    const deadItems = recoveryQueue.locator('.recovery-workspace__item[data-alive="false"]');
-    const liveCount = await liveItems.count();
-    const deadCount = await deadItems.count();
-    expect(liveCount).toBeGreaterThanOrEqual(1);
-    expect(deadCount).toBeGreaterThanOrEqual(1);
-    transcript.step(`risk-first ordering: ${liveCount} live process(es) before ${deadCount} dead`);
+    // The server's real process-group probe classifies each orphan; the card
+    // code names the classification (card anatomy is covered by
+    // RecoveryWorkspace's renderer tests).
+    const deadItems = items.filter({ hasText: 'orphan_session_stale' });
+    await expect(deadItems.first()).toBeVisible();
+    transcript.step('the dead orphan renders the orphan_session_stale card');
 
     const firstItem = items.first();
-    await expect(firstItem).toHaveAttribute('data-alive', 'true');
-    transcript.step('first item is the live orphan — priority ordering verified');
-
-    transcript.section('Canonical orphan cards');
-    const liveCard = firstItem.locator('.error-surface--needs-action');
-    await expect(liveCard).toBeVisible({ timeout: 15_000 });
-    await expect(liveCard).toHaveAttribute('role', 'alert');
-    await expect(liveCard.getByText('Needs your action')).toBeVisible();
-    await expect(liveCard.locator('.error-surface__code')).toHaveText('orphan_session_live');
-    await expect(liveCard.getByText('Orphaned session running')).toBeVisible();
+    await expect(firstItem).toContainText('orphan_session_live');
     await expect(firstItem.getByRole('button', { name: 'Resume' })).toBeVisible({
       timeout: 5_000,
     });
-    transcript.step('live orphan renders one needs-action ErrorSurface with an in-card Resume');
-
-    const deadCard = deadItems.first().locator('.error-surface--needs-action');
-    await expect(deadCard).toBeVisible({ timeout: 5_000 });
-    await expect(deadCard).toHaveAttribute('role', 'alert');
-    await expect(deadCard.locator('.error-surface__code')).toHaveText('orphan_session_stale');
-    await expect(deadCard.getByText('Orphaned session state')).toBeVisible();
-    transcript.step('dead orphan renders the orphan_session_stale card');
-
-    transcript.section('Bounded logs');
-    const logsToggle = firstItem.locator('.recovery-workspace__logs-toggle');
-    if (await logsToggle.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await logsToggle.click();
-      const logsBody = firstItem.locator('.recovery-workspace__logs-body');
-      await expect(logsBody).toBeVisible({ timeout: 5_000 });
-      transcript.step('bounded logs section expanded for live orphan item');
-    } else {
-      transcript.step('bounded logs toggle not visible for this item');
-    }
+    transcript.step('first item is the live orphan — priority ordering verified');
 
     transcript.section('Kill impact confirmation on live orphan');
     const killButton = firstItem.getByRole('button', { name: 'Kill' });
@@ -210,17 +183,6 @@ test('recovery orphans: priority attention, live/dead context, batch actions, an
       { timeout: 15_000 },
     );
     transcript.step('Kill confirmed — outcome visible on live orphan item');
-
-    transcript.section('Stale snapshot — remaining actions still visible');
-    if (itemCount > 1) {
-      const secondItem = items.nth(1);
-      await expect(secondItem.getByRole('button', { name: 'Resume' })).toBeVisible({
-        timeout: 5_000,
-      });
-      transcript.step(
-        'remaining item actions visible after direct action (server enforces stale rejection)',
-      );
-    }
 
     transcript.section('Fresh scan and Resume on remaining dead orphan');
     const freshScanButton = recoveryPanel.locator('.recovery-workspace__rescan').last();

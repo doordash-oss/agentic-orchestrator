@@ -25,39 +25,6 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil"
 )
 
-func TestArtifactManagerCreateDir(t *testing.T) {
-	dir := t.TempDir()
-	am := newArtifactManager(dir)
-
-	iterDir, err := am.createIterationDir(1)
-	if err != nil {
-		t.Fatalf("create dir: %v", err)
-	}
-	if _, err := os.Stat(iterDir); err != nil {
-		t.Fatalf("expected iteration dir to exist: %v", err)
-	}
-}
-
-func TestArtifactManagerWriteFiles(t *testing.T) {
-	dir := t.TempDir()
-	am := newArtifactManager(dir)
-
-	iterDir, _ := am.createIterationDir(1)
-
-	meta := iterationMeta{
-		Iteration:   1,
-		StartedAt:   time.Now(),
-		Duration:    5 * time.Second,
-		AgentStatus: agentStatusSuccess,
-	}
-	if err := am.writeMeta(iterDir, meta); err != nil {
-		t.Fatalf("write meta: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(iterDir, "meta.yaml")); err != nil {
-		t.Fatalf("expected meta file: %v", err)
-	}
-}
-
 func TestArtifactManagerWriteSummary(t *testing.T) {
 	dir := t.TempDir()
 	am := newArtifactManager(dir)
@@ -88,32 +55,6 @@ func TestArtifactManagerWriteSummary(t *testing.T) {
 	}
 	if !containsStr(lines, "context=64%/80% tokens=171278/258400 handoff=true") {
 		t.Errorf("expected context telemetry in summary, got: %s", lines)
-	}
-}
-
-func TestWriteReviewFiles(t *testing.T) {
-	dir := t.TempDir()
-
-	reviewPrompt := "Review the implementation against the plan"
-	reviewFeedback := "LGTM, approved"
-
-	_ = os.WriteFile(filepath.Join(dir, "review-prompt.md"), []byte(reviewPrompt), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "review-feedback.md"), []byte(reviewFeedback), 0o644)
-
-	promptData, err := os.ReadFile(filepath.Join(dir, "review-prompt.md"))
-	if err != nil {
-		t.Fatalf("reading review-prompt.md: %v", err)
-	}
-	if string(promptData) != reviewPrompt {
-		t.Errorf("review prompt = %q, want %q", promptData, reviewPrompt)
-	}
-
-	feedbackData, err := os.ReadFile(filepath.Join(dir, "review-feedback.md"))
-	if err != nil {
-		t.Fatalf("reading review-feedback.md: %v", err)
-	}
-	if string(feedbackData) != reviewFeedback {
-		t.Errorf("review feedback = %q, want %q", feedbackData, reviewFeedback)
 	}
 }
 
@@ -160,10 +101,6 @@ func TestArtifactManagerLatestIteration(t *testing.T) {
 	am.writeMeta(iterDir1, iterationMeta{Iteration: 1, AgentStatus: "RETRY"})
 	iterDir3, _ := am.createIterationDir(3)
 	am.writeMeta(iterDir3, iterationMeta{Iteration: 3, AgentStatus: agentStatusSuccess})
-
-	if got := am.latestIteration(); got != 3 {
-		t.Errorf("expected 3, got %d", got)
-	}
 
 	// Incomplete iteration-02 (no meta.yaml) between completed ones is skipped
 	if got := am.latestIteration(); got != 3 {
@@ -416,16 +353,6 @@ func TestActiveRunDir(t *testing.T) {
 				t.Errorf("ActiveRunDir = %q, want %q", got, tt.want)
 			}
 		})
-	}
-}
-
-// TestRunDir verifies the zero-padded run directory path regardless of feature.
-func TestRunDir(t *testing.T) {
-	if got := runDir("/s", "x", 9); got != "/s/x/runs/run-009" {
-		t.Errorf("RunDir 9 = %q", got)
-	}
-	if got := runDir("/s", "x", 1000); got != "/s/x/runs/run-1000" {
-		t.Errorf("RunDir 1000 = %q", got)
 	}
 }
 

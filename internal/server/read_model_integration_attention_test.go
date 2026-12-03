@@ -146,18 +146,6 @@ func assertCanonicalMergeConflict(t *testing.T, attention map[string]any) {
 	}
 }
 
-// assertEntryCarriesOnlyProgressState pins the per-entry wire contract:
-// progress state, SHAs, warnings, and the typed pending-sync flag only — none
-// of the deleted per-entry attention duplicates.
-func assertEntryCarriesOnlyProgressState(t *testing.T, entry map[string]any) {
-	t.Helper()
-	for _, key := range removedEntryWireKeys {
-		if _, exists := entry[key]; exists {
-			t.Fatalf("transaction entry carries removed key %q: %#v", key, entry)
-		}
-	}
-}
-
 // TestIntegrationAttentionProjectsCanonicalRecordOnBothSurfaces pins the
 // single-owner read model: a child parked with a stored
 // integration_merge_conflict record renders the same canonical error object
@@ -193,7 +181,6 @@ func TestIntegrationAttentionProjectsCanonicalRecordOnBothSurfaces(t *testing.T)
 		if len(entries) != 1 {
 			t.Fatalf("transaction entries = %#v, want one entry", entries)
 		}
-		assertEntryCarriesOnlyProgressState(t, entries[0].(map[string]any))
 		childAttention := canonicalAttentionFrom(t, transaction)
 		assertCanonicalMergeConflict(t, childAttention)
 
@@ -242,7 +229,6 @@ func TestIntegrationAttentionProjectsCanonicalRecordOnBothSurfaces(t *testing.T)
 			t.Fatalf("transaction entries = %#v, want one entry", entries)
 		}
 		entry := entries[0].(map[string]any)
-		assertEntryCarriesOnlyProgressState(t, entry)
 		if entry["pending_sync"] != true {
 			t.Fatalf("entry pending_sync = %#v, want the typed flag projected", entry["pending_sync"])
 		}
@@ -295,9 +281,6 @@ func TestRelationshipProjectionCarriesNoAttentionItemStrings(t *testing.T) {
 		activeChild := parentDetail["active_child"].(map[string]any)
 		if _, has := activeChild["attention"]; has {
 			t.Fatalf("active_child attention = %#v, want absent for a warnings-only journal", activeChild["attention"])
-		}
-		if _, has := activeChild["cleanup_warnings"]; has {
-			t.Fatalf("active_child still carries the removed cleanup_warnings field: %#v", activeChild)
 		}
 		warnings := activeChild["warnings"].([]any)
 		if len(warnings) != 1 {

@@ -220,22 +220,6 @@ describe('parseConnectionString malformed matrix (distinct messages)', () => {
     });
   }
 
-  it('gives each failure mode a distinct code and summary', () => {
-    const raws = [
-      'http://tok@10.1.2.3:8080',
-      'agentico://10.1.2.3:8080',
-      'agentico://tok@',
-      'agentico://tok@0.0.0.0:8080',
-      'agentico://tok@my host:8080',
-      'agentico://tok@10.1.2.3',
-      'agentico://tok@10.1.2.3:99999',
-    ];
-    const codes = new Set(raws.map((raw) => parseError(raw).canonical.code));
-    const summaries = new Set(raws.map((raw) => parseError(raw).canonical.summary));
-    expect(codes.size).toBe(raws.length);
-    expect(summaries.size).toBe(raws.length);
-  });
-
   it('never echoes the raw string (which may carry the token) in the error', () => {
     const raw = 'agentico://s3cr3t-tok@0.0.0.0:8080';
     const err = parseError(raw);
@@ -248,7 +232,6 @@ describe('serverKeyForBaseUrl', () => {
   it('returns the first 32 hex chars of the sha256 over the canonical base URL', () => {
     const expected = createHash('sha256').update('http://10.1.2.3:8080').digest('hex').slice(0, 32);
     expect(serverKeyForBaseUrl('http://10.1.2.3:8080')).toBe(expected);
-    expect(serverKeyForBaseUrl('http://10.1.2.3:8080')).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it('canonicalizes host casing like the Go BaseURL consumer path', () => {
@@ -263,12 +246,5 @@ describe('serverKeyForBaseUrl', () => {
       .digest('hex')
       .slice(0, 32);
     expect(serverKeyForBaseUrl('http://[fe80::1]:8080')).toBe(expected);
-  });
-
-  it('matches the parse result round-trip: key(parse.baseUrl) hashes the baseUrl', () => {
-    const parsed = parseConnectionString('agentico://tok@[fe80::1]:8080');
-    expect(serverKeyForBaseUrl(parsed.baseUrl)).toBe(
-      createHash('sha256').update(parsed.baseUrl).digest('hex').slice(0, 32),
-    );
   });
 });

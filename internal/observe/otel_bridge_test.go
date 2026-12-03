@@ -22,10 +22,8 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
-	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	collectortracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/grpc"
 )
@@ -138,26 +136,6 @@ func TestOTelBridgeDisabledIsNoop(t *testing.T) {
 	}
 }
 
-func TestOTelBridgeEndSpanCleansStore(t *testing.T) {
-	b, _ := newTestBridge(t)
-
-	sc := SpanContext{
-		TraceID:   "00000000000000000000000000000001",
-		SpanID:    "aaaaaaaaaaaaaaaa",
-		FeatureID: "feat-1",
-	}
-
-	b.StartSpan(sc, "phase.plan", nil)
-	if len(b.spans) != 1 {
-		t.Fatalf("expected 1 span in store after StartSpan, got %d", len(b.spans))
-	}
-
-	b.EndSpan(sc.SpanID, "completed", nil)
-	if len(b.spans) != 0 {
-		t.Fatalf("expected 0 spans in store after EndSpan, got %d", len(b.spans))
-	}
-}
-
 func TestOTelBridgeShutdownFlushes(t *testing.T) {
 	b, rec := newTestBridge(t)
 
@@ -259,63 +237,24 @@ func TestOTelBridgeAddSpanEvent(t *testing.T) {
 }
 
 func TestOTelBridgeAddSpanEventMissingSpanIsNoop(t *testing.T) {
-	b, _ := newTestBridge(t)
-	// Should not panic when span doesn't exist
+	b, rec := newTestBridge(t)
+
+	sc := SpanContext{
+		TraceID:   "00000000000000000000000000000001",
+		SpanID:    "aaaaaaaaaaaaaaaa",
+		FeatureID: "feat-1",
+	}
+	b.StartSpan(sc, "session.implement", nil)
 	b.AddSpanEvent("nonexistent", "test.event", map[string]string{"key": "val"})
-}
+	b.EndSpan(sc.SpanID, "completed", nil)
 
-func TestNewOtelBridgeProductionConstructor(t *testing.T) {
-	t.Run("enabled with OTLP endpoint", func(t *testing.T) {
-		collector := &mockTraceCollector{}
-
-		lis, err := net.Listen("tcp", "localhost:0")
-		if err != nil {
-			t.Fatalf("listen: %v", err)
-		}
-		grpcServer := grpc.NewServer()
-		collectortracepb.RegisterTraceServiceServer(grpcServer, collector)
-		go func() { _ = grpcServer.Serve(lis) }()
-		defer grpcServer.Stop()
-
-		// Pass explicit gRPC options so the test controls endpoint and TLS.
-		bridge := newOtelBridgeWithResource(true, "", false, "test-agentic-service",
-			resource.NewSchemaless(semconv.ServiceNameKey.String("test-agentic-service")),
-			otlptracegrpc.WithEndpoint(lis.Addr().String()),
-			otlptracegrpc.WithInsecure(),
-		)
-
-		if !bridge.enabled {
-			t.Fatal("expected bridge to be enabled")
-		}
-		if bridge.tp == nil {
-			t.Fatal("expected non-nil TracerProvider")
-		}
-
-		// Exercise full span lifecycle to verify no panics.
-		sc := SpanContext{
-			TraceID:   "00000000000000000000000000000001",
-			SpanID:    "aaaaaaaaaaaaaaaa",
-			FeatureID: "feat-prod-test",
-		}
-		bridge.StartSpan(sc, "prod.test", map[string]string{"env": "test"})
-		bridge.EndSpan(sc.SpanID, "completed", nil)
-
-		err = bridge.Shutdown()
-		if err != nil {
-			t.Fatalf("Shutdown returned error: %v", err)
-		}
-	})
-
-	t.Run("disabled returns noop bridge", func(t *testing.T) {
-		bridge := newOtelBridgeWithResource(false, "", false, "", nil)
-
-		if bridge.enabled {
-			t.Fatal("expected bridge to be disabled")
-		}
-		if bridge.tp != nil {
-			t.Fatal("expected nil TracerProvider for disabled bridge")
-		}
-	})
+	spans := rec.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span, got %d", len(spans))
+	}
+	if events := spans[0].Events(); len(events) != 0 {
+		t.Errorf("span events = %v, want none for an event aimed at an unknown span", events)
+	}
 }
 
 // TestOTelExportPathSendsToEndpoint proves that the OTLP gRPC exporter code

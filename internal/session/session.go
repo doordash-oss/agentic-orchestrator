@@ -677,11 +677,6 @@ func (s *Session) LastStdoutAt() time.Time {
 
 // --- Setter methods (for test code) ---
 
-func (s *Session) SetModel(m string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.model = m
-}
 func (s *Session) SetProviderName(name string) { s.providerName = name }
 func (s *Session) SetLatestUsage(u *llm.Usage) {
 	s.mu.Lock()
@@ -700,10 +695,7 @@ func (s *Session) SetAccumulatedUsage(u llm.Usage) {
 	s.streamedUsage = streamedMessageUsage{}
 }
 func (s *Session) SetCost(c *llm.ResultMessage) { s.cost = c }
-func (s *Session) SetIteration(i int)           { s.iteration = i }
-func (s *Session) SendStatus(status string)     { s.statusCh <- status }
 
-func (s *Session) SetRepoName(name string)        { s.repoName = name }
 func (s *Session) SetPermCacheScope(scope string) { s.permCacheScope = scope }
 func (s *Session) SetProcess(cmd *exec.Cmd)       { s.process = cmd }
 func (s *Session) SetAskUserAutoPickConfig(cfg *ports.AskUserAutoPickConfig) {

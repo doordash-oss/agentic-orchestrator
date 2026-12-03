@@ -86,9 +86,6 @@ func TestPublishRegistryEntryWritesVerbatimRecord(t *testing.T) {
 	if !reflect.DeepEqual(got, rec) {
 		t.Errorf("registry entry = %+v; want verbatim copy %+v", got, rec)
 	}
-	if got.Name != "alpha" {
-		t.Errorf("registry entry name = %q; want alpha", got.Name)
-	}
 	if n := len(registryEntries(t, registryDir)); n != 1 {
 		t.Fatalf("registry entries = %d; want exactly 1", n)
 	}

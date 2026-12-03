@@ -247,6 +247,7 @@ async function coldShellReadiness() {
         AGENTICO_E2E_READY_FILE: readyFile,
         AGENTICO_E2E_RESOURCES_PATH: launch.resourcesPath,
         AGENTICO_E2E_INSTALL_EXECUTABLE: launch.installExecutable,
+        ...displaySessionEnv(),
       },
     },
   );
@@ -263,6 +264,24 @@ async function coldShellReadiness() {
     untrackProcess(child);
     rmSync(tempRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
+}
+
+// Both packaged launches build a replacement environment; without these the
+// app has no display under xvfb-run. Mirrors the journey helper in world.ts.
+const DISPLAY_SESSION_VARIABLES = Object.freeze([
+  'DISPLAY',
+  'XAUTHORITY',
+  'WAYLAND_DISPLAY',
+  'XDG_RUNTIME_DIR',
+  'DBUS_SESSION_BUS_ADDRESS',
+]);
+
+export function displaySessionEnv(source = process.env) {
+  const env = {};
+  for (const name of DISPLAY_SESSION_VARIABLES) {
+    if (source[name] !== undefined) env[name] = source[name];
+  }
+  return env;
 }
 
 function readPackagedLaunchConfig() {
@@ -310,6 +329,7 @@ async function launchPackagedApp(label) {
             XDG_DATA_HOME: join(home, '.local', 'share'),
           }
         : {}),
+      ...displaySessionEnv(),
     },
     timeout: 60_000,
   });
@@ -605,10 +625,10 @@ async function main() {
     checks.push(await sample('first-monaco-lazy-load', () => firstMonacoLazyLoad(browser)));
     checks.push(
       await sample('authoritative-dashboard-render', () =>
-        // The scene and header selector this workload used to render are both
-        // gone with the old home surface; `overview-lanes` is the same
-        // authoritative dashboard render on the surface that replaced it.
-        renderScene(browser, 'overview-lanes', '.overview-surface__header'),
+        // The old home and overview surfaces are gone; `overview-lanes` renders
+        // the workspace shell, and its first populated sidebar lane marks the
+        // authoritative dashboard render on the surface that replaced them.
+        renderScene(browser, 'overview-lanes', '.sidebar__lane-rows >> nth=0'),
       ),
     );
     checks.push(

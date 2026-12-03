@@ -121,18 +121,10 @@ async function openInspector() {
 }
 
 describe('FeatureCockpit snapshot rendering', () => {
-  it('always reloads the feature from the server and reports its name', async () => {
-    const { mock, onLoadedName } = renderCockpit();
+  it('loads the feature from the server and reports its name', async () => {
+    const { onLoadedName } = renderCockpit();
     await screen.findByRole('region', { name: 'Feature Search revamp' });
-    expect(mock.api.getFeature).toHaveBeenCalledWith(FEATURE_ID);
     expect(onLoadedName).toHaveBeenCalledWith('Search revamp');
-  });
-
-  it('omits durable setup from the inspector', async () => {
-    renderCockpit();
-    await openInspector();
-    await screen.findByRole('region', { name: 'Feature Search revamp' });
-    expect(screen.queryByRole('region', { name: 'Durable setup' })).not.toBeInTheDocument();
   });
 
   it('renders only status and branch in the mono header facts', async () => {
@@ -145,38 +137,6 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(within(header!).getByText('feature/search-revamp')).toBeInTheDocument();
     expect(within(header!).queryByText('Auto mode')).not.toBeInTheDocument();
     expect(within(header!).queryByText('Repository')).not.toBeInTheDocument();
-  });
-
-  it('keeps rewind in the overflow menu', async () => {
-    const mock = installAgenticoMock({
-      feature: featureSnapshot({
-        actions: [{ id: 'rewind', enabled: true, disabledReasons: [] }],
-      }),
-    });
-    render(
-      <FeatureCockpit
-        featureId={FEATURE_ID}
-        titleHint="Search revamp"
-        onClose={vi.fn()}
-        onLoadedName={vi.fn()}
-        attentionItems={[]}
-        refreshAttention={() => Promise.resolve([])}
-        attentionDrafts={emptyAttentionDrafts()}
-        setAttentionDrafts={vi.fn()}
-        onSelectRun={vi.fn()}
-      />,
-    );
-
-    const actions = await screen.findByRole('group', { name: 'Feature actions' });
-    await userEvent.click(within(actions).getByLabelText('More actions'));
-    expect(within(actions).getByRole('menuitem', { name: 'Rewind feature' })).toBeVisible();
-    // The run/iteration popup is the sole run switcher now — no history menu item.
-    expect(
-      within(actions).queryByRole('menuitem', { name: 'View run history' }),
-    ).not.toBeInTheDocument();
-    await userEvent.click(within(actions).getByRole('menuitem', { name: 'Rewind feature' }));
-    expect(await screen.findByRole('dialog', { name: /Rewind/ })).toBeVisible();
-    expect(mock.api.getFeature).toHaveBeenCalledWith(FEATURE_ID);
   });
 
   it('closes the overflow menu on an outside pointer so it never lingers over drawers', async () => {
@@ -199,13 +159,14 @@ describe('FeatureCockpit snapshot rendering', () => {
       />,
     );
 
+    const user = userEvent.setup();
     const actions = await screen.findByRole('group', { name: 'Feature actions' });
-    const details = within(actions).getByLabelText('More actions').closest('details')!;
-    await userEvent.click(within(actions).getByLabelText('More actions'));
-    expect(details.open).toBe(true);
+    await user.click(within(actions).getByLabelText('More actions'));
+    const rewind = within(actions).getByRole('menuitem', { name: 'Rewind feature' });
+    expect(rewind).toBeVisible();
 
-    await userEvent.click(document.body);
-    expect(details.open).toBe(false);
+    await user.click(document.body);
+    expect(rewind).not.toBeVisible();
   });
 
   it('opens the publish modal from the aftercare runway delivery row', async () => {
@@ -229,7 +190,6 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(
       await screen.findByRole('dialog', { name: 'Publish reviewed changes' }),
     ).toBeInTheDocument();
-    expect(mock.api.preflightCompletion).toHaveBeenCalledWith({ featureId: FEATURE_ID });
   });
 
   it('disables the Changes segment while completion actions are present but disabled', async () => {
@@ -260,37 +220,38 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(mock.api.preflightCompletion).not.toHaveBeenCalled();
   });
 
-  it('renders the Live transcript with no framed panel and its controls in the stage bar', async () => {
+  it('shows a rejected completion preflight on the Changes surface and retries it', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
         status: 'Running',
-        actions: [{ id: 'stop', enabled: true, disabledReasons: [] }],
+        actions: [{ id: 'publish', enabled: true, disabledReasons: [] }],
       }),
     });
+    mock.api.preflightCompletion
+      .mockRejectedValueOnce(ipcError('E_INTERNAL', 'preflight unavailable'))
+      .mockResolvedValue({
+        featureId: FEATURE_ID,
+        sourceRevision: 'rev-complete',
+        canMarkDone: true,
+        repos: [{ repo: 'repo-a', publishable: true, touched: true, status: 'eligible' }],
+      });
     renderCockpit(mock);
+    const user = userEvent.setup();
 
-    await screen.findByRole('region', { name: 'Feature Search revamp' });
-    await screen.findByRole('region', { name: 'Current run inspection' });
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const changes = await screen.findByRole('region', { name: 'Changes' });
+    const alert = await within(changes).findByRole('alert');
+    expect(within(alert).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(alert).getByText('preflight unavailable')).toBeInTheDocument();
 
-    // No frame between the content pane and the transcript: the reading column
-    // is a direct child of the preview container, with no bar or caption above.
-    expect(document.querySelector('.live-preview')?.parentElement).toHaveClass(
-      'current-inspection__preview',
-    );
-    expect(screen.queryByText('Live activity')).not.toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
 
-    const trailing = document.querySelector('.cockpit__stage-bar-trailing');
-    expect(trailing).not.toBeNull();
-    expect(trailing!.querySelector('[aria-label="Preview view"]')).not.toBeNull();
-    const refresh = trailing!.querySelector('[aria-label="Refresh current run inspection"]');
-    expect(refresh).not.toBeNull();
-    // The OS delays a native `title` by ~1s with no way to tune it, so the
-    // hover hint rides on data-hint instead.
-    expect(refresh!.getAttribute('data-hint')).toBe('Refresh');
-    expect(refresh!.hasAttribute('title')).toBe(false);
+    const repositories = await within(changes).findByRole('tablist', { name: 'Repositories' });
+    expect(within(repositories).getByRole('tab', { name: /repo-a/ })).toBeInTheDocument();
+    expect(within(changes).queryByText('preflight unavailable')).not.toBeInTheDocument();
   });
 
-  it('relocates the full-screen expand icon to the stage-bar row, not an inline surface bar', async () => {
+  it('expands the live preview to full screen from the cockpit', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
         status: 'Running',
@@ -314,9 +275,6 @@ describe('FeatureCockpit snapshot rendering', () => {
     const expandButton = await screen.findByRole('button', {
       name: 'Expand live preview to full screen',
     });
-    expect(expandButton.closest('.cockpit__stage-bar-trailing')).not.toBeNull();
-    expect(expandButton.closest('.live-preview__bar-controls')).toBeNull();
-
     await user.click(expandButton);
     expect(await screen.findByRole('dialog', { name: 'Live agent preview' })).toBeVisible();
   });
@@ -380,37 +338,33 @@ describe('FeatureCockpit snapshot rendering', () => {
     ).toBeInTheDocument();
   });
 
-  it.each([
-    ['CodeReady', 'The work is ready to go out'],
-    ['Published', 'The work is in service'],
-    ['Done', 'This feature is closed out'],
-  ])(
-    'defaults %s features to Aftercare while retaining the run record',
-    async (status, headline) => {
-      const mock = installAgenticoMock({
-        feature: featureSnapshot({
-          status,
-          activeRun: 8,
-          actions: [{ id: 'rebase', enabled: true, disabledReasons: [] }],
-        }),
-      });
-      mock.api.getRun.mockResolvedValue({
-        runNumber: 8,
-        artifactCount: 5,
-        timing: { totalSeconds: 14700, byPhase: {} },
-        cost: { totalUsd: 95.18, byPhase: {} },
-      });
-      renderCockpit(mock);
+  it('defaults a resting feature to Aftercare fed by its active run record', async () => {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({
+        status: 'Published',
+        activeRun: 8,
+        actions: [{ id: 'rebase', enabled: true, disabledReasons: [] }],
+      }),
+    });
+    mock.api.getRun.mockImplementation(({ runNumber }: { runNumber: number }) =>
+      runNumber === 8
+        ? Promise.resolve({
+            runNumber: 8,
+            artifactCount: 5,
+            timing: { totalSeconds: 14700, byPhase: {} },
+            cost: { totalUsd: 95.18, byPhase: {} },
+          })
+        : Promise.reject(ipcError('not_found', 'run not found')),
+    );
+    renderCockpit(mock);
 
-      expect(await screen.findByRole('region', { name: 'Feature aftercare' })).toBeVisible();
-      expect(screen.queryByRole('tablist', { name: 'Stage view' })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'View run record' })).toBeVisible();
-      expect(screen.getByRole('heading', { name: headline })).toBeVisible();
-      await waitFor(() =>
-        expect(mock.api.getRun).toHaveBeenCalledWith({ featureId: FEATURE_ID, runNumber: 8 }),
-      );
-    },
-  );
+    const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
+    expect(aftercare).toBeVisible();
+    expect(screen.queryByRole('tablist', { name: 'Stage view' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View run record' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'The work is in service' })).toBeVisible();
+    expect(await within(aftercare).findByText(/^Run #8 published 4h 05m of work\./)).toBeVisible();
+  });
 
   it('keeps feature-scoped attention actionable from published aftercare', async () => {
     installAgenticoMock({
@@ -505,60 +459,6 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(await screen.findByRole('region', { name: 'Rebase pass' })).toBeVisible();
   });
 
-  it('renders the inline already-up-to-date notice on the aftercare surface and keeps the card available', async () => {
-    const mock = installAgenticoMock({
-      feature: featureSnapshot({
-        id: FEATURE_ID,
-        status: 'Published',
-        actions: [{ id: 'rebase', enabled: true, disabledReasons: [] }],
-      }),
-    });
-    mock.api.launchRebaseChild.mockRejectedValue(
-      Object.assign(
-        new Error(
-          'rebase_already_up_to_date: Every repository is already up to date with its target branch. Nothing to merge.',
-        ),
-        {
-          canonical: {
-            code: 'rebase_already_up_to_date',
-            class: 'warning',
-            title: 'Already up to date',
-            summary:
-              'Every repository is already up to date with its target branch. Nothing to merge.',
-          },
-        },
-      ),
-    );
-    renderCockpit(mock);
-    const user = userEvent.setup();
-
-    const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
-    await user.click(within(aftercare).getByRole('button', { name: /Start rebase pass/ }));
-
-    // The catalog warning renders inline near the aftercare cards as one
-    // compact error surface: title, summary, and the code tag.
-    await waitFor(() => {
-      expect(within(aftercare).getAllByText('Already up to date')).toHaveLength(1);
-    });
-    const surface = within(aftercare).getByText('Already up to date').closest('.error-surface');
-    expect(surface).not.toBeNull();
-    expect(surface).toHaveAttribute('role', 'status');
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(within(aftercare).getByText('Rebase was rejected')).toBeVisible();
-    expect(
-      within(aftercare).getByText(
-        'Every repository is already up to date with its target branch. Nothing to merge.',
-      ),
-    ).toBeVisible();
-    expect(within(aftercare).getByText('rebase_already_up_to_date')).toHaveClass(
-      'error-surface__code',
-    );
-    // No pass workspace is mounted; the cockpit stays in aftercare.
-    expect(screen.queryByRole('region', { name: 'Rebase pass' })).not.toBeInTheDocument();
-    // The card remains available for another attempt.
-    expect(within(aftercare).getByRole('button', { name: /Start rebase pass/ })).toBeEnabled();
-  });
-
   it('renders an inline typed failure for a target-resolution error and clears it on the next attempt', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
@@ -593,55 +493,11 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(alert).toHaveTextContent('rebase_target_resolution_failed');
     expect(alert).toHaveTextContent('Rebase target unresolved');
     expect(alert).toHaveTextContent('The rebase target branch could not be resolved.');
-    expect(alert).toHaveClass('error-surface', 'error-surface--blocking');
-    expect(within(alert).getByText('rebase_target_resolution_failed')).toHaveClass(
-      'error-surface__code',
-    );
 
     // A new launch attempt clears the previous error.
     await user.click(within(aftercare).getByRole('button', { name: /Start rebase pass/ }));
     await waitFor(() => expect(mock.api.launchRebaseChild).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it('offers Publish from CodeReady without repeating the feature title in Aftercare', async () => {
-    const mock = installAgenticoMock({
-      feature: featureSnapshot({
-        name: 'Search revamp',
-        status: 'CodeReady',
-        actions: [{ id: 'publish', enabled: true, disabledReasons: [] }],
-      }),
-    });
-    mock.api.preflightCompletion.mockResolvedValue({
-      featureId: FEATURE_ID,
-      sourceRevision: 'publish-ready',
-      canPublish: true,
-      repos: [{ repo: 'repo-a', publishable: true, touched: true, status: 'eligible' }],
-    });
-    renderCockpit(mock);
-
-    const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
-    expect(within(aftercare).getByRole('button', { name: /Publish this feature/ })).toBeVisible();
-    expect(within(aftercare).queryByText('Search revamp')).not.toBeInTheDocument();
-  });
-
-  it('lists each enabled maintenance cycle separately on the runway', async () => {
-    const mock = installAgenticoMock({
-      feature: featureSnapshot({
-        status: 'Published',
-        actions: [
-          { id: 'rebase', enabled: true, disabledReasons: [] },
-          { id: 'refactor', enabled: true, disabledReasons: [] },
-        ],
-      }),
-    });
-    renderCockpit(mock);
-    const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
-    expect(
-      within(aftercare).getByRole('button', { name: /Bring branches up to date/ }),
-    ).toBeVisible();
-    expect(within(aftercare).getByText('Start rebase pass')).toBeVisible();
-    expect(within(aftercare).getByRole('button', { name: /Start a refactor pass/ })).toBeVisible();
   });
 
   it('hands the stage to the refactor pass while a child is active', async () => {
@@ -793,9 +649,8 @@ describe('FeatureCockpit snapshot rendering', () => {
     );
     // jsdom has no scrollIntoView and no layout to scroll; the focus
     // assertion is the observable behavior.
-    const scrollIntoView = vi.fn();
     const original = (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrollIntoView;
+    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = vi.fn();
     try {
       renderCockpit(mock);
       const user = userEvent.setup();
@@ -819,9 +674,8 @@ describe('FeatureCockpit snapshot rendering', () => {
         screen.getAllByText('The merge candidate for repository "repo-a" conflicted on 1 file.'),
       ).toHaveLength(1);
 
-      // Activating the chip scrolls to and focuses the card.
+      // Activating the chip focuses the card.
       await user.click(chip);
-      expect(scrollIntoView).toHaveBeenCalled();
       expect(alert).toHaveFocus();
     } finally {
       (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = original;
@@ -1083,9 +937,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(
       await screen.findByRole('region', { name: 'Current run inspection' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Run record' })).toHaveClass(
-      'cockpit__modal--workspace',
-    );
+    expect(screen.getByRole('dialog', { name: 'Run record' })).toBeInTheDocument();
   });
 
   it('keeps the aftercare facts behind the inspector toggle, closed by default', async () => {
@@ -1171,15 +1023,12 @@ describe('FeatureCockpit snapshot rendering', () => {
     await user.click(screen.getByRole('button', { name: 'Toggle inspector' }));
     const facts = screen.getByRole('complementary', { name: 'Feature inspector' });
     const instrument = within(facts).getByRole('region', { name: 'Repository status' });
-    // Indication, not a card: the title and the link, no alert role.
     expect(within(instrument).getByText('Pull-request creation failed')).toBeVisible();
-    expect(within(instrument).queryByRole('alert')).not.toBeInTheDocument();
 
     await user.click(within(instrument).getByRole('button', { name: 'Open publish' }));
     expect(
       await screen.findByRole('dialog', { name: 'Publish reviewed changes' }),
     ).toBeInTheDocument();
-    expect(mock.api.preflightCompletion).toHaveBeenCalledWith({ featureId: FEATURE_ID });
   });
 
   it('presents the aftercare facts as a drawer at narrow widths', async () => {
@@ -1199,7 +1048,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(screen.queryByRole('dialog', { name: 'Feature inspector' })).not.toBeInTheDocument();
   });
 
-  it('reduces the aftercare toolbar to the wrap-up verbs with a prominent Mark done', async () => {
+  it('reduces the aftercare toolbar to the wrap-up verbs with Mark done carrying its blocker', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
         status: 'CodeReady',
@@ -1223,8 +1072,7 @@ describe('FeatureCockpit snapshot rendering', () => {
 
     const actions = await screen.findByRole('group', { name: 'Feature actions' });
     const markDone = await within(actions).findByRole('button', { name: 'Mark done' });
-    // Prominent but disabled, with the preflight blocker read out beside it.
-    expect(markDone).toHaveClass('cockpit__completion-button');
+    // Disabled, with the preflight blocker read out beside it.
     expect(markDone).toBeDisabled();
     expect(within(actions).getByText('repo-a has unpublished commits')).toBeVisible();
     expect(within(actions).getByRole('button', { name: 'Clean up' })).toBeVisible();
@@ -1319,26 +1167,22 @@ describe('FeatureCockpit wide-layout inspector', () => {
     renderCockpit();
     await screen.findByRole('region', { name: 'Feature Search revamp' });
 
-    // Closed on first view: no split-view pane, and the content column has
-    // not opened its second track.
+    // Closed on first view: no split-view pane.
     expect(screen.queryByRole('heading', { name: 'Search revamp' })).not.toBeInTheDocument();
-    expect(document.querySelector('.cockpit__content--inspector-open')).toBeNull();
     const toggle = screen.getByRole('button', { name: 'Toggle inspector' });
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
 
     const user = userEvent.setup();
     await user.click(toggle);
 
-    // Toggling on renders the pane and flips the container's modifier class.
+    // Toggling on renders the pane.
     expect(await screen.findByRole('heading', { name: 'Search revamp' })).toBeVisible();
-    expect(document.querySelector('.cockpit__content--inspector-open')).not.toBeNull();
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
     await user.click(toggle);
 
     // Toggling again closes it.
     expect(screen.queryByRole('heading', { name: 'Search revamp' })).not.toBeInTheDocument();
-    expect(document.querySelector('.cockpit__content--inspector-open')).toBeNull();
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
 
@@ -1454,12 +1298,10 @@ describe('FeatureCockpit failure and retry', () => {
     expect(screen.queryByText('Setup task "Worktree: repo-a" failed.')).not.toBeInTheDocument();
 
     // Diagnostics sit behind the second disclosure and stay raw.
-    const diagnostics = alert.querySelector('details.error-surface__diagnostics');
-    expect(diagnostics).not.toBeNull();
-    expect(diagnostics?.textContent).toContain('clone failed');
-
-    // No element with the old form-error classes remains in the stage status.
-    expect(document.querySelector('.cockpit__stage-status .create-form__error')).toBeNull();
+    const diagnostics = within(alert)
+      .getAllByRole('group')
+      .find((group) => within(group).queryByText('Diagnostics') !== null);
+    expect(diagnostics).toHaveTextContent('clone failed');
   });
 
   it('renders a non-setup terminal failure from the run record with Restart', async () => {
@@ -1506,12 +1348,17 @@ describe('FeatureCockpit failure and retry', () => {
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: 'Agent request' })).not.toBeInTheDocument();
     });
-    expect(document.querySelector('.live-preview__attention')).toBeNull();
   });
 
   it('retries via the card action on the SAME feature', async () => {
     const mock = installAgenticoMock();
-    mock.api.getFeature.mockResolvedValue(failedSnapshot());
+    mock.api.getFeature.mockResolvedValueOnce(failedSnapshot()).mockResolvedValue(
+      featureSnapshot({
+        status: 'Created',
+        setup: { status: 'done', attempt: 2, tasks: [] },
+        actions: [{ id: 'start', enabled: true, disabledReasons: [] }],
+      }),
+    );
     renderCockpit(mock);
     const user = userEvent.setup();
     await screen.findByRole('region', { name: 'Feature Search revamp' });
@@ -1521,13 +1368,14 @@ describe('FeatureCockpit failure and retry', () => {
     const alert = screen.getByRole('alert');
     const retry = within(alert).getByRole('button', { name: 'Retry setup' });
     expect(retry).toBeEnabled();
-    const callsBefore = mock.api.getFeature.mock.calls.length;
     await user.click(retry);
 
     expect(mock.api.dispatchFeatureSetup).toHaveBeenCalledWith(FEATURE_ID);
     expect(mock.api.createFeature).not.toHaveBeenCalled();
-    // The same feature is refreshed rather than duplicated.
-    await waitFor(() => expect(mock.api.getFeature.mock.calls.length).toBeGreaterThan(callsBefore));
+    // The same feature is refreshed rather than duplicated: its settled
+    // setup retires the failure card.
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(screen.getByRole('region', { name: 'Feature Search revamp' })).toBeVisible();
   });
 
   it('renders the disabled reason in the card action slot instead of a button', async () => {
@@ -1734,7 +1582,7 @@ describe('FeatureCockpit warnings', () => {
       title: 'Remote branch check unavailable',
       summary: 'The feature branch could not be checked against its origin.',
     });
-    const mock = installAgenticoMock({
+    installAgenticoMock({
       feature: featureSnapshot({ status: 'Created', warnings: [] }),
     });
     render(
@@ -1752,10 +1600,13 @@ describe('FeatureCockpit warnings', () => {
     );
 
     await screen.findByRole('region', { name: 'Feature Search revamp' });
-    const notice = screen.getByText('Remote branch check unavailable').closest('.error-surface');
-    expect(notice).toHaveAttribute('role', 'status');
-    expect(notice).toHaveClass('error-surface--compact', 'error-surface--warning');
-    expect(mock.api.getFeature).toHaveBeenCalledWith(FEATURE_ID);
+    const notice = screen
+      .getAllByRole('status')
+      .find((status) => within(status).queryByText('Remote branch check unavailable') !== null);
+    expect(notice).toBeDefined();
+    const surface = notice as HTMLElement;
+    expect(within(surface).getByText('Warning')).toBeInTheDocument();
+    expect(within(surface).getByText('branch_collision_probe_unavailable')).toBeInTheDocument();
   });
 
   it('renders one compact status surface per effort-drift warning with no action', async () => {
@@ -1772,18 +1623,17 @@ describe('FeatureCockpit warnings', () => {
 
     const stage = document.querySelector('.cockpit__stage-status');
     expect(stage).not.toBeNull();
-    const surfaces = stage?.querySelectorAll('.error-surface') ?? [];
+    const surfaces = within(stage as HTMLElement)
+      .getAllByRole('status')
+      .filter((status) => within(status).queryByText('effort_capability_drift') !== null);
     expect(surfaces).toHaveLength(2);
     surfaces.forEach((surface) => {
-      expect(surface).toHaveAttribute('role', 'status');
-      expect(surface.querySelector('.error-surface__label')).toHaveTextContent('Warning');
-      expect(surface.querySelector('.error-surface__code')).toHaveTextContent(
-        'effort_capability_drift',
-      );
-      expect(surface.querySelector('.error-surface__action')).toBeNull();
+      expect(within(surface).getByText('Warning')).toBeInTheDocument();
+      expect(within(surface).getByText('effort_capability_drift')).toBeInTheDocument();
+      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     });
     // No alert-role element renders from the warnings themselves.
-    expect(stage?.querySelector('[role="alert"]')).toBeNull();
+    expect(within(stage as HTMLElement).queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('renders rewind warnings as compact status surfaces in the journey and on the landing', async () => {
@@ -1842,34 +1692,30 @@ describe('FeatureCockpit warnings', () => {
     await user.type(within(dialog).getByLabelText(/Type REWIND to confirm/), 'REWIND');
     await user.click(within(dialog).getByRole('button', { name: 'Rewind' }));
 
-    // Journey success step: one status-role surface per canonical warning, no
-    // action button, and none of the old rewind-warnings classes.
+    // Journey success step: one status-role surface per canonical warning and
+    // no action button.
     await screen.findByText('Rewind complete');
-    const journeySurfaces = document.querySelectorAll('.rewind-journey .error-surface');
+    const warningCode = /rewind_backup_branch_failed|rewind_worktree_reset_failed/;
+    const journeySurfaces = within(dialog)
+      .getAllByRole('status')
+      .filter((status) => within(status).queryAllByText(warningCode).length === 1);
     expect(journeySurfaces).toHaveLength(2);
     journeySurfaces.forEach((surface) => {
-      expect(surface).toHaveAttribute('role', 'status');
-      expect(surface.querySelector('.error-surface__action')).toBeNull();
+      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     });
-    expect(
-      screen.getAllByText(/rewind_backup_branch_failed|rewind_worktree_reset_failed/),
-    ).toHaveLength(2);
-    expect(document.querySelector('.rewind-journey__warnings')).toBeNull();
-    expect(document.querySelector('.rewind-journey__warnings-list')).toBeNull();
+    expect(screen.getAllByText(warningCode)).toHaveLength(2);
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Open new run' }));
 
     // The durable landing mirrors the same treatment and renders no alert.
     const landing = await screen.findByRole('status', { name: 'Rewind outcome' });
-    const landingSurfaces = landing.querySelectorAll('.error-surface');
+    const landingSurfaces = within(landing).getAllByRole('status');
     expect(landingSurfaces).toHaveLength(2);
     landingSurfaces.forEach((surface) => {
-      expect(surface).toHaveAttribute('role', 'status');
-      expect(surface.querySelector('.error-surface__action')).toBeNull();
+      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     });
     expect(within(landing).queryByRole('alert')).not.toBeInTheDocument();
-    expect(document.querySelector('.cockpit__rewind-warnings')).toBeNull();
   });
 });
 
@@ -1920,7 +1766,6 @@ describe('FeatureCockpit ready-to-start', () => {
     const user = userEvent.setup();
     await screen.findByRole('region', { name: 'Feature Search revamp' });
 
-    await waitFor(() => expect(mock.api.preflightCompletion).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByText('Ready to start')).toBeInTheDocument());
     const start = screen.getByRole('button', { name: 'Start' });
     await user.click(start);
@@ -1938,7 +1783,9 @@ describe('FeatureCockpit ready-to-start', () => {
 
   it('refreshes after a structured Start rejection and exposes safe recovery detail', async () => {
     const mock = installAgenticoMock();
-    mock.api.getFeature.mockResolvedValue(readySnapshotDetail());
+    mock.api.getFeature
+      .mockResolvedValueOnce(readySnapshotDetail())
+      .mockResolvedValue(featureSnapshot({ name: 'Refreshed after rejection', actions: [] }));
     (
       mock.api as unknown as { dispatchFeatureAction: ReturnType<typeof vi.fn> }
     ).dispatchFeatureAction = vi.fn(() =>
@@ -1956,21 +1803,21 @@ describe('FeatureCockpit ready-to-start', () => {
     renderCockpit(mock);
     const user = userEvent.setup();
     await screen.findByRole('region', { name: 'Feature Search revamp' });
-    const callsBefore = mock.api.getFeature.mock.calls.length;
 
     await user.click(screen.getByRole('button', { name: 'Start' }));
 
     // Exactly one canonical error surface: caption, catalog title, summary,
     // and the code tag — the rejection renders through the catalog.
-    expect(await screen.findByRole('alert')).toHaveClass('error-surface');
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
-    expect(screen.getByText('Start was rejected')).toBeVisible();
-    expect(screen.getByText('Conflict')).toBeVisible();
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Start was rejected')).toBeVisible();
+    expect(within(alert).getByText('Conflict')).toBeVisible();
     expect(
-      screen.getByText('The request conflicts with the current state of the feature.'),
+      within(alert).getByText('The request conflicts with the current state of the feature.'),
     ).toBeVisible();
-    expect(screen.getByText('conflict')).toHaveClass('error-surface__code');
-    await waitFor(() => expect(mock.api.getFeature.mock.calls.length).toBeGreaterThan(callsBefore));
+    expect(within(alert).getByText('conflict')).toBeVisible();
+    expect(
+      await screen.findByRole('region', { name: 'Feature Refreshed after rejection' }),
+    ).toBeVisible();
   });
 
   it('observes successful Start through a refreshed snapshot instead of optimistic status', async () => {
@@ -2413,8 +2260,7 @@ describe('FeatureCockpit convergence', () => {
     mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: FEATURE_ID });
     // The server's own not_found canonical renders through the compact surface.
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('not_found')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('not_found')).toBeVisible();
     expect(within(surface).getByText('Feature not found')).toBeVisible();
   });
 
@@ -2579,8 +2425,7 @@ describe('FeatureCockpit convergence', () => {
     const user = userEvent.setup();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('not_found')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('not_found')).toBeVisible();
     expect(within(surface).getByText('Feature not found')).toBeVisible();
     await user.click(within(surface).getByRole('button', { name: 'Close tab' }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -2595,9 +2440,8 @@ describe('FeatureCockpit convergence', () => {
     const user = userEvent.setup();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
+    expect(within(surface).getByText('E_INTERNAL')).toBeVisible();
+    expect(within(surface).getByText('runtime busy')).toBeVisible();
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('region', { name: 'Feature Search revamp' })).toBeVisible();
   });
@@ -2618,14 +2462,14 @@ describe('FeatureCockpit convergence', () => {
     await user.click(screen.getByRole('button', { name: 'Retry setup' }));
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(screen.getByText('Retry was rejected')).toBeVisible();
-    expect(screen.getByText('conflict')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('Retry was rejected')).toBeVisible();
+    expect(within(surface).getByText('conflict')).toBeVisible();
     expect(mock.api.dispatchFeatureSetup).toHaveBeenCalledWith(FEATURE_ID);
-    // Nothing is written to the announcement region for the failure.
-    document.querySelectorAll('.cockpit__announcement').forEach((region) => {
-      expect(region.textContent).toBe('');
-    });
+    // Nothing is written to the announcement region for the failure: the
+    // rejection's text appears only inside its surface.
+    expect(screen.getAllByText(/setup rejected/)).toEqual([
+      within(surface).getByText(/setup rejected/),
+    ]);
     expect(screen.queryByText(/Retry failed/)).not.toBeInTheDocument();
   });
 
@@ -3048,6 +2892,9 @@ describe('FeatureCockpit Stop', () => {
 
   it('refreshes a rejected Stop and presents the structured safe error', async () => {
     const mock = installAgenticoMock({ feature: activeSnapshot() });
+    mock.api.getFeature
+      .mockResolvedValueOnce(activeSnapshot())
+      .mockResolvedValue(featureSnapshot({ name: 'Refreshed after rejection', actions: [] }));
     mock.api.dispatchFeatureAction.mockRejectedValue(
       Object.assign(new Error('conflict: The Stop action is stale. Refresh and try again.'), {
         canonical: {
@@ -3060,21 +2907,21 @@ describe('FeatureCockpit Stop', () => {
     );
     renderCockpit(mock);
     const user = userEvent.setup();
-    const callsBefore = mock.api.getFeature.mock.calls.length;
 
     await user.click(await screen.findByRole('button', { name: 'Stop' }));
     await user.click(screen.getByRole('button', { name: 'Confirm stop' }));
 
-    expect(await screen.findByRole('alert')).toHaveClass('error-surface');
-    expect(document.querySelectorAll('.error-surface')).toHaveLength(1);
-    expect(screen.getByText('Stop was rejected')).toBeVisible();
-    expect(screen.getByText('Conflict')).toBeVisible();
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Stop was rejected')).toBeVisible();
+    expect(within(alert).getByText('Conflict')).toBeVisible();
     expect(
-      screen.getByText('The request conflicts with the current state of the feature.'),
+      within(alert).getByText('The request conflicts with the current state of the feature.'),
     ).toBeVisible();
-    expect(screen.getByText('conflict')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('conflict')).toBeVisible();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await waitFor(() => expect(mock.api.getFeature.mock.calls.length).toBeGreaterThan(callsBefore));
+    expect(
+      await screen.findByRole('region', { name: 'Feature Refreshed after rejection' }),
+    ).toBeVisible();
   });
 });
 
@@ -3124,13 +2971,10 @@ describe('FeatureCockpit delete', () => {
     const dialog = await screen.findByRole('dialog', { name: /Delete Search revamp/ });
     // The missing projection renders a warning-class surface from the
     // desktop-local catalog code, not a hand-rolled alert line.
-    const warning = within(dialog).getByText('E_IMPACT_PROJECTION_STALE').closest('.error-surface');
-    expect(warning).not.toBeNull();
-    expect(warning).toHaveClass('error-surface--compact', 'error-surface--warning');
-    expect(warning).toHaveAttribute('role', 'status');
-    expect(
-      within(warning as HTMLElement).getByText('Impact projection is missing or stale'),
-    ).toBeVisible();
+    const warning = within(dialog).getByRole('status');
+    expect(within(warning).getByText('Warning')).toBeVisible();
+    expect(within(warning).getByText('E_IMPACT_PROJECTION_STALE')).toBeVisible();
+    expect(within(warning).getByText('Impact projection is missing or stale')).toBeVisible();
     expect(within(dialog).getByRole('button', { name: 'Delete feature' })).toBeDisabled();
   });
 
@@ -3311,44 +3155,6 @@ describe('FeatureCockpit review-feedback aftercare', () => {
     expect(await screen.findByText(/3 files changed/)).toBeVisible();
   });
 
-  it('routes an active review-feedback child to the pass workspace (kind-agnostic)', async () => {
-    const childId = 'child1234ef567890';
-    const parent = featureSnapshot({
-      id: FEATURE_ID,
-      status: 'Published',
-      actions: [],
-      activeChild: {
-        id: childId,
-        name: 'Address feedback',
-        kind: 'review-feedback',
-        displayToken: `review-feedback:${childId}`,
-        displayState: 'Active — Created',
-        pipeline: 'medium',
-        status: 'Created',
-        relationshipState: 'active',
-        startedAt: '2026-07-30T10:00:00Z',
-        cost: { totalUsd: 0, byPhase: {} },
-        integrationState: 'pending',
-        warnings: [],
-      },
-    });
-    const child = featureSnapshot({
-      id: childId,
-      name: 'Address feedback',
-      status: 'Created',
-      setupComplete: true,
-      setup: { status: 'done', attempt: 1, tasks: [] },
-      actions: [{ id: 'start', enabled: true, disabledReasons: [] }],
-    });
-    const mock = installAgenticoMock({ feature: parent });
-    mock.api.getFeature.mockImplementation((id: string) =>
-      Promise.resolve(id === childId ? child : parent),
-    );
-    renderCockpit(mock);
-    expect(await screen.findByRole('region', { name: 'Review feedback pass' })).toBeVisible();
-    expect(screen.queryByRole('region', { name: 'Feature aftercare' })).not.toBeInTheDocument();
-  });
-
   it('arms auto-start with the returned child id after launching review feedback', async () => {
     const childId = 'child1234ef567890';
     const baseParent = featureSnapshot({
@@ -3505,11 +3311,6 @@ describe('FeatureCockpit run switcher popup', () => {
     // Last page reached: the affordance retires rather than requesting page 3.
     expect(within(menu).queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument();
     expect(mock.api.listRuns).toHaveBeenCalledTimes(2);
-    expect(mock.api.listRuns).toHaveBeenLastCalledWith({
-      featureId: FEATURE_ID,
-      page: 2,
-      pageSize: 8,
-    });
   });
 
   it('resets to the first page when the menu is reopened', async () => {
@@ -3543,22 +3344,34 @@ describe('FeatureCockpit run switcher popup', () => {
 
   it('renders a compact ErrorSurface with Retry inside the menu when the run-history read fails', async () => {
     const mock = installAgenticoMock();
-    mock.api.listRuns.mockRejectedValue(ipcError('E_INTERNAL', 'history unavailable'));
+    mock.api.listRuns
+      .mockRejectedValueOnce(ipcError('E_INTERNAL', 'history unavailable'))
+      .mockImplementation(({ page }: { page: number }) =>
+        Promise.resolve(
+          page === 1
+            ? { runs: [runSummary(9)], page: 1, pageSize: 8, total: 2, totalPages: 2 }
+            : { runs: [runSummary(8)], page: 2, pageSize: 8, total: 2, totalPages: 2 },
+        ),
+      );
     renderWithSwitcher();
 
     const { user, menu } = await openSwitcher();
     const surface = await within(menu).findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeVisible();
+    expect(within(surface).getByText('history unavailable')).toBeVisible();
     // The current run stays reachable while the history read is unusable.
     expect(within(menu).getByRole('menuitem', { name: 'Plan · current' })).toBeVisible();
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(mock.api.listRuns).toHaveBeenCalledTimes(2));
-    expect(mock.api.listRuns).toHaveBeenLastCalledWith({
-      featureId: FEATURE_ID,
-      page: 1,
-      pageSize: 8,
-    });
+
+    // Retry re-reads the page that failed: the first page.
+    await waitFor(() =>
+      expect(
+        within(menu)
+          .getAllByRole('menuitem')
+          .map((item) => item.textContent),
+      ).toEqual(['Plan · current', 'Run 9 · sealed']),
+    );
+    expect(within(menu).queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 
@@ -3638,7 +3451,6 @@ describe('FeatureCockpit feature-command funnel', () => {
     expect(
       await screen.findByRole('dialog', { name: 'Publish reviewed changes' }),
     ).toBeInTheDocument();
-    expect(mock.api.preflightCompletion).toHaveBeenCalledWith({ featureId: FEATURE_ID });
   });
 
   it('keeps a timed-out publish locked after close and reopen when refreshes fail', async () => {

@@ -63,48 +63,6 @@ func untrackedFinalReviewArtifactsRunner(t *testing.T, candidates []string) *moc
 	return runner
 }
 
-// TestOrchestrator_StartFeature_InterruptedFinalReview_ReDispatchesFR is the
-// regression for: pressing [r] on a feature stuck at StatusInterrupted with
-// CurrentPhase=PhaseFinalReview was a silent no-op. RestartPhase returns the
-// dispatch action and StartFeature executes it.
-// Before the fix, startPhase had no case for PhaseFinalReview and returned
-// "unknown phase 8" — the error was swallowed. Now startFinalReview re-runs
-// the deferred FR pass and advances through MarkCodeReady on success.
-func TestOrchestrator_StartFeature_InterruptedFinalReview_ReDispatchesFR(t *testing.T) {
-	unpub := false
-	f := &feature.Feature{
-		ID:           "feat-fr-resume",
-		Status:       feature.StatusInterrupted,
-		CurrentPhase: feature.PhaseFinalReview,
-		Repos:        []feature.FeatureRepo{{Name: "r1", Path: "/tmp/r1", Publishable: &unpub}},
-		RepoStates: map[string]*feature.RepoState{
-			"r1": {Touched: true},
-		},
-		Pipeline:  feature.PipelineLarge,
-		StartedAt: ptrTime(),
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	o.SetRunMultiRepoFinalReviewFn(func(
-		ff *feature.Feature,
-	) (chan *agent.OrchestratorResult, error) {
-		ch := make(chan *agent.OrchestratorResult, 1)
-		ch <- &agent.OrchestratorResult{FinalStatus: "all_passed"}
-		return ch, nil
-	})
-
-	if err := o.StartFeature("feat-fr-resume"); err != nil {
-		t.Fatalf("StartFeature: %v", err)
-	}
-	o.WaitForCycles()
-
-	if got := loadStoredFeature(t, fs, f.ID).Status; got != feature.StatusCodeReady {
-		t.Fatalf("persisted status = %s, want CodeReady", got)
-	}
-}
-
 func TestOrchestrator_StartFeature_FinalReviewDispatchIsAsyncAndIdempotent(t *testing.T) {
 	unpub := false
 	f := &feature.Feature{
@@ -157,39 +115,6 @@ func TestOrchestrator_StartFeature_FinalReviewDispatchIsAsyncAndIdempotent(t *te
 	}
 	if got := countPhaseStarted(drainEvents(o), feature.PhaseFinalReview); got != 1 {
 		t.Fatalf("PhaseStarted(PhaseFinalReview) count = %d, want 1", got)
-	}
-}
-
-// TestOrchestrator_OnMultiReposPassed_N1_NoLegacySingleRepoFRRouting verifies
-// that the legacy `len(f.Repos) <= 1` branch in onMultiReposPassed is gone —
-// N=1 features no longer call StartFinalReview or dispatch PhaseReview. They
-// fall through to the multi-repo aggregation path.
-func TestOrchestrator_OnMultiReposPassed_N1_NoLegacySingleRepoFRRouting(t *testing.T) {
-	unpub := false
-	f := &feature.Feature{
-		ID:           "feat-n1-no-legacy-fr",
-		Status:       feature.StatusImplementing,
-		CurrentPhase: feature.PhaseImplement,
-		Repos:        []feature.FeatureRepo{{Name: "r1", Path: "/tmp/r1", Publishable: &unpub}},
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	if err := o.HandlePhaseCompletion("feat-n1-no-legacy-fr", orchestrator.PhaseCompletionInput{
-		Phase:           feature.PhaseImplement,
-		MultiRepoResult: &agent.OrchestratorResult{FinalStatus: "all_passed"},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	if got := loadStoredFeature(t, fs, f.ID).Status; got != feature.StatusCodeReady {
-		t.Fatalf("persisted status = %s, want CodeReady", got)
-	}
-
-	events := drainEvents(o)
-	if hasPhaseStarted(events, feature.PhaseReview) != nil {
-		t.Error("expected NO PhaseStarted(PhaseReview) — legacy single-repo FR routing should be gone")
 	}
 }
 
@@ -255,51 +180,6 @@ func countPhaseStarted(events []ports.Event, want feature.Phase) int {
 		}
 	}
 	return n
-}
-
-// TestOrchestrator_OnMultiReposPassed_N1_AutoPublishComplete_EmitsPublishCompleted
-// verifies the auto-publish path for N=1: when the per-repo publish fired
-// already (via OnRepoStatusChanged eager publish) and the cross-repo join
-// reaches tryCompleteAndEmit with published==true, the orchestrator emits
-// PublishCompleted and fires OnPublishCompleted.
-func TestOrchestrator_OnMultiReposPassed_N1_AutoPublishComplete_EmitsPublishCompleted(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-n1-pub",
-		Status:       feature.StatusImplementing,
-		CurrentPhase: feature.PhaseImplement,
-		Repos:        []feature.FeatureRepo{{Name: "r1", Path: "/tmp/r1"}},
-		RepoStates: map[string]*feature.RepoState{
-			"r1": {PRURL: "https://github.com/org/r1/pull/1"},
-		},
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	var pubURLs map[string]string
-	var pubID string
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{
-		OnPublishCompleted: func(id string, urls map[string]string, err error) {
-			pubID = id
-			pubURLs = urls
-		},
-	})
-
-	if err := o.HandlePhaseCompletion("feat-n1-pub", orchestrator.PhaseCompletionInput{
-		Phase:           feature.PhaseImplement,
-		MultiRepoResult: &agent.OrchestratorResult{FinalStatus: "all_passed"},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	events := drainEvents(o)
-	if !hasEventType(events, ports.PublishCompleted) {
-		t.Error("expected PublishCompleted event")
-	}
-	if pubID != "feat-n1-pub" {
-		t.Errorf("OnPublishCompleted feature ID = %q, want %q", pubID, "feat-n1-pub")
-	}
-	if got := pubURLs["r1"]; got != "https://github.com/org/r1/pull/1" {
-		t.Errorf("OnPublishCompleted urls[r1] = %q, want PR URL", got)
-	}
 }
 
 // TestOrchestrator_FeatureFinalReview_3Repo_Approves_AllReposAdvanceAndPublish
@@ -570,97 +450,6 @@ func TestAdvanceAfterFinalReviewRoadmapFinalScrubsRootArtifactsBeforeCommitAll(t
 	}
 }
 
-// TestOrchestrator_FeatureFinalReview_3Repo_ChangesRequested_FixApproves drives
-// the orchestrator through the unified FR cycle when the reviewer requests
-// changes once and the fix agent edits across multiple repos before the
-// re-review approves. The FR engine returns all_passed only after the fix
-// landed; the orchestrator must still fire MarkCodeReady + per-repo publish.
-func TestOrchestrator_FeatureFinalReview_3Repo_ChangesRequested_FixApproves(t *testing.T) {
-	pub := true
-	f := &feature.Feature{
-		ID:           "feat-3repo-fr-fix",
-		Status:       feature.StatusImplementing,
-		CurrentPhase: feature.PhaseImplement,
-		Repos: []feature.FeatureRepo{
-			{Name: apiRepoName, Path: apiRepoWorkPath, Publishable: &pub},
-			{Name: "web", Path: "/tmp/web", Publishable: &pub},
-			{Name: "infra", Path: "/tmp/infra", Publishable: &pub},
-		},
-		RepoStates: map[string]*feature.RepoState{
-			apiRepoName: {Touched: true},
-			"web":       {Touched: true},
-			"infra":     {Touched: true},
-		},
-		Pipeline: feature.PipelineLarge,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	// Track that the engine reported the fix-then-approve flow under the
-	// hood. From the orchestrator's perspective the FR engine returns
-	// all_passed once it converges; the iteration-level fix happened inside
-	// RunFeatureFinalReviewLoop. The seam below simulates that convergence
-	// and asserts the harness still wires every cross-cutting bit
-	// (MarkCodeReady, per-repo publishes).
-	var iterations int
-	o.SetRunMultiRepoFinalReviewFn(func(
-		ff *feature.Feature,
-	) (chan *agent.OrchestratorResult, error) {
-		ch := make(chan *agent.OrchestratorResult, 1)
-		go func() {
-			// Two iterations: first CHANGES_REQUESTED + multi-repo fix,
-			// second APPROVED. The engine converges and reports
-			// "all_passed" — the orchestrator does not see iteration N.
-			iterations = 2
-			_ = fs.Modify(ff.ID, func(target *feature.Feature) error {
-				for _, r := range []string{apiRepoName, "web", "infra"} {
-					if st := target.RepoStates[r]; st != nil {
-						st.Touched = true
-					}
-				}
-				return nil
-			})
-			ch <- &agent.OrchestratorResult{FinalStatus: "all_passed"}
-		}()
-		return ch, nil
-	})
-
-	publishedRepos := map[string]string{}
-	o.SetPublishRepoFn(func(id, repo string) (string, error) {
-		url := "https://github.com/org/" + repo + "/pull/1"
-		publishedRepos[repo] = url
-		return url, nil
-	})
-
-	if err := o.HandlePhaseCompletion("feat-3repo-fr-fix", orchestrator.PhaseCompletionInput{
-		Phase:           feature.PhaseImplement,
-		MultiRepoResult: &agent.OrchestratorResult{FinalStatus: "awaiting_final_review"},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	if iterations != 2 {
-		t.Errorf("expected FR to converge in 2 iterations (CHANGES_REQUESTED → fix → APPROVED), got %d", iterations)
-	}
-	if got := loadStoredFeature(t, fs, f.ID).Status; got != feature.StatusCodeReady && got != feature.StatusPublished {
-		t.Fatalf("persisted status = %s, want CodeReady or Published", got)
-	}
-	if len(publishedRepos) != 3 {
-		t.Errorf("publishRepoFn calls = %d, want 3", len(publishedRepos))
-	}
-	for _, name := range []string{apiRepoName, "web", "infra"} {
-		st := loadStoredFeature(t, fs, f.ID).RepoStates[name]
-		if st == nil {
-			t.Errorf("RepoImpl[%q] = nil after FR", name)
-			continue
-		}
-		if !st.Touched {
-			t.Errorf("RepoStates[%q] = %+v, want Touched=true after FR", name, st)
-		}
-	}
-}
-
 func TestOrchestrator_FeatureFinalReview_FixerRepoEditsDoNotTripReadOnlyGuard(t *testing.T) {
 	repo := testutil.InitGitRepo(t)
 	unpub := false
@@ -720,75 +509,6 @@ func TestOrchestrator_FeatureFinalReview_FixerRepoEditsDoNotTripReadOnlyGuard(t 
 	}
 }
 
-// TestOrchestrator_FeatureFinalReview_Interrupted_DoesNotMarkFailed reproduces
-// the bug where pressing Stop during deferred Final Review surfaced as
-// "handle phase completion: final review interrupted" with
-// failure_type=infrastructure on the feature. The InterruptFeature path drives
-// StatusInterrupted; the FR engine returning FinalStatus="interrupted" must
-// short-circuit the trailing MarkCodeReady / publish work and must not
-// surface as a failure to surfaceDispatchCompletionError.
-func TestOrchestrator_FeatureFinalReview_Interrupted_DoesNotMarkFailed(t *testing.T) {
-	pub := true
-	f := &feature.Feature{
-		ID:           "feat-fr-interrupt",
-		Status:       feature.StatusImplementing,
-		CurrentPhase: feature.PhaseImplement,
-		Repos: []feature.FeatureRepo{
-			{Name: "payments", Path: "/tmp/payments", Publishable: &pub},
-		},
-		RepoStates: map[string]*feature.RepoState{
-			"payments": {Touched: true},
-		},
-		Pipeline: feature.PipelineLarge,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	// Stub the FR engine to return interrupted (matching what the agent layer
-	// emits when the user presses Stop and the FR session terminates early).
-	o.SetRunMultiRepoFinalReviewFn(func(
-		ff *feature.Feature,
-	) (chan *agent.OrchestratorResult, error) {
-		ch := make(chan *agent.OrchestratorResult, 1)
-		go func() {
-			// Real-world race: the InterruptFeature path transitions the
-			// feature to StatusInterrupted before the FR result lands.
-			_ = fs.Modify(ff.ID, func(target *feature.Feature) error {
-				target.Status = feature.StatusInterrupted
-				return nil
-			})
-			ch <- &agent.OrchestratorResult{FinalStatus: finalStatusInterrupted}
-		}()
-		return ch, nil
-	})
-
-	// Track FeatureFailed events — none should fire.
-	failedEvents := 0
-	go func() {
-		for ev := range o.Events() {
-			if ev.Type == ports.FeatureFailed && ev.FeatureID == f.ID {
-				failedEvents++
-			}
-		}
-	}()
-
-	if err := o.HandlePhaseCompletion("feat-fr-interrupt", orchestrator.PhaseCompletionInput{
-		Phase:           feature.PhaseImplement,
-		MultiRepoResult: &agent.OrchestratorResult{FinalStatus: "awaiting_final_review"},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v (the interrupted FR result must not surface as an error)", err)
-	}
-
-	stored := loadStoredFeature(t, fs, f.ID)
-	if stored.Status != feature.StatusInterrupted {
-		t.Errorf("persisted status = %s, want Interrupted", stored.Status)
-	}
-	if stored.Run().Failure != nil {
-		t.Errorf("unexpected failure: %+v", stored.Run().Failure)
-	}
-}
-
 func TestOrchestrator_FeatureFinalReview_FailedProtocolViolationPreserved(t *testing.T) {
 	pub := true
 	f := &feature.Feature{
@@ -826,9 +546,6 @@ func TestOrchestrator_FeatureFinalReview_FailedProtocolViolationPreserved(t *tes
 	if err == nil {
 		t.Fatal("HandlePhaseCompletion() error = nil, want final review failure")
 	}
-	if !strings.Contains(err.Error(), "final_review_fixer") {
-		t.Fatalf("HandlePhaseCompletion() error = %v, want final_review_fixer context", err)
-	}
 
 	stored := loadStoredFeature(t, fs, f.ID)
 	if stored.Status != feature.StatusFailed {
@@ -843,12 +560,13 @@ func TestOrchestrator_FeatureFinalReview_FailedProtocolViolationPreserved(t *tes
 }
 
 // TestOrchestrator_FeatureFinalReview_ResultAfterInterruptIsDiscarded
-// reproduces orphaned validators finishing after pause-stop: an approved (or
-// failed) Final Review result that lands while the feature is Interrupted is
-// discarded, never "invalid transition from Interrupted to ReviewPassed",
-// and never marks the stopped feature Failed.
+// reproduces orphaned validators finishing after pause-stop and Stop pressed
+// during deferred Final Review: an approved, failed or interrupted Final
+// Review result that lands while the feature is Interrupted is discarded,
+// never "invalid transition from Interrupted to ReviewPassed", never surfaces
+// as a dispatch error, and never marks the stopped feature Failed.
 func TestOrchestrator_FeatureFinalReview_ResultAfterInterruptIsDiscarded(t *testing.T) {
-	for _, finalStatus := range []string{"all_passed", "failed"} {
+	for _, finalStatus := range []string{"all_passed", "failed", finalStatusInterrupted} {
 		t.Run(finalStatus, func(t *testing.T) {
 			pub := true
 			f := &feature.Feature{

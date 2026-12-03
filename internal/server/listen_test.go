@@ -16,10 +16,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -213,32 +216,53 @@ func TestStartRejectsBusyListenAddr(t *testing.T) {
 	}
 }
 
+// startPinnedLoopback starts a server pinned to an explicit 127.0.0.1 port
+// without reserving that port first. Reserving 127.0.0.1:0, closing it and
+// rebinding leaves a window in which any concurrent bind to 127.0.0.1:0 can
+// be handed the same port. Candidates come from below the default ephemeral
+// ranges that OS-assigned ports use (Linux 32768+, macOS 49152+), and a
+// candidate that is already bound is skipped.
+func startPinnedLoopback(t *testing.T) (*RuntimeServer, int) {
+	t.Helper()
+	const attempts = 20
+	for range attempts {
+		port := 20000 + rand.IntN(12000)
+		srv, err := Start(context.Background(), Options{
+			AllowUnauthenticated: true,
+			HandlerOptions:       HandlerOptions{AuthToken: "token"},
+			ListenAddr:           "127.0.0.1:" + strconv.Itoa(port),
+		})
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_ = srv.Close(ctx)
+		})
+		return srv, port
+	}
+	t.Fatalf("Start() found every candidate loopback port in use after %d attempts", attempts)
+	return nil, 0
+}
+
 // TestStartHonorsExplicitLoopbackPin binds a named loopback address and
-// confirms the advertised base URL matches it.
+// confirms the server binds, reports and advertises exactly that address
+// under the loopback policy, with no wildcard bind.
 func TestStartHonorsExplicitLoopbackPin(t *testing.T) {
 	t.Parallel()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("net.Listen() error = %v", err)
+	srv, port := startPinnedLoopback(t)
+	if got := srv.BindHost(); got != "127.0.0.1" {
+		t.Fatalf("BindHost() = %q; want %q", got, "127.0.0.1")
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-
-	srv, err := Start(context.Background(), Options{
-		AllowUnauthenticated: true,
-		HandlerOptions:       HandlerOptions{AuthToken: "token"},
-		ListenAddr:           "127.0.0.1:" + strconv.Itoa(port),
-	})
-	if err != nil {
-		t.Fatalf("Start() error = %v", err)
+	if got := srv.Port(); got != port {
+		t.Fatalf("Port() = %d; want the pinned port %d", got, port)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = srv.Close(ctx)
-	})
-	if !strings.HasSuffix(srv.BaseURL(), ":"+strconv.Itoa(port)) {
-		t.Fatalf("BaseURL() = %q; want port %d", srv.BaseURL(), port)
+	if want := "http://127.0.0.1:" + strconv.Itoa(port); srv.BaseURL() != want {
+		t.Fatalf("BaseURL() = %q; want %q", srv.BaseURL(), want)
 	}
 	if srv.RuntimePolicy() != CompatibilityRuntimePolicy {
 		t.Fatalf("RuntimePolicy() = %q; want %q", srv.RuntimePolicy(), CompatibilityRuntimePolicy)

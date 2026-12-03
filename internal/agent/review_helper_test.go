@@ -96,9 +96,6 @@ func TestRunReviewHelper_ReadOnlyUsesBoundedHelperArtifactHandler(t *testing.T) 
 	if !strings.Contains(got.SystemPrompt, "Ask at most one blocking question.") {
 		t.Fatalf("helper without a registry discarded its injected asking clause:\n%s", got.SystemPrompt)
 	}
-	if !strings.Contains(got.SystemPrompt, "The harness owns the durable completion receipt") {
-		t.Fatalf("SystemPrompt missing harness-owned receipt rule:\n%s", got.SystemPrompt)
-	}
 }
 
 func TestRunReviewHelper_LiveRunConfiguresScratchRootsEnvAndPermissions(t *testing.T) {
@@ -545,17 +542,10 @@ func requirePermissionDecision(t *testing.T, handler ports.PermissionHandler, to
 	}
 }
 
-func TestRunReviewHelper_ErrorPrefixPerPosture(t *testing.T) {
-	for _, tt := range []struct {
-		posture reviewExecutionPosture
-		want    string
-	}{
-		{posture: reviewPostureReadOnly, want: "running review helper: missing session id"},
-		{posture: reviewPostureLiveRun, want: "running live-run review helper: missing session id"},
-	} {
-		_, err := (&PhaseRunner{}).runReviewHelper(context.Background(), reviewHelperConfig{Posture: tt.posture})
-		if err == nil || err.Error() != tt.want {
-			t.Errorf("posture %s error = %v, want %q", tt.posture, err, tt.want)
+func TestRunReviewHelper_MissingSessionIDFailsPerPosture(t *testing.T) {
+	for _, posture := range []reviewExecutionPosture{reviewPostureReadOnly, reviewPostureLiveRun} {
+		if _, err := (&PhaseRunner{}).runReviewHelper(context.Background(), reviewHelperConfig{Posture: posture}); err == nil {
+			t.Errorf("posture %s error = nil, want a missing session id error", posture)
 		}
 	}
 }

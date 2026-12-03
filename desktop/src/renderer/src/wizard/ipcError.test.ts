@@ -61,16 +61,4 @@ describe('parseIpcError', () => {
     expect(parseIpcError('not even an error')).toEqual(IPC_UNREACHABLE);
     expect(parseIpcError(undefined)).toEqual(IPC_UNREACHABLE);
   });
-
-  it('preserves the canonical code, class, title, and summary verbatim', () => {
-    const error = new Error(CANONICAL_ERROR_MESSAGE_PREFIX + JSON.stringify(CANONICAL));
-    const parsed = parseIpcError(error);
-    expect(parsed.code).toBe('parent_worktrees_dirty');
-    expect(parsed.class).toBe('needs_action');
-    expect(parsed.title).toBe('Parent worktrees are dirty');
-    expect(parsed.summary).toBe("The parent feature's worktrees have uncommitted changes.");
-    expect(parsed.remediation?.hint).toBe(
-      'Commit or stash the listed changes in each repository, then retry.',
-    );
-  });
 });

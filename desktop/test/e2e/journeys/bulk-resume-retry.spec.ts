@@ -15,13 +15,12 @@ limitations under the License.
 */
 
 /**
- * Bulk resume/retry journey: fresh preview, sequential partial outcomes,
- * stale eligibility, stop-after-current cancellation, and safe retry
- * against the packaged app and real bundled server.
+ * Bulk resume/retry journey: fresh preview, sequential dispatch, and the
+ * fresh-preview retry against the packaged app and real bundled server.
  *
  * Seeds multiple features in interrupted/failed states so the bulk preview
- * has eligible rows, then exercises the sequential queue with cancellation
- * and fresh retry.
+ * has eligible rows, then runs the sequential queue to completion.
+ * Cancel-after-current is covered by BulkPreviewPanel's renderer tests.
  */
 import { expect, test, type TestInfo } from '@playwright/test';
 import { closeApp, createFeatureViaForm, launchApp, type AppHandle } from '../helpers/app';
@@ -137,14 +136,7 @@ test('bulk resume/retry: fresh preview, sequential dispatch, cancellation, and s
     expect(eligibleCount).toBeGreaterThanOrEqual(3);
     transcript.step(`fresh preview loaded with ${eligibleCount} eligible feature(s)`);
 
-    const excludedSection = bulkPanel.locator('.bulk-preview__excluded');
-    if (await excludedSection.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      const excludedRows = excludedSection.locator('.bulk-preview__row');
-      const excludedCount = await excludedRows.count();
-      transcript.step(`preview shows ${excludedCount} excluded feature(s) with disabled reasons`);
-    }
-
-    transcript.section('Run queue with cancellation');
+    transcript.section('Run queue');
     const runButton = bulkPanel.getByRole('button', { name: /^Run / });
     await expect(runButton).toBeEnabled({ timeout: 5_000 });
     await runButton.click();
@@ -152,34 +144,14 @@ test('bulk resume/retry: fresh preview, sequential dispatch, cancellation, and s
     await expect(progressSection).toBeVisible({ timeout: 15_000 });
     transcript.step('queue dispatch started');
 
-    const cancelButton = progressSection.getByRole('button', { name: 'Cancel after current' });
-    if (await cancelButton.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      // Best-effort: the queue may complete (detaching the button) mid-click.
-      const clicked = await cancelButton
-        .click({ timeout: 5_000 })
-        .then(() => true)
-        .catch(() => false);
-      transcript.step(
-        clicked
-          ? 'clicked Cancel after current — remaining rows should be marked not started'
-          : 'queue completed before the cancellation click could land',
-      );
-    }
-
     await expect(progressSection.locator('.bulk-preview__progress-text')).toContainText(
-      /Queue complete|Cancelled after current/,
+      /Queue complete/,
       {
         timeout: 60_000,
       },
     );
     const finalCounts = await bulkPanel.locator('.bulk-preview__counts').textContent();
     transcript.step(`queue complete — final outcomes: ${finalCounts?.trim() ?? 'none'}`);
-
-    const notStartedRows = bulkPanel.locator('.bulk-preview__row[data-outcome="not-started"]');
-    const notStartedCount = await notStartedRows.count();
-    if (notStartedCount > 0) {
-      transcript.step(`${notStartedCount} row(s) marked not started after cancellation`);
-    }
 
     const retryButton = progressSection.getByRole('button', { name: 'Fresh preview' });
     await expect(retryButton).toBeVisible({ timeout: 5_000 });

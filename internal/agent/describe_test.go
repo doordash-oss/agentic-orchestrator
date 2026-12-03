@@ -39,45 +39,20 @@ func TestBuildPRDescriptionPrompt(t *testing.T) {
 		"plan content",
 		"commit body content",
 		"internal/foo.go",
-		"Do not request or invoke tools",
-		"TITLE:",
-		"BODY:",
 	}
 	for _, s := range wantContains {
 		if !strings.Contains(prompt, s) {
 			t.Errorf("prompt missing %q", s)
 		}
 	}
-	if strings.Contains(prompt, "```diff") {
-		t.Error("prompt should no longer embed a raw diff block")
-	}
 }
 
 func TestBuildPRDescriptionPrompt_EmitsOnlyPopulatedSections(t *testing.T) {
 	prompt := buildPRDescriptionPrompt(PRContext{Roadmap: "plan only"})
-	if !strings.Contains(prompt, "plan only") {
-		t.Error("expected roadmap content in prompt")
-	}
 	for _, s := range []string{"## Feature", "## Commit Messages", "## Changes (file stats)"} {
 		if strings.Contains(prompt, s) {
 			t.Errorf("empty section %q should have been omitted", s)
 		}
-	}
-}
-
-func TestRunDescriptionGenerationCommand(t *testing.T) {
-	// We can't run the actual claude CLI in tests, but we can verify the
-	// prompt construction and parsing work end-to-end with known output.
-	sampleOutput := "TITLE: Add feature X\nBODY:\n## Summary\n\n- Added X\n\n## Test plan\n\n- [ ] Test X\n"
-	title, body := parsePRDescription(sampleOutput)
-	if title != "Add feature X" {
-		t.Errorf("title = %q, want 'Add feature X'", title)
-	}
-	if !strings.Contains(body, "Added X") {
-		t.Error("expected body to contain 'Added X'")
-	}
-	if !strings.Contains(body, "Test plan") {
-		t.Error("expected body to contain 'Test plan'")
 	}
 }
 

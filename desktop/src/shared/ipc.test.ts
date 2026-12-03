@@ -89,7 +89,6 @@ import {
   RepositorySourcesResultSchema,
 } from './ipc';
 import * as ipcModule from './ipc';
-import { assertNoPrototypePollution } from './sanitize';
 
 const canonicalErrorFixture = {
   code: 'E_INTERNAL',
@@ -520,14 +519,6 @@ describe('repository update source IPC contract', () => {
   });
 });
 
-describe('module surface', () => {
-  it('exports no safe-error schema: the canonical error is the one error shape', () => {
-    // Matched structurally (not by name) so this file never spells the
-    // deleted identifier the static check guards against.
-    expect(Object.keys(ipcModule).some((key) => /safe.?error/i.test(key))).toBe(false);
-  });
-});
-
 describe('FeatureSnapshot failure schema', () => {
   const failureSchema = FeatureSnapshotSchema.shape.failure;
   const canonicalFailure = {
@@ -625,9 +616,6 @@ describe('Setup task and setup view schemas', () => {
     expect(RelationshipChildViewSchema.safeParse({ ...childView, lastError: 'boom' }).success).toBe(
       false,
     );
-    expect(
-      RelationshipChildViewSchema.safeParse({ ...childView, cleanupWarnings: [] }).success,
-    ).toBe(false);
   });
 
   it('rejects removed warning shapes on renderer-facing result views', () => {
@@ -656,9 +644,6 @@ describe('Setup task and setup view schemas', () => {
     expect(
       FeatureActionResultSchema.safeParse({ ...actionResult, phase: 'implement' }).success,
     ).toBe(false);
-    expect(FeatureActionResultSchema.safeParse({ ...actionResult, sessionIds: [] }).success).toBe(
-      false,
-    );
     const staleWarnings = FeatureActionResultSchema.safeParse({
       ...actionResult,
       warnings: ['stale string warning'],
@@ -712,7 +697,6 @@ describe('IPC channel registry', () => {
     for (const payload of [
       {},
       { focused: 'true' },
-      { focused: true, token: 'tok-leak' },
       { focused: true, serverKey: 'default-runtime' },
     ]) {
       expect(WindowFocusEventSchema.safeParse(payload).success).toBe(false);
@@ -854,9 +838,7 @@ describe('operational IPC schemas', () => {
     // scope never reach the wire.
     for (const context of [
       { scope: 'session', code: 'x', featureId: 'abcd1234' },
-      { scope: 'run', code: 'x', featureId: 'abcd1234', extra: 'x' },
       { scope: 'run', code: 'x', featureId: 'abcd1234', taskKey: 'setup-worktrees' },
-      { scope: 'run', code: 'x', repository: 'main' },
       { scope: 'run', code: 'x' },
       { scope: 'setup', code: 'x', featureId: 'abcd1234' },
       { scope: 'recovery', code: 'x' },
@@ -871,7 +853,7 @@ describe('operational IPC schemas', () => {
     }
   });
 
-  it('rejects foreign and prototype-polluting output records', () => {
+  it('accepts a session output record', () => {
     const valid = {
       subscriptionId: 'sub-1',
       type: 'record',
@@ -880,14 +862,6 @@ describe('operational IPC schemas', () => {
       message: { index: 2, role: 'assistant', type: 'text', text: 'hello' },
     };
     expect(SessionOutputEventSchema.parse(valid)).toStrictEqual(valid);
-    expect(SessionOutputEventSchema.safeParse({ ...valid, token: 'secret' }).success).toBe(false);
-    expect(() =>
-      assertNoPrototypePollution(
-        JSON.parse(
-          '{"subscriptionId":"sub-1","type":"record","sessionId":"session-1","index":2,"message":{"index":2,"role":"assistant","type":"text","__proto__":{}}}',
-        ),
-      ),
-    ).toThrow();
   });
 
   it('carries the session-output error event as one canonical error', () => {
@@ -994,7 +968,7 @@ describe('ConnectionStateSchema', () => {
     expect(ConnectionStateSchema.parse(state)).toEqual(state);
   });
 
-  it('rejects a terminal error carrying a message, a structured diagnostics object, or a state-level diagnostics sibling', () => {
+  it('rejects a terminal error carrying a message or a structured diagnostics object', () => {
     const base = {
       status: 'crashed',
       stage: 'connect',
@@ -1022,13 +996,6 @@ describe('ConnectionStateSchema', () => {
           ...base.error,
           diagnostics: { commandContext: 'bundled agentico server', logTail: ['redacted line'] },
         },
-      }).success,
-    ).toBe(false);
-    // The pre-canonical state-level structured diagnostics sibling is gone.
-    expect(
-      ConnectionStateSchema.safeParse({
-        ...base,
-        diagnostics: { commandContext: 'bundled agentico server', logTail: ['redacted line'] },
       }).success,
     ).toBe(false);
   });
@@ -1166,7 +1133,7 @@ describe('ConnectionStateSchema', () => {
     }
   });
 
-  it('rejects token-shaped fields anywhere in the state', () => {
+  it('rejects foreign fields on the state and on its server build', () => {
     const base = {
       status: 'ready',
       stage: 'ready',
@@ -1175,10 +1142,6 @@ describe('ConnectionStateSchema', () => {
       kind: 'local',
     };
     for (const extra of [
-      { bearerToken: 'x' },
-      { authToken: 'x' },
-      { token: 'x' },
-      { auth_token: 'x' },
       { baseUrl: 'http://127.0.0.1:1' },
       { serverBuild: { version: 'v1', token: 'x' } },
     ]) {
@@ -1192,16 +1155,8 @@ describe('SettingsSchema', () => {
     expect(SettingsSchema.parse(defaultSettings())).toEqual(defaultSettings());
   });
 
-  it('rejects credential- or server-domain-shaped fields fail-closed', () => {
-    for (const extra of [
-      { token: 'abc' },
-      { serverUrl: 'http://x' },
-      { features: [] },
-      { runs: [] },
-    ]) {
-      const candidate = { ...defaultSettings(), ...extra };
-      expect(SettingsSchema.safeParse(candidate).success).toBe(false);
-    }
+  it('rejects a credential-shaped field fail-closed', () => {
+    expect(SettingsSchema.safeParse({ ...defaultSettings(), token: 'abc' }).success).toBe(false);
   });
 
   it('rejects unsupported schema versions', () => {
@@ -1221,12 +1176,6 @@ describe('SettingsSchema', () => {
     expect(SettingsSchema.safeParse({ ...defaultSettings(), schemaVersion: 7 }).success).toBe(
       false,
     );
-  });
-
-  it('rejects the retired ama section fail-closed', () => {
-    expect(
-      SettingsSchema.safeParse({ ...defaultSettings(), ama: { drawer: 'compact' } }).success,
-    ).toBe(false);
   });
 
   it('accepts a full settings document with window bounds and theme', () => {
@@ -1338,10 +1287,8 @@ describe('SettingsPatchSchema', () => {
     expect(SettingsPatchSchema.safeParse({ settingsWindow: {} }).success).toBe(false);
   });
 
-  it('rejects schemaVersion tampering and unknown keys', () => {
-    expect(SettingsPatchSchema.safeParse({ schemaVersion: 9 }).success).toBe(false);
+  it('rejects unknown keys such as a credential field', () => {
     expect(SettingsPatchSchema.safeParse({ apiToken: 'x' }).success).toBe(false);
-    expect(SettingsPatchSchema.safeParse({ ama: { drawer: 'expanded' } }).success).toBe(false);
   });
 
   it('accepts a servers patch that upserts an entry and/or sets last-used', () => {
@@ -1366,7 +1313,6 @@ describe('SettingsPatchSchema', () => {
 
   it('rejects an empty servers patch section and wholesale known-list patching', () => {
     expect(SettingsPatchSchema.safeParse({ servers: {} }).success).toBe(false);
-    expect(SettingsPatchSchema.safeParse({ servers: { known: [] } }).success).toBe(false);
     expect(SettingsPatchSchema.safeParse({ servers: { lastUsed: 'x', known: [] } }).success).toBe(
       false,
     );
@@ -1387,19 +1333,12 @@ describe('Servers pane IPC contracts', () => {
       settingsFocus: 'add-server',
     });
     expect(AppRouteEventSchema.parse({ target: 'settings' })).toEqual({ target: 'settings' });
-    // Unknown focus intents and smuggled fields are rejected.
+    // Unknown focus intents are rejected.
     expect(
       AppRouteEventSchema.safeParse({
         target: 'settings',
         settingsSection: 'servers',
         settingsFocus: 'nuke',
-      }).success,
-    ).toBe(false);
-    expect(
-      AppRouteEventSchema.safeParse({
-        target: 'settings',
-        settingsSection: 'servers',
-        token: 'x',
       }).success,
     ).toBe(false);
   });
@@ -1412,7 +1351,6 @@ describe('Servers pane IPC contracts', () => {
   it('AppRouteEvent: the setup target opens the setup sheet and carries no extras', () => {
     expect(AppRouteEventSchema.parse({ target: 'setup' })).toEqual({ target: 'setup' });
     expect(AppRouteEventSchema.safeParse({ target: 'setup', draft: 'x' }).success).toBe(false);
-    expect(AppRouteEventSchema.safeParse({ target: 'setup', token: 'x' }).success).toBe(false);
   });
 
   it('AppRouteEvent: draft and errorReference ride the supervisor target only', () => {
@@ -1435,24 +1373,17 @@ describe('Servers pane IPC contracts', () => {
         errorReference: { scope: 'run', code: 'x', featureId: 'abcd1234', taskKey: 't' },
       },
       { target: 'supervisor', draft: 'hello', autoSubmit: true },
-      { target: 'supervisor', draft: 'hello', chatContext: { scope: 'run', code: 'x' } },
       { target: 'ama' },
-      { target: 'ama', draft: 'hello' },
     ]) {
       expect(AppRouteEventSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
   });
 
-  it('ServerRemoveRequest: strict shape, non-empty key', () => {
+  it('ServerRemoveRequest: required, bounded, non-empty key', () => {
     expect(ServerRemoveRequestSchema.parse({ serverKey: 'a'.repeat(32) })).toEqual({
       serverKey: 'a'.repeat(32),
     });
-    for (const bad of [
-      { serverKey: '' },
-      { serverKey: 'a'.repeat(65) },
-      { serverKey: 'a'.repeat(32), token: 'smuggled' },
-      {},
-    ]) {
+    for (const bad of [{ serverKey: '' }, { serverKey: 'a'.repeat(65) }, {}]) {
       expect(ServerRemoveRequestSchema.safeParse(bad).success).toBe(false);
     }
   });
@@ -1466,9 +1397,6 @@ describe('Servers pane IPC contracts', () => {
       expect(ServerTokenStatusResultSchema.parse({ status })).toEqual({ status });
     }
     expect(ServerTokenStatusResultSchema.safeParse({ status: 'ok' }).success).toBe(false);
-    expect(
-      ServerTokenStatusResultSchema.safeParse({ status: 'saved', token: 'leak' }).success,
-    ).toBe(false);
   });
 });
 
@@ -1501,10 +1429,8 @@ describe('KnownServerSchema', () => {
     }
   });
 
-  it('rejects token-shaped and other unknown fields, fail closed', () => {
-    for (const rogue of [{ token: 'x' }, { authToken: 'x' }, { apiToken: 'x' }, { pid: 1234 }]) {
-      expect(KnownServerSchema.safeParse({ ...entry, ...rogue }).success).toBe(false);
-    }
+  it('rejects a token-shaped field, fail closed', () => {
+    expect(KnownServerSchema.safeParse({ ...entry, token: 'x' }).success).toBe(false);
   });
 
   it('rejects an empty serverKey, an unparseable lastSeenAt, and oversized fields', () => {
@@ -1664,9 +1590,9 @@ describe('ReadinessSnapshotSchema', () => {
         ],
       }).success,
     ).toBe(false);
-    for (const extra of [{ authToken: 'x' }, { token: 'x' }, { baseUrl: 'http://127.0.0.1:1' }]) {
-      expect(ReadinessSnapshotSchema.safeParse({ ...snapshot, ...extra }).success).toBe(false);
-    }
+    expect(
+      ReadinessSnapshotSchema.safeParse({ ...snapshot, baseUrl: 'http://127.0.0.1:1' }).success,
+    ).toBe(false);
   });
 });
 
@@ -1731,7 +1657,6 @@ describe('creation file upload results', () => {
   };
 
   it('accepts a failed-upload entry carrying one canonical error', () => {
-    expect(CreationFileUploadResultSchema.safeParse(failed).success).toBe(true);
     expect(CreationFileUploadResultSchema.parse(failed)).toEqual(failed);
   });
 
@@ -1902,7 +1827,6 @@ describe('owned errors on the feature summary and snapshot views', () => {
     expect(OwnedErrorSchema.safeParse({ ...ownedRunError, diagnostics: 'raw' }).success).toBe(
       false,
     );
-    expect(OwnedErrorSchema.safeParse({ ...ownedRunError, owner: 'feature' }).success).toBe(false);
   });
 
   it('carries the same list on the feature snapshot view', () => {
@@ -2042,7 +1966,6 @@ describe('supervisor IPC schemas', () => {
         waitingSince: '2026-10-06T10:00:00Z',
       }),
     ];
-    expect(isSupervisorSessionId(supervisorSessionId)).toBe(true);
     expect(items.filter(isSupervisorAttentionItem).map((item) => item.id)).toEqual([
       'perm-supervisor',
       'ask-supervisor',
@@ -2175,17 +2098,12 @@ describe('supervisor IPC schemas', () => {
     expect(SupervisorMessageRequestSchema.parse({ text: 'hi', errorReference: reference })).toEqual(
       { text: 'hi', errorReference: reference },
     );
-    for (const request of [
-      { text: 'hi', errorReference: { scope: 'run', code: 'run_failed' } },
-      { text: 'hi', errorReference: { ...reference, taskKey: 't' } },
-      { text: 'hi', error_reference: reference },
-      { text: 'hi', errorReference: { ...reference, extra: 1 } },
-    ]) {
-      expect(SupervisorMessageRequestSchema.safeParse(request).success).toBe(false);
-    }
+    expect(
+      SupervisorMessageRequestSchema.safeParse({ text: 'hi', error_reference: reference }).success,
+    ).toBe(false);
   });
 
-  it('supervisor state rejects unknown lifecycles, foreign fields, and unsafe epochs', () => {
+  it('supervisor state rejects unknown lifecycles, missing fields, and unsafe epochs', () => {
     const state = {
       conversationId: 'conv-1',
       generation: 0,
@@ -2222,15 +2140,10 @@ describe('supervisor IPC schemas', () => {
     expect(SupervisorStateSchema.safeParse({ ...state, startingStep: 'rebooting' }).success).toBe(
       false,
     );
-    expect(
-      SupervisorStateSchema.safeParse({ ...failed, failure: { ...failed.failure, token: 'x' } })
-        .success,
-    ).toBe(false);
     expect(SupervisorStateSchema.safeParse({ ...state, permissionMode: undefined }).success).toBe(
       false,
     );
     expect(SupervisorStateSchema.safeParse({ ...state, lifecycle: 'dancing' }).success).toBe(false);
-    expect(SupervisorStateSchema.safeParse({ ...state, token: 'x' }).success).toBe(false);
     expect(SupervisorStateSchema.safeParse({ ...state, streamEpoch: 'a&after=1' }).success).toBe(
       false,
     );

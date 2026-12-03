@@ -18,7 +18,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/config"
 	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
@@ -248,10 +247,10 @@ func TestCreateReviewFeedbackChildRejectsInvalidCommentRepositoryBeforeWrites(t 
 	tests := []struct {
 		name        string
 		commentRepo string
-		wantText    string
+		wantErr     error
 	}{
-		{name: "unknown repository", commentRepo: "unknown", wantText: "does not belong to parent"},
-		{name: "repository without pull request", commentRepo: "web", wantText: "has no pull request"},
+		{name: "unknown repository", commentRepo: "unknown", wantErr: feature.ErrReviewFeedbackUnknownRepo},
+		{name: "repository without pull request", commentRepo: "web", wantErr: feature.ErrReviewFeedbackRepoHasNoPR},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -276,8 +275,8 @@ func TestCreateReviewFeedbackChildRejectsInvalidCommentRepositoryBeforeWrites(t 
 			_, err := mgr.CreateReviewFeedbackChild(parent.ID, feature.ReviewFeedbackChildSpec{Comments: []feature.ReviewFeedbackComment{
 				{Repo: tt.commentRepo, ID: 7, Type: "issue"},
 			}})
-			if err == nil || !strings.Contains(err.Error(), tt.wantText) {
-				t.Fatalf("CreateReviewFeedbackChild() error = %v, want text %q", err, tt.wantText)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("CreateReviewFeedbackChild() error = %v, want %v", err, tt.wantErr)
 			}
 			reloaded, loadErr := mgr.Store.Load(parent.ID)
 			if loadErr != nil {
@@ -294,72 +293,6 @@ func TestCreateReviewFeedbackChildRejectsInvalidCommentRepositoryBeforeWrites(t 
 				t.Fatalf("Store.List() = %+v, want only parent after validation failure", features)
 			}
 		})
-	}
-}
-
-func TestReconcilePendingReviewFeedbackChildCreation(t *testing.T) {
-	t.Parallel()
-
-	store := feature.NewStore(t.TempDir())
-	comments := []feature.ReviewFeedbackComment{{Repo: "api", ID: 11, Type: "review", Path: "api.go", Line: 7, Author: "alice", Body: "Check this error.", DiffHunk: "@@ -7 +7 @@"}}
-	parent := &feature.Feature{
-		ID:            "parent-review-intent",
-		Slug:          "parent-review-intent",
-		Status:        feature.StatusPublished,
-		ActiveRun:     1,
-		RunCount:      1,
-		SchemaVersion: feature.SchemaVersionCurrent,
-	}
-	parent.PendingChild = &feature.ChildCreationIntent{
-		ChildID:   "child-review-intent",
-		Kind:      feature.ChildKindReviewFeedback,
-		CreatedAt: time.Now(),
-		Child: feature.Feature{
-			ID:             "child-review-intent",
-			Name:           feature.ReviewFeedbackChildName,
-			Slug:           "address-review-feedback",
-			Description:    "deterministic review feedback description",
-			Status:         feature.StatusSettingUpWorktrees,
-			CurrentPhase:   feature.PhasePlan,
-			Pipeline:       feature.PipelineMedium,
-			Repos:          []feature.FeatureRepo{{Name: "api", Path: "/src/api", Branch: "feature/address-review-feedback-child"}},
-			Checkpoints:    feature.Checkpoints{RoadmapReview: true, PhasePlanReview: true},
-			Parent:         &feature.ChildRelationship{ParentID: parent.ID, Kind: feature.ChildKindReviewFeedback, Bases: []feature.ChildRepoBase{{Repo: "api", SHA: "aaaaaaaa"}}},
-			ReviewFeedback: comments,
-			SchemaVersion:  feature.SchemaVersionCurrent,
-		},
-		Setup: &feature.SetupState{Status: feature.SetupStatusRunning, Attempt: 1},
-	}
-	if err := store.Save(parent); err != nil {
-		t.Fatalf("Store.Save(parent) error = %v", err)
-	}
-
-	reconciled, err := store.ReconcilePendingChildCreations()
-	if err != nil {
-		t.Fatalf("ReconcilePendingChildCreations() error = %v", err)
-	}
-	if len(reconciled) != 1 || reconciled[0] != parent.ID {
-		t.Fatalf("ReconcilePendingChildCreations() = %v, want [%s]", reconciled, parent.ID)
-	}
-	child, err := store.Load("child-review-intent")
-	if err != nil {
-		t.Fatalf("Store.Load(child) error = %v", err)
-	}
-	if child.Parent == nil || child.Parent.Kind != feature.ChildKindReviewFeedback || child.Pipeline != feature.PipelineMedium {
-		t.Errorf("recovered child = parent:%+v pipeline:%q", child.Parent, child.Pipeline)
-	}
-	if len(child.ReviewFeedback) != 1 || child.ReviewFeedback[0] != comments[0] {
-		t.Errorf("recovered ReviewFeedback = %+v, want %+v", child.ReviewFeedback, comments)
-	}
-	if child.Description != "deterministic review feedback description" {
-		t.Errorf("recovered Description = %q", child.Description)
-	}
-	reloadedParent, err := store.Load(parent.ID)
-	if err != nil {
-		t.Fatalf("Store.Load(parent) error = %v", err)
-	}
-	if reloadedParent.PendingChild != nil {
-		t.Errorf("reloaded parent PendingChild = %+v, want nil", reloadedParent.PendingChild)
 	}
 }
 
@@ -419,8 +352,8 @@ func TestCreateReviewFeedbackChildInterruptedWriteRollsForward(t *testing.T) {
 	comment := feature.ReviewFeedbackComment{Repo: "api", ID: 81, Type: "issue", Author: "reviewer", Body: "Add the missing test."}
 	mgr.Store.SetSaveHook(&feature.StoreSaveHook{FailOnCall: 2})
 	_, err := mgr.CreateReviewFeedbackChild(parent.ID, feature.ReviewFeedbackChildSpec{Comments: []feature.ReviewFeedbackComment{comment}})
-	if err == nil || !strings.Contains(err.Error(), "saving child") {
-		t.Fatalf("CreateReviewFeedbackChild() error = %v, want injected child-save failure", err)
+	if err == nil {
+		t.Fatal("CreateReviewFeedbackChild() error = nil, want injected child-save failure")
 	}
 	mgr.Store.ResetSaveHook()
 

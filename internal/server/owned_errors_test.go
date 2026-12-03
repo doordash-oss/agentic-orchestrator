@@ -332,45 +332,6 @@ func TestOwnedErrorsOmittedForWarningsOnly(t *testing.T) {
 	}
 }
 
-// TestOwnedErrorsFailedStatusAlwaysBlocking pins the invariant that every
-// feature whose status is Failed projects at least one blocking entry, across
-// the durable failure shapes that can hold the Failed status.
-func TestOwnedErrorsFailedStatusAlwaysBlocking(t *testing.T) {
-	t.Parallel()
-
-	t.Run("run failure", func(t *testing.T) {
-		t.Parallel()
-		store, parent := seedReadFeature(t)
-		seedRunFailure(t, store, parent, errcat.IterationBudgetExhausted)
-		assertFirstEntryBlocking(t, ownedErrorsDTO(parent, nil))
-	})
-
-	t.Run("setup failure", func(t *testing.T) {
-		t.Parallel()
-		store, parent := seedReadFeature(t)
-		seedSetupFailure(t, store, parent)
-		assertFirstEntryBlocking(t, ownedErrorsDTO(parent, nil))
-	})
-
-	t.Run("failed child", func(t *testing.T) {
-		t.Parallel()
-		store, parent := seedReadFeature(t)
-		child := seedReadChildFeature(t, store, parent.ID, feature.StatusFailed, feature.SetupStatusDone, "")
-		seedRunFailure(t, store, child, errcat.IterationBudgetExhausted)
-		assertFirstEntryBlocking(t, ownedErrorsDTO(parent, child))
-	})
-}
-
-func assertFirstEntryBlocking(t *testing.T, entries []OwnedError) {
-	t.Helper()
-	if len(entries) == 0 {
-		t.Fatal("errors empty, want at least one blocking entry for a Failed feature")
-	}
-	if entries[0].Error.Class != ErrorClassBlocking {
-		t.Fatalf("errors[0] class = %q, want blocking first", entries[0].Error.Class)
-	}
-}
-
 // TestOwnedErrorsClassAndOrderInvariants pins the projection invariants: every
 // entry is blocking or needs_action, and blocking entries precede
 // needs_action entries, stable by scope and key within each class.

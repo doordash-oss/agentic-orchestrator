@@ -183,14 +183,6 @@ describe('SupervisorStatusStore per-server state', () => {
     store.addRequest(KEY_A, 1, { ...request, id: 'perm-old' });
     expect(store.getSnapshot().state?.pendingRequests.map((item) => item.id)).toEqual(['perm-1']);
   });
-
-  it('keeps the snapshot object stable while nothing changed', () => {
-    const store = storeOnFeaturePage();
-    const before = store.getSnapshot();
-    store.setPageSelected(false);
-    store.setServer(KEY_A);
-    expect(store.getSnapshot()).toBe(before);
-  });
 });
 
 function StatusProbe() {

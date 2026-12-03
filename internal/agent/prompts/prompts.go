@@ -60,21 +60,16 @@ const (
 	TemplatePhasePlanRevisionUser        templateKey = "phase_plan_revision.user"
 	TemplatePRDescriptionUser            templateKey = "pr_description.user"
 	TemplateResearchFromQuestionsUser    templateKey = "research_from_questions.user"
-	templateReviewUser                   templateKey = "review.user"
 	TemplateReviewRoundUser              templateKey = "review_round.user"
 	TemplateImplementReviewUser          templateKey = "implement_review.user"
 	TemplateRoadmapUser                  templateKey = "roadmap.user"
 	TemplateRoadmapRevisionUser          templateKey = "roadmap_revision.user"
-	templateScoutUser                    templateKey = "scout.user"
-	templateSummaryUser                  templateKey = "summary.user"
 	templateSupervisorSystem             templateKey = "supervisor.system"
 	TemplateSystem                       templateKey = "system"
 	TemplateValidateSpecializedUser      templateKey = "validate_specialized.user"
 
 	// Partials rendered directly from Go.
-	TemplateAutonomousInquireness templateKey = "autonomous_inquireness"
-	TemplateGrillMeInquireness    templateKey = "grillme_inquireness"
-	TemplateVisualReferences      templateKey = "visual_references"
+	TemplateVisualReferences templateKey = "visual_references"
 )
 
 // render executes the keyed template against data and returns the result.

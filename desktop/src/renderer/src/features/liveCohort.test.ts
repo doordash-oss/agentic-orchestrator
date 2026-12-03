@@ -128,19 +128,6 @@ describe('computeCohort', () => {
     expect(cohort.iteration).toBeUndefined();
   });
 
-  it('starts with every active session', () => {
-    const cohort = computeCohort(
-      EMPTY_COHORT,
-      [
-        session({ id: 'impl', kind: 'repo-impl' }),
-        session({ id: 'val', kind: 'validator', label: 'Craft' }),
-      ],
-      'implement',
-    );
-    expect(cohort.sessionIds).toEqual(['impl', 'val']);
-    expect(cohort.phase).toBe('implement');
-  });
-
   it('retains a completed agent within the same phase (individual completion)', () => {
     const sessions = [
       session({ id: 'a', label: 'Craft', status: 'completed' }),

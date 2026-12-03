@@ -28,15 +28,11 @@ type MockProvider struct {
 	Models       []string
 	CLIDetected  bool
 	CommandArgs  []string
-	CommandEnv   []string
 	Protocol     *MockProtocol
 	Hint         string
 
 	// AskingQuestionsClause
 	QuestionsClause string
-
-	// ContextWindowForModel
-	ContextWindow int
 
 	// ModelCatalog / discovery
 	Catalog []llm.ModelInfo
@@ -58,12 +54,8 @@ type MockProvider struct {
 	VersionInfoErr    error
 	MinVer            [3]int
 
-	// EnvVars
-	EnvVarsExclude []string
-
 	// Call tracking
 	BuildCommandCalls []BuildCommandCall
-	NewProtocolCalls  int
 }
 
 // BuildCommandCall records arguments passed to BuildCommand.
@@ -90,11 +82,10 @@ func (p *MockProvider) AvailableModels() []string { return p.Models }
 
 func (p *MockProvider) BuildCommand(opts llm.CommandBuildOpts) ([]string, []string, error) {
 	p.BuildCommandCalls = append(p.BuildCommandCalls, BuildCommandCall{Opts: opts})
-	return p.CommandArgs, p.CommandEnv, nil
+	return p.CommandArgs, nil, nil
 }
 
 func (p *MockProvider) NewProtocol(opts llm.ProtocolOpts) llm.Protocol {
-	p.NewProtocolCalls++
 	if p.Protocol != nil {
 		return p.Protocol
 	}
@@ -110,7 +101,7 @@ func (p *MockProvider) VersionInfo() (string, error) {
 
 func (p *MockProvider) MinVersion() [3]int { return p.MinVer }
 
-func (p *MockProvider) EnvVarsToExclude() []string { return p.EnvVarsExclude }
+func (p *MockProvider) EnvVarsToExclude() []string { return nil }
 
 // --- AskingQuestionsClause ---
 
@@ -118,7 +109,7 @@ func (p *MockProvider) AskingQuestionsClause() string { return p.QuestionsClause
 
 // --- ContextWindowForModel ---
 
-func (p *MockProvider) ContextWindowForModel(model string) int { return p.ContextWindow }
+func (p *MockProvider) ContextWindowForModel(model string) int { return 0 }
 
 // --- Catalog, discovery, readiness and review ranking ---
 

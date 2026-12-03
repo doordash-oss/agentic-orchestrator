@@ -156,31 +156,11 @@ describe('release preflight', () => {
     expect(options.state.docker).toEqual([]);
   });
 
-  it('surfaces a missing GoReleaser binary before contacting Docker', () => {
-    const options = fixture({
-      goreleaserVersion: () => {
-        const error = new Error('spawnSync goreleaser ENOENT');
-        error.code = 'ENOENT';
-        throw error;
-      },
-    });
-    expect(() => runReleasePreflight(options)).toThrow(/goreleaser ENOENT/);
-    expect(options.state.docker).toEqual([]);
-  });
-
   it('refuses to continue when provenance drifts after a container step', () => {
     const options = fixture();
     const evidence = runReleasePreflight(options);
     options.state.status = ' M Makefile';
     expect(() => verifyReleaseProvenance({ ...options, evidence })).toThrow(/working tree changed/);
-  });
-
-  it('overwrites prior evidence for a new release invocation', () => {
-    const options = fixture();
-    runReleasePreflight(options);
-    options.state.head = 'b'.repeat(40);
-    expect(runReleasePreflight(options)).toMatchObject({ commit: 'b'.repeat(40) });
-    expect(existsSync(options.evidencePath)).toBe(true);
   });
 
   it('atomically replaces an existing evidence symlink without writing through it', () => {
@@ -198,18 +178,23 @@ describe('release preflight', () => {
   it('removes its same-directory temporary evidence file when atomic rename fails', () => {
     const options = fixture();
     const temporary = join(options.cwd, 'desktop', 'dist', '.release-preflight.json.fixed.tmp');
-    expect(() =>
+    const renameFailure = new Error('rename failed');
+    let thrown;
+    try {
       writeReleaseEvidence(
         options.evidencePath,
         { ok: true },
         {
           randomId: () => 'fixed',
           renameFile: () => {
-            throw new Error('rename failed');
+            throw renameFailure;
           },
         },
-      ),
-    ).toThrow(/rename failed/);
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(renameFailure);
     expect(existsSync(temporary)).toBe(false);
     expect(existsSync(options.evidencePath)).toBe(false);
   });

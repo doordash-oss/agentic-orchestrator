@@ -41,7 +41,6 @@ type MockProtocol struct {
 	mu             sync.Mutex
 	stdin          io.Writer
 	sessionID      string
-	initialized    bool
 	msgIndex       int
 	closeCalled    bool
 	interruptCalls int
@@ -62,7 +61,6 @@ func (p *MockProtocol) SetStdin(w io.Writer) {
 func (p *MockProtocol) Handshake(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.initialized = true
 
 	// Write a line per message to stdin so the subprocess (cat) echoes them
 	// to stdout, causing readMessages to call ParseLine for each line.
@@ -151,13 +149,6 @@ func (p *MockProtocol) Close() error {
 	defer p.mu.Unlock()
 	p.closeCalled = true
 	return nil
-}
-
-// Initialized returns whether Handshake was called.
-func (p *MockProtocol) Initialized() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.initialized
 }
 
 // MessageIndex returns how many messages have been delivered via ParseLine.

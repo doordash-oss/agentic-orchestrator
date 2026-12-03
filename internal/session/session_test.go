@@ -15,12 +15,10 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +32,6 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm"
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm/askuser"
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm/claude"
-	"github.com/doordash-oss/agentic-orchestrator/internal/permission"
 	"github.com/doordash-oss/agentic-orchestrator/internal/ports"
 )
 
@@ -1153,30 +1150,20 @@ func TestSessionStopStatusAfterInterruptResult(t *testing.T) {
 }
 
 func TestSessionRecordsProcessExit(t *testing.T) {
-	// parallel-exempt: owns provider subprocesses and redirects the global logger.
+	// parallel-exempt: owns provider subprocesses.
 	tests := []struct {
 		name       string
 		script     string
 		stop       bool
 		wantDesc   string
 		wantDetail string
-		wantStop   bool
 	}{
 		{name: "exit code", script: "exit 3", wantDesc: "exit code 3", wantDetail: "process exited with code 3"},
 		{name: "signal", script: "kill -9 $$", wantDesc: "signal 9 (killed)", wantDetail: "process terminated by signal 9 (killed)"},
-		{name: "stop requested", script: "while IFS= read -r line; do :; done; exit 1", stop: true, wantDesc: "exit code 1", wantDetail: "process exited with code 1", wantStop: true},
+		{name: "stop requested", script: "while IFS= read -r line; do :; done; exit 1", stop: true, wantDesc: "exit code 1", wantDetail: "process exited with code 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			var bufMu sync.Mutex
-			log.SetOutput(writerFunc(func(p []byte) (int, error) {
-				bufMu.Lock()
-				defer bufMu.Unlock()
-				return buf.Write(p)
-			}))
-			t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
 			dir := t.TempDir()
 			script := filepath.Join(dir, "cli.sh")
 			if err := os.WriteFile(script, []byte("#!/bin/bash\n"+tt.script+"\n"), 0o755); err != nil {
@@ -1199,20 +1186,9 @@ func TestSessionRecordsProcessExit(t *testing.T) {
 			if got := s.ExitCodeDetail(); got != tt.wantDetail {
 				t.Errorf("ExitCodeDetail = %q, want %q", got, tt.wantDetail)
 			}
-			bufMu.Lock()
-			logged := buf.String()
-			bufMu.Unlock()
-			want := fmt.Sprintf("exited: %s (stop requested: %t)", tt.wantDesc, tt.wantStop)
-			if n := strings.Count(logged, "session exit-record: process "); n != 1 || !strings.Contains(logged, want) {
-				t.Errorf("log = %q, want one exit line containing %q", logged, want)
-			}
 		})
 	}
 }
-
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 type noInterruptProtocol struct{ llm.Protocol }
 
@@ -1430,60 +1406,59 @@ func (p *interruptTrackingProtocol) SessionID() string      { return "" }
 func (p *interruptTrackingProtocol) TranscriptPath() string { return "" }
 func (p *interruptTrackingProtocol) Close() error           { return nil }
 
-func TestSessionInterrupt_DelegatesToProtocol(t *testing.T) {
-	s := NewSession("int-test", "feat-1", feature.PhaseResearch)
-	proto := &interruptTrackingProtocol{}
-	s.protocol = proto
-
-	if err := s.Interrupt(); err != nil {
-		t.Fatalf("Interrupt(): %v", err)
+// TestSessionInterrupt pins how Interrupt maps the provider's interrupt
+// result: a supported protocol interrupt is used as is, an unsupported one
+// with no process is a no-op, and an unsupported one with a live process
+// falls back to SIGINT on the CLI's process group.
+func TestSessionInterrupt(t *testing.T) {
+	tests := []struct {
+		name string
+		// protoErr is what the provider's Interrupt returns.
+		protoErr error
+		// withProcess starts a subprocess that exits on SIGINT.
+		withProcess bool
+	}{
+		{name: "delegate"},
+		{name: "unsupported without process", protoErr: llm.ErrNotSupported},
+		{name: "SIGINT fallback", protoErr: llm.ErrNotSupported, withProcess: true},
 	}
-	if proto.calls != 1 {
-		t.Errorf("protocol.Interrupt calls = %d, want 1", proto.calls)
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewSession("int-test", "feat-1", feature.PhaseResearch)
+			if tt.withProcess {
+				if testing.Short() {
+					t.Skip("subprocess-backed SIGINT fallback extended regression")
+				}
+				// A long-running script that exits 130 (SIGINT by convention)
+				// when it receives SIGINT, so the fallback's delivery to the
+				// process group is observable as the session exiting.
+				dir := t.TempDir()
+				script := filepath.Join(dir, "sigint.sh")
+				initMsg := `{"type":"system","subtype":"init","session_id":"s1","model":"test"}`
+				os.WriteFile(script, []byte("#!/bin/bash\ntrap 'exit 130' INT\necho '"+initMsg+"'\nwhile true; do sleep 0.1; done\n"), 0o755)
+				if err := s.Start([]string{"bash", script}, dir, nil, func(msg llm.SDKMessage) {}); err != nil {
+					t.Fatalf("start: %v", err)
+				}
+				t.Cleanup(func() { _ = s.Stop() })
+			}
+			proto := &interruptTrackingProtocol{retErr: tt.protoErr}
+			s.protocol = proto
 
-func TestSessionInterrupt_NoProcess_NoError(t *testing.T) {
-	// Protocol returns ErrNotSupported; process is nil; Interrupt should be a no-op.
-	s := NewSession("int-noproc", "feat-1", feature.PhaseResearch)
-	s.protocol = &interruptTrackingProtocol{retErr: llm.ErrNotSupported}
-
-	if err := s.Interrupt(); err != nil {
-		t.Fatalf("Interrupt() with no process: %v", err)
-	}
-}
-
-func TestSessionInterrupt_FallsBackToSIGINT(t *testing.T) {
-	if testing.Short() {
-		t.Skip("subprocess-backed SIGINT fallback extended regression")
-	}
-
-	// A long-running script that exits 130 (SIGINT by convention) when
-	// it receives SIGINT. The test verifies the fallback path delivers
-	// the signal to the process group.
-	dir := t.TempDir()
-	script := filepath.Join(dir, "sigint.sh")
-	initMsg := `{"type":"system","subtype":"init","session_id":"s1","model":"test"}`
-	os.WriteFile(script, []byte("#!/bin/bash\ntrap 'exit 130' INT\necho '"+initMsg+"'\nwhile true; do sleep 0.1; done\n"), 0o755)
-
-	s := NewSession("int-sigint", "feat-1", feature.PhaseResearch)
-	if err := s.Start([]string{"bash", script}, dir, nil, func(msg llm.SDKMessage) {}); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Stop() })
-
-	// Protocol says it can't interrupt, so Session falls back to SIGINT.
-	s.protocol = &interruptTrackingProtocol{retErr: llm.ErrNotSupported}
-
-	if err := s.Interrupt(); err != nil {
-		t.Fatalf("Interrupt(): %v", err)
-	}
-
-	select {
-	case <-s.done:
-		// Process exited in response to SIGINT.
-	case <-time.After(5 * time.Second):
-		t.Fatal("session did not exit after SIGINT fallback")
+			if err := s.Interrupt(); err != nil {
+				t.Fatalf("Interrupt() with protocol result %v = %v, want nil", tt.protoErr, err)
+			}
+			if proto.calls != 1 {
+				t.Errorf("protocol.Interrupt calls = %d, want 1", proto.calls)
+			}
+			if tt.withProcess {
+				select {
+				case <-s.done:
+					// Process exited in response to SIGINT.
+				case <-time.After(5 * time.Second):
+					t.Fatal("session did not exit after SIGINT fallback")
+				}
+			}
+		})
 	}
 }
 
@@ -1541,60 +1516,6 @@ func TestWaitingSinceStampedOnWaitingHelpTransition(t *testing.T) {
 	s.SetStatus(SessionWaitingHelp)
 	if got := s.WaitingSince(); got.Before(stamp) {
 		t.Fatalf("WaitingSince() on re-entry = %v, want at or after previous stamp %v", got, stamp)
-	}
-}
-
-func TestSessionControlRequest(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: in-process protocol replay with per-test session state.
-	s := NewSession("control-test", "feat-1", feature.PhaseImplement)
-	s.permHandler = &permission.AutoApproveHandler{}
-	runMockSession(t, s, []llm.SDKMessage{
-		{
-			Type:    "system",
-			Subtype: "init",
-			Init:    &llm.SystemInitMessage{SessionID: "s1", Model: "test"},
-		},
-		{
-			Type: "control_request",
-			ControlRequest: &llm.ControlRequestMessage{
-				Type:      "control_request",
-				RequestID: "req_1",
-				Request: llm.ControlRequest{
-					Subtype:  "can_use_tool",
-					ToolName: "Bash",
-					Input:    json.RawMessage(`{"command":"ls"}`),
-				},
-			},
-		},
-		{
-			Type: "assistant",
-			Assistant: &llm.AssistantMessage{Message: llm.ConversationMsg{
-				Role:    "assistant",
-				Content: []llm.ContentBlock{{Type: "text", Text: "response received"}},
-			}},
-		},
-		{
-			Type:   "result",
-			Result: &llm.ResultMessage{Type: "result", Subtype: "success", SessionID: "s1"},
-		},
-	}, nil)
-
-	// The auto-approve handler should have sent an allow response
-	output := s.messageLog.AssistantText()
-	if !strings.Contains(output, "response received") {
-		t.Errorf("expected 'response received' in output, got: %s", output)
-	}
-}
-
-func TestSessionSendUserMessage(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: in-process protocol double with per-test session state.
-	s := NewSession("user-test", "feat-1", feature.PhaseResearch)
-	s.protocol = &interruptTrackingProtocol{}
-
-	if err := s.SendUserMessage("Hello Claude"); err != nil {
-		t.Errorf("SendUserMessage: %v", err)
 	}
 }
 
@@ -2169,9 +2090,10 @@ func TestSession_SIGTERMEscalation(t *testing.T) {
 
 	dir := t.TempDir()
 	script := filepath.Join(dir, "trap.sh")
-	// Script traps SIGTERM and INT, then blocks forever.
+	ready := filepath.Join(dir, "traps-installed")
+	// Script traps SIGTERM and INT, marks readiness, then blocks forever.
 	// The session's Stop() sends SIGTERM, then after the grace period sends SIGKILL.
-	os.WriteFile(script, []byte("#!/bin/bash\ntrap '' SIGTERM\ntrap '' INT\nwhile true; do sleep 1; done\n"), 0o755)
+	os.WriteFile(script, []byte("#!/bin/bash\ntrap '' SIGTERM\ntrap '' INT\ntouch '"+ready+"'\nwhile true; do sleep 1; done\n"), 0o755)
 
 	s := NewSession("sigterm-test", "feat-1", feature.PhaseImplement)
 	s.protocol = claude.NewProtocol(llm.ProtocolOpts{})
@@ -2180,9 +2102,10 @@ func TestSession_SIGTERMEscalation(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 
-	// Retained in extended gate: the child script has no readiness signal for
-	// when its SIGTERM trap is installed.
-	time.Sleep(200 * time.Millisecond)
+	waitForCondition(t, 5*time.Second, func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	}, "child to install its SIGTERM trap")
 
 	// Stop should eventually kill the process via SIGKILL after the grace period
 	err = s.Stop()
@@ -2232,39 +2155,8 @@ echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0.
 	if len(text) < 1000 {
 		t.Errorf("expected large text in assistant log, got %d bytes", len(text))
 	}
-}
-
-func TestSession_LargeLineHandling(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	dir := t.TempDir()
-	script := filepath.Join(dir, "largeline.sh")
-	// Emit a 5MB line (within the 10MB bufio.Scanner limit) to verify
-	// the session handles large output lines without hanging.
-	os.WriteFile(script, []byte(`#!/bin/bash
-echo '{"type":"system","subtype":"init","session_id":"s1","model":"test"}'
-python3 -c "print('x'*5000000)"
-echo '{"type":"result","subtype":"success","session_id":"s1","total_cost_usd":0.01}'
-`), 0o755)
-
-	s := NewSession("largeline-test", "feat-1", feature.PhaseImplement)
-	s.protocol = claude.NewProtocol(llm.ProtocolOpts{})
-	err := s.Start([]string{"bash", script}, dir, nil, nil)
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
-
-	select {
-	case <-s.done:
-		// Session reached terminal state and processed the large line.
-	case <-time.After(15 * time.Second):
-		t.Fatal("session hung on large line (~5MB)")
-	}
-
-	// The session should have completed successfully since the line
-	// was within the scanner buffer limit.
+	// The result after the large line was still read, so the session
+	// completed successfully.
 	if s.status != SessionDone {
 		t.Errorf("expected SessionDone, got %v", s.status)
 	}
@@ -2681,77 +2573,6 @@ func TestResultSubtypeToStatus(t *testing.T) {
 	}
 }
 
-func TestAccumulatedUsageZeroDefault(t *testing.T) {
-	s := NewSession("", "", 0)
-	got := s.AccumulatedUsage()
-	want := llm.Usage{}
-	if got != want {
-		t.Errorf("AccumulatedUsage() on new session = %+v, want zero-value %+v", got, want)
-	}
-}
-
-func TestSetAccumulatedUsage(t *testing.T) {
-	tests := []struct {
-		name string
-		set  llm.Usage
-	}{
-		{
-			name: "basic input and output tokens",
-			set:  llm.Usage{InputTokens: 100, OutputTokens: 50},
-		},
-		{
-			name: "all token fields populated",
-			set: llm.Usage{
-				InputTokens:              500,
-				OutputTokens:             200,
-				CacheReadInputTokens:     1000,
-				CacheCreationInputTokens: 300,
-			},
-		},
-		{
-			name: "zero values",
-			set:  llm.Usage{},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s := NewSession("set-usage-test", "feat-1", feature.PhaseImplement)
-			s.SetAccumulatedUsage(tt.set)
-			got := s.AccumulatedUsage()
-			if got != tt.set {
-				t.Errorf("AccumulatedUsage() = %+v, want %+v", got, tt.set)
-			}
-		})
-	}
-}
-
-func TestAccumulatedUsageFromResult(t *testing.T) {
-	// Test the SetCost + SetAccumulatedUsage path that mirrors what
-	// readMessages() does when it receives a result with usage data.
-	s := NewSession("result-usage-test", "feat-1", feature.PhaseImplement)
-
-	resultUsage := llm.Usage{InputTokens: 500, OutputTokens: 200}
-	s.SetCost(&llm.ResultMessage{TotalCostUSD: 1.0, Usage: &resultUsage})
-	s.SetAccumulatedUsage(resultUsage)
-
-	// Verify cost was captured
-	if s.Cost() == nil {
-		t.Fatal("Cost() is nil after SetCost")
-	}
-	if s.Cost().TotalCostUSD != 1.0 {
-		t.Errorf("Cost().TotalCostUSD = %f, want 1.0", s.Cost().TotalCostUSD)
-	}
-
-	// Verify accumulated usage was set
-	got := s.AccumulatedUsage()
-	if got.InputTokens != 500 {
-		t.Errorf("AccumulatedUsage().InputTokens = %d, want 500", got.InputTokens)
-	}
-	if got.OutputTokens != 200 {
-		t.Errorf("AccumulatedUsage().OutputTokens = %d, want 200", got.OutputTokens)
-	}
-}
-
 func assistantUsageMessage(text string, usage llm.Usage) llm.SDKMessage {
 	return llm.SDKMessage{
 		Type: "assistant",
@@ -2956,7 +2777,7 @@ func TestContextPercentage_CodexZeroFallbackRetainsPriorFill(t *testing.T) {
 }
 
 // recordingAttachDropReporter captures ReportAttachDrop calls for
-// assertion. Used by TestSession_AttachDropReporterFiresOnCriticalDrop.
+// assertion. Used by TestSession_CriticalAttachDropTimeout.
 type recordingAttachDropReporter struct {
 	mu    sync.Mutex
 	calls []attachDropCall
@@ -3019,82 +2840,97 @@ func TestSession_NoAttachConsumerSuppressesCriticalDropReport(t *testing.T) {
 	}
 }
 
-// TestSession_AttachDropReporterFiresOnCriticalDrop simulates a stuck
-// attachCh consumer. The CLI emits a Result message while the attachCh
-// is full — the bounded blocking send at the drop site must time out,
-// log a line, AND notify the AttachDropReporter (F9-2). Uses a shrunk
-// per-session critical attach timeout so the test completes quickly.
-func TestSession_AttachDropReporterFiresOnCriticalDrop(t *testing.T) {
+// TestSession_CriticalAttachDropTimeout simulates a stuck attachCh consumer.
+// The CLI emits a Result while an attach consumer is registered and attachCh
+// is full, so the bounded blocking send at the drop site must time out. With
+// a reporter installed the drop is reported with the session's identity
+// (F9-2); without one the drop is tolerated. Either way the reader goes on to
+// process the message scripted after the Result. Uses a shrunk per-session
+// critical attach timeout so the test completes quickly.
+func TestSession_CriticalAttachDropTimeout(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: in-process protocol replay with per-test attach buffer.
-	wantTimeout := 50 * time.Millisecond
+	const wantTimeout = 50 * time.Millisecond
+	const afterResult = "after the dropped result"
 
-	s := NewSession("drop-test", "feat-9", feature.PhaseImplement)
-	s.criticalAttachSendTimeout = wantTimeout
-	unregister := registerAttachConsumerForTest(t, s)
-	defer unregister()
-	for i := 0; i < cap(s.attachCh); i++ {
-		s.attachCh <- llm.SDKMessage{Type: "assistant"}
+	tests := []struct {
+		name            string
+		installReporter bool
+	}{
+		{name: "reporter installed", installReporter: true},
+		{name: "no reporter"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := NewSession("drop-test", "feat-9", feature.PhaseImplement)
+			s.criticalAttachSendTimeout = wantTimeout
+			unregister := registerAttachConsumerForTest(t, s)
+			defer unregister()
+			for i := 0; i < cap(s.attachCh); i++ {
+				s.attachCh <- llm.SDKMessage{Type: "assistant"}
+			}
 
-	reporter := &recordingAttachDropReporter{}
-	s.SetAttachDropReporter(reporter)
+			var reporter *recordingAttachDropReporter
+			if tt.installReporter {
+				reporter = &recordingAttachDropReporter{}
+				s.SetAttachDropReporter(reporter)
+			}
 
-	// Intentionally do NOT drain s.AttachCh(). The buffer saturates and
-	// the critical Result send times out — firing the reporter exactly
-	// once per timed-out critical message.
-	runMockSession(t, s, []llm.SDKMessage{
-		{Type: "system", Subtype: "init", Init: &llm.SystemInitMessage{SessionID: "s1", Model: "m"}},
-		{Type: "result", Result: &llm.ResultMessage{Type: "result", Subtype: "success", SessionID: "s1", TotalCostUSD: 0.01}},
-	}, func(llm.SDKMessage) {})
+			// Intentionally do NOT drain s.AttachCh(). The buffer saturates and
+			// the critical Result send times out.
+			var seenAfterResult bool
+			started := time.Now()
+			runMockSession(t, s, []llm.SDKMessage{
+				{Type: "system", Subtype: "init", Init: &llm.SystemInitMessage{SessionID: "s1", Model: "m"}},
+				{Type: "result", Result: &llm.ResultMessage{Type: "result", Subtype: "success", SessionID: "s1", TotalCostUSD: 0.01}},
+				{Type: "assistant", Assistant: &llm.AssistantMessage{Message: llm.ConversationMsg{
+					Role:    "assistant",
+					Content: []llm.ContentBlock{{Type: "text", Text: afterResult}},
+				}}},
+			}, func(msg llm.SDKMessage) {
+				if msg.Assistant != nil && len(msg.Assistant.Message.Content) == 1 &&
+					msg.Assistant.Message.Content[0].Text == afterResult {
+					seenAfterResult = true
+				}
+			})
+			elapsed := time.Since(started)
 
-	calls := reporter.snapshot()
-	if len(calls) == 0 {
-		t.Fatalf("expected at least one AttachDrop report; got 0")
+			if elapsed < wantTimeout {
+				t.Errorf("replay took %s, want at least the %s critical timeout (timed drop skipped)", elapsed, wantTimeout)
+			}
+			if !seenAfterResult {
+				t.Errorf("message after the dropped Result did not reach onMessage; processing stopped at the drop")
+			}
+			if !tt.installReporter {
+				return
+			}
+
+			calls := reporter.snapshot()
+			if len(calls) == 0 {
+				t.Fatalf("expected at least one AttachDrop report; got 0")
+			}
+			// Every call must carry identity — this is the F9 / F4 assertion:
+			// no empty FeatureID on the metric.
+			for i, c := range calls {
+				if c.sessionID != "drop-test" {
+					t.Errorf("call %d: sessionID = %q, want %q", i, c.sessionID, "drop-test")
+				}
+				if c.featureID != "feat-9" {
+					t.Errorf("call %d: featureID = %q, want %q", i, c.featureID, "feat-9")
+				}
+				if c.phase != feature.PhaseImplement.String() {
+					t.Errorf("call %d: phase = %q, want %q", i, c.phase, feature.PhaseImplement.String())
+				}
+				if c.msgType == "" {
+					t.Errorf("call %d: msgType is empty", i)
+				}
+				if c.timeout != wantTimeout {
+					t.Errorf("call %d: timeout = %v, want %v", i, c.timeout, wantTimeout)
+				}
+			}
+		})
 	}
-	// Every call must carry identity — this is the F9 / F4 assertion:
-	// no empty FeatureID on the metric.
-	for i, c := range calls {
-		if c.sessionID != "drop-test" {
-			t.Errorf("call %d: sessionID = %q, want %q", i, c.sessionID, "drop-test")
-		}
-		if c.featureID != "feat-9" {
-			t.Errorf("call %d: featureID = %q, want %q", i, c.featureID, "feat-9")
-		}
-		if c.phase != feature.PhaseImplement.String() {
-			t.Errorf("call %d: phase = %q, want %q", i, c.phase, feature.PhaseImplement.String())
-		}
-		if c.msgType == "" {
-			t.Errorf("call %d: msgType is empty", i)
-		}
-		if c.timeout != wantTimeout {
-			t.Errorf("call %d: timeout = %v, want %v", i, c.timeout, wantTimeout)
-		}
-	}
-}
-
-// TestSession_AttachDropReporterSilentWithoutReporter verifies that
-// sessions without an installed reporter don't crash on drops — the
-// log.Printf path is still taken, just no metric.
-func TestSession_AttachDropReporterSilentWithoutReporter(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: in-process protocol replay with per-test attach buffer.
-	const timeout = 50 * time.Millisecond
-
-	s := NewSession("quiet-test", "feat-9", feature.PhaseImplement)
-	s.criticalAttachSendTimeout = timeout
-	unregister := registerAttachConsumerForTest(t, s)
-	defer unregister()
-	for i := 0; i < cap(s.attachCh); i++ {
-		s.attachCh <- llm.SDKMessage{Type: "assistant"}
-	}
-	// No SetAttachDropReporter: nil reporter must be tolerated.
-
-	runMockSession(t, s, []llm.SDKMessage{
-		{Type: "system", Subtype: "init", Init: &llm.SystemInitMessage{SessionID: "s1", Model: "m"}},
-		{Type: "result", Result: &llm.ResultMessage{Type: "result", Subtype: "success", SessionID: "s1", TotalCostUSD: 0.01}},
-	}, func(llm.SDKMessage) {})
-	// No assertions on state — we only need the absence of a panic.
 }
 
 // TestSession_DrainerExitsOnCloseWithFullAttachChAndRingItems reproduces

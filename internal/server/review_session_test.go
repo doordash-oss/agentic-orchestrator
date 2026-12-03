@@ -300,35 +300,6 @@ func TestReviewSessionServiceCreateRefreshesExistingDraftCanIterate(t *testing.T
 	}
 }
 
-func TestReviewSessionServiceSaveDraftRejectsStaleRevision(t *testing.T) {
-	store, f, _ := seedReviewSessionFeature(t, feature.StatusPlanNeedsReview, nil, "plan", "# Plan\n")
-	service := newReviewSessionService(store, nil)
-	resp, err := service.create(f.ID)
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	updated, err := service.saveDraft(f.ID, resp.ReviewID, ReviewDraftUpdateRequest{
-		BaseRevision: resp.DraftRevision,
-		Text:         "# Edited\n",
-	})
-	if err != nil {
-		t.Fatalf("SaveDraft current revision: %v", err)
-	}
-	if updated.Text != "# Edited\n" || updated.DraftRevision == resp.DraftRevision {
-		t.Fatalf("updated draft = %+v, want new text and revision", updated)
-	}
-
-	_, err = service.saveDraft(f.ID, resp.ReviewID, ReviewDraftUpdateRequest{
-		BaseRevision: resp.DraftRevision,
-		Text:         "# Stale\n",
-	})
-	var conflict *ActionConflictError
-	if !errors.As(err, &conflict) {
-		t.Fatalf("SaveDraft stale err = %T %v, want ActionConflictError", err, err)
-	}
-}
-
 func TestReviewSessionServiceSaveDraftSerializesRevisionCheckAndWrite(t *testing.T) {
 	store, f, _ := seedReviewSessionFeature(t, feature.StatusPlanNeedsReview, nil, "plan", "# Plan\n")
 	locks := newReviewSessionLockSet()

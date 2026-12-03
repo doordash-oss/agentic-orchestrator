@@ -16,8 +16,6 @@ package feature
 
 import (
 	"testing"
-
-	"github.com/doordash-oss/agentic-orchestrator/internal/config"
 )
 
 func TestPipelineProfileIsValid(t *testing.T) {
@@ -129,25 +127,6 @@ func TestShouldSkipPlanValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.profile.ShouldSkipPlanValidation(); got != tt.want {
 				t.Errorf("%s.ShouldSkipPlanValidation() = %v, want %v", tt.profile, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestShouldSkipFinalReview(t *testing.T) {
-	tests := []struct {
-		name    string
-		profile PipelineProfile
-		want    bool
-	}{
-		{"medium does not skip final review", PipelineMedium, false},
-		{"large does not skip final review", PipelineLarge, false},
-		{"moonshot does not skip final review", PipelineMoonshot, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.profile.ShouldSkipFinalReview(); got != tt.want {
-				t.Errorf("%s.ShouldSkipFinalReview() = %v, want %v", tt.profile, got, tt.want)
 			}
 		})
 	}
@@ -267,44 +246,6 @@ func TestProjectGatesNormalizeCheckpointsForPersistence(t *testing.T) {
 	}
 }
 
-func TestPipelineProfileFilterCheckpoints(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	allTrue := Checkpoints{
-		InquiryReview:   true,
-		ResearchReview:  true,
-		DesignReview:    true,
-		RoadmapReview:   true,
-		PhasePlanReview: true,
-		ManualPublish:   true,
-	}
-	allGates := Checkpoints{
-		InquiryReview:   true,
-		ResearchReview:  true,
-		DesignReview:    true,
-		RoadmapReview:   true,
-		PhasePlanReview: true,
-		ManualPublish:   true,
-	}
-	tests := []struct {
-		name    string
-		profile PipelineProfile
-		want    Checkpoints
-	}{
-		{"medium", PipelineMedium, Checkpoints{RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}},
-		{"large", PipelineLarge, allGates},
-		{"moonshot", PipelineMoonshot, allGates},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := tt.profile.filterCheckpoints(allTrue)
-			if got != tt.want {
-				t.Errorf("%s.filterCheckpoints(allTrue) = %+v, want %+v", tt.profile, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestParsePipelineProfileValid(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
@@ -366,73 +307,6 @@ func TestParsePipelineProfileInvalid(t *testing.T) {
 			_, err := ParsePipelineProfile(tt.input)
 			if err == nil {
 				t.Errorf("ParsePipelineProfile(%q) expected error, got nil", tt.input)
-			}
-		})
-	}
-}
-
-func TestFeatureCheckpointsToConfigCheckpoints(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: pure value, table-driven, or per-test temp-dir assertions with no shared state.
-	tests := []struct {
-		name  string
-		input Checkpoints
-		want  config.Checkpoints
-	}{
-		{
-			"all false",
-			Checkpoints{},
-			config.Checkpoints{},
-		},
-		{
-			"all true",
-			Checkpoints{
-				InquiryReview:   true,
-				ResearchReview:  true,
-				DesignReview:    true,
-				RoadmapReview:   true,
-				PhasePlanReview: true,
-				ManualPublish:   true,
-				DraftPublish:    true,
-			},
-			config.Checkpoints{
-				InquiryReview:   true,
-				ResearchReview:  true,
-				DesignReview:    true,
-				RoadmapReview:   true,
-				PhasePlanReview: true,
-				ManualPublish:   true,
-				DraftPublish:    true,
-			},
-		},
-		{
-			"planning gates",
-			Checkpoints{RoadmapReview: true, PhasePlanReview: true},
-			config.Checkpoints{RoadmapReview: true, PhasePlanReview: true},
-		},
-		{
-			"mixed",
-			Checkpoints{
-				ResearchReview:  true,
-				PhasePlanReview: true,
-			},
-			config.Checkpoints{
-				ResearchReview:  true,
-				PhasePlanReview: true,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := FeatureCheckpointsToConfig(tt.input)
-			if got.InquiryReview != tt.want.InquiryReview ||
-				got.ResearchReview != tt.want.ResearchReview ||
-				got.DesignReview != tt.want.DesignReview ||
-				got.RoadmapReview != tt.want.RoadmapReview ||
-				got.PhasePlanReview != tt.want.PhasePlanReview ||
-				got.ManualPublish != tt.want.ManualPublish ||
-				got.DraftPublish != tt.want.DraftPublish {
-				t.Errorf("FeatureCheckpointsToConfig(%+v) = %+v, want %+v", tt.input, got, tt.want)
 			}
 		})
 	}

@@ -73,45 +73,6 @@ func TestSubscribeSessionOutputDeliversIndexedRecords(t *testing.T) {
 	}
 }
 
-// TestSubscribeSessionOutputResumesFromAfterIndex confirms AfterIndex is sent
-// as the "from" query param — the resume position is now a transcript row
-// index, not a byte offset.
-func TestSubscribeSessionOutputResumesFromAfterIndex(t *testing.T) {
-	t.Parallel()
-
-	var gotFrom string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotFrom = r.URL.Query().Get("from")
-		w.Header().Set("Content-Type", "text/event-stream")
-		flusher := w.(http.Flusher)
-		_, _ = w.Write([]byte("event: session.output.done\ndata: " + `{"api_version":"v1","session_id":"sess-1","index":4,"done":true}` + "\n\n"))
-		flusher.Flush()
-	}))
-	defer srv.Close()
-
-	c, err := NewClient(ClientOptions{BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("NewClient failed: %v", err)
-	}
-	records, errs := c.SubscribeSessionOutput(context.Background(), fixtureSessionID, SessionOutputStreamOptions{AfterIndex: 5})
-
-	select {
-	case _, ok := <-records:
-		if ok {
-			t.Fatal("expected no records before the done event")
-		}
-	case err, ok := <-errs:
-		if ok && err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for records to close")
-	}
-	if gotFrom != "5" {
-		t.Fatalf("from query param = %q, want %q", gotFrom, "5")
-	}
-}
-
 func TestSubscribeSessionOutputRejectsUnknownEvent(t *testing.T) {
 	t.Parallel()
 

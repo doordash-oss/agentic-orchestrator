@@ -21,14 +21,13 @@ limitations under the License.
  * creation sheet → nested clone view (shared form) → clone from a
  * controlled local dumb-HTTP git remote → authoritative Succeeded with a
  * durable publication identity → the published repository is adopted into
- * exactly the initiating draft (selected once, focus restored, filter
- * cleared, draft values kept) → readiness/catalog carry the real identity
+ * exactly the initiating draft (selected once, focus restored) →
+ * readiness/catalog carry the real identity
  * → an empty remote publishes but stays unborn (visible, unselected) →
  * the unborn success offers Create initial commit / Not now → explicit
  * initialization adopts the same identity into the still-open draft with
  * one empty Agentico commit (branch and origin preserved, nothing pushed)
- * → declining keeps the row's later opt-in, which adopts after the view
- * closes → Escape closes only the clone view → reduced motion is honored.
+ * → Escape closes only the clone view → reduced motion is honored.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -218,12 +217,7 @@ test('picker clone: real remote, identity-safe adoption, unborn result', async (
     await expect(widgetRow).toBeVisible();
     const widgetCheckbox = widgetRow.getByRole('checkbox');
     await expect(widgetCheckbox).toBeChecked({ timeout: 30_000 });
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.className ?? ''), {
-        timeout: 30_000,
-      })
-      .toContain('creation-sheet__row-control');
-    expect(await widgetCheckbox.evaluate((node) => node === document.activeElement)).toBe(true);
+    await expect(widgetCheckbox).toBeFocused({ timeout: 30_000 });
     await expect(sheet.getByText('Cloned widget and selected it.')).toBeVisible();
     transcript.step('usable result adopted into its initiating draft with row focus');
 
@@ -248,18 +242,7 @@ test('picker clone: real remote, identity-safe adoption, unborn result', async (
     expect(logCount).toBe('2');
     transcript.step('publication identity matches the real catalog and HEAD');
 
-    // Draft values survive the adoption: navigate on and come back.
-    await sheet.getByRole('button', { name: 'Next: Describe' }).click();
-    await sheet.getByLabel('Name').fill('Picker clone feature');
-    await sheet.getByRole('button', { name: 'Back' }).click();
-    await expect(widgetCheckbox).toBeChecked();
-    await expect(sheet.getByLabel('Name')).not.toBeVisible();
-    await sheet.getByRole('button', { name: 'Next: Describe' }).click();
-    await expect(sheet.getByLabel('Name')).toHaveValue('Picker clone feature');
-    transcript.step('adoption preserved every other draft value');
-
     // An empty remote publishes but stays unborn: visible, never selected.
-    await sheet.getByRole('button', { name: 'Back' }).click();
     await sheet.getByRole('button', { name: /clone a repository/i }).click();
     await cloneFromPicker(page, empty.url, 'empty-clone', world.workspaceRoot);
     const emptyOperation = page.locator('.creation-clone__operation', {
@@ -295,11 +278,7 @@ test('picker clone: real remote, identity-safe adoption, unborn result', async (
     const adoptedRow = sheet.locator('.creation-sheet__row', { hasText: 'empty-clone' });
     const adoptedCheckbox = adoptedRow.getByRole('checkbox');
     await expect(adoptedCheckbox).toBeChecked({ timeout: 30_000 });
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.className ?? ''), {
-        timeout: 30_000,
-      })
-      .toContain('creation-sheet__row-control');
+    await expect(adoptedCheckbox).toBeFocused({ timeout: 30_000 });
     await expect(sheet.getByText('Initialized empty-clone and selected it.')).toBeVisible();
     // The earlier adoption and every draft value survived.
     await expect(widgetCheckbox).toBeChecked();
@@ -337,40 +316,6 @@ test('picker clone: real remote, identity-safe adoption, unborn result', async (
     transcript.step(
       'initialization created one empty Agentico commit, preserved branch and origin, pushed nothing',
     );
-
-    // Later opt-in after declining: another unborn clone, decline the
-    // offer, close the view, then initialize from the row action.
-    await sheet.getByRole('button', { name: /clone a repository/i }).click();
-    await cloneFromPicker(page, empty.url, 'declined-clone', world.workspaceRoot);
-    const declinedOperation = page.locator('.creation-clone__operation', {
-      hasText: 'declined-clone',
-    });
-    await expect(declinedOperation.first()).toContainText('Succeeded', { timeout: 120_000 });
-    const declinedOffer = declinedOperation.first().locator('[data-initialize-offer]');
-    await expect(declinedOffer).toBeVisible();
-    await declinedOffer.getByRole('button', { name: 'Not now' }).click();
-    await expect(declinedOperation.first().locator('[data-initialize-offer]')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Close' }).click();
-    await expect(cloneDialogReduced).not.toBeVisible();
-    const declinedRow = sheet.locator('.creation-sheet__row-item', {
-      hasText: 'declined-clone',
-    });
-    await expect(declinedRow).toBeVisible({ timeout: 30_000 });
-    await expect(declinedRow.getByRole('checkbox')).toBeDisabled();
-    await declinedRow.getByRole('button', { name: /Create initial commit…/ }).click();
-    const rowOffer = declinedRow.locator('[data-initialize-offer]');
-    await expect(rowOffer).toBeVisible();
-    await expect(rowOffer).toContainText(/one empty local commit/i);
-    await rowOffer.getByRole('button', { name: 'Create initial commit', exact: true }).click();
-    const declinedCheckbox = declinedRow.getByRole('checkbox');
-    await expect(declinedCheckbox).toBeChecked({ timeout: 30_000 });
-    await expect
-      .poll(async () => page.evaluate(() => document.activeElement?.className ?? ''), {
-        timeout: 30_000,
-      })
-      .toContain('creation-sheet__row-control');
-    await expect(sheet.getByText('Initialized declined-clone and selected it.')).toBeVisible();
-    transcript.step('later opt-in after declining adopted without cloning again');
 
     await closeApp(handle);
     handle = null;

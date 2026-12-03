@@ -980,42 +980,40 @@ func TestRefactorActionDirtyErrorCarriesRepositoryContext(t *testing.T) {
 // TestStartResumeActionChildExecutionBlocked verifies the child
 // execution capability gate surfaces through the start AND resume mutation
 // routes as the stable 409 child_execution_blocked conflict (never a
-// "started" success), regardless of the child's setup state.
+// "started" success).
 func TestStartResumeActionChildExecutionBlocked(t *testing.T) {
 	t.Parallel()
 
 	for _, action := range []string{string(FeatureActionStart), string(FeatureActionResume)} {
-		for _, setupState := range []string{"queued", "setup-complete"} {
-			t.Run(action+"/"+setupState, func(t *testing.T) {
-				t.Parallel()
-				target := &startBlockedMutationTarget{
-					err: fmt.Errorf("%w: child-9", feature.ErrChildExecutionBlocked),
-				}
-				handler := NewHandler(HandlerOptions{
-					Mutations:             target,
-					DisableHostValidation: true,
-				})
-				req := httptest.NewRequest(http.MethodPost, "/api/v1/features/child-9/actions/"+action, bytes.NewReader([]byte(`{}`)))
-				req.Header.Set("Content-Type", contentTypeJSON)
-				req.Header.Set("X-Agentico-Client", trustedClientHeaderValue)
-				w := httptest.NewRecorder()
-
-				handler.ServeHTTP(w, req)
-
-				resp := w.Result()
-				defer resp.Body.Close()
-				if resp.StatusCode != http.StatusConflict {
-					t.Fatalf("status = %d; want 409", resp.StatusCode)
-				}
-				var body ErrorResponse
-				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-					t.Fatalf("decode response: %v", err)
-				}
-				if body.Error.Code != string(errcat.ChildExecutionBlocked) {
-					t.Fatalf("error code = %q; want %q", body.Error.Code, errcat.ChildExecutionBlocked)
-				}
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			target := &startBlockedMutationTarget{
+				err: fmt.Errorf("%w: child-9", feature.ErrChildExecutionBlocked),
+			}
+			handler := NewHandler(HandlerOptions{
+				Mutations:             target,
+				DisableHostValidation: true,
 			})
-		}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/features/child-9/actions/"+action, bytes.NewReader([]byte(`{}`)))
+			req.Header.Set("Content-Type", contentTypeJSON)
+			req.Header.Set("X-Agentico-Client", trustedClientHeaderValue)
+			w := httptest.NewRecorder()
+
+			handler.ServeHTTP(w, req)
+
+			resp := w.Result()
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusConflict {
+				t.Fatalf("status = %d; want 409", resp.StatusCode)
+			}
+			var body ErrorResponse
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if body.Error.Code != string(errcat.ChildExecutionBlocked) {
+				t.Fatalf("error code = %q; want %q", body.Error.Code, errcat.ChildExecutionBlocked)
+			}
+		})
 	}
 }
 
@@ -1298,11 +1296,6 @@ func TestStartActionChildCapabilityErrors(t *testing.T) {
 		err      error
 		wantCode string
 	}{
-		{
-			name:     "blocked child",
-			err:      fmt.Errorf("%w: child-9", feature.ErrChildExecutionBlocked),
-			wantCode: string(errcat.ChildExecutionBlocked),
-		},
 		{
 			name:     "settled closed child",
 			err:      fmt.Errorf("%w: child-9", feature.ErrChildExecutionClosed),

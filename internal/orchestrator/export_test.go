@@ -26,10 +26,6 @@ import (
 
 func (o *Orchestrator) RunSetupAsync(featureID string) { o.runSetupAsync(featureID) }
 
-func (o *Orchestrator) RunSetup(featureID string) error { return o.runSetup(featureID) }
-
-func (o *Orchestrator) RetrySetup(featureID string) error { return o.retrySetup(featureID) }
-
 // RestartPhase applies the restart transition alone, without the dispatch
 // RestartFeature performs.
 func (o *Orchestrator) RestartPhase(featureID string, maxIterationsDelta, maxPlanIterationsDelta int) (RestartOutcome, error) {

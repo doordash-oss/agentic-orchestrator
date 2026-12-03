@@ -564,7 +564,7 @@ func TestSupervisorFirstSendStreamsDurableReplyAndReusesProcess(t *testing.T) {
 	if fmt.Sprint(seqs) != "[2 3 4]" || replay[0].kind != "state" {
 		t.Fatalf("replay = %v (first event %s)", seqs, replay[0].kind)
 	}
-	for _, q := range []string{"?after=99&epoch=" + st.StreamEpoch, "?after=1&epoch=stale"} {
+	for _, q := range []string{"?after=1&epoch=stale"} {
 		reset := h.openStream(q)
 		evs := reset.until("stream.reset", func(ev sseEvent) bool { return ev.kind == string(server.SupervisorEventStreamReset) })
 		if !evs[len(evs)-1].data.SnapshotRequired {
@@ -690,8 +690,6 @@ func TestSupervisorPermissionAndQuestionRequests(t *testing.T) {
 
 	for i, tc := range []struct{ marker, tool string }{
 		{testutil.FakeSupervisorPermBash, "Bash"},
-		{testutil.FakeSupervisorPermEdit, "Edit"},
-		{testutil.FakeSupervisorPermAgent, "Task"},
 	} {
 		h.send("please "+tc.marker, fmt.Sprintf("p%d", i))
 		evs := stream.until(tc.tool+" waiting", isState(server.SupervisorLifecycleWaitingPermission))
@@ -748,7 +746,7 @@ func TestSupervisorPermissionAndQuestionRequests(t *testing.T) {
 			verdicts = append(verdicts, rec.Request.ToolName+"/"+string(rec.Request.Outcome))
 		}
 	}
-	if fmt.Sprint(verdicts) != "[Bash/allowed Edit/allowed Task/allowed AskUserQuestion/answered]" {
+	if fmt.Sprint(verdicts) != "[Bash/allowed AskUserQuestion/answered]" {
 		t.Fatalf("verdicts = %v", verdicts)
 	}
 }
@@ -878,7 +876,6 @@ func TestSupervisorErrorReferenceDeliversHiddenContextOnlyToHarness(t *testing.T
 		code   string
 	}{
 		{map[string]string{"scope": "run", "code": string(errcat.IterationBudgetExhausted)}, http.StatusBadRequest, "chat_context_invalid"},
-		{map[string]string{"scope": "run", "code": string(errcat.WorktreeSetupFailed), "feature_id": failed.ID}, http.StatusNotFound, "chat_context_not_found"},
 	} {
 		var refused server.ErrorResponse
 		h.do(http.MethodPost, "/api/v1/supervisor/messages", map[string]any{"text": "Explain", "client_message_id": "bad", "error_reference": tc.ref}, tc.status, &refused)

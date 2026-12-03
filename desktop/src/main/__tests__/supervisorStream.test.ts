@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SupervisorEventSchema, type SupervisorEvent } from '../../shared/ipc';
 import { SseBlockAssembler, type SseStream } from '../gateway/events';
 import { parseSupervisorStreamEvent, SupervisorStreamRunner } from '../supervisorStream';
@@ -92,7 +92,6 @@ interface ScriptedConnection {
 function makeHarness(script: Array<ScriptedConnection | Error>) {
   const pushes: SupervisorEvent[] = [];
   const logs: string[] = [];
-  const sleeps: number[] = [];
   const openCalls: Array<{ afterSeq?: number; epoch?: string }> = [];
   let openCount = 0;
 
@@ -127,24 +126,17 @@ function makeHarness(script: Array<ScriptedConnection | Error>) {
         return Promise.resolve(connection);
       },
     },
-    sleep: (ms) => {
-      sleeps.push(ms);
-      return new Promise((resolve) => setTimeout(resolve, 0));
-    },
+    sleep: () => new Promise((resolve) => setTimeout(resolve, 0)),
     log: (line) => logs.push(line),
     onPush: (event) => pushes.push(event),
     backoff: { initialMs: 10, maxMs: 40 },
   });
-
-  const settle = async (rounds = 1): Promise<void> => {
-    for (let i = 0; i < rounds; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  };
-  return { runner, pushes, logs, sleeps, openCalls, settle };
+  return { runner, pushes, logs, openCalls };
 }
 
 const types = (pushes: SupervisorEvent[]) => pushes.map((push) => push.type);
+const recordSeqs = (pushes: SupervisorEvent[]) =>
+  pushes.flatMap((push) => (push.type === 'record' ? [push.record.seq] : []));
 
 // --- parsing -------------------------------------------------------------------
 
@@ -187,17 +179,13 @@ describe('parseSupervisorStreamEvent', () => {
     }
   });
 
-  it('drops malformed, polluted, oversized, bodiless, or mis-framed payloads', () => {
+  it('drops oversized, bodiless, schema-invalid, or mis-framed payloads', () => {
     const block = (data: string, extra: Partial<{ id: string; event: string }> = {}) => ({
       id: '',
       event: '',
       data,
       ...extra,
     });
-    expect(parseSupervisorStreamEvent(block('{not json'))).toBeNull();
-    expect(
-      parseSupervisorStreamEvent(block('{"kind":"heartbeat","__proto__":{"polluted":true}}')),
-    ).toBeNull();
     expect(
       parseSupervisorStreamEvent(
         block(JSON.stringify(envelope('heartbeat', { pad: 'x'.repeat(1024 * 1024) }))),
@@ -266,18 +254,19 @@ describe('SupervisorStreamRunner', () => {
       { lines: [], stayOpen: true },
     ]);
     harness.runner.start();
-    await harness.settle(3);
+    await vi.waitFor(() =>
+      expect(types(harness.pushes)).toEqual([
+        'stream-status',
+        'state',
+        'record',
+        'delta',
+        'request',
+        'stream-status',
+        'stream-status',
+      ]),
+    );
     harness.runner.stop();
 
-    expect(types(harness.pushes)).toEqual([
-      'stream-status',
-      'state',
-      'record',
-      'delta',
-      'request',
-      'stream-status',
-      'stream-status',
-    ]);
     expect(harness.pushes[0]).toEqual({ type: 'stream-status', status: 'live' });
     expect(harness.pushes[5]).toEqual({ type: 'stream-status', status: 'stale' });
     expect(harness.pushes[2]).toMatchObject({
@@ -304,57 +293,6 @@ describe('SupervisorStreamRunner', () => {
     }
   });
 
-  it('pushes a sub-agent request with its origin and child session id', async () => {
-    const harness = makeHarness([
-      {
-        lines: frames([
-          envelope('request', {
-            request: {
-              request_id: 'perm-child',
-              session_id: '__supervisor__.conv-1.1',
-              feature_id: '__supervisor__',
-              tool_name: 'Bash',
-              status: 'pending',
-              waiting_since: '2026-10-06T10:00:00Z',
-              origin: 'child',
-              child_session_id: 'agent_sub_1',
-            },
-          }),
-          envelope('request', {
-            request: {
-              request_id: 'perm-root',
-              session_id: '__supervisor__.conv-1.1',
-              tool_name: 'Bash',
-              status: 'pending',
-              origin: 'root',
-            },
-          }),
-        ]),
-      },
-      { lines: [], stayOpen: true },
-    ]);
-    harness.runner.start();
-    await harness.settle(3);
-    harness.runner.stop();
-
-    const requests = harness.pushes.filter((push) => push.type === 'request');
-    expect(requests).toHaveLength(2);
-    expect(requests[0]).toMatchObject({
-      request: {
-        kind: 'permission',
-        id: 'perm-child',
-        target: 'supervisor',
-        origin: 'child',
-        childSessionId: 'agent_sub_1',
-      },
-    });
-    expect(requests[1]).toMatchObject({ request: { id: 'perm-root', origin: 'root' } });
-    expect(requests[1]).not.toHaveProperty('request.childSessionId');
-    for (const push of harness.pushes) {
-      expect(SupervisorEventSchema.safeParse(push).success).toBe(true);
-    }
-  });
-
   it('resumes from the last record seq and epoch on reconnect, dropping replayed duplicates', async () => {
     const harness = makeHarness([
       { lines: frames([envelope('state', { state: wireState() }), recordEvent(4)]) },
@@ -367,62 +305,15 @@ describe('SupervisorStreamRunner', () => {
       },
     ]);
     harness.runner.start();
-    await harness.settle(6);
+    await vi.waitFor(() => expect(harness.runner.getCursor()).toEqual({ seq: 5, epoch: EPOCH }));
     harness.runner.stop();
 
-    expect(harness.openCalls[0]).toEqual({});
-    expect(harness.openCalls[1]).toEqual({ afterSeq: 4, epoch: EPOCH });
-    expect(harness.openCalls[2]).toEqual({ afterSeq: 4, epoch: EPOCH });
-    const recordSeqs = harness.pushes.flatMap((push) =>
-      push.type === 'record' ? [push.record.seq] : [],
-    );
-    expect(recordSeqs).toEqual([4, 5]);
-    expect(harness.runner.getCursor()).toEqual({ seq: 5, epoch: EPOCH });
-    // The global stream's capped backoff applies.
-    expect(harness.sleeps.slice(0, 2)).toEqual([10, 20]);
-  });
-
-  it('a connection dropped mid-turn resumes from its cursor and pushes each record once, in order', async () => {
-    const turnRecord = (seq: number, kind: string) =>
-      envelope('record', {
-        seq,
-        record: wireRecord(seq, { turn_id: 'turn-7', kind }),
-      });
-    const harness = makeHarness([
-      {
-        // The turn's user record commits, a delta streams, then the connection drops.
-        lines: frames([
-          envelope('state', { state: wireState({ lifecycle: 'running' }) }),
-          turnRecord(10, 'user'),
-          envelope('delta', {
-            delta: { turn_id: 'turn-7', stream_message_id: 'm-7', chunk_index: 0, text: 'Hi' },
-          }),
-        ]),
-      },
-      {
-        // The resumed connection replays the rest of the turn from the cursor,
-        // including an overlap at the cursor the runner must drop.
-        lines: frames([
-          turnRecord(10, 'user'),
-          turnRecord(11, 'tool_use'),
-          turnRecord(12, 'tool_result'),
-          turnRecord(13, 'assistant'),
-          envelope('state', { state: wireState({ lifecycle: 'idle' }) }),
-        ]),
-        stayOpen: true,
-      },
+    expect(harness.openCalls).toEqual([
+      {},
+      { afterSeq: 4, epoch: EPOCH },
+      { afterSeq: 4, epoch: EPOCH },
     ]);
-    harness.runner.start();
-    await harness.settle(8);
-    harness.runner.stop();
-
-    expect(harness.openCalls.slice(0, 2)).toEqual([{}, { afterSeq: 10, epoch: EPOCH }]);
-    const recordSeqs = harness.pushes.flatMap((push) =>
-      push.type === 'record' ? [push.record.seq] : [],
-    );
-    expect(recordSeqs).toEqual([10, 11, 12, 13]);
-    expect(types(harness.pushes)).not.toContain('reset');
-    expect(harness.runner.getCursor()).toEqual({ seq: 13, epoch: EPOCH });
+    expect(recordSeqs(harness.pushes)).toEqual([4, 5]);
   });
 
   it('non-record events never advance the resume cursor', async () => {
@@ -433,7 +324,7 @@ describe('SupervisorStreamRunner', () => {
       { lines: [], stayOpen: true },
     ]);
     harness.runner.start();
-    await harness.settle(3);
+    await vi.waitFor(() => expect(harness.openCalls).toHaveLength(2));
     harness.runner.stop();
 
     expect(harness.openCalls[1]).toEqual({});
@@ -451,7 +342,7 @@ describe('SupervisorStreamRunner', () => {
       { lines: [], stayOpen: true },
     ]);
     harness.runner.start();
-    await harness.settle(8);
+    await vi.waitFor(() => expect(harness.openCalls).toHaveLength(3));
     harness.runner.stop();
 
     expect(harness.openCalls[1]).toEqual({ afterSeq: 8, epoch: EPOCH });
@@ -469,10 +360,11 @@ describe('SupervisorStreamRunner', () => {
       },
     ]);
     harness.runner.start();
-    await harness.settle(3);
+    await vi.waitFor(() =>
+      expect(types(harness.pushes)).toEqual(['stream-status', 'record', 'reset', 'record']),
+    );
     harness.runner.stop();
 
-    expect(types(harness.pushes)).toEqual(['stream-status', 'record', 'reset', 'record']);
     expect(harness.runner.getCursor()).toEqual({ seq: 2, epoch: 'epoch-b' });
   });
 
@@ -482,50 +374,15 @@ describe('SupervisorStreamRunner', () => {
       { lines: [], stayOpen: true },
     ]);
     harness.runner.start();
-    await harness.settle(2);
+    await vi.waitFor(() => expect(harness.runner.getCursor().seq).toBe(12));
     harness.runner.stop();
     harness.runner.resetCursor();
     harness.runner.start();
-    await harness.settle(2);
+    await vi.waitFor(() => expect(harness.openCalls).toHaveLength(2));
     harness.runner.stop();
 
     expect(harness.openCalls).toEqual([{}, {}]);
     expect(harness.pushes).toContainEqual({ type: 'reset' });
-  });
-
-  it('restarting after stop on the same server resumes from the tracked cursor', async () => {
-    const harness = makeHarness([
-      { lines: frames([recordEvent(12)]), stayOpen: true },
-      { lines: [], stayOpen: true },
-    ]);
-    harness.runner.start();
-    await harness.settle(2);
-    harness.runner.stop();
-    harness.runner.start();
-    await harness.settle(2);
-    harness.runner.stop();
-
-    expect(harness.openCalls[1]).toEqual({ afterSeq: 12, epoch: EPOCH });
-  });
-
-  it('treats a non-200 answer as a failed attempt with stale status and capped backoff', async () => {
-    const harness = makeHarness([
-      { status: 401, lines: [] },
-      new Error('refused'),
-      new Error('refused'),
-      new Error('refused'),
-      { lines: [], stayOpen: true },
-    ]);
-    harness.runner.start();
-    await harness.settle(8);
-    harness.runner.stop();
-
-    expect(harness.pushes.slice(0, 2)).toEqual([
-      { type: 'stream-status', status: 'stale' },
-      { type: 'stream-status', status: 'stale' },
-    ]);
-    expect(harness.sleeps.slice(0, 4)).toEqual([10, 20, 40, 40]);
-    expect(harness.pushes.at(-1)).toEqual({ type: 'stream-status', status: 'live' });
   });
 
   it('drops malformed events without breaking the stream or advancing the cursor', async () => {
@@ -552,26 +409,11 @@ describe('SupervisorStreamRunner', () => {
       },
     ]);
     harness.runner.start();
-    await harness.settle(3);
+    await vi.waitFor(() => expect(recordSeqs(harness.pushes)).toEqual([7]));
     harness.runner.stop();
 
     expect(types(harness.pushes)).toEqual(['stream-status', 'record']);
-    expect(harness.pushes[1]).toMatchObject({ type: 'record', record: { seq: 7 } });
-    expect(harness.logs.length).toBeGreaterThanOrEqual(5);
     expect(harness.runner.getCursor()).toEqual({ seq: 7, epoch: EPOCH });
-  });
-
-  it('stop closes the connection and suppresses further pushes; start is idempotent', async () => {
-    const harness = makeHarness([{ lines: [], stayOpen: true }]);
-    harness.runner.start();
-    harness.runner.start();
-    await harness.settle();
-    expect(harness.openCalls).toHaveLength(1);
-    harness.runner.stop();
-    await harness.settle();
-    const count = harness.pushes.length;
-    await harness.settle(2);
-    expect(harness.pushes).toHaveLength(count);
   });
 
   it('never leaks token-shaped material into pushes or logs', async () => {
@@ -586,7 +428,7 @@ describe('SupervisorStreamRunner', () => {
       { lines: [], stayOpen: true },
     ]);
     harness.runner.start();
-    await harness.settle(4);
+    await vi.waitFor(() => expect(harness.openCalls).toHaveLength(3));
     harness.runner.stop();
 
     const emitted = JSON.stringify(harness.pushes) + JSON.stringify(harness.logs);

@@ -20,18 +20,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/server"
 )
 
 // SessionOutputStreamOptions configures a SubscribeSessionOutput call.
-type SessionOutputStreamOptions struct {
-	// AfterIndex resumes from this transcript row index. Zero starts from
-	// the beginning of the session's transcript.
-	AfterIndex int
-}
+type SessionOutputStreamOptions struct{}
 
 // SessionOutputRecord is one structured transcript row delivered live over
 // /output/stream — the same server.TranscriptMessage shape the /transcript REST
@@ -51,19 +46,15 @@ func (c *Client) SubscribeSessionOutput(ctx context.Context, sessionID string, o
 	go func() {
 		defer close(records)
 		defer close(errs)
-		if err := c.consumeSessionOutput(ctx, sessionID, opts, records); err != nil {
+		if err := c.consumeSessionOutput(ctx, sessionID, records); err != nil {
 			errs <- err
 		}
 	}()
 	return records, errs
 }
 
-func (c *Client) consumeSessionOutput(ctx context.Context, sessionID string, opts SessionOutputStreamOptions, records chan<- SessionOutputRecord) error {
-	query := url.Values{}
-	if opts.AfterIndex > 0 {
-		query.Set("from", strconv.Itoa(opts.AfterIndex))
-	}
-	req, err := c.newSSERequest(ctx, "/api/v1/sessions/"+pathSegment(sessionID)+"/output/stream", query)
+func (c *Client) consumeSessionOutput(ctx context.Context, sessionID string, records chan<- SessionOutputRecord) error {
+	req, err := c.newSSERequest(ctx, "/api/v1/sessions/"+pathSegment(sessionID)+"/output/stream", url.Values{})
 	if err != nil {
 		return fmt.Errorf("build session output request: %w", err)
 	}

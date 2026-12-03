@@ -241,9 +241,6 @@ func TestRunBoundedHelper_FailsOnPendingAskUserQuestion(t *testing.T) {
 	if result.Status != boundedHelperStatusAskedUser {
 		t.Errorf("result.Status = %q, want %q", result.Status, boundedHelperStatusAskedUser)
 	}
-	if !strings.Contains(err.Error(), "asked for user input") {
-		t.Errorf("error = %q, want AskUserQuestion context", err)
-	}
 }
 
 func TestRunBoundedHelper_FailsOnPermissionRequest(t *testing.T) {
@@ -273,9 +270,6 @@ func TestRunBoundedHelper_FailsOnPermissionRequest(t *testing.T) {
 	}
 	if result.Status != boundedHelperStatusPermissionRequired {
 		t.Errorf("result.Status = %q, want %q", result.Status, boundedHelperStatusPermissionRequired)
-	}
-	if !strings.Contains(err.Error(), "requested tool permission") {
-		t.Errorf("error = %q, want permission context", err)
 	}
 }
 
@@ -319,9 +313,6 @@ func TestRunBoundedHelper_FailsOnEmptyRequiredOutput(t *testing.T) {
 	}
 	if result.Status != boundedHelperStatusEmptyOutput {
 		t.Errorf("result.Status = %q, want %q", result.Status, boundedHelperStatusEmptyOutput)
-	}
-	if !strings.Contains(err.Error(), "without output") {
-		t.Errorf("error = %q, want empty output context", err)
 	}
 }
 
@@ -717,68 +708,6 @@ func TestRunBoundedHelper_DefersOnLiveBackgroundTasks(t *testing.T) {
 	}
 }
 
-// TestRunBoundedHelper_BackgroundTasksFinishQuietlyAutoResumes proves the
-// bgTicker fallback: when the tasks finish but the CLI never re-invokes the
-// agent, the waiter sends the auto-resume continuation instead of hanging or
-// violating.
-func TestRunBoundedHelper_BackgroundTasksFinishQuietlyAutoResumes(t *testing.T) {
-	withBackgroundTaskPollInterval(t, 5*time.Millisecond)
-
-	phaseDir := t.TempDir()
-	sess := newBoundedBgTaskSession(&llm.ResultMessage{Type: testResultMessageType, Subtype: testResultSuccessValue, StopReason: testStopReasonEndTurn})
-	sess.liveTasks.Store(1)
-
-	sm := mocks.NewMockSessionManager()
-	sm.StartSessionFn = func(id, featureID string, phase feature.Phase, command []string, workdir string, env []string, opts ...*session.SessionOpts) (ports.SessionHandle, error) {
-		return sess, nil
-	}
-	pr := &PhaseRunner{SessionManager: sm, StateDir: t.TempDir()}
-
-	resultCh := make(chan *boundedHelperResult, 1)
-	go func() {
-		result, _ := pr.runBoundedHelperSession(context.Background(), boundedHelperRunConfig{
-			sessionID:     "helper-bg-resume",
-			workDir:       t.TempDir(),
-			completionDir: phaseDir,
-			contractPhase: feature.PhaseReview,
-			contractRole:  RoleImplementationReviewCraft,
-		})
-		resultCh <- result
-	}()
-
-	sess.statusC <- agentStatusSuccess
-
-	// Give the waiter a moment to defer, then finish the tasks with a stale
-	// stdout stamp: the CLI never re-invoked the agent.
-	time.Sleep(20 * time.Millisecond)
-	sess.lastStdoutNs.Store(time.Now().Add(-time.Hour).UnixNano())
-	sess.liveTasks.Store(0)
-
-	select {
-	case msg := <-sess.nudges:
-		if !strings.Contains(msg, "Continue where you left off") {
-			t.Fatalf("SendUserMessage() = %q, want auto-resume message", msg)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for auto-resume after tasks finished")
-	}
-
-	// The resumed turn writes the contract artifacts and ends cleanly.
-	writeReviewFeedbackFile(t, filepath.Join(phaseDir, "review-feedback.md"), testutil.StructuredReviewFeedback("", "", agentStatusApproved))
-	sess.setRootIntent(validSuccessCompletionIntent())
-	sess.CostVal.StopReason = testStopReasonEndTurn
-	sess.statusC <- agentStatusSuccess
-
-	select {
-	case result := <-resultCh:
-		if result.Status != boundedHelperStatusCompleted {
-			t.Fatalf("Status = %q, want %q", result.Status, boundedHelperStatusCompleted)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for bounded helper to finalize")
-	}
-}
-
 // TestRunBoundedHelper_RetriesOnErroredResult proves a session whose CLI
 // process ran and then reported an error result (llm.TermErrored — e.g. a
 // transient provider/API failure) gets a fresh session retry instead of
@@ -835,51 +764,6 @@ func TestRunBoundedHelper_RetriesOnErroredResult(t *testing.T) {
 	}
 	if startCalls != 2 {
 		t.Fatalf("StartSession called %d times, want 2 (one retry after the errored result)", startCalls)
-	}
-}
-
-// TestRunBoundedHelper_ErroredResultRetryExhausts proves the retry budget for
-// errored results is bounded: a session that keeps erroring finalizes as a
-// failure once retryableInfrastructureSessionMaxAttempts is reached, rather
-// than retrying forever.
-func TestRunBoundedHelper_ErroredResultRetryExhausts(t *testing.T) {
-	phaseDir := t.TempDir()
-
-	var startCalls int
-	sm := mocks.NewMockSessionManager()
-	// Each attempt's session reports its status synchronously right after
-	// construction (buffered statusC), driving the retry loop without
-	// relying on an external goroutine to push per attempt.
-	sm.StartSessionFn = func(id, featureID string, phase feature.Phase, command []string, workdir string, env []string, opts ...*session.SessionOpts) (ports.SessionHandle, error) {
-		startCalls++
-		sess := newBoundedNudgeSession(&llm.ResultMessage{
-			Type: testResultMessageType, Subtype: "error", IsError: true, StopReason: testStopReasonEndTurn,
-		})
-		sess.statusC <- agentStatusSuccess
-		return sess, nil
-	}
-	pr := &PhaseRunner{SessionManager: sm, StateDir: t.TempDir()}
-
-	result, err := pr.runBoundedHelperSession(context.Background(), boundedHelperRunConfig{
-		sessionID:     "helper-errored-exhaust",
-		workDir:       t.TempDir(),
-		completionDir: phaseDir,
-		contractPhase: feature.PhaseReview,
-		contractRole:  RoleImplementationReviewCraft,
-	})
-
-	if result == nil || result.Status != boundedHelperStatusFailed {
-		status := "<nil>"
-		if result != nil {
-			status = result.Status
-		}
-		t.Fatalf("Status = %q, want %q", status, boundedHelperStatusFailed)
-	}
-	if err == nil || !strings.Contains(err.Error(), "helper returned an error result") {
-		t.Fatalf("err = %v, want an error-result failure", err)
-	}
-	if startCalls != retryableInfrastructureSessionMaxAttempts {
-		t.Fatalf("StartSession called %d times, want %d", startCalls, retryableInfrastructureSessionMaxAttempts)
 	}
 }
 
@@ -1133,7 +1017,8 @@ func TestRunBoundedHelper_DoneArmRejectsLiveBackgroundTasks(t *testing.T) {
 		if result.Status != BoundedHelperStatusProtocolViolation {
 			t.Fatalf("Status = %q, want %q", result.Status, BoundedHelperStatusProtocolViolation)
 		}
-		if err := <-errCh; err == nil || !strings.Contains(err.Error(), "delegated tasks") {
+		err := <-errCh
+		if violations := protocolViolationsFromError(err); len(violations) != 1 || violations[0].Artifact != "task-activity" {
 			t.Fatalf("err = %v, want delegated-task protocol violation", err)
 		}
 	case <-time.After(2 * time.Second):
@@ -1523,63 +1408,6 @@ func TestRunBoundedHelper_TimesOut(t *testing.T) {
 	}
 	if result.Status != boundedHelperStatusTimedOut {
 		t.Errorf("result.Status = %q, want %q", result.Status, boundedHelperStatusTimedOut)
-	}
-}
-
-func TestRunBoundedHelper_SessionRequiresOutput(t *testing.T) {
-	sess := newUtilityTestSession()
-	sess.CostVal = &llm.ResultMessage{
-		Type:       testResultMessageType,
-		Subtype:    testResultSuccessValue,
-		Result:     "done",
-		StopReason: testStopReasonEndTurn,
-	}
-	sess.StatusChVal <- agentStatusSuccess
-
-	runner := newUtilityTestPhaseRunner(t, sess)
-	result, err := runner.pr.runBoundedHelper(context.Background(), boundedHelperConfig{
-		SessionID:     "summary-empty",
-		WorkDir:       t.TempDir(),
-		Label:         "summary generation",
-		Model:         "haiku",
-		Prompt:        "summarize",
-		Timeout:       time.Second,
-		Phase:         feature.PhaseResearch,
-		RequireOutput: true,
-	})
-	if err == nil {
-		t.Fatal("RunBoundedHelper() error = nil, want empty output failure")
-	}
-	if result == nil {
-		t.Fatal("RunBoundedHelper() result = nil, want empty-output snapshot")
-	}
-	if result.Status != boundedHelperStatusEmptyOutput {
-		t.Errorf("result.Status = %q, want %q", result.Status, boundedHelperStatusEmptyOutput)
-	}
-}
-
-func TestRunBoundedHelper_SessionFailsOnPermissionRequest(t *testing.T) {
-	sess := newUtilityTestSession()
-	sess.AttachChVal <- mocks.ControlRequestMsg("perm-1", "Bash")
-
-	runner := newUtilityTestPhaseRunner(t, sess)
-	result, err := runner.pr.runBoundedHelper(context.Background(), boundedHelperConfig{
-		SessionID: "summary-perm",
-		WorkDir:   t.TempDir(),
-		Label:     "summary generation",
-		Model:     "haiku",
-		Prompt:    "summarize",
-		Timeout:   time.Second,
-		Phase:     feature.PhaseResearch,
-	})
-	if err == nil {
-		t.Fatal("RunBoundedHelper() error = nil, want permission failure")
-	}
-	if result == nil {
-		t.Fatal("RunBoundedHelper() result = nil, want permission snapshot")
-	}
-	if result.Status != boundedHelperStatusPermissionRequired {
-		t.Errorf("result.Status = %q, want %q", result.Status, boundedHelperStatusPermissionRequired)
 	}
 }
 

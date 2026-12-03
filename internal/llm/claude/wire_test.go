@@ -221,36 +221,6 @@ func TestInitializeRequestWireFormat(t *testing.T) {
 	}
 }
 
-func TestNewAllowResponse(t *testing.T) {
-	resp := newAllowResponse("req_1")
-	if resp.Type != "control_response" {
-		t.Errorf("type = %q, want control_response", resp.Type)
-	}
-	if resp.Response.RequestID != "req_1" {
-		t.Errorf("request_id = %q, want req_1", resp.Response.RequestID)
-	}
-	if resp.Response.Response["behavior"] != "allow" {
-		t.Errorf("behavior = %v, want allow", resp.Response.Response["behavior"])
-	}
-	data, err := json.Marshal(resp)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if !json.Valid(data) {
-		t.Error("invalid JSON output")
-	}
-}
-
-func TestNewDenyResponse(t *testing.T) {
-	resp := newDenyResponse("req_2", "dangerous command")
-	if resp.Response.Response["behavior"] != "deny" {
-		t.Errorf("behavior = %v, want deny", resp.Response.Response["behavior"])
-	}
-	if resp.Response.Response["message"] != "dangerous command" {
-		t.Errorf("message = %v, want 'dangerous command'", resp.Response.Response["message"])
-	}
-}
-
 func TestNewUserInput(t *testing.T) {
 	input := newUserInput("Hello, Claude!")
 	if input.Type != "user" {

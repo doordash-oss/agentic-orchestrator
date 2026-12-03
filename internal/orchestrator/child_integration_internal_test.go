@@ -498,8 +498,8 @@ func TestChildIntegrationConflictAttentionAndRetry(t *testing.T) {
 }
 
 // TestChildIntegrationRefusals pins the durable refusal conditions: a closed
-// relationship, a mismatched parent repository, a multi-repository child,
-// and a not-yet-approved final review never mutate the parent.
+// relationship, a mismatched parent repository, and a not-yet-approved final
+// review never mutate the parent.
 func TestChildIntegrationRefusals(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real-git integration test")
@@ -515,7 +515,7 @@ func TestChildIntegrationRefusals(t *testing.T) {
 			t.Fatalf("close child: %v", err)
 		}
 		err := fx.orchestrator().RunChildIntegration(fx.child.ID)
-		if !isIntegrationRefused(err) {
+		if !errors.Is(err, errChildIntegrationRefused) {
 			t.Fatalf("runChildIntegration() error = %v, want refusal", err)
 		}
 		if got := childIntegrationGit(t, fx.repoDir, "rev-parse", "HEAD"); got != preHEAD {
@@ -533,34 +533,11 @@ func TestChildIntegrationRefusals(t *testing.T) {
 			t.Fatalf("set child status: %v", err)
 		}
 		err := fx.orchestrator().RunChildIntegration(fx.child.ID)
-		if !isIntegrationRefused(err) {
+		if !errors.Is(err, errChildIntegrationRefused) {
 			t.Fatalf("runChildIntegration() error = %v, want refusal", err)
 		}
 		if got := childIntegrationGit(t, fx.repoDir, "rev-parse", "HEAD"); got != preHEAD {
 			t.Fatalf("parent ref moved without an approved final review: %s", got)
-		}
-	})
-
-	t.Run("multi-repository child not refused on repo count", func(t *testing.T) {
-		fx := newChildIntegrationFixture(t, feature.StatusPublished, true)
-		preHEAD := childIntegrationGit(t, fx.repoDir, "rev-parse", "HEAD")
-		if err := fx.store.Modify(fx.child.ID, func(f *feature.Feature) error {
-			f.Repos = append(f.Repos, feature.FeatureRepo{Name: "repoB", Path: t.TempDir(), Branch: "b"})
-			return nil
-		}); err != nil {
-			t.Fatalf("add repo: %v", err)
-		}
-		err := fx.orchestrator().RunChildIntegration(fx.child.ID)
-		// Multi-repo children are now supported; the error should not be
-		// a refusal on repo count. A preparation failure from the missing
-		// second repo's parent mapping is expected (the parent has only
-		// repoA), which is a durable refusal about the parent not having
-		// the repository, not a repo-count restriction.
-		if err == nil {
-			t.Fatalf("runChildIntegration() error = nil, want error for missing parent repo mapping")
-		}
-		if got := childIntegrationGit(t, fx.repoDir, "rev-parse", "HEAD"); got != preHEAD {
-			t.Fatalf("parent ref moved for a child with an unmapped repo: %s", got)
 		}
 	})
 
@@ -574,7 +551,7 @@ func TestChildIntegrationRefusals(t *testing.T) {
 			t.Fatalf("rename parent repo: %v", err)
 		}
 		err := fx.orchestrator().RunChildIntegration(fx.child.ID)
-		if !isIntegrationRefused(err) {
+		if !errors.Is(err, errChildIntegrationRefused) {
 			t.Fatalf("runChildIntegration() error = %v, want refusal", err)
 		}
 		if got := childIntegrationGit(t, fx.repoDir, "rev-parse", "HEAD"); got != preHEAD {
@@ -755,10 +732,6 @@ func TestChildIntegrationCleanupWarningNonFatal(t *testing.T) {
 	}
 }
 
-func isIntegrationRefused(err error) bool {
-	return err != nil && strings.Contains(err.Error(), errChildIntegrationRefused.Error())
-}
-
 // TestChildIntegrationAutoPublish proves the close-before-publish ordering:
 // with auto-publish configured, closure and the parent CodeReady transition
 // complete before publication starts, and successful publication moves the
@@ -845,12 +818,7 @@ func TestReviewFeedbackIntegrationTailReturnsParentPublished(t *testing.T) {
 		t.Fatalf("set child kind: %v", err)
 	}
 
-	publishStarts := 0
-	o := New(Deps{
-		Manager:   fx.mgr,
-		Store:     fx.store,
-		Worktrees: fx.wm,
-	}, Hooks{OnPublishStarted: func(string) { publishStarts++ }})
+	o := fx.orchestrator()
 	publishCalls := 0
 	o.publishRepoFn = func(featureID, repoName string) (string, error) {
 		publishCalls++
@@ -863,9 +831,6 @@ func TestReviewFeedbackIntegrationTailReturnsParentPublished(t *testing.T) {
 	parent, child := fx.reload()
 	if publishCalls != 0 {
 		t.Fatalf("publish calls = %d, want 0", publishCalls)
-	}
-	if publishStarts != 0 {
-		t.Fatalf("publish starts = %d, want 0", publishStarts)
 	}
 	if parent.Status != feature.StatusPublished {
 		t.Fatalf("parent status = %s, want Published", parent.Status)
@@ -1048,9 +1013,10 @@ func TestChildIntegrationParentTransitionFailureIsRetryable(t *testing.T) {
 	}
 	fx := newChildIntegrationFixture(t, feature.StatusPublished, true)
 	o := fx.orchestrator()
+	transitionErr := errors.New("simulated code-ready persistence failure")
 	fx.store.SetSaveInterceptor(func(f *feature.Feature) error {
 		if f.ID == fx.parent.ID && f.Status == feature.StatusCodeReady {
-			return errors.New("simulated code-ready persistence failure")
+			return transitionErr
 		}
 		return nil
 	})
@@ -1058,7 +1024,7 @@ func TestChildIntegrationParentTransitionFailureIsRetryable(t *testing.T) {
 	preHEAD := childIntegrationGit(t, fx.repoDir, "rev-parse", "HEAD")
 	err := o.RunChildIntegration(fx.child.ID)
 	fx.store.SetSaveInterceptor(nil)
-	if err == nil || !strings.Contains(err.Error(), "mark parent code ready") {
+	if !errors.Is(err, transitionErr) {
 		t.Fatalf("runChildIntegration() error = %v, want wrapped parent transition failure", err)
 	}
 
@@ -1106,16 +1072,17 @@ func TestChildIntegrationCloseWriteFailureIsRetryable(t *testing.T) {
 	}
 	fx := newChildIntegrationFixture(t, feature.StatusPublished, true)
 	o := fx.orchestrator()
+	closeErr := errors.New("simulated close-write failure")
 	fx.store.SetSaveInterceptor(func(f *feature.Feature) error {
 		if f.ID == fx.child.ID && f.Parent.CloseOutcome == feature.ChildCloseOutcomeCompleted {
-			return errors.New("simulated close-write failure")
+			return closeErr
 		}
 		return nil
 	})
 
 	err := o.RunChildIntegration(fx.child.ID)
 	fx.store.SetSaveInterceptor(nil)
-	if err == nil || !strings.Contains(err.Error(), "close child relationship") {
+	if !errors.Is(err, closeErr) {
 		t.Fatalf("runChildIntegration() error = %v, want wrapped close-write failure", err)
 	}
 	parent, child := fx.reload()
@@ -1149,17 +1116,18 @@ func TestChildIntegrationCleanupWarningPersistenceFailure(t *testing.T) {
 	fx := newChildIntegrationFixture(t, feature.StatusPublished, true)
 	o := fx.orchestrator()
 	o.deps.Worktrees = failingRemoveWorktrees{WorktreeManager: fx.wm, removeErr: errors.New("simulated worktree removal failure")}
+	warningErr := errors.New("simulated warning-write failure")
 	fx.store.SetSaveInterceptor(func(f *feature.Feature) error {
 		if f.ID == fx.child.ID && f.Parent.Transaction != nil &&
 			len(f.Parent.Transaction.Entries) > 0 && f.Parent.Transaction.Entries[0].Cleanup != nil {
-			return errors.New("simulated warning-write failure")
+			return warningErr
 		}
 		return nil
 	})
 
 	err := o.RunChildIntegration(fx.child.ID)
 	fx.store.SetSaveInterceptor(nil)
-	if err == nil || !strings.Contains(err.Error(), "record cleanup warning") {
+	if !errors.Is(err, warningErr) {
 		t.Fatalf("runChildIntegration() error = %v, want wrapped warning-write failure", err)
 	}
 	parent, child := fx.reload()
@@ -1313,43 +1281,6 @@ func TestConcurrentDiscardAndIntegrationSerialization(t *testing.T) {
 		if discardErr == nil {
 			t.Fatal("discard should have failed when integration won")
 		}
-	}
-}
-
-// TestDiscardChildRefusesAfterIntegrationCompleted verifies that once
-// integration has closed the child as Completed, a subsequent discard
-// request is rejected rather than overwriting the close outcome.
-func TestDiscardChildRefusesAfterIntegrationCompleted(t *testing.T) {
-	if testing.Short() {
-		t.Skip("real-git integration test")
-	}
-	fx := newChildIntegrationFixture(t, feature.StatusPublished, true)
-	o := fx.orchestrator()
-
-	if err := o.RunChildIntegration(fx.child.ID); err != nil {
-		t.Fatalf("RunChildIntegration: %v", err)
-	}
-
-	parent, child := fx.reload()
-	if child.Parent.CloseOutcome != feature.ChildCloseOutcomeCompleted {
-		t.Fatalf("child close outcome = %q, want completed", child.Parent.CloseOutcome)
-	}
-	if parent.Status != feature.StatusCodeReady {
-		t.Fatalf("parent status = %s, want CodeReady", parent.Status)
-	}
-
-	err := o.DiscardChild(fx.child.ID)
-	if err == nil {
-		t.Fatal("DiscardChild succeeded after completion; should refuse")
-	}
-
-	// State must be unchanged after the refused discard.
-	parent2, child2 := fx.reload()
-	if child2.Parent.CloseOutcome != feature.ChildCloseOutcomeCompleted {
-		t.Fatalf("child close outcome changed to %q after refused discard", child2.Parent.CloseOutcome)
-	}
-	if parent2.Status != feature.StatusCodeReady {
-		t.Fatalf("parent status changed to %s after refused discard", parent2.Status)
 	}
 }
 

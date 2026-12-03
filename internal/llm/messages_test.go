@@ -518,29 +518,6 @@ func TestSDKMessage_UnmarshalJSON_RateLimit(t *testing.T) {
 	}
 }
 
-func TestSDKMessage_UnmarshalJSON_HookMessages(t *testing.T) {
-	tests := []struct {
-		name string
-		data string
-		typ  string
-	}{
-		{"hook_started", `{"type": "hook_started", "hook_name": "pre-commit"}`, "hook_started"},
-		{"hook_progress", `{"type": "hook_progress", "hook_name": "pre-commit", "data": "running..."}`, "hook_progress"},
-		{"hook_response", `{"type": "hook_response", "hook_name": "pre-commit", "result": "ok"}`, "hook_response"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var msg SDKMessage
-			if err := json.Unmarshal([]byte(tt.data), &msg); err != nil {
-				t.Fatalf("unmarshal: %v", err)
-			}
-			if msg.Type != tt.typ {
-				t.Errorf("type = %q, want %q", msg.Type, tt.typ)
-			}
-		})
-	}
-}
-
 func TestSDKMessage_UnmarshalJSON_UnknownType(t *testing.T) {
 	data := `{"type": "future_type", "subtype": "unknown", "data": "test"}`
 	var msg SDKMessage

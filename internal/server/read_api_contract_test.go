@@ -1316,20 +1316,6 @@ func TestFeatureDetailActionCatalogStateMatrix(t *testing.T) {
 				string(FeatureActionRewind):  {enabled: true},
 			},
 		},
-		{
-			name: "medium plan review can still open rewind upgrade",
-			f: func() *feature.Feature {
-				f := actionCatalogTestFeature(feature.StatusPlanNeedsReview, feature.Checkpoints{}, &publishable)
-				f.Pipeline = feature.PipelineMedium
-				return f
-			}(),
-			want: map[string]struct {
-				enabled      bool
-				disabledCode string
-			}{
-				string(FeatureActionRewind): {enabled: true},
-			},
-		},
 	}
 
 	for _, tt := range tests {

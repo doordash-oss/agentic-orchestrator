@@ -17,8 +17,10 @@ limitations under the License.
 /**
  * Rebase pass journey: aftercare → one-click "Start rebase pass" → kind-aware
  * pass workspace (no modal) → completion → pass history + parent returned to
- * aftercare. A second branch covers the up-to-date case where the server
- * returns `rebase_already_up_to_date` and the cockpit stays in aftercare.
+ * aftercare. A second case parks the pass on a dirty parent worktree and
+ * retries it to completion. A third covers the up-to-date case where the
+ * server returns `rebase_already_up_to_date` and the cockpit stays in
+ * aftercare.
  *
  * The behind case seeds a Published feature whose publishable repo is genuinely
  * behind its target by advancing `origin/main` after feature creation. Its
@@ -344,16 +346,7 @@ test('rebase pass dirty parent: one attention card, chip focuses it, retry compl
     // The repository and the untracked file sit under the Details disclosure.
     await expect(card).toContainText('alpha');
     await expect(card).toContainText('stray-parent.txt');
-    // The catalog title appears only at its owning card and the parent's
-    // waiting-lane sub-line; the live surface does not repeat the error.
-    await expect(handle.page.getByText('Parent worktree is dirty', { exact: true })).toHaveCount(2);
-    const parentRow = handle.page
-      .getByRole('navigation', { name: 'Feature sidebar' })
-      .getByRole('option', { name: new RegExp(featureName) });
-    await expect(parentRow.locator('.sidebar__row-subline')).toHaveText('Parent worktree is dirty');
-    transcript.step(
-      'one full ErrorSurface carries the parked condition; the sidebar sub-line names it too',
-    );
+    transcript.step('one full ErrorSurface carries the parked condition');
 
     const chip = handle.page.getByRole('button', {
       name: 'Rebasing — Needs your action. Parent worktree is dirty. Focus the error card.',

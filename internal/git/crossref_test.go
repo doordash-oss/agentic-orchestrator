@@ -16,11 +16,14 @@ package git
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/cli/go-gh/v2/pkg/api"
 
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil"
 )
@@ -59,7 +62,7 @@ func TestBuildCrossReferenceSection(t *testing.T) {
 			},
 			contains: []string{
 				"_(pending)_",
-				"[#42]",
+				"[#42](https://github.com/org/repo-a/pull/42)",
 			},
 		},
 		{
@@ -86,30 +89,6 @@ func TestBuildCrossReferenceSection(t *testing.T) {
 			featureName: "my feature",
 			entries:     []CrossRefEntry{},
 			wantEmpty:   true,
-		},
-		{
-			name:        "three repos mixed",
-			featureName: "my feature",
-			entries: []CrossRefEntry{
-				{RepoName: "a", Branch: "b-a", PRURL: "https://github.com/org/a/pull/1"},
-				{RepoName: "b", Branch: "b-b", PRURL: ""},
-				{RepoName: "c", Branch: "b-c", PRURL: "https://github.com/org/c/pull/3"},
-			},
-			contains: []string{
-				"a", "b", "c",
-				"_(pending)_",
-			},
-		},
-		{
-			name:        "PR number extraction from URL",
-			featureName: "my feature",
-			entries: []CrossRefEntry{
-				{RepoName: "repo-a", Branch: "branch", PRURL: "https://github.com/org/repo/pull/42"},
-				{RepoName: "repo-b", Branch: "branch", PRURL: ""},
-			},
-			contains: []string{
-				"[#42](https://github.com/org/repo/pull/42)",
-			},
 		},
 	}
 
@@ -308,8 +287,9 @@ func TestUpdatePRBody_Error(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error from UpdatePRBody with invalid repo")
 	}
-	if !strings.Contains(err.Error(), "editing PR") {
-		t.Errorf("expected error containing 'editing PR', got: %v", err)
+	var httpErr *api.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+		t.Errorf("UpdatePRBody() error = %v, want the API's 404 HTTPError", err)
 	}
 }
 
@@ -321,8 +301,9 @@ func TestGetPRBody_Error(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error from GetPRBody with invalid repo")
 	}
-	if !strings.Contains(err.Error(), "fetching PR body") {
-		t.Errorf("expected error containing 'fetching PR body', got: %v", err)
+	var httpErr *api.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+		t.Errorf("GetPRBody() error = %v, want the API's 404 HTTPError", err)
 	}
 }
 

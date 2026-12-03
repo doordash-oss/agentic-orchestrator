@@ -15,7 +15,6 @@
 package git
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -79,21 +78,36 @@ func TestRepoFreshnessStatusTimeoutIsUnknown(t *testing.T) {
 	}
 }
 
+// TestReadOnlyGitCommandsDisableOptionalLocks proves a read command does not
+// refresh the index; TestRepoFreshnessDoesNotRefreshGitIndex covers the
+// bounded probe path.
 func TestReadOnlyGitCommandsDisableOptionalLocks(t *testing.T) {
-	for name, cmd := range map[string]*exec.Cmd{
-		"bounded probe": probeGitCmd(context.Background(), "status"),
-		"read command":  readGitCmd(t.TempDir(), "status"),
-	} {
-		found := false
-		for _, env := range cmd.Env {
-			if env == "GIT_OPTIONAL_LOCKS=0" {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("%s environment does not disable optional locks", name)
-		}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	repo := testutil.InitGitRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Changed\n"), 0o644); err != nil {
+		t.Fatalf("modify tracked file: %v", err)
+	}
+	indexPath := filepath.Join(repo, ".git", "index")
+	oldTime := time.Unix(1_700_000_000, 0)
+	if err := os.Chtimes(indexPath, oldTime, oldTime); err != nil {
+		t.Fatalf("set index timestamp: %v", err)
+	}
+
+	out, err := readGitCmd(repo, "status", "--porcelain").CombinedOutput()
+	if err != nil {
+		t.Fatalf("git status: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "README.md") {
+		t.Fatalf("git status --porcelain = %q, want the modified README.md", out)
+	}
+	info, err := os.Stat(indexPath)
+	if err != nil {
+		t.Fatalf("stat index: %v", err)
+	}
+	if !info.ModTime().Equal(oldTime) {
+		t.Fatalf("read command refreshed the git index: modtime = %v, want %v", info.ModTime(), oldTime)
 	}
 }
 
@@ -180,18 +194,6 @@ func TestProbeTimeoutKillsProcessGroup(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("descendant pid %d survived the probe timeout", pid)
-}
-
-func TestRunProbeFastPathReturnsOutput(t *testing.T) {
-	repo := initCleanlinessRepo(t)
-
-	out, timedOut, err := runProbe("-C", repo, "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil || timedOut {
-		t.Fatalf("runProbe() err = %v, timedOut = %v", err, timedOut)
-	}
-	if got := strings.TrimSpace(string(out)); got != "main" {
-		t.Errorf("runProbe() = %q, want %q", got, "main")
-	}
 }
 
 // TestCleanlinessProbeTimeoutExceedsCheapProbeBound guards the bound that

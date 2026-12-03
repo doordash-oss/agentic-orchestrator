@@ -17,8 +17,6 @@ package prompts
 import (
 	"strings"
 	"testing"
-
-	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
 )
 
 func requireContains(t testing.TB, got, want string) {
@@ -66,12 +64,6 @@ func TestPreflightBranchBehavior(t *testing.T) {
 		wantContains []string
 		wantOmit     []string
 	}{
-		{
-			name:         "repository_instructions_emitted_without_catalogs",
-			input:        PreflightInput{},
-			wantContains: []string{"# Useful Resources", "## Repository Instructions", "AGENTS.md"},
-			wantOmit:     []string{"## Guidelines", "## Additional Skills"},
-		},
 		{
 			name: "guidelines_section_emitted_when_has_guidelines",
 			input: PreflightInput{
@@ -128,17 +120,11 @@ func TestReadOnlyOutsideRootsBranch(t *testing.T) {
 	requireContains(t, on, "You may inspect repository files, but you must not create, edit, delete, move, rename, reformat, or otherwise mutate any file outside the output roots.")
 	requireContains(t, on, "If a user answer or artifact requirement sounds like permission to edit repository files, treat it only as a requirement to document in your output artifact.")
 	requireContains(t, on, "Before declaring completion, ensure every file you changed is inside the output roots.")
-	requireContains(t, on, "The harness owns the durable completion receipt. Never create, edit, or delete `phase_complete`.")
 	// The prohibition must sit between the output-roots list and the outcome
 	// declaration — agents skip ahead to "## Completion", so placing the rule
 	// there keeps it on the path of an attentive reader.
 	requireOrder(t, on, "## Output Roots", "ABSOLUTE: write only inside the output roots above.", "\n## Completion\n")
 	requireOrder(t, on, "\n## Completion\n", "Before declaring completion, ensure every file you changed is inside the output roots.", "<agentico-outcome>")
-
-	off := render(false)
-	requireNotContains(t, off, "ABSOLUTE: write only inside the output roots above.")
-	requireNotContains(t, off, "This is a read-only phase for target repositories.")
-	requireNotContains(t, off, "If a user answer or artifact requirement sounds like permission to edit repository files")
 }
 
 func TestMultiRepoPromptBranches(t *testing.T) {
@@ -152,14 +138,6 @@ func TestMultiRepoPromptBranches(t *testing.T) {
 		wantRepo string
 	}{
 		{
-			name: "design_target_repositories_block_emitted_when_multi_repo_with_multiple_repos",
-			render: func() string {
-				return MustRender(TemplateDesignUser, DesignUserInput{Name: "Name", Description: "Desc", MultiRepo: true, Repos: repos})
-			},
-			want:     true,
-			wantRepo: wantRepoAPI,
-		},
-		{
 			name: "design_target_repositories_block_omitted_when_multi_repo_flag_false",
 			render: func() string {
 				return MustRender(TemplateDesignUser, DesignUserInput{Name: "Name", Description: "Desc", MultiRepo: false, Repos: repos})
@@ -170,14 +148,6 @@ func TestMultiRepoPromptBranches(t *testing.T) {
 			render: func() string {
 				return MustRender(TemplateDesignUser, DesignUserInput{Name: "Name", Description: "Desc", MultiRepo: true, Repos: repos[:1]})
 			},
-		},
-		{
-			name: "roadmap_target_repositories_block_emitted_when_multi_repo_with_multiple_repos",
-			render: func() string {
-				return MustRender(TemplateRoadmapUser, RoadmapUserInput{Name: "Name", Description: "Desc", MultiRepo: true, Repos: repos})
-			},
-			want:     true,
-			wantRepo: wantRepoAPI,
 		},
 		{
 			name: "roadmap_target_repositories_block_emitted_even_when_multi_repo_flag_false",
@@ -208,72 +178,4 @@ func TestMultiRepoPromptBranches(t *testing.T) {
 			requireNotContains(t, got, "## Target Repositories")
 		})
 	}
-}
-
-func TestInquirenessBranches(t *testing.T) {
-	grillMeNone := MustRender(TemplateGrillMeInquireness, GrillMeInquirenessInput{Level: "none"})
-	grillMeMedium := MustRender(TemplateGrillMeInquireness, GrillMeInquirenessInput{Level: "medium"})
-	grillMeHigh := MustRender(TemplateGrillMeInquireness, GrillMeInquirenessInput{Level: "high"})
-	if grillMeNone != grillMeMedium || grillMeMedium != grillMeHigh {
-		t.Fatalf("grill-me directive should be invariant by inquireness level:\n--- none ---\n%s\n--- medium ---\n%s\n--- high ---\n%s", grillMeNone, grillMeMedium, grillMeHigh)
-	}
-
-	tests := []struct {
-		name         string
-		got          string
-		wantContains []string
-		wantOmit     []string
-	}{
-		{
-			name:         "grillme_none_uses_policy_free_directive",
-			got:          grillMeNone,
-			wantContains: []string{"Ambiguity Resolution [grill-me]", "Ask the questions one at a time"},
-			wantOmit:     []string{"strictly greater than", "auto-pick", "auto-resolve", "silent", "qa-answers.md", "threshold"},
-		},
-		{
-			name:         "grillme_medium_uses_policy_free_directive",
-			got:          grillMeMedium,
-			wantContains: []string{"Ambiguity Resolution [grill-me]", "Ask the questions one at a time"},
-			wantOmit:     []string{"strictly greater than", "auto-pick", "auto-resolve", "silent", "qa-answers.md", "threshold"},
-		},
-		{
-			name:         "grillme_high_uses_policy_free_directive",
-			got:          grillMeHigh,
-			wantContains: []string{"Ambiguity Resolution [grill-me]", "Ask the questions one at a time"},
-			wantOmit:     []string{"strictly greater than", "auto-pick", "auto-resolve", "silent", "qa-answers.md", "threshold"},
-		},
-		{
-			name:         "autonomous_inquireness_forbids_questions",
-			got:          MustRender(TemplateAutonomousInquireness, AutonomousInquirenessInput{}),
-			wantContains: []string{"Ambiguity Resolution [none]", "Do NOT ask the user any questions"},
-			wantOmit:     []string{"Ambiguity Resolution [grill-me]"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			for _, want := range tt.wantContains {
-				requireContains(t, tt.got, want)
-			}
-			for _, unwanted := range tt.wantOmit {
-				requireNotContains(t, tt.got, unwanted)
-			}
-		})
-	}
-}
-
-func TestPromptBranchFixturesUseRegisteredImplementSkills(t *testing.T) {
-	got := MustRender(TemplateSystem, RoleSystemInput{
-		OutputRoots: []OutputRootView{{Name: "phase_dir", Path: "/phase"}},
-		SkillPath:   "/skills/implement/SKILL.md",
-		Preflight: PreflightInput{
-			HasSkills: true,
-			Skills:    testSkills(feature.PhaseImplement),
-		},
-	})
-	if count := strings.Count(got, "| "); count < 4 {
-		t.Errorf("Preflight(implement skills) table cell markers = %d, want at least 4\n--- GOT ---\n%s", count, got)
-	}
-	requireContains(t, got, "frontend-design")
-	requireContains(t, got, "guideline-reader")
 }

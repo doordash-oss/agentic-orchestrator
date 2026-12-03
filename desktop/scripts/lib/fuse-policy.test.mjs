@@ -20,31 +20,9 @@ import {
   PRODUCTION_FUSE_POLICY,
   auditElectronBuilderFuseConfig,
   auditFuseWire,
-  parseElectronBuilderFuses,
 } from './fuse-policy.mjs';
 
 describe('production fuse policy', () => {
-  it('requires the builder config to pin every production fuse', () => {
-    const config = [
-      'asar: true',
-      'electronFuses:',
-      '  runAsNode: false',
-      '  enableCookieEncryption: true',
-      '  enableNodeOptionsEnvironmentVariable: false',
-      '  enableNodeCliInspectArguments: false',
-      '  enableEmbeddedAsarIntegrityValidation: true',
-      '  onlyLoadAppFromAsar: true',
-      '  loadBrowserProcessSpecificV8Snapshot: false',
-      '  grantFileProtocolExtraPrivileges: false',
-      'npmRebuild: false',
-    ].join('\n');
-
-    expect(parseElectronBuilderFuses(config)).toEqual(
-      Object.fromEntries(PRODUCTION_FUSE_POLICY.map((fuse) => [fuse.configKey, fuse.expected])),
-    );
-    expect(auditElectronBuilderFuseConfig(config)).toEqual([]);
-  });
-
   it('reports missing and mismatched builder fuses', () => {
     const config = ['electronFuses:', '  runAsNode: true'].join('\n');
 

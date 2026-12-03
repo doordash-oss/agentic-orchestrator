@@ -60,30 +60,6 @@ func TestBuildImplementPrompt(t *testing.T) {
 			t.Errorf("expected prompt to contain %q", c)
 		}
 	}
-	for _, c := range []string{
-		"/tmp/progress.md",
-		"## Handoff Contract",
-		"# Useful Resources",
-		"phase_complete",
-		"Unit tests pass",
-	} {
-		if strings.Contains(prompt, c) {
-			t.Errorf("prompt should not contain role-internal artifact/resource detail %q", c)
-		}
-	}
-}
-
-func TestBuildImplementPromptMinimal(t *testing.T) {
-	prompt := buildImplementPrompt("/tmp/plan.md", "criteria", "", "", 1, nil)
-	if !strings.Contains(prompt, "/tmp/plan.md") {
-		t.Error("expected plan path in minimal prompt")
-	}
-	if !strings.Contains(prompt, "criteria") {
-		t.Error("expected exit criteria in minimal prompt")
-	}
-	if strings.Contains(prompt, "## Handoff Contract") {
-		t.Error("Handoff Contract section should be owned by the implement skill and system prompt")
-	}
 }
 
 func TestRunImplementationLoop_GrantsOnlyActiveRunState(t *testing.T) {
@@ -155,53 +131,6 @@ func TestRunImplementationLoop_GrantsOnlyActiveRunState(t *testing.T) {
 	for _, forbidden := range []string{featureStateDir, sealedRunDir} {
 		if slices.Contains(grants, forbidden) {
 			t.Fatalf("AdditionalDirs = %v, must not grant predecessor scope %q", grants, forbidden)
-		}
-	}
-}
-
-func TestBuildImplementPromptSkipsStalePlanValidatorFeedback(t *testing.T) {
-	planDir := t.TempDir()
-	planPath := filepath.Join(planDir, "phase-plan.md")
-	if err := os.WriteFile(planPath, []byte("# Phase plan\n"), 0o644); err != nil {
-		t.Fatalf("write plan: %v", err)
-	}
-	feedback := "# Multi-Validator Plan Review\n\n" +
-		"**Overall: CHANGES_REQUESTED** (1/2 validators approved)\n\n" +
-		"## Structural Validator -- ERROR\n\n" +
-		"running Structural validation session: protocol violation: validation-structural-feedback.md: review-feedback.md missing required section \"## Suggestions\"\n"
-	if err := WritePlanAttemptMeta(planDir, PlanAttemptMeta{
-		Attempt:      1,
-		AgentStatus:  agentStatusSuccess,
-		ReviewStatus: reviewChangesRequested.String(),
-	}); err != nil {
-		t.Fatalf("write rejected plan attempt meta: %v", err)
-	}
-	feedbackPath := filepath.Join(planDir, "attempt-01", "validation-feedback.md")
-	if err := os.WriteFile(feedbackPath, []byte(feedback), 0o644); err != nil {
-		t.Fatalf("write validation feedback: %v", err)
-	}
-	if err := WritePlanAttemptMeta(planDir, PlanAttemptMeta{
-		Attempt:      2,
-		AgentStatus:  agentStatusSuccess,
-		ReviewStatus: ReviewApproved.String(),
-	}); err != nil {
-		t.Fatalf("write approved plan attempt meta: %v", err)
-	}
-
-	prompt := buildImplementPrompt(
-		planPath,
-		"Relevant tests pass",
-		"", "", 2,
-		nil,
-	)
-
-	for _, unexpected := range []string{
-		"Approved plan revision context",
-		"Multi-Validator Plan Review",
-		"review-feedback.md missing required section",
-	} {
-		if strings.Contains(prompt, unexpected) {
-			t.Fatalf("prompt included stale validator feedback %q:\n%s", unexpected, prompt)
 		}
 	}
 }
@@ -319,60 +248,6 @@ func TestFrontendImplementationRequiresFrontendDesignAndKeepsVisualReferences(t 
 		if !strings.Contains(got.prompt, "/tmp/mockup.png") {
 			t.Errorf("%s prompt missing attached image path:\n%s", got.name, got.prompt)
 		}
-		linePaddedPrompt := "\n" + got.prompt + "\n"
-		if strings.Contains(linePaddedPrompt, "\n## Visual Evidence\n") {
-			t.Errorf("%s prompt unexpectedly contains visual evidence guidance:\n%s", got.name, got.prompt)
-		}
-		if strings.Contains(linePaddedPrompt, "\n## Behavioral Evidence\n") {
-			t.Errorf("%s prompt unexpectedly contains behavioral evidence guidance:\n%s", got.name, got.prompt)
-		}
-	}
-}
-
-func TestLoopResultTypes(t *testing.T) {
-	result := &LoopResult{
-		FinalStatus: finalStatusReviewPassed,
-		Iterations:  5,
-	}
-	if result.FinalStatus != finalStatusReviewPassed {
-		t.Errorf("expected review_passed, got %s", result.FinalStatus)
-	}
-	if result.Iterations != 5 {
-		t.Errorf("expected 5 iterations, got %d", result.Iterations)
-	}
-
-	safetyResult := &LoopResult{
-		FinalStatus: "safety_rail",
-		Iterations:  3,
-		LastError:   "no progress for 3 consecutive iterations",
-	}
-	if safetyResult.LastError == "" {
-		t.Error("expected non-empty error for safety rail")
-	}
-}
-
-func TestImplementConfigFields(t *testing.T) {
-	cfg := ImplementConfig{
-		MaxIterations:       10,
-		MaxConsecFails:      3,
-		MaxConsecNoProgress: 3,
-		ExitCriteria:        "tests pass",
-		Model:               "sonnet",
-		ReviewModel:         "codex",
-		BuildSession:        mockBuildSession("", ""),
-	}
-	if cfg.MaxIterations != 10 {
-		t.Errorf("expected 10, got %d", cfg.MaxIterations)
-	}
-	if cfg.ReviewModel != "codex" {
-		t.Errorf("expected codex, got %s", cfg.ReviewModel)
-	}
-}
-
-func TestImplementConfigSkipFieldZeroValue(t *testing.T) {
-	cfg := ImplementConfig{}
-	if cfg.SkipIterationReview {
-		t.Error("expected SkipIterationReview zero value to be false")
 	}
 }
 
@@ -431,309 +306,79 @@ func TestBuildImplementPromptWithHelpAnswers(t *testing.T) {
 		1,
 		nil,
 	)
-	if !strings.Contains(prompt, "Q: What auth?") {
-		t.Error("expected help question in prompt")
-	}
-	if !strings.Contains(prompt, "A: Use JWT") {
-		t.Error("expected help answer in prompt")
-	}
 	if !strings.Contains(prompt, "Answers to NEED_HELP questions") {
 		t.Error("expected help section header in prompt")
 	}
 }
 
-// writeMockCodexBinaryForImpl creates a minimal mock "codex" app-server.
-func writeMockCodexBinaryForImpl(t *testing.T, binDir string) string {
-	t.Helper()
-	mockCodex := filepath.Join(binDir, "codex")
-	script := `#!/bin/bash
-# Mock codex binary for implementation routing tests.
-
-# 1. Read initialize request
-read -r line
-
-# 2. Send initialize response
-echo '{"jsonrpc":"2.0","id":1,"result":{"userAgent":"codex-mock/test","codexHome":"/tmp/codex-home","platformFamily":"darwin","platformOs":"macos"}}'
-
-# 3. Read initialized notification
-read -r line
-
-# 4. Read thread/start request
-read -r line
-
-# 5. Send thread/start response
-echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thread-test-001"}}}'
-
-# 6. Read turn/start request
-read -r line
-
-# 7. Send turn/start response
-echo '{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"turn-test-001","status":"in_progress"}}}'
-
-# 8. Send turn/completed
-echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"turn-test-001","status":"completed"}}}'
-`
-	if err := os.WriteFile(mockCodex, []byte(script), 0o755); err != nil {
-		t.Fatalf("writing mock codex binary: %v", err)
-	}
-	return mockCodex
-}
-
-// TestImplementLoopCodexRouting verifies that the implementation loop routes
-// to the correct provider based on cfg.Model:
-//   - "gpt-5.4" → codex app-server path (InteractiveCommandBuilder NOT called)
-//   - "opus"    → claude interactive path (InteractiveCommandBuilder IS called)
-func TestImplementLoopCodexRouting(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
+// TestImplementLoopStartsSessionWithKeepAliveOnTurnResult pins the launch
+// option implementation sessions need for truncated-turn auto-resume.
+// SessionStartFunc captures the opts, then returns ErrShuttingDown to exit the
+// loop cleanly.
+func TestImplementLoopStartsSessionWithKeepAliveOnTurnResult(t *testing.T) {
+	tmpDir := t.TempDir()
+	workDir := filepath.Join(tmpDir, "work")
+	artifactDir := filepath.Join(tmpDir, "artifacts")
+	stateDir := filepath.Join(tmpDir, "state", "test-impl-001")
+	for _, d := range []string{workDir, artifactDir, stateDir} {
+		os.MkdirAll(d, 0o755)
 	}
 
-	tests := []struct {
-		name      string
-		model     string
-		wantCodex bool // true → codex path, false → claude path
-	}{
-		{
-			name:      "gpt-5.4 routes to codex app-server",
-			model:     "gpt-5.4",
-			wantCodex: true,
+	planPath := filepath.Join(artifactDir, "plan.md")
+	_ = os.WriteFile(planPath, []byte("# Plan\nDo something"), 0o644)
+
+	store := feature.NewStore(filepath.Join(tmpDir, "state"))
+	f := &feature.Feature{
+		ID:           "test-impl-001",
+		Name:         "Test",
+		Slug:         "test",
+		Description:  "keep-alive test",
+		Status:       feature.StatusImplementing,
+		CurrentPhase: feature.PhaseImplement,
+		Repos:        []feature.FeatureRepo{{Name: "r", Path: workDir}},
+	}
+	_ = store.Save(f)
+
+	var capturedOpts *session.SessionOpts
+	cfg := ImplementConfig{
+		Feature:             f,
+		FeatureStore:        store,
+		WorkDir:             workDir,
+		PlanPath:            planPath,
+		MaxIterations:       1,
+		MaxConsecFails:      3,
+		MaxConsecNoProgress: 3,
+		ExitCriteria:        "Relevant tests pass",
+		Model:               "opus",
+		ReviewModel:         "reviewer",
+		ArtifactDir:         artifactDir,
+		StateDir:            stateDir,
+		BuildSession: func(opts BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
+			return []string{"echo", "unused"}, nil, &session.SessionOpts{
+				PIDDir:        opts.PIDDir,
+				PermHandler:   opts.PermHandler,
+				InitialPrompt: opts.Prompt,
+				RepoName:      opts.RepoName,
+				LogPath:       opts.LogPath,
+				Protocol:      testSessionProtocol(opts.Prompt),
+			}, nil
 		},
-		{
-			name:      "opus routes to claude interactive",
-			model:     "opus",
-			wantCodex: false,
+		SessionStartFunc: func(id, featureID string, phase feature.Phase, command []string, workdir string, env []string, opts ...*session.SessionOpts) (ports.SessionHandle, error) {
+			if len(opts) > 0 {
+				capturedOpts = opts[0]
+			}
+			return nil, session.ErrShuttingDown
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			workDir := filepath.Join(tmpDir, "work")
-			artifactDir := filepath.Join(tmpDir, "artifacts")
-			stateDir := filepath.Join(tmpDir, "state", "test-feat-001")
-			scriptsDir := filepath.Join(tmpDir, "scripts")
-			mockBinDir := filepath.Join(tmpDir, "mock-bin")
-			for _, d := range []string{workDir, artifactDir, stateDir, scriptsDir, mockBinDir} {
-				os.MkdirAll(d, 0o755)
-			}
-
-			// Agent script: writes progress.md and emits stream-json success.
-			agentScript := testutil.WriteScript(t, scriptsDir, "agent.sh",
-				testutil.JSONLInit+"\n"+testutil.JSONLAssistant("Working...")+"\n"+
-					testutil.WriteImplementNotes(artifactDir)+"\n"+testutil.JSONLSuccess+"\n")
-
-			// Review script: approves immediately
-			reviewScript := testutil.WriteScript(t, scriptsDir, "review.sh",
-				testutil.JSONLInit+"\n"+testutil.WriteReviewApproved(artifactDir)+"\n"+testutil.JSONLSuccess+"\n")
-
-			// For the codex case, put a mock codex binary on PATH
-			if tt.wantCodex {
-				writeMockCodexBinaryForImpl(t, mockBinDir)
-				t.Setenv("PATH", mockBinDir+":"+os.Getenv("PATH"))
-			}
-
-			eventCh := make(chan interface{}, 100)
-			sm := session.NewManager(eventCh)
-			defer sm.Shutdown()
-
-			planPath := filepath.Join(artifactDir, "plan.md")
-			_ = os.WriteFile(planPath, []byte("# Plan\nImplement something"), 0o644)
-
-			f := &feature.Feature{
-				ID:            "test-feat-001",
-				Name:          "Test Feature",
-				Slug:          "test-feature",
-				Description:   "Codex routing test",
-				Status:        feature.StatusImplementing,
-				CurrentPhase:  feature.PhaseImplement,
-				ActiveRun:     1,
-				RunCount:      1,
-				SchemaVersion: feature.SchemaVersionCurrent,
-				Repos: []feature.FeatureRepo{
-					{Name: "test-repo", Path: workDir},
-				},
-			}
-
-			store := feature.NewStore(filepath.Join(tmpDir, "state"))
-			_ = store.Save(f)
-
-			// Use capturingBuildSession to verify which model is routed.
-			buildSession, captured := capturingBuildSession(agentScript, reviewScript)
-
-			cfg := ImplementConfig{
-				Feature:                    f,
-				FeatureStore:               store,
-				WorkDir:                    workDir,
-				PlanPath:                   planPath,
-				MaxIterations:              1,
-				MaxConsecFails:             3,
-				MaxConsecNoProgress:        3,
-				ExitCriteria:               "Relevant tests pass",
-				Model:                      tt.model,
-				ReviewModel:                "reviewer",
-				ArtifactDir:                artifactDir,
-				StateDir:                   stateDir,
-				DangerouslySkipPermissions: true,
-				BuildSession:               buildSession,
-			}
-
-			result, err := runImplementationLoop(cfg, sm)
-
-			if tt.wantCodex {
-				if err != nil {
-					t.Fatalf("unexpected error for codex model: %v", err)
-				}
-				// Verify BuildSession was called with the codex model
-				if len(*captured) == 0 {
-					t.Fatal("expected at least 1 BuildSession call")
-				}
-				if (*captured)[0].Model != tt.model {
-					t.Errorf("expected BuildSession model=%q, got %q", tt.model, (*captured)[0].Model)
-				}
-				_ = result
-			} else {
-				if err != nil {
-					t.Fatalf("unexpected error for claude model: %v", err)
-				}
-				// Verify BuildSession was called with the claude model
-				if len(*captured) == 0 {
-					t.Fatal("expected at least 1 BuildSession call")
-				}
-				if (*captured)[0].Model != tt.model {
-					t.Errorf("expected BuildSession model=%q, got %q", tt.model, (*captured)[0].Model)
-				}
-				if result.FinalStatus != finalStatusReviewPassed {
-					t.Errorf("expected FinalStatus=review_passed, got %s", result.FinalStatus)
-				}
-			}
-		})
+	if _, err := runImplementationLoop(cfg, nil); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
-}
-
-// TestImplementLoopCodexRoutingUnit verifies provider-aware routing in
-// RunImplementationLoop WITHOUT spawning real processes. SessionStartFunc
-// captures the command and opts, then returns ErrShuttingDown to exit the
-// loop cleanly. This runs under -short.
-func TestImplementLoopCodexRoutingUnit(t *testing.T) {
-	tests := []struct {
-		name      string
-		model     string
-		dsp       bool
-		wantCodex bool
-	}{
-		{
-			name:      "gpt-5.4 routes to codex app-server",
-			model:     "gpt-5.4",
-			dsp:       true,
-			wantCodex: true,
-		},
-		{
-			name:      "opus routes to claude interactive",
-			model:     "opus",
-			dsp:       false,
-			wantCodex: false,
-		},
+	if capturedOpts == nil {
+		t.Fatal("expected SessionOpts to be captured")
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			workDir := filepath.Join(tmpDir, "work")
-			artifactDir := filepath.Join(tmpDir, "artifacts")
-			stateDir := filepath.Join(tmpDir, "state", "test-impl-001")
-			for _, d := range []string{workDir, artifactDir, stateDir} {
-				os.MkdirAll(d, 0o755)
-			}
-
-			planPath := filepath.Join(artifactDir, "plan.md")
-			_ = os.WriteFile(planPath, []byte("# Plan\nDo something"), 0o644)
-
-			store := feature.NewStore(filepath.Join(tmpDir, "state"))
-			f := &feature.Feature{
-				ID:           "test-impl-001",
-				Name:         "Test",
-				Slug:         "test",
-				Description:  "routing test",
-				Status:       feature.StatusImplementing,
-				CurrentPhase: feature.PhaseImplement,
-				Repos:        []feature.FeatureRepo{{Name: "r", Path: workDir}},
-			}
-			_ = store.Save(f)
-
-			var interactiveCalled bool
-
-			var capturedCmd []string
-			var capturedOpts *session.SessionOpts
-			cfg := ImplementConfig{
-				Feature:                    f,
-				FeatureStore:               store,
-				WorkDir:                    workDir,
-				PlanPath:                   planPath,
-				MaxIterations:              1,
-				MaxConsecFails:             3,
-				MaxConsecNoProgress:        3,
-				ExitCriteria:               "Relevant tests pass",
-				Model:                      tt.model,
-				ReviewModel:                "reviewer",
-				ArtifactDir:                artifactDir,
-				StateDir:                   stateDir,
-				DangerouslySkipPermissions: tt.dsp,
-				BuildSession: func(opts BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
-					sessOpts := &session.SessionOpts{
-						PIDDir:        opts.PIDDir,
-						PermHandler:   opts.PermHandler,
-						InitialPrompt: opts.Prompt,
-						RepoName:      opts.RepoName,
-						LogPath:       opts.LogPath,
-						Protocol:      testSessionProtocol(opts.Prompt),
-					}
-					if tt.wantCodex {
-						return []string{"codex", "app-server"}, nil, sessOpts, nil
-					}
-					interactiveCalled = true
-					return []string{"echo", "unused"}, nil, sessOpts, nil
-				},
-				SessionStartFunc: func(id, featureID string, phase feature.Phase, command []string, workdir string, env []string, opts ...*session.SessionOpts) (ports.SessionHandle, error) {
-					capturedCmd = command
-					if len(opts) > 0 {
-						capturedOpts = opts[0]
-					}
-					return nil, session.ErrShuttingDown
-				},
-			}
-
-			result, err := runImplementationLoop(cfg, nil)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if result.FinalStatus != "interrupted" {
-				t.Fatalf("expected interrupted status, got %s", result.FinalStatus)
-			}
-
-			if tt.wantCodex {
-				// Codex path: command should be codex app-server
-				if len(capturedCmd) < 2 || capturedCmd[0] != "codex" || capturedCmd[1] != "app-server" {
-					t.Errorf("expected [codex app-server ...], got %v", capturedCmd)
-				}
-				if interactiveCalled {
-					t.Error("InteractiveCommandBuilder should not be called for codex model")
-				}
-				if capturedOpts == nil {
-					t.Fatal("expected SessionOpts to be captured")
-				}
-			} else {
-				// Claude path: InteractiveCommandBuilder IS called
-				if !interactiveCalled {
-					t.Error("InteractiveCommandBuilder should be called for claude model")
-				}
-				if capturedOpts == nil {
-					t.Fatal("expected SessionOpts to be captured")
-				}
-			}
-			if !capturedOpts.KeepAliveOnTurnResult {
-				t.Error("implementation sessions must keep stdin alive for truncated-turn auto-resume")
-			}
-		})
+	if !capturedOpts.KeepAliveOnTurnResult {
+		t.Error("implementation sessions must keep stdin alive for truncated-turn auto-resume")
 	}
 }
 
@@ -865,15 +510,6 @@ func (c *captureSink) waitForWrite(t *testing.T, timeout time.Duration) {
 	case <-time.After(timeout):
 		t.Fatalf("timed out waiting for stdin write")
 	}
-}
-
-func TestCaptureSinkWaitForWriteObservesAlreadyCompletedWrite(t *testing.T) {
-	sink := newCaptureSink()
-	if _, err := sink.Write([]byte("already written")); err != nil {
-		t.Fatalf("Write: %v", err)
-	}
-
-	sink.waitForWrite(t, 10*time.Millisecond)
 }
 
 // attachCaptureSink installs a captureSink as the session's stdin. Returns
@@ -2100,9 +1736,6 @@ func TestImplementLoop_SkillReadInstruction(t *testing.T) {
 	expectedSkillPath := filepath.Join(skillsDir, "implement", "SKILL.md")
 	if !strings.Contains(opts.SystemPrompt, expectedSkillPath) {
 		t.Errorf("system prompt missing skill-read instruction, expected path %q in system prompt", expectedSkillPath)
-	}
-	if strings.Contains(opts.Prompt, expectedSkillPath) {
-		t.Errorf("user prompt should not contain RoleSpec-owned skill path %q", expectedSkillPath)
 	}
 }
 

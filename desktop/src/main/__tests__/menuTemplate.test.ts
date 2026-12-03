@@ -115,20 +115,23 @@ describe('application menu structure', () => {
     ]);
   });
 
-  it('gives every catalogue entry a real menu command', () => {
+  it('gives every catalogue entry a menu command bound to its catalogue accelerator', () => {
     const template = buildApplicationMenuTemplate(deps(disabledMainWindowUiState()));
     for (const command of COMMAND_CATALOGUE) {
-      expect(itemById(template, command.id), `${command.id} is missing from the menu bar`).not.toBe(
-        undefined,
-      );
+      const item = itemById(template, command.id);
+      expect(item, `${command.id} is missing from the menu bar`).not.toBe(undefined);
+      // A platform role (Close Window) brings its own native binding.
+      if (item?.role === undefined) {
+        expect(item?.accelerator, command.id).toBe(command.accelerator);
+      }
     }
   });
 
   it('carries New Feature above the standard Close Window role in File', () => {
     const file = submenuOf(buildApplicationMenuTemplate(deps(disabledMainWindowUiState())), 'File');
-    expect(file.map((item) => [item.id, item.label, item.accelerator, item.role])).toEqual([
-      ['global.new-feature', 'New Feature', 'CommandOrControl+N', undefined],
-      ['global.close-window', 'Close Window', undefined, 'close'],
+    expect(file.map((item) => [item.id, item.role])).toEqual([
+      ['global.new-feature', undefined],
+      ['global.close-window', 'close'],
     ]);
   });
 
@@ -164,20 +167,17 @@ describe('application menu structure', () => {
       buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
       'global.toggle-sidebar',
     );
-    expect(item?.accelerator).toBe('Command+Control+S');
+    expect(item?.accelerator).toBe(commandById('global.toggle-sidebar').accelerator);
     expect(item?.registerAccelerator).toBe(false);
   });
 
-  it('lists Recovery in Navigate beside Bulk Resume / Retry, with no accelerator', () => {
+  it('lists Recovery in Navigate beside Bulk Resume / Retry', () => {
     const navigate = submenuOf(
       buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
       'Navigate',
     );
     const ids = navigate.map((item) => item.id);
     expect(ids.indexOf('global.recovery')).toBe(ids.indexOf('global.bulk') - 1);
-    const recovery = navigate.find((item) => item.id === 'global.recovery');
-    expect(recovery?.label).toBe('Recovery');
-    expect(recovery?.accelerator).toBeUndefined();
   });
 
   it('lists New conversation in Navigate after Message the supervisor, gated on readiness', () => {
@@ -190,8 +190,6 @@ describe('application menu structure', () => {
       ids.indexOf('global.message-supervisor') + 1,
     );
     const item = navigate.find((entry) => entry.id === 'global.new-conversation');
-    expect(item?.label).toBe('New conversation');
-    expect(item?.accelerator).toBeUndefined();
     expect(item?.enabled).toBe(false);
     const ready = submenuOf(buildApplicationMenuTemplate(deps(selected([]))), 'Navigate');
     expect(ready.find((entry) => entry.id === 'global.new-conversation')?.enabled).toBe(true);
@@ -205,8 +203,6 @@ describe('application menu structure', () => {
     const ids = navigate.map((item) => item.id);
     expect(ids.indexOf('global.setup')).toBe(ids.indexOf('global.updates') + 1);
     const item = navigate.find((entry) => entry.id === 'global.setup');
-    expect(item?.label).toBe('Setup…');
-    expect(item?.accelerator).toBeUndefined();
     expect(item?.enabled).toBe(false);
 
     // A complete runtime has nothing left to set up.

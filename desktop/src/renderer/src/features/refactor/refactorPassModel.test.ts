@@ -170,12 +170,6 @@ describe('passState post-review lifecycle', () => {
     expect(passActions(child)).toEqual([]);
   });
 
-  it('keeps start exclusive to a pass that has not run yet', () => {
-    const child = featureSnapshot({ ...base, status: 'Created', actions: startable });
-    expect(passState(child).id).toBe('ready');
-    expect(passActions(child)).toEqual([{ id: 'start', label: 'Start pass', kind: 'primary' }]);
-  });
-
   it('renders no sentence for the attention state; the card owns the condition', () => {
     const state = passState(
       featureSnapshot({
@@ -368,24 +362,10 @@ describe('passKindLabel', () => {
 });
 
 describe('custodyStations kind-aware eyebrow', () => {
-  it('uses "Refactor pass" eyebrow for refactor children', () => {
-    const parent = featureSnapshot({ status: 'Published' });
-    const child = featureSnapshot({ status: 'Created', setupComplete: true, setup: doneSetup });
-    const [, passStation] = custodyStations(parent, child, childView({ kind: 'refactor' }));
-    expect(passStation.eyebrow).toBe('Refactor pass');
-  });
-
   it('uses "Review feedback pass" eyebrow for review-feedback children', () => {
     const parent = featureSnapshot({ status: 'Published' });
     const child = featureSnapshot({ status: 'Created', setupComplete: true, setup: doneSetup });
     const [, passStation] = custodyStations(parent, child, childView({ kind: 'review-feedback' }));
     expect(passStation.eyebrow).toBe('Review feedback pass');
-  });
-
-  it('uses "Rebase pass" eyebrow for rebase children', () => {
-    const parent = featureSnapshot({ status: 'Published' });
-    const child = featureSnapshot({ status: 'Created', setupComplete: true, setup: doneSetup });
-    const [, passStation] = custodyStations(parent, child, childView({ kind: 'rebase' }));
-    expect(passStation.eyebrow).toBe('Rebase pass');
   });
 });

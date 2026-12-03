@@ -94,6 +94,19 @@ func waitForCondition(t *testing.T, bound time.Duration, what string, cond func(
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+// awaitSourceUpdateAdmitted waits, within a bound, until the update attempt
+// reaches its held BeforeCAS point, failing early if the update returns first.
+func awaitSourceUpdateAdmitted(t *testing.T, admitted <-chan struct{}, updateDone <-chan *httptest.ResponseRecorder) {
+	t.Helper()
+	select {
+	case <-admitted:
+	case w := <-updateDone:
+		t.Fatalf("update returned before admission (status %d body=%s)", w.Code, w.Body.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the update attempt to be admitted")
+	}
+}
+
 func TestWorkspaceRepositoryReconcileSourceUpdateSettlesTargetPresentAfterCompletedUpdate(t *testing.T) {
 	fx := newInitializeFixture(t)
 	repo, bare := updateSourceFixture(t, fx, "settled")
@@ -259,14 +272,18 @@ func TestWorkspaceRepositoryReconcileSourceUpdateDeadlineExpiryWhileAttemptAdmit
 	fx := newInitializeFixture(t)
 	repo, bare := updateSourceFixture(t, fx, "stuck")
 	body := fx.updateSourceBody(repo, bare)
+	admitted := make(chan struct{})
 	release := make(chan struct{})
-	fx.api.updateSourceOptions = git.SourceUpdateOptions{BeforeCAS: func() { <-release }}
+	fx.api.updateSourceOptions = git.SourceUpdateOptions{BeforeCAS: func() {
+		close(admitted)
+		<-release
+	}}
 	fx.api.reconcileSourceDeadline = 250 * time.Millisecond
 
 	updateDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() { w, _ := fx.updateSource(body); updateDone <- w }()
-	// Give the attempt time to be admitted, then settle for the deadline.
-	time.Sleep(100 * time.Millisecond)
+	// Wait until the attempt is admitted and held, then settle for the deadline.
+	awaitSourceUpdateAdmitted(t, admitted, updateDone)
 
 	w, _ := fx.reconcileSource(reconcileSourceBodyFromUpdate(body))
 	if w.Code != http.StatusServiceUnavailable {
@@ -481,13 +498,17 @@ func TestCreateFeatureFailsClosedWhenAdmittedUpdateCannotSettle(t *testing.T) {
 	fx, target := newSequencingFixture(t)
 	repo, bare := updateSourceFixture(t, fx, "never-settles")
 	body := fx.updateSourceBody(repo, bare)
+	admitted := make(chan struct{})
 	release := make(chan struct{})
-	fx.api.updateSourceOptions = git.SourceUpdateOptions{BeforeCAS: func() { <-release }}
+	fx.api.updateSourceOptions = git.SourceUpdateOptions{BeforeCAS: func() {
+		close(admitted)
+		<-release
+	}}
 	fx.api.reconcileSourceDeadline = 250 * time.Millisecond
 
 	updateDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() { w, _ := fx.updateSource(body); updateDone <- w }()
-	time.Sleep(100 * time.Millisecond)
+	awaitSourceUpdateAdmitted(t, admitted, updateDone)
 
 	sources := []map[string]any{{
 		"repo_key":     body["repo_key"],

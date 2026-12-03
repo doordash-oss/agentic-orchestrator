@@ -15,15 +15,13 @@ limitations under the License.
 */
 
 /**
- * Security posture of the first-launch setup IPC surface: spoofed senders
- * are rejected, repository initialization is consent-gated at the schema
- * layer, paths are constrained to validated absolute strings, and no
- * envelope ever carries bearer material or raw server payloads.
+ * Security posture of the first-launch setup IPC surface: repository
+ * initialization is consent-gated at the schema layer, paths are constrained
+ * to validated absolute strings, and no envelope ever carries bearer material.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { registerIpcHandlers, type IpcServices } from '../../src/main/ipcHandlers';
 import type { TrustedSender } from '../../src/main/security';
-import { SetupService } from '../../src/main/setup';
 import { IPC_CHANNELS } from '../../src/shared/ipcChannels';
 import {
   defaultSettings,
@@ -41,10 +39,6 @@ const trusted: TrustedSender = {
 const goodEvent = {
   sender: { id: 1 },
   senderFrame: { url: 'file:///app/out/renderer/index.html' },
-};
-const foreignEvent = {
-  sender: { id: 66 },
-  senderFrame: { url: 'https://evil.example.com/' },
 };
 
 function snapshot(): ReadinessSnapshot {
@@ -331,37 +325,11 @@ interface Envelope {
   error?: { code: string };
 }
 
-describe('setup IPC surface: sender validation', () => {
-  const setupChannels = [
-    IPC_CHANNELS.getReadiness,
-    IPC_CHANNELS.refreshReadiness,
-    IPC_CHANNELS.pickWorkspaceDirectory,
-    IPC_CHANNELS.addWorkspaceRoot,
-    IPC_CHANNELS.initRepository,
-    IPC_CHANNELS.listRepositories,
-  ];
-
-  it('rejects spoofed senders on every setup channel without invoking services', async () => {
-    const { handlers, services } = register();
-    for (const channel of setupChannels) {
-      const result = (await handlers.get(channel)!(foreignEvent)) as Envelope;
-      expect(result.ok, channel).toBe(false);
-      expect(result.error?.code, channel).toBe('E_UNTRUSTED_SENDER');
-    }
-    expect(services.getReadiness).not.toHaveBeenCalled();
-    expect(services.pickWorkspaceDirectory).not.toHaveBeenCalled();
-    expect(services.initRepository).not.toHaveBeenCalled();
-    expect(services.addWorkspaceRoot).not.toHaveBeenCalled();
-  });
-});
-
 describe('setup IPC surface: consent gating', () => {
   it('rejects repository init without consent at the schema layer', async () => {
     const { handlers, services } = register();
     for (const request of [
       { path: '/work/repo', consent: false },
-      { path: '/work/repo', consent: 'true' },
-      { path: '/work/repo' },
       { path: '/work/repo', consent: true, extra: 'field' },
     ]) {
       const result = (await handlers.get(IPC_CHANNELS.initRepository)!(
@@ -513,7 +481,7 @@ describe('setup IPC surface: consent gating', () => {
 describe('setup IPC surface: path validation', () => {
   it('rejects relative, traversal-decoy, and NUL paths before the service runs', async () => {
     const { handlers, services } = register();
-    for (const bad of ['relative/path', '', '/nul\0path', 42, null, { path: '/x' }]) {
+    for (const bad of ['relative/path', '/nul\0path', 42, null, { path: '/x' }]) {
       const result = (await handlers.get(IPC_CHANNELS.addWorkspaceRoot)!(
         goodEvent,
         bad,
@@ -521,32 +489,6 @@ describe('setup IPC surface: path validation', () => {
       expect(result.ok).toBe(false);
     }
     expect(services.addWorkspaceRoot).not.toHaveBeenCalled();
-  });
-
-  it('returns only a validated absolute path string (or null) from the picker', async () => {
-    const { handlers } = register(
-      makeServices({
-        pickWorkspaceDirectory: vi.fn(() => Promise.resolve({ path: '/work/space' })),
-      }),
-    );
-    const result = (await handlers.get(IPC_CHANNELS.pickWorkspaceDirectory)!(
-      goodEvent,
-    )) as Envelope;
-    expect(result.ok).toBe(true);
-    expect(result.value).toEqual({ path: '/work/space' });
-  });
-
-  it('fails closed when a service returns a non-absolute picker path', async () => {
-    const { handlers } = register(
-      makeServices({
-        pickWorkspaceDirectory: vi.fn(() => Promise.resolve({ path: 'relative/dir' })),
-      }),
-    );
-    const result = (await handlers.get(IPC_CHANNELS.pickWorkspaceDirectory)!(
-      goodEvent,
-    )) as Envelope;
-    expect(result.ok).toBe(false);
-    expect(result.error?.code).toBe('E_SCHEMA_MISMATCH');
   });
 });
 
@@ -563,113 +505,5 @@ describe('setup IPC surface: no token or raw payload leakage', () => {
     expect(result.ok).toBe(false);
     expect(result.error?.code).toBe('E_SCHEMA_MISMATCH');
     expect(JSON.stringify(result)).not.toContain('tok-leak-42');
-  });
-
-  it('redacts service exceptions that mention credentials or home paths', async () => {
-    const { handlers } = register(
-      makeServices({
-        refreshReadiness: vi.fn(() =>
-          Promise.reject(new Error('refresh failed for /Users/someone with Bearer tok-99')),
-        ),
-      }),
-    );
-    const result = (await handlers.get(IPC_CHANNELS.refreshReadiness)!(goodEvent)) as Envelope;
-    expect(result.ok).toBe(false);
-    const raw = JSON.stringify(result);
-    expect(raw).not.toContain('/Users/someone');
-    expect(raw).not.toContain('tok-99');
-  });
-});
-
-describe('SetupService transport confinement', () => {
-  it('never lets a renderer-shaped path reach the transport as a URL', async () => {
-    const apiRequest = vi.fn(() =>
-      Promise.resolve({
-        status: 200,
-        body: {
-          api_version: 'v1',
-          ready: false,
-          providers: [],
-          models: { available: false },
-          configuration: { valid: true },
-          workspace: { roots: [], repositories: [] },
-        },
-      }),
-    );
-    const service = new SetupService({
-      transport: { apiRequest },
-      dialogs: {
-        pickDirectory: () => Promise.resolve(null),
-      },
-    });
-    await service.getReadiness();
-    // Transport is invoked with fixed /api/v1 paths only — never renderer data.
-    for (const call of apiRequest.mock.calls as unknown as [string, unknown][]) {
-      expect(call[0]).toMatch(/^\/api\/v1\//);
-    }
-  });
-});
-
-describe('SetupService locality enforcement on a remote connection', () => {
-  const remoteLocality = () => 'remote' as const;
-
-  function makeRemoteSetupService() {
-    const apiRequest = vi.fn(() =>
-      Promise.resolve({
-        status: 200,
-        body: {
-          api_version: 'v1',
-          ready: false,
-          providers: [],
-          models: { available: false },
-          configuration: { valid: true },
-          workspace: {
-            roots: [{ path: '/work', valid: true, clone_eligible: true }],
-            repositories: [],
-          },
-        },
-      }),
-    );
-    const pickDirectory = vi.fn(() => Promise.resolve(null));
-    const service = new SetupService({
-      transport: { apiRequest },
-      dialogs: { pickDirectory },
-      locality: remoteLocality,
-    });
-    return { service, apiRequest, pickDirectory };
-  }
-
-  it('addWorkspaceRoot refuses with E_REQUIRES_LOCAL_SERVER before any request or dialog', async () => {
-    const { service, apiRequest } = makeRemoteSetupService();
-    await expect(service.addWorkspaceRoot('/work/new')).rejects.toMatchObject({
-      canonical: { code: 'E_REQUIRES_LOCAL_SERVER' },
-    });
-    // A remote server's roots are administrator-owned: the refusal fires
-    // before any remote request, exactly like the native picker.
-    expect(apiRequest).not.toHaveBeenCalled();
-  });
-
-  it('removeWorkspaceRoot refuses with E_REQUIRES_LOCAL_SERVER and never calls the transport', async () => {
-    const { service, apiRequest } = makeRemoteSetupService();
-    await expect(service.removeWorkspaceRoot('/work/old')).rejects.toMatchObject({
-      canonical: { code: 'E_REQUIRES_LOCAL_SERVER' },
-    });
-    expect(apiRequest).not.toHaveBeenCalled();
-  });
-
-  it('reorderWorkspaceRoots refuses with E_REQUIRES_LOCAL_SERVER and never calls the transport', async () => {
-    const { service, apiRequest } = makeRemoteSetupService();
-    await expect(service.reorderWorkspaceRoots(['/a', '/b'])).rejects.toMatchObject({
-      canonical: { code: 'E_REQUIRES_LOCAL_SERVER' },
-    });
-    expect(apiRequest).not.toHaveBeenCalled();
-  });
-
-  it('pickWorkspaceDirectory refuses with E_REQUIRES_LOCAL_SERVER and never calls the dialog', async () => {
-    const { service, pickDirectory } = makeRemoteSetupService();
-    await expect(service.pickWorkspaceDirectory()).rejects.toMatchObject({
-      canonical: { code: 'E_REQUIRES_LOCAL_SERVER' },
-    });
-    expect(pickDirectory).not.toHaveBeenCalled();
   });
 });

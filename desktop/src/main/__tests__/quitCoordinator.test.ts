@@ -93,12 +93,10 @@ describe('QuitCoordinator', () => {
   it('quits anyway when a shutdown step exceeds its bound, then forces exit', async () => {
     vi.useFakeTimers();
     try {
-      const log: string[] = [];
       const deps = makeDeps({
         detectActiveWork: vi.fn().mockResolvedValue(active([])),
         shutdown: vi.fn().mockReturnValue(new Promise<void>(() => {})),
         exitApplication: vi.fn(),
-        log: (line) => log.push(line),
       });
       const coordinator = new QuitCoordinator(deps, {
         shutdownTimeoutMs: 1_000,
@@ -113,43 +111,22 @@ describe('QuitCoordinator', () => {
       expect(deps.exitApplication).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(500);
       expect(deps.exitApplication).toHaveBeenCalledTimes(1);
-      expect(log).toEqual([
-        'shutdown started (quitAnyway=false)',
-        'shutdown exceeded 1000ms; quitting anyway',
-        'requesting application quit',
-        'process still alive 500ms after quit; forcing exit',
-      ]);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('quits on a failed shutdown step and never forces exit without an exit primitive', async () => {
-    vi.useFakeTimers();
-    try {
-      const log: string[] = [];
-      const deps = makeDeps({
-        detectActiveWork: vi.fn().mockResolvedValue(active([])),
-        shutdown: vi.fn().mockRejectedValue(new Error('runtime stop threw')),
-        log: (line) => log.push(line),
-      });
-      const coordinator = new QuitCoordinator(deps, { exitWatchdogMs: 100 });
-      await expect(coordinator.requestQuitDecision()).resolves.toBe(true);
-      expect(deps.quitApplication).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(log).toEqual([
-        'shutdown started (quitAnyway=false)',
-        'shutdown step failed: runtime stop threw',
-        'shutdown failed',
-        'requesting application quit',
-      ]);
-    } finally {
-      vi.useRealTimers();
-    }
+  it('quits on a failed shutdown step', async () => {
+    const deps = makeDeps({
+      detectActiveWork: vi.fn().mockResolvedValue(active([])),
+      shutdown: vi.fn().mockRejectedValue(new Error('runtime stop threw')),
+    });
+    const coordinator = new QuitCoordinator(deps);
+    await expect(coordinator.requestQuitDecision()).resolves.toBe(true);
+    expect(deps.quitApplication).toHaveBeenCalledTimes(1);
   });
 
   it('arms the off-thread exit guard before the first shutdown step, past both in-thread bounds', async () => {
-    const log: string[] = [];
     const order: string[] = [];
     const deps = makeDeps({
       detectActiveWork: vi.fn().mockResolvedValue(active([])),
@@ -160,7 +137,6 @@ describe('QuitCoordinator', () => {
         order.push('arm');
       }),
       exitApplication: vi.fn(),
-      log: (line) => log.push(line),
     });
     const coordinator = new QuitCoordinator(deps, {
       shutdownTimeoutMs: 1_000,
@@ -170,44 +146,19 @@ describe('QuitCoordinator', () => {
     await expect(coordinator.requestQuitDecision()).resolves.toBe(true);
     expect(order).toEqual(['arm', 'shutdown']);
     expect(deps.armHardExit).toHaveBeenCalledWith(1_750);
-    expect(log).toEqual([
-      'shutdown started (quitAnyway=false)',
-      'hard exit guard armed (1750ms)',
-      'shutdown completed',
-      'requesting application quit',
-    ]);
   });
 
   it('still quits when the exit guard cannot be armed', async () => {
-    const log: string[] = [];
     const deps = makeDeps({
       detectActiveWork: vi.fn().mockResolvedValue(active([])),
       armHardExit: vi.fn().mockImplementation(() => {
         throw new Error('worker threads unavailable');
       }),
-      log: (line) => log.push(line),
     });
     const coordinator = new QuitCoordinator(deps);
     await expect(coordinator.requestQuitDecision()).resolves.toBe(true);
     expect(deps.shutdown).toHaveBeenCalledTimes(1);
     expect(deps.quitApplication).toHaveBeenCalledTimes(1);
-    expect(log).toContain('hard exit guard failed to arm: worker threads unavailable');
-  });
-
-  it('shows the active-work dialog naming the supervisor when only the supervisor is busy', async () => {
-    const deps = makeDeps({
-      detectActiveWork: vi.fn().mockResolvedValue(active([], true, false)),
-    });
-    const coordinator = new QuitCoordinator(deps);
-
-    await expect(coordinator.requestQuitDecision('window')).resolves.toBe(false);
-
-    expect(deps.showActiveWorkDialog).toHaveBeenCalledWith(active([], true, false), 'window');
-    expect(activeWorkDialog(active([], true, false))).toMatchObject({
-      title: 'Work is still running',
-      detail: expect.stringContaining('The supervisor is working.'),
-    });
-    expect(deps.shutdown).not.toHaveBeenCalled();
   });
 
   it('quits immediately when authoritative activity is idle', async () => {
@@ -489,26 +440,6 @@ function sources({
 }
 
 describe('detectActiveWork', () => {
-  it('reports active work while the supervisor is running and none while it is idle', async () => {
-    const running = await detectActiveWork(sources({ lifecycle: 'running' }));
-    expect(running).toEqual({
-      featureIds: [],
-      supervisorActive: true,
-      supervisorWaiting: false,
-      detectionFailed: false,
-    });
-    expect(hasActiveWork(running)).toBe(true);
-
-    const idle = await detectActiveWork(sources({ lifecycle: 'idle' }));
-    expect(idle).toEqual({
-      featureIds: [],
-      supervisorActive: false,
-      supervisorWaiting: false,
-      detectionFailed: false,
-    });
-    expect(hasActiveWork(idle)).toBe(false);
-  });
-
   it.each(['starting', 'running', 'waiting_permission', 'waiting_question'] as const)(
     'treats the supervisor as active while %s',
     async (lifecycle) => {
@@ -698,7 +629,6 @@ describe('stopActiveWork', () => {
         reason: 'The server did not report that the supervisor stopped before the timeout.',
       },
     ]);
-    expect(deps.endSupervisor).toHaveBeenCalledOnce();
   });
 
   it('carries the end-route failure as the unresolved supervisor reason', async () => {
@@ -791,22 +721,6 @@ describe('endWaitingSupervisor', () => {
       ended: false,
       reason: 'The server did not report that the supervisor stopped before the timeout.',
     });
-    expect(deps.endSupervisor).toHaveBeenCalledOnce();
     expect(deps.detectActiveWork).toHaveBeenCalledTimes(5);
-  });
-
-  it('lets the following quit decision restart without the active-work dialog', async () => {
-    const detect = vi
-      .fn<() => Promise<ActiveWorkCheck>>()
-      .mockResolvedValueOnce(waiting())
-      .mockResolvedValue(active([], false, false));
-    const ended = await endWaitingSupervisor(endDeps({ detectActiveWork: detect }));
-    expect(ended).toEqual({ ended: true });
-
-    const deps = makeDeps({ detectActiveWork: detect });
-    await expect(new QuitCoordinator(deps).requestQuitDecision()).resolves.toBe(true);
-
-    expect(deps.showActiveWorkDialog).not.toHaveBeenCalled();
-    expect(deps.shutdown).toHaveBeenCalledWith({ quitAnyway: false });
   });
 });

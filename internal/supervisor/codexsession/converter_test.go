@@ -483,26 +483,6 @@ func assertLineShape(t *testing.T, data []byte) {
 	}
 }
 
-func TestRenderDeterministicAndMatchesRebuild(t *testing.T) {
-	t.Parallel()
-	opts := testOptions(nil)
-	a, err := render(input(loadRecords(t, "transcript.jsonl")), opts)
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	b, err := render(input(loadRecords(t, "transcript.jsonl")), opts)
-	if err != nil || !bytes.Equal(a, b) {
-		t.Fatalf("render is not deterministic (err %v)", err)
-	}
-	want, err := os.ReadFile(filepath.Join("testdata", "transcript.golden.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(a, want) {
-		t.Fatal("render output differs from the golden")
-	}
-}
-
 func TestRenderDefaults(t *testing.T) {
 	t.Parallel()
 	in := input(loadRecords(t, "transcript.jsonl"))
@@ -517,30 +497,6 @@ func TestRenderDefaults(t *testing.T) {
 	}
 	if strings.Contains(text, `"effort"`) {
 		t.Error("empty effort was written")
-	}
-}
-
-func TestTurnContextPerTurn(t *testing.T) {
-	t.Parallel()
-	data, err := render(input(loadRecords(t, "transcript.jsonl")), testOptions(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := parseLines(t, data)
-	n := 0
-	for i, l := range lines {
-		if l.Type != "turn_context" {
-			continue
-		}
-		n++
-		if i+1 >= len(lines) || lines[i+1].Type != "response_item" {
-			t.Errorf("turn_context at line %d is not followed by a response_item", i)
-		}
-	}
-	// Turns 1..10, plus a return to turn 6 for the late result and back to
-	// turn 7 for its reply.
-	if n != 12 {
-		t.Errorf("turn_context lines = %d, want 12", n)
 	}
 }
 

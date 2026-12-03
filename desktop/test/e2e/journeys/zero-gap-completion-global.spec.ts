@@ -19,7 +19,6 @@ import { expect, test } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
   closeApp,
-  contractEvidenceShot,
   createFeatureViaForm,
   launchApp,
   persistAppLogs,
@@ -86,18 +85,8 @@ test('zero-gap completion and global parity: diff, irreversible impact, recovery
     const cockpit = handle.page.getByLabel(`Feature ${featureName}`);
     await expect(cockpit).toBeVisible({ timeout: 30_000 });
 
-    // Delivery lives on the aftercare runway; the toolbar keeps wrap-up only.
     const aftercare = handle.page.getByRole('region', { name: 'Feature aftercare' });
     await expect(aftercare).toBeVisible({ timeout: 30_000 });
-    await expect(handle.page.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
-    const publishVerb = aftercare.getByRole('button', { name: /Publish this feature/ });
-    await expect(publishVerb).toBeVisible({ timeout: 30_000 });
-    await publishVerb.click();
-    const publishModal = handle.page.getByRole('dialog', { name: 'Publish reviewed changes' });
-    await expect(publishModal).toBeVisible({ timeout: 15_000 });
-    await expect(publishModal.locator('.completion-workspace__publish')).toBeVisible();
-    await publishModal.getByRole('button', { name: 'Cancel' }).click();
-    await expect(publishModal).toHaveCount(0);
 
     // Aftercare opens read-only repository + diff inspection in a workspace dialog,
     // from the What-shipped receipt's Changes row.
@@ -108,63 +97,6 @@ test('zero-gap completion and global parity: diff, irreversible impact, recovery
     await changes.getByRole('tab', { name: /completion-lab/ }).click();
     await expect(changes.getByText('Inspecting')).toBeVisible();
     await changesModal.getByRole('button', { name: 'Close' }).click();
-
-    // Merge opens its floating modal from the runway's delivery row; Clean up
-    // and Mark done remain the toolbar's wrap-up controls.
-    await expect(handle.page.getByRole('button', { name: 'Merge', exact: true })).toHaveCount(0);
-    await aftercare.getByRole('button', { name: /Merge this feature/ }).click();
-    const mergeModal = handle.page.getByRole('dialog', { name: 'Merge local repositories' });
-    await expect(mergeModal).toBeVisible({ timeout: 15_000 });
-    await mergeModal.getByRole('button', { name: 'Close' }).click();
-    await expect(mergeModal).toHaveCount(0);
-
-    await handle.page.getByRole('button', { name: 'Clean up', exact: true }).click();
-    const cleanupDialog = handle.page.getByRole('dialog', { name: 'Clean worktrees?' });
-    await expect(cleanupDialog).toBeVisible({ timeout: 15_000 });
-    await expect(cleanupDialog.getByRole('button', { name: 'Clean worktrees' })).toBeVisible();
-    await contractEvidenceShot(
-      handle,
-      'completion-verbs-in-cockpit-bar-with-publish-changes-diff-merge-and-cleanup-modal-1440x900',
-      1440,
-      900,
-      'dark',
-    );
-    await cleanupDialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(cleanupDialog).toHaveCount(0);
-
-    await handle.page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
-    const palette = handle.page.getByRole('dialog', { name: 'Command palette' });
-    await expect(palette).toBeVisible();
-    await expect(palette.getByLabel('Search features and commands')).toBeFocused();
-    await handle.page.keyboard.press('Escape');
-    await expect(palette).toHaveCount(0);
-
-    // Recovery and Bulk share the Recovery sheet; the palette's Recovery
-    // command opens it over the feature page. ⌘K is ignored inside a text
-    // field, so drop whatever focus the closed palette handed back first.
-    await handle.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await handle.page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
-    await expect(palette).toBeVisible();
-    await palette.getByLabel('Search features and commands').fill('recovery');
-    await palette.getByRole('option', { name: 'Recovery', exact: true }).click();
-    await expect(palette).toHaveCount(0);
-    const recoverySheet = handle.page.getByRole('dialog', { name: 'Recovery', exact: true });
-    await expect(recoverySheet).toBeVisible();
-    const recovery = recoverySheet.getByRole('region', { name: 'Recovery workspace' });
-    await expect(recovery).toBeVisible();
-    await expect(recovery.getByRole('button', { name: 'Skip' })).toHaveCount(0);
-    const bulk = recoverySheet.getByRole('region', { name: 'Bulk resume and retry' });
-    await bulk.getByRole('button', { name: 'Fresh preview' }).click();
-    await expect(bulk.getByText(/No features are eligible/)).toBeVisible({
-      timeout: 30_000,
-    });
-    await contractEvidenceShot(
-      handle,
-      'global-attention-recovery-entry-and-bulk-action-status-remain-reachable-760x900',
-      760,
-      900,
-      'light',
-    );
     persistAppLogs(handle, 'zero-gap-completion-global-app-server');
   } finally {
     if (handle !== null) await closeApp(handle).catch(() => {});

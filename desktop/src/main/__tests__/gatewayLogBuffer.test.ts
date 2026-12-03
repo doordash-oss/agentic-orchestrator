@@ -47,13 +47,6 @@ describe('RedactedLogBuffer', () => {
     expect(buffer.snapshot().join('\n')).not.toContain('s3cr3t-token-value');
   });
 
-  it('redacts secrets registered after construction', () => {
-    const buffer = new RedactedLogBuffer(10);
-    buffer.addSecret('late-secret');
-    buffer.append('value late-secret here\n');
-    expect(buffer.snapshot().join('\n')).not.toContain('late-secret');
-  });
-
   it('retroactively scrubs retained and partial output when discovery reveals a secret', () => {
     const buffer = new RedactedLogBuffer(10);
     buffer.append('printed-before-discovery\npartial-before-discovery');

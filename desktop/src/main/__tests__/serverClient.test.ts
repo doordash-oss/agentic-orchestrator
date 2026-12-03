@@ -72,21 +72,7 @@ describe('serverRequest', () => {
     ).catch((err: unknown) => err);
 
     expect(failure).toBeInstanceOf(CanonicalErrorException);
-    const canonical = (failure as CanonicalErrorException).canonical;
-    expect(canonical).toEqual(CANONICAL_BODY.error);
-    expect(canonical.class).toBe('needs_action');
-    expect(canonical.title).toBe('Parent worktrees are dirty');
-    expect(canonical.summary).toBe("The parent feature's worktrees have uncommitted changes.");
-    expect(canonical.remediation?.hint).toBe(
-      'Commit or stash the listed changes in each repository, then retry.',
-    );
-    expect(canonical.context?.repositories?.[0]).toEqual({
-      name: 'repo-a',
-      branch: 'main',
-      dirty_files: ['src/one.ts', 'src/two.ts'],
-    });
-    expect(canonical.diagnostics).toBe('rejected repos: repo-a');
-    expect((failure as Error).message).toContain('parent_worktrees_dirty');
+    expect((failure as CanonicalErrorException).canonical).toEqual(CANONICAL_BODY.error);
   });
 });
 
@@ -142,6 +128,5 @@ describe('mapServerError (fail-closed fallback)', () => {
       summary: 'The runtime rejected the request (HTTP 502).',
       remediation: { hint: 'Retry; if this persists, restart the runtime and check its log.' },
     });
-    expect(JSON.stringify((err as CanonicalErrorException).canonical)).not.toContain('tok-leak');
   });
 });

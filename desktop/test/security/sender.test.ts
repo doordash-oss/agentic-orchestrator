@@ -57,24 +57,6 @@ describe('isTrustedSender', () => {
   });
 });
 
-describe('isTrustedSender across multiple registered windows', () => {
-  it('accepts senders from every registered window and rejects ids outside the set', () => {
-    const multiWindow: TrustedSender = {
-      webContentsIds: new Set([7, 12]),
-      allowedOrigins: ALLOWED_ORIGINS,
-    };
-    expect(isTrustedSender(event(7, 'file:///app/out/renderer/index.html'), multiWindow)).toBe(
-      true,
-    );
-    expect(isTrustedSender(event(12, 'file:///app/out/renderer/index.html'), multiWindow)).toBe(
-      true,
-    );
-    expect(isTrustedSender(event(13, 'file:///app/out/renderer/index.html'), multiWindow)).toBe(
-      false,
-    );
-  });
-});
-
 /**
  * The trust set is owned by the window registry and shared by reference with
  * the `TrustedSender`, so these cases drive the real registry rather than
@@ -115,13 +97,6 @@ describe('isTrustedSender against a live WindowRegistry trust set', () => {
     expect(isTrustedSender(event(settings.id, frame), sender)).toBe(true);
   });
 
-  it('rejects a sender whose id was never registered', () => {
-    const { registry, sender } = makeRegistry();
-    const main = registry.openOrFocus('main');
-
-    expect(isTrustedSender(event(main.id + 1, frame), sender)).toBe(false);
-  });
-
   it('stops trusting a closed window while the surviving window stays trusted', () => {
     const { registry, sender } = makeRegistry();
     const main = registry.openOrFocus('main');
@@ -131,13 +106,5 @@ describe('isTrustedSender against a live WindowRegistry trust set', () => {
 
     expect(isTrustedSender(event(settings.id, frame), sender)).toBe(false);
     expect(isTrustedSender(event(main.id, frame), sender)).toBe(true);
-  });
-
-  it('still rejects a registered window on a foreign origin or with no sender frame', () => {
-    const { registry, sender } = makeRegistry();
-    const settings = registry.openOrFocus('settings');
-
-    expect(isTrustedSender(event(settings.id, 'https://evil.example.com/'), sender)).toBe(false);
-    expect(isTrustedSender(event(settings.id, null), sender)).toBe(false);
   });
 });

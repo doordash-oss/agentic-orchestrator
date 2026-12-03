@@ -47,12 +47,10 @@ const (
 	agenticRepoName        = "agentic"
 	repoNameB              = "repo-b"
 	repoBPath              = "/tmp/repo-b"
-	repoNameC              = "repo-c"
 	finalStatusInterrupted = "interrupted"
 	reviewStatusPassed     = "review_passed"
 	finalStatusFailed      = "failed"
 	apiRepoWorkPath        = "/tmp/api"
-	repoAWorktreePath      = "/tmp/repo-a-worktree"
 )
 
 func installFakeGitHubAPI(t *testing.T) *testutil.FakeGitHubAPI {
@@ -232,100 +230,6 @@ func TestOrchestrator_HandlePhaseCompletion_Inquire_Success_Advances(t *testing.
 	}
 }
 
-// Research success — for PipelineLarge, Research → Plan. We set
-// Pipeline=Medium so the next phase is also Plan but is dispatchable (no
-// plan artifacts required for medium).
-func TestOrchestrator_HandlePhaseCompletion_Research_Success(t *testing.T) {
-	stateDir := t.TempDir()
-	f := &feature.Feature{
-		ID:            "feat-res",
-		Status:        feature.StatusResearching,
-		CurrentPhase:  feature.PhaseResearch,
-		Pipeline:      feature.PipelineMedium,
-		ActiveRun:     1,
-		RunCount:      1,
-		SchemaVersion: feature.SchemaVersionCurrent,
-	}
-	fs := feature.NewStore(stateDir)
-	lc := feature.NewManager(fs, config.NewDefault())
-	if err := fs.Save(f); err != nil {
-		t.Fatalf("save feature: %v", err)
-	}
-	writePhaseMarkdown(t, stateDir, f, "research", "research.md")
-
-	o := orchestrator.New(orchestrator.Deps{
-		Manager: lc,
-		Store:   fs,
-	}, orchestrator.Hooks{})
-
-	if err := o.HandlePhaseCompletion("feat-res", orchestrator.PhaseCompletionInput{
-		Phase:   feature.PhaseResearch,
-		Success: true,
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-}
-
-// Artifact phase failure: emits PhaseCompleted(err) and FeatureFailed.
-func TestOrchestrator_HandlePhaseCompletion_Inquire_Failure(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-inq-fail",
-		Status:       feature.StatusInquiring,
-		CurrentPhase: feature.PhaseInquire,
-		Pipeline:     feature.PipelineLarge,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	var failureCode errcat.Code
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{
-		OnFeatureFailed: func(id string, code errcat.Code, class errcat.Class, em string) { failureCode = code },
-	})
-
-	if err := o.HandlePhaseCompletion("feat-inq-fail", orchestrator.PhaseCompletionInput{
-		Phase:       feature.PhaseInquire,
-		Success:     false,
-		ErrorDetail: "inquire broke",
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	if failureCode != errcat.SessionCrashed {
-		t.Errorf("failure code = %q, want %q", failureCode, errcat.SessionCrashed)
-	}
-	events := drainEvents(o)
-	if !hasEventType(events, ports.FeatureFailed) {
-		t.Error("expected FeatureFailed event on artifact phase failure")
-	}
-}
-
-func TestOrchestrator_HandlePhaseCompletion_Inquire_ProtocolFailure(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-inq-protocol",
-		Status:       feature.StatusInquiring,
-		CurrentPhase: feature.PhaseInquire,
-		Pipeline:     feature.PipelineLarge,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	var failureCode errcat.Code
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{
-		OnFeatureFailed: func(id string, code errcat.Code, class errcat.Class, em string) { failureCode = code },
-	})
-
-	if err := o.HandlePhaseCompletion("feat-inq-protocol", orchestrator.PhaseCompletionInput{
-		Phase:       feature.PhaseInquire,
-		Success:     false,
-		ErrorDetail: "protocol violation: inquirer @ /tmp/inquire: agentico-outcome is missing",
-		FailureCode: errcat.ProtocolViolation,
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	if failureCode != errcat.ProtocolViolation {
-		t.Errorf("failure code = %q, want %q", failureCode, errcat.ProtocolViolation)
-	}
-}
-
 func TestOrchestrator_HandlePhaseCompletion_ArtifactPhaseFailureOnInterruptedFeature_DoesNotMarkFailed(t *testing.T) {
 	for _, tc := range artifactPhaseCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -359,7 +263,8 @@ func TestOrchestrator_HandlePhaseCompletion_ArtifactPhaseFailureOnInterruptedFea
 	}
 }
 
-// Artifact phase terminal-state guard.
+// Artifact phase terminal-state guard: a late successful completion on an
+// interrupted feature leaves it interrupted and emits nothing.
 func TestOrchestrator_HandlePhaseCompletion_Inquire_Terminal(t *testing.T) {
 	f := &feature.Feature{
 		ID:           "feat-inq-zmb",
@@ -375,6 +280,12 @@ func TestOrchestrator_HandlePhaseCompletion_Inquire_Terminal(t *testing.T) {
 		Success: true,
 	}); err != nil {
 		t.Fatalf("HandlePhaseCompletion: %v", err)
+	}
+	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusInterrupted {
+		t.Fatalf("Status = %s, want Interrupted", stored.Status)
+	}
+	if events := drainEvents(o); len(events) != 0 {
+		t.Fatalf("events = %#v, want none for a late completion on an interrupted feature", events)
 	}
 }
 
@@ -482,79 +393,6 @@ func TestOrchestrator_HandlePhaseCompletion_Plan_NeedsReview_NoGate_RaisesReview
 	}
 }
 
-// Plan failed → markFailedWithEvent(infrastructure_failure).
-func TestOrchestrator_HandlePhaseCompletion_Plan_Failed(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-plan-err",
-		Status:       feature.StatusPlanning,
-		CurrentPhase: feature.PhasePlan,
-		Pipeline:     feature.PipelineMedium,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	var failureCode errcat.Code
-	var errMsg string
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{
-		OnFeatureFailed: func(id string, code errcat.Code, class errcat.Class, em string) {
-			failureCode = code
-			errMsg = em
-		},
-	})
-
-	if err := o.HandlePhaseCompletion("feat-plan-err", orchestrator.PhaseCompletionInput{
-		Phase: feature.PhasePlan,
-		PlanResult: &agent.PlanLoopResult{
-			FinalStatus: finalStatusFailed,
-			LastError:   "validator exploded",
-		},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	if failureCode != errcat.InfrastructureFailure {
-		t.Errorf("failure code = %q, want %q", failureCode, errcat.InfrastructureFailure)
-	}
-	if errMsg != "validator exploded" {
-		t.Errorf("error message = %q, want %q", errMsg, "validator exploded")
-	}
-}
-
-func TestOrchestrator_HandlePhaseCompletion_Plan_ProtocolViolation(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-plan-protocol",
-		Status:       feature.StatusPlanning,
-		CurrentPhase: feature.PhasePlan,
-		Pipeline:     feature.PipelineMedium,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	var failureCode errcat.Code
-	var errMsg string
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{
-		OnFeatureFailed: func(id string, code errcat.Code, class errcat.Class, em string) {
-			failureCode = code
-			errMsg = em
-		},
-	})
-
-	if err := o.HandlePhaseCompletion("feat-plan-protocol", orchestrator.PhaseCompletionInput{
-		Phase: feature.PhasePlan,
-		PlanResult: &agent.PlanLoopResult{
-			FinalStatus: "protocol_violation",
-			LastError:   "protocol violation: plan_phase_planner @ /tmp/attempt-01: phase plan markdown is missing",
-		},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion() error = %v", err)
-	}
-
-	if failureCode != errcat.ProtocolViolation {
-		t.Errorf("failure code = %q, want %q", failureCode, errcat.ProtocolViolation)
-	}
-	if !strings.Contains(errMsg, "plan_phase_planner") {
-		t.Errorf("error message = %q, want planner role", errMsg)
-	}
-}
-
 // Plan interrupted is a no-op.
 func TestOrchestrator_HandlePhaseCompletion_Plan_Interrupted_NoOp(t *testing.T) {
 	f := &feature.Feature{
@@ -571,24 +409,11 @@ func TestOrchestrator_HandlePhaseCompletion_Plan_Interrupted_NoOp(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("HandlePhaseCompletion: %v", err)
 	}
-}
-
-// Plan result is nil → markFailedWithEvent(infrastructure_failure).
-func TestOrchestrator_HandlePhaseCompletion_Plan_NilResult_Fails(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-plan-nil",
-		Status:       feature.StatusPlanning,
-		CurrentPhase: feature.PhasePlan,
+	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusPlanning {
+		t.Fatalf("Status = %s, want Planning (the interrupt path owns the transition)", stored.Status)
 	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	if err := o.HandlePhaseCompletion("feat-plan-nil", orchestrator.PhaseCompletionInput{
-		Phase:      feature.PhasePlan,
-		PlanResult: nil,
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
+	if hasEventType(drainEvents(o), ports.FeatureFailed) {
+		t.Fatal("unexpected FeatureFailed event for an interrupted plan loop")
 	}
 }
 
@@ -618,45 +443,6 @@ func TestOrchestrator_HandlePhaseCompletion_Implement_Multi_AllPassed_NotPublish
 	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusCodeReady {
 		t.Fatalf("status = %s, want CodeReady", stored.Status)
 	}
-}
-
-// Multi-repo all_passed, publishable, auto-publish on (>1 repos, non-roadmap)
-// → tryCompleteAndEmit fires (which calls TryCompletePublish). When
-// TryCompletePublish returns (false, nil) — the common "not all repos published
-// yet" resume case — the handler MUST fall back to MarkCodeReady so recovery
-// can continue the remaining repo publishes on restart.
-func TestOrchestrator_HandlePhaseCompletion_Implement_Multi_AllPassed_AutoPublish_PartialPublishFallsBackToCodeReady(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-multi-ap",
-		Status:       feature.StatusImplementing,
-		CurrentPhase: feature.PhaseImplement,
-		Repos: []feature.FeatureRepo{
-			{Name: repoName, Path: repoAPath},
-			{Name: repoNameB, Path: repoBPath},
-		},
-		RepoStates: map[string]*feature.RepoState{
-			repoName: {Touched: true}, repoNameB: {Touched: true},
-		},
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-	o.SetRunMultiRepoFinalReviewFn(passingFinalReview)
-	o.SetPublishRepoFn(func(string, string) (string, error) { return "", errors.New("publish pending") })
-
-	if err := o.HandlePhaseCompletion("feat-multi-ap", orchestrator.PhaseCompletionInput{
-		Phase:           feature.PhaseImplement,
-		MultiRepoResult: &agent.OrchestratorResult{FinalStatus: "all_passed"},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusCodeReady {
-		t.Fatalf("status = %s, want CodeReady for pending repo publish", stored.Status)
-	}
-	// The partial-publish fallback — without MarkCodeReady a crashed feature
-	// would stay at StatusReviewPassed and resume paths that dispatch on
-	// StatusCodeReady would never fire again.
-	// Multi-repo (>1) non-roadmap path does NOT route through Final Review.
 }
 
 // Multi-repo all_passed, publishable, auto-publish on (>1 repos, non-roadmap)
@@ -709,35 +495,6 @@ func TestOrchestrator_HandlePhaseCompletion_Implement_Multi_WrongStatus_NoOp(t *
 	}
 	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusInterrupted {
 		t.Fatalf("status = %s, want unchanged", stored.Status)
-	}
-}
-
-// Multi-repo failed → MarkFailed(infrastructure_failure default).
-func TestOrchestrator_HandlePhaseCompletion_Implement_Multi_Failed(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-multi-err",
-		Status:       feature.StatusImplementing,
-		CurrentPhase: feature.PhaseImplement,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	var failureCode errcat.Code
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{
-		OnFeatureFailed: func(id string, code errcat.Code, class errcat.Class, em string) { failureCode = code },
-	})
-
-	if err := o.HandlePhaseCompletion("feat-multi-err", orchestrator.PhaseCompletionInput{
-		Phase: feature.PhaseImplement,
-		MultiRepoResult: &agent.OrchestratorResult{
-			FinalStatus: finalStatusFailed,
-			LastError:   "multi-repo blew up",
-		},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	if failureCode != errcat.InfrastructureFailure {
-		t.Errorf("failure code = %q, want %q", failureCode, errcat.InfrastructureFailure)
 	}
 }
 
@@ -884,27 +641,6 @@ func TestOrchestrator_HandlePhaseCompletion_Implement_Multi_Failed_NoMaxIteratio
 	}
 }
 
-// onImplementCompleted with neither result pointer → MarkFailed(infrastructure).
-func TestOrchestrator_HandlePhaseCompletion_Implement_NoPayload(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-impl-np",
-		Status:       feature.StatusImplementing,
-		CurrentPhase: feature.PhaseImplement,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	if err := o.HandlePhaseCompletion("feat-impl-np", orchestrator.PhaseCompletionInput{
-		Phase: feature.PhaseImplement,
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusFailed {
-		t.Fatalf("status = %s, want failed", stored.Status)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Regression: unknown phase returns an error.
 // ---------------------------------------------------------------------------
@@ -918,84 +654,6 @@ func TestOrchestrator_HandlePhaseCompletion_UnknownPhase_Errors(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected error for unknown phase, got nil")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Regression: Unknown FinalStatus paths all funnel through MarkFailed.
-// ---------------------------------------------------------------------------
-
-func TestOrchestrator_HandlePhaseCompletion_Plan_UnknownStatus_Fails(t *testing.T) {
-	f := &feature.Feature{
-		ID:           "feat-unk",
-		Status:       feature.StatusPlanning,
-		CurrentPhase: feature.PhasePlan,
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	if err := o.HandlePhaseCompletion("feat-unk", orchestrator.PhaseCompletionInput{
-		Phase:      feature.PhasePlan,
-		PlanResult: &agent.PlanLoopResult{FinalStatus: "martian"},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusFailed {
-		t.Fatalf("status = %s, want failed", stored.Status)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Smoke: QA file is written by artifact phase completion for inquire/research.
-// ---------------------------------------------------------------------------
-
-// The test creates the phase state dir under a temp state dir so
-// onArtifactPhaseCompleted's writeQAFile call does not error; we only verify
-// the handler completes without panicking. A full QA write check would need
-// a real session manager with QALog data.
-func TestOrchestrator_HandlePhaseCompletion_Inquire_PhaseDirCreated(t *testing.T) {
-	tmpStateDir := t.TempDir()
-	featureID := "feat-inq-dir"
-	f := &feature.Feature{
-		ID:           featureID,
-		ActiveRun:    1,
-		RunCount:     1,
-		Status:       feature.StatusInquiring,
-		CurrentPhase: feature.PhaseInquire,
-		Pipeline:     feature.PipelineLarge,
-		// InquiryReview gate forces advanceToNextPhase to emit ReviewRequired
-		// rather than dispatching to startResearch (which would need a real
-		// PhaseRunner/model registry).
-		Checkpoints: feature.Checkpoints{InquiryReview: true},
-	}
-	// Route the phase dir through the run-aware path the completion handler
-	// now uses — runs/run-001/inquire/.
-	phaseDir := filepath.Join(agent.ActiveRunDir(tmpStateDir, f), "inquire")
-	if err := os.MkdirAll(phaseDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	// Write an artifact so registry validation discovers it.
-	artifactPath := filepath.Join(phaseDir, "inquire.md")
-	if err := os.WriteFile(artifactPath, []byte(testutil.PhaseMarkdown("inquire")), 0o644); err != nil {
-		t.Fatalf("write artifact: %v", err)
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-
-	// PhaseRunner holds the StateDir used by stateDir().
-	pr := &agent.PhaseRunner{StateDir: tmpStateDir}
-
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs, PhaseRunner: pr}, orchestrator.Hooks{})
-
-	if err := o.HandlePhaseCompletion(featureID, orchestrator.PhaseCompletionInput{
-		Phase:   feature.PhaseInquire,
-		Success: true,
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-
-	// Artifact recorded on feature.
-	if path := loadStoredFeature(t, fs, f.ID).Artifacts["inquire"]; path == "" {
-		t.Errorf("f.Artifacts[inquire] not recorded after inquire completion")
 	}
 }
 
@@ -1413,6 +1071,9 @@ func TestOrchestrator_HandlePhaseCompletion_Implement_Multi_NonRoadmap_NotFullyP
 	}
 
 	// Not fully published → MarkCodeReady must fire so resume paths recover.
+	if stored := loadStoredFeature(t, fs, f.ID); stored.Status != feature.StatusCodeReady {
+		t.Fatalf("status = %s, want CodeReady for pending repo publish", stored.Status)
+	}
 
 	// PublishCompleted must NOT have fired — the publish has not completed.
 	events := drainEvents(o)
@@ -1521,41 +1182,6 @@ func TestOrchestrator_HandlePhaseCompletion_Implement_RoadmapSkipsUntouchedRepos
 	}
 	if strings.TrimSpace(string(staged)) != "" {
 		t.Errorf("untouched repo was scanned by git add -A; staged = %q", staged)
-	}
-}
-
-// With no repo state at all the touched set carries no information, so the
-// phase boundary must fall back to every configured repo rather than
-// skipping anchor recording silently.
-func TestOrchestrator_HandlePhaseCompletion_Implement_RoadmapCommitsAllReposWithoutRepoStates(t *testing.T) {
-	repo := testutil.InitGitRepo(t)
-	if err := os.WriteFile(filepath.Join(repo, "phase.txt"), []byte("complete\n"), 0o644); err != nil {
-		t.Fatalf("write phase change: %v", err)
-	}
-	roadmapPath := writeTempFile(t, "roadmap.md",
-		"# Roadmap\n\n## Phase 1: Tracer\n### Goal\nFirst phase.\n\n## Phase 2: Fill\n### Goal\nSecond phase.\n")
-	f := &feature.Feature{
-		ID:                  "feat-roadmap-no-states",
-		Status:              feature.StatusImplementing,
-		CurrentPhase:        feature.PhaseImplement,
-		CurrentRoadmapPhase: 1,
-		TotalRoadmapPhases:  2,
-		RoadmapPhaseType:    "tracer-bullet",
-		Artifacts:           map[string]string{"roadmap": roadmapPath},
-		Repos:               []feature.FeatureRepo{{Name: "solo", Path: repo, WorktreePath: repo}},
-	}
-	fs, lc := newStoredFeatureFixture(t, f)
-	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
-
-	if err := o.HandlePhaseCompletion("feat-roadmap-no-states", orchestrator.PhaseCompletionInput{
-		Phase:           feature.PhaseImplement,
-		MultiRepoResult: &agent.OrchestratorResult{FinalStatus: "all_passed"},
-	}); err != nil {
-		t.Fatalf("HandlePhaseCompletion: %v", err)
-	}
-	recordedAnchors := loadStoredFeature(t, fs, f.ID).Run().RoadmapPhaseCommitAnchors[1]
-	if _, ok := recordedAnchors["solo"]; !ok {
-		t.Errorf("repo must be anchored when no touched state exists; anchors = %v", recordedAnchors)
 	}
 }
 

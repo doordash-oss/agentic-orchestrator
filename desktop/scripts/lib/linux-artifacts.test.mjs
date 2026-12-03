@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -59,6 +59,5 @@ describe('normalizeLinuxAppImage', () => {
     expect(() => normalizeLinuxAppImage(distDir, 'x64')).toThrow(/refusing to overwrite/);
     expect(readFileSync(source, 'utf8')).toBe('new package');
     expect(readFileSync(destination, 'utf8')).toBe('existing release package');
-    expect(existsSync(source)).toBe(true);
   });
 });

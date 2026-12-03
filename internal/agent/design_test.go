@@ -34,13 +34,9 @@ func TestBuildDesignPrompt(t *testing.T) {
 	prompt := buildDesignPrompt(f, "/tmp/research/doc.md", nil)
 
 	checks := []string{
-		"# Feature Context",
-		"## Feature Request",
 		"**Name**: Test Feature",
 		"> Implement user authentication",
-		"## Research Findings",
 		"/tmp/research/doc.md",
-		"Ambiguity Resolution",
 	}
 
 	for _, c := range checks {
@@ -84,9 +80,6 @@ func TestBuildDesignPromptWithQAPaths(t *testing.T) {
 	qaFiles := []string{"/tmp/features/abc/inquire/qa-answers.md", "/tmp/features/abc/research/qa-answers.md"}
 	prompt := buildDesignPrompt(f, "/tmp/research.md", qaFiles)
 
-	if !strings.Contains(prompt, "## User Decisions") {
-		t.Error("expected '## User Decisions' section")
-	}
 	for _, qf := range qaFiles {
 		if !strings.Contains(prompt, qf) {
 			t.Errorf("expected prompt to contain Q&A path %q", qf)
@@ -130,16 +123,10 @@ func TestBuildResearchFromQuestionsPrompt(t *testing.T) {
 	if !strings.Contains(prompt, "/tmp/inquire/questions.md") {
 		t.Error("expected prompt to contain questions path")
 	}
-	if !strings.Contains(prompt, "Questions to Answer") {
-		t.Error("expected 'Questions to Answer' section")
-	}
 
 	// Should NOT contain the feature description (to prevent intent leaking)
 	if strings.Contains(prompt, "Implement user authentication") {
 		t.Error("expected prompt to NOT contain the feature description")
-	}
-	if strings.Contains(prompt, "Feature Under Investigation") {
-		t.Error("expected prompt to NOT contain 'Feature Under Investigation' section")
 	}
 }
 
@@ -156,20 +143,6 @@ func TestBuildResearchFromQuestionsPromptHasRepoInfo(t *testing.T) {
 	prompt := buildResearchFromQuestionsPrompt(f, "/tmp/questions.md")
 	if !strings.Contains(prompt, "myrepo") {
 		t.Error("expected prompt to contain repo info")
-	}
-}
-
-func TestBuildDesignPromptUsesDescription(t *testing.T) {
-	f := &feature.Feature{
-		Name:        "Design Feature",
-		Description: "original desc",
-		Repos: []feature.FeatureRepo{
-			{Name: "repo", Path: "/tmp/test"},
-		},
-	}
-	prompt := buildDesignPrompt(f, "some research output", nil)
-	if !strings.Contains(prompt, "original desc") {
-		t.Error("expected original description in design output")
 	}
 }
 

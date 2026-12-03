@@ -14,10 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import {
-  WORKLOAD_NAMES,
+  displaySessionEnv,
   electronExecutableForPlatform,
   failuresFor,
   memorySamplesSettled,
@@ -27,37 +29,22 @@ import {
 } from './performance-check.mjs';
 
 describe('performance-check workload contract', () => {
-  it('covers every contracted native workload by name', () => {
-    expect(WORKLOAD_NAMES).toEqual([
-      'cold-shell-readiness',
-      'authoritative-dashboard-render',
-      'repeated-tab-and-session-changes',
-      'reconnect-storms',
-      'first-monaco-lazy-load',
-      'post-stress-process-memory',
-    ]);
-  });
-
-  it('loads checked-in baselines with a budget for every workload', () => {
-    const budgets = performanceBudgetsForPlatform(
-      {
-        schemaVersion: 1,
-        regressionTolerance: 1.2,
-        platforms: {
-          default: Object.fromEntries(
-            WORKLOAD_NAMES.map((name) => [
-              name,
-              name === 'post-stress-process-memory'
-                ? { baselineBytes: 1, ceilingBytes: 2 }
-                : { baselineMs: 1, ceilingMs: 2 },
-            ]),
-          ),
-        },
-      },
-      'test-platform',
+  it('accepts the checked-in baselines for every platform and rejects a platform missing a workload budget', () => {
+    const config = JSON.parse(
+      readFileSync(new URL('../performance-baselines.json', import.meta.url), 'utf8'),
     );
+    for (const platform of Object.keys(config.platforms)) {
+      expect(() => performanceBudgetsForPlatform(config, platform)).not.toThrow();
+    }
 
-    expect(Object.keys(budgets).sort()).toEqual([...WORKLOAD_NAMES].sort());
+    const incomplete = { ...config.platforms['linux-arm64'] };
+    delete incomplete['reconnect-storms'];
+    expect(() =>
+      performanceBudgetsForPlatform(
+        { ...config, platforms: { 'linux-arm64': incomplete } },
+        'linux-arm64',
+      ),
+    ).toThrow(/performance baselines for linux-arm64 missing reconnect-storms/);
   });
 
   it('fails when a workload exceeds the 20 percent regression budget', () => {
@@ -135,5 +122,26 @@ describe('performance-check workload contract', () => {
     expect(electronExecutableForPlatform('/repo', 'win32')).toBe(
       '/repo/node_modules/electron/dist/electron.exe',
     );
+  });
+
+  it('forwards only the display and session variables the parent has set', () => {
+    expect(
+      displaySessionEnv({
+        DISPLAY: ':99',
+        XAUTHORITY: '/tmp/xvfb-run.abc/Xauthority',
+        WAYLAND_DISPLAY: 'wayland-0',
+        XDG_RUNTIME_DIR: '/run/user/1000',
+        DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+        PATH: '/usr/local/bin:/usr/bin',
+        HOME: '/home/dev',
+      }),
+    ).toEqual({
+      DISPLAY: ':99',
+      XAUTHORITY: '/tmp/xvfb-run.abc/Xauthority',
+      WAYLAND_DISPLAY: 'wayland-0',
+      XDG_RUNTIME_DIR: '/run/user/1000',
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+    });
+    expect(displaySessionEnv({ DISPLAY: ':1', PATH: '/usr/bin' })).toEqual({ DISPLAY: ':1' });
   });
 });

@@ -21,7 +21,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -477,5 +476,3 @@ func TestArchiveExecutableAfterDiscards(t *testing.T) {
 		t.Fatalf("extracted bytes are not the root executable entry")
 	}
 }
-
-var _ io.Reader = (*budgetedReader)(nil)

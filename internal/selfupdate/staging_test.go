@@ -223,6 +223,9 @@ func TestReconcileStagingScopesToOwnedAbandonedDirs(t *testing.T) {
 		if err := ReconcileStaging(exec.Path, "", CleanupSeams{}); err != nil {
 			t.Fatalf("ReconcileStaging without a lease dir: %v", err)
 		}
+		if _, err := os.Stat(leaseDir(exec.Path)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("reconcile must not create a lease dir, stat error = %v", err)
+		}
 	})
 }
 

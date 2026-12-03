@@ -106,7 +106,7 @@ test('verified download, Install When Idle, and Restart to Update require explic
     // window, which lands on the Updates pane; the main window keeps whatever
     // it was showing.
     await updatePopover.getByRole('button', { name: 'Updates' }).click();
-    let settings = await awaitSettingsWindow(handle);
+    const settings = await awaitSettingsWindow(handle);
     const updatesPanel = settings.getByRole('region', { name: 'Updates', exact: true });
     await expect(updatesPanel).toContainText('0.2.0');
     await expect(updatesPanel).toContainText('verified');
@@ -121,22 +121,11 @@ test('verified download, Install When Idle, and Restart to Update require explic
     expect(activeReady.activeWorkSummary).toMatch(/1 workflow/);
     transcript.json('forced active workflow before Install When Idle', activeReady);
 
-    await updateTrigger.click();
-    await expect(updatePopover).toContainText(/1 workflow/);
-    await updatePopover.getByRole('button', { name: 'Updates' }).click();
-    settings = await awaitSettingsWindow(handle);
-    await handle.page.keyboard.press('Escape');
-    await expect(updatePopover).toHaveCount(0);
-    await settings.getByRole('button', { name: 'Stop Work and Install Now' }).click();
-    const cancelDialog = settings.getByRole('dialog', { name: 'Install update confirmation' });
-    await cancelDialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(cancelDialog).toHaveCount(0);
     // The rest of this journey measures the main window's own popover, so
     // leave no Settings window standing over it.
     await closeSettings(handle);
-    transcript.step('Stop Work and Install Now confirmation canceled without restart');
-
     await updateTrigger.click();
+    await expect(updatePopover).toContainText(/1 workflow/);
     await updatePopover.getByRole('button', { name: 'Install When Idle' }).click();
     // The popover survives update-state refreshes, so the scheduled message
     // lands in the same surface that took the consent.

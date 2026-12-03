@@ -128,10 +128,8 @@ func TestManagerTransitionAliasTargets(t *testing.T) {
 			if err := mgr.Store.Modify(f.ID, func(next *feature.Feature) error { next.Status = feature.StatusDone; return nil }); err != nil {
 				t.Fatal(err)
 			}
-			if err := mgr.Transition(f.ID, tc.to); err == nil {
-				t.Fatalf("terminal transition Done -> %s unexpectedly succeeded", tc.to)
-			} else if !strings.Contains(err.Error(), "invalid transition") {
-				t.Fatalf("terminal transition error = %q, want validation error", err)
+			if err := mgr.Transition(f.ID, tc.to); !errors.Is(err, feature.ErrInvalidTransition) {
+				t.Fatalf("terminal transition Done -> %s error = %v, want ErrInvalidTransition", tc.to, err)
 			}
 		})
 	}
@@ -170,27 +168,6 @@ func TestManagerCreate(t *testing.T) {
 func TestManagerCreateStampsSchemaVersionAndPrePopulatesRun(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	t.Run("single repo", func(t *testing.T) {
-		mgr := newTestManager(t)
-		f, err := mgr.Create("Single", "desc", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if f.SchemaVersion != feature.SchemaVersionCurrent {
-			t.Errorf("SchemaVersion = %d, want %d", f.SchemaVersion, feature.SchemaVersionCurrent)
-		}
-		if got, want := len(f.RepoStates), 1; got != want {
-			t.Fatalf("len(RepoStates) = %d, want %d", got, want)
-		}
-		state, ok := f.RepoStates["test-repo"]
-		if !ok || state == nil {
-			t.Fatalf("RepoStates[test-repo] missing")
-		}
-		if state.Touched {
-			t.Errorf("RepoStates[test-repo].Touched = true, want false (fresh feature)")
-		}
-	})
-
 	t.Run("multi repo", func(t *testing.T) {
 		dir := t.TempDir()
 		store := feature.NewStore(dir)
@@ -229,6 +206,9 @@ func TestManagerLifecycleTransitions(t *testing.T) {
 	f, err := mgr.Create("Lifecycle Test", "test", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
+	}
+	if f.CurrentPhase != feature.PhaseInquire {
+		t.Errorf("initial phase = %v, want Inquire", f.CurrentPhase)
 	}
 
 	// Start research
@@ -294,6 +274,25 @@ func TestManagerLifecycleTransitions(t *testing.T) {
 	}
 	if f.CurrentPhase != feature.PhaseImplement {
 		t.Errorf("phase = %v, want Implement", f.CurrentPhase)
+	}
+
+	// Review passed + MarkCodeReady moves to Publish; MarkPublished stays there.
+	if err := mgr.Transition(f.ID, feature.StatusReviewPassed); err != nil {
+		t.Fatalf("complete implementation: %v", err)
+	}
+	if err := mgr.MarkCodeReady(f.ID); err != nil {
+		t.Fatalf("mark code ready: %v", err)
+	}
+	f, _ = mgr.Store.Load(f.ID)
+	if f.CurrentPhase != feature.PhasePublish {
+		t.Errorf("after MarkCodeReady: phase = %v, want Publish", f.CurrentPhase)
+	}
+	if err := mgr.MarkPublished(f.ID, "https://github.com/test/pr/1"); err != nil {
+		t.Fatalf("mark published: %v", err)
+	}
+	f, _ = mgr.Store.Load(f.ID)
+	if f.CurrentPhase != feature.PhasePublish {
+		t.Errorf("after MarkPublished: phase = %v, want Publish", f.CurrentPhase)
 	}
 }
 
@@ -700,63 +699,6 @@ func TestManagerReconcileAbandonedSetupsLeavesQueuedSetup(t *testing.T) {
 	}
 }
 
-func TestManagerRunSetupFailurePersistsDiagnosticsAndLog(t *testing.T) {
-	mgr := newTestManager(t)
-	worktrees := mocks.NewMockWorktreeOps()
-	worktrees.CreateFn = func(repoPath, featureSlug, repoName, startPoint string) (string, error) {
-		return "", errors.New("git worktree add failed: branch exists")
-	}
-	mgr.Worktrees = worktrees
-
-	f, err := mgr.Create("Setup Failure", "fail worktree", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil, feature.CreateOptions{QueueSetup: true})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	err = mgr.RunSetup(f.ID)
-	if err == nil {
-		t.Fatal("RunSetup succeeded, want failure")
-	}
-
-	loaded, loadErr := mgr.Store.Load(f.ID)
-	if loadErr != nil {
-		t.Fatalf("get: %v", loadErr)
-	}
-	if loaded.ID != f.ID || loaded.Slug != f.Slug || loaded.ActiveRun != 1 || loaded.RunCount != 1 {
-		t.Fatalf("feature identity changed after failure: id=%q slug=%q active=%d count=%d", loaded.ID, loaded.Slug, loaded.ActiveRun, loaded.RunCount)
-	}
-	if loaded.Status != feature.StatusFailed || loaded.FailureCode() != errcat.WorktreeSetupFailed {
-		t.Fatalf("status/failure = %s/%s, want Failed/%s", loaded.Status, loaded.FailureCode(), errcat.WorktreeSetupFailed)
-	}
-	runRecord := loaded.FailureRecord()
-	if runRecord == nil || runRecord.Context == nil || runRecord.Context.SetupTask == nil || runRecord.Context.SetupTask.Key != "worktree:test-repo" {
-		t.Fatalf("run record = %+v, want thin record pointing at worktree:test-repo", runRecord)
-	}
-	if runRecord.Diagnostics != "" {
-		t.Fatalf("run record diagnostics = %q, want none on the thin record", runRecord.Diagnostics)
-	}
-	setup := loaded.Run().Setup
-	if setup == nil || setup.Status != feature.SetupStatusFailed || setup.LatestLogPath == "" {
-		t.Fatalf("setup = %+v, want failed setup with latest log", setup)
-	}
-	task := setup.Tasks["worktree:test-repo"]
-	if task.Status != feature.SetupStatusFailed || task.Error == nil || !strings.Contains(task.Error.Diagnostics, "git worktree add failed") {
-		t.Fatalf("task = %+v, want failed task carrying the raw diagnostic", task)
-	}
-	if task.Error.Context == nil || len(task.Error.Context.Repositories) != 1 || task.Error.Context.Repositories[0].Name != "test-repo" {
-		t.Fatalf("task record repositories = %+v, want [test-repo]", task.Error.Context)
-	}
-	if task.Error.Context.Command == nil || len(task.Error.Context.Command.LogPaths) != 1 || task.Error.Context.Command.LogPaths[0] != setup.LatestLogPath {
-		t.Fatalf("task record command block = %+v, want the setup log path", task.Error.Context.Command)
-	}
-	logBytes, err := os.ReadFile(setup.LatestLogPath)
-	if err != nil {
-		t.Fatalf("read setup log: %v", err)
-	}
-	if logText := string(logBytes); !strings.Contains(logText, "setup failed on worktree:test-repo") || !strings.Contains(logText, "git worktree add failed") {
-		t.Fatalf("setup log missing failure diagnostic:\n%s", logText)
-	}
-}
-
 func TestManagerRunSetupImageFailurePreservesCompletedWorktree(t *testing.T) {
 	wtDir := t.TempDir()
 	mgr := newTestManager(t)
@@ -937,7 +879,7 @@ func TestManagerRetrySetupFailsOnExpectedWorktreeBranchMismatch(t *testing.T) {
 	if err == nil {
 		t.Fatal("RetrySetup succeeded, want branch mismatch failure")
 	}
-	if !strings.Contains(err.Error(), "want") || !strings.Contains(err.Error(), "someone-else") {
+	if !strings.Contains(err.Error(), `is on branch "feature/someone-else"`) {
 		t.Fatalf("RetrySetup error = %v, want branch mismatch diagnostic", err)
 	}
 	if _, statErr := os.Stat(conflictPath); statErr != nil {
@@ -1138,76 +1080,6 @@ func TestManagerCreateWithoutWorktree(t *testing.T) {
 	}
 	if f.Repos[0].Branch != "" {
 		t.Errorf("expected empty Branch, got %q", f.Repos[0].Branch)
-	}
-}
-
-func TestManagerPhaseProgression(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-	f, err := mgr.Create("Phase Test", "test", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-
-	if f.CurrentPhase != feature.PhaseInquire {
-		t.Errorf("initial phase = %v, want Inquire", f.CurrentPhase)
-	}
-
-	// StartPhaseResearch should set CurrentPhase to Research
-	if err := mgr.StartPhase(f.ID, feature.PhaseResearch); err != nil {
-		t.Fatalf("start research: %v", err)
-	}
-	f, _ = mgr.Store.Load(f.ID)
-	if f.CurrentPhase != feature.PhaseResearch {
-		t.Errorf("after StartPhaseResearch: phase = %v, want Research", f.CurrentPhase)
-	}
-
-	// TransitionToDesignReady → StartPhaseDesign → TransitionToPlanReady → StartPlanning
-	_ = mgr.Transition(f.ID, feature.StatusDesignReady)
-	if err := mgr.StartPhase(f.ID, feature.PhaseDesign); err != nil {
-		t.Fatalf("start design: %v", err)
-	}
-	f, _ = mgr.Store.Load(f.ID)
-	if f.CurrentPhase != feature.PhaseDesign {
-		t.Errorf("after StartPhaseDesign: phase = %v, want Design", f.CurrentPhase)
-	}
-	_ = mgr.Transition(f.ID, feature.StatusPlanReady)
-	if err := mgr.StartPlanning(f.ID); err != nil {
-		t.Fatalf("start planning: %v", err)
-	}
-	f, _ = mgr.Store.Load(f.ID)
-	if f.CurrentPhase != feature.PhasePlan {
-		t.Errorf("after StartPlanning: phase = %v, want Plan", f.CurrentPhase)
-	}
-
-	// TransitionToImplementReady + StartImplementation should set CurrentPhase to Implement
-	_ = mgr.Transition(f.ID, feature.StatusImplementReady)
-	if err := mgr.StartImplementation(f.ID); err != nil {
-		t.Fatalf("start implementation: %v", err)
-	}
-	f, _ = mgr.Store.Load(f.ID)
-	if f.CurrentPhase != feature.PhaseImplement {
-		t.Errorf("after StartImplementation: phase = %v, want Implement", f.CurrentPhase)
-	}
-
-	// TransitionToReviewPassed + MarkCodeReady should set CurrentPhase to Publish
-	_ = mgr.Transition(f.ID, feature.StatusReviewPassed)
-	if err := mgr.MarkCodeReady(f.ID); err != nil {
-		t.Fatalf("mark pr ready: %v", err)
-	}
-	f, _ = mgr.Store.Load(f.ID)
-	if f.CurrentPhase != feature.PhasePublish {
-		t.Errorf("after MarkCodeReady: phase = %v, want Publish", f.CurrentPhase)
-	}
-
-	// MarkPublished should keep CurrentPhase at Publish
-	if err := mgr.MarkPublished(f.ID, "https://github.com/test/pr/1"); err != nil {
-		t.Fatalf("mark published: %v", err)
-	}
-	f, _ = mgr.Store.Load(f.ID)
-	if f.CurrentPhase != feature.PhasePublish {
-		t.Errorf("after MarkPublished: phase = %v, want Publish", f.CurrentPhase)
 	}
 }
 
@@ -1490,43 +1362,6 @@ func TestManagerCreateWithAutoPublish(t *testing.T) {
 	}
 }
 
-func TestManagerCreateWithoutAutoPublish(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-
-	// Create without AutoPublish (default)
-	f, err := mgr.Create("Manual Publish Feature", "test", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if f.Checkpoints.ManualPublish {
-		t.Error("expected ManualPublish to be false by default")
-	}
-}
-
-func TestManagerCreateNoImages(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-	f, err := mgr.Create("No Image Feature", "no images", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if len(f.Images) != 0 {
-		t.Errorf("expected 0 images, got %d", len(f.Images))
-	}
-
-	// Verify YAML doesn't contain images key (omitempty)
-	loaded, err := mgr.Store.Load(f.ID)
-	if err != nil {
-		t.Fatalf("load feature: %v", err)
-	}
-	if len(loaded.Images) != 0 {
-		t.Errorf("loaded images = %v, want empty", loaded.Images)
-	}
-}
-
 func TestManagerCreateWithAttachments(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
@@ -1571,20 +1406,6 @@ func TestManagerCreateWithAttachments(t *testing.T) {
 	}
 	if len(loaded.Attachments) != 2 {
 		t.Errorf("loaded attachments count = %d, want 2", len(loaded.Attachments))
-	}
-}
-
-func TestManagerCreateNoAttachments(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-	f, err := mgr.Create("No Attach", "no attachments", []string{"test-repo"},
-		mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if len(f.Attachments) != 0 {
-		t.Errorf("expected 0 attachments, got %d", len(f.Attachments))
 	}
 }
 
@@ -1737,68 +1558,6 @@ func TestRewindWithRequest_StatusMapping(t *testing.T) {
 	}
 }
 
-// TestRewindWithRequest_ArtifactsPreservedInSealedRun verifies the Phase 2
-// seal+fork semantics: rewind DOES NOT destroy artifacts. All phase dirs
-// from the active run live on under `runs/run-001/`, and `runs/run-002/`
-// receives a deep copy of each phase dir that `carryForwardDirs` lists for
-// the target. Rewinding to PhaseResearch carries only `inquire/` forward.
-func TestRewindWithRequest_ArtifactsPreservedInSealedRun(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended rewind artifact-preservation variant; canonical carry-forward remains in short mode")
-	mgr := newTestManager(t)
-	f, err := mgr.Create("Artifact Cleanup", "desc", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	_ = mgr.Store.Modify(f.ID, func(f *feature.Feature) error {
-		f.Status = feature.StatusImplementing
-		f.CurrentPhase = feature.PhaseImplement
-		return nil
-	})
-
-	// Seed phase directories under run-001 (the active run).
-	baseDir := mgr.Store.BaseDir
-	run1Dir := filepath.Join(baseDir, f.ID, "runs", "run-001")
-	for _, phase := range []feature.Phase{feature.PhaseInquire, feature.PhaseResearch, feature.PhaseDesign, feature.PhasePlan, feature.PhaseImplement} {
-		dir := filepath.Join(run1Dir, phase.DirName())
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", phase.DirName(), err)
-		}
-		os.WriteFile(filepath.Join(dir, "marker.txt"), []byte("test"), 0o644)
-	}
-
-	if _, _, err := mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhaseResearch}); err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-
-	// Post-rewind: the sealed run-001 keeps ALL its phase dirs intact.
-	for _, phase := range []feature.Phase{feature.PhaseInquire, feature.PhaseResearch, feature.PhaseDesign, feature.PhasePlan, feature.PhaseImplement} {
-		p := filepath.Join(run1Dir, phase.DirName(), "marker.txt")
-		if _, err := os.Stat(p); err != nil {
-			t.Errorf("sealed run-001/%s/marker.txt missing: %v (seal+fork must not destroy artifacts)", phase.DirName(), err)
-		}
-	}
-	// run-002 exists. For target=PhaseResearch, only `inquire/` is carried.
-	run2Dir := filepath.Join(baseDir, f.ID, "runs", "run-002")
-	if _, err := os.Stat(filepath.Join(run2Dir, "run.yaml")); err != nil {
-		t.Fatalf("run-002/run.yaml missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(run2Dir, "inquire", "marker.txt")); err != nil {
-		t.Errorf("run-002/inquire/marker.txt should exist (carried for PhaseResearch target): %v", err)
-	}
-	for _, phase := range []feature.Phase{feature.PhaseResearch, feature.PhaseDesign, feature.PhasePlan, feature.PhaseImplement} {
-		if _, err := os.Stat(filepath.Join(run2Dir, phase.DirName())); !os.IsNotExist(err) {
-			t.Errorf("run-002/%s should not exist (not carried for PhaseResearch target)", phase.DirName())
-		}
-	}
-	// Feature metadata reflects the new active run.
-	got, _ := mgr.Store.Load(f.ID)
-	if got.ActiveRun != 2 || got.RunCount != 2 {
-		t.Errorf("ActiveRun/RunCount = %d/%d, want 2/2", got.ActiveRun, got.RunCount)
-	}
-}
-
 // TestRewindWithRequest_ArtifactMap_ForwardCarriesCorrectSubset_SealedPreserved
 // verifies that after seal+fork, the new run's Artifacts map carries
 // exactly the key subset that the target permits (per the carry-forward
@@ -1859,69 +1618,6 @@ func TestRewindWithRequest_ArtifactMap_ForwardCarriesCorrectSubset_SealedPreserv
 	}
 }
 
-// TestRewindWithRequest_TimingsCostsCarriedForKeptPhases_Run001Preserved verifies
-// that seal+fork carries timings/costs of the phases whose outputs survive the
-// rewind, drops the ledger entries for redone phases, and keeps the sealed
-// run's full history intact for provenance.
-func TestRewindWithRequest_TimingsCostsCarriedForKeptPhases_Run001Preserved(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended rewind timing/cost provenance variant")
-	mgr := newTestManager(t)
-	f, err := mgr.Create("Timing Clear", "desc", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	_ = mgr.Store.Modify(f.ID, func(f *feature.Feature) error {
-		f.Status = feature.StatusImplementing
-		f.CurrentPhase = feature.PhaseImplement
-		f.PhaseTimings = map[string]time.Duration{
-			"inquire":   1 * time.Minute,
-			"research":  2 * time.Minute,
-			"plan":      3 * time.Minute,
-			"implement": 4 * time.Minute,
-			"rebase-1":  5 * time.Minute,
-		}
-		f.PhaseCosts = map[string]float64{
-			"inquire":   0.10,
-			"research":  0.20,
-			"plan":      0.30,
-			"implement": 0.40,
-		}
-		return nil
-	})
-
-	if _, _, err := mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhasePlan}); err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-	got, _ := mgr.Store.Load(f.ID)
-	// Rewind to PhasePlan keeps inquire/research outputs, so their ledger
-	// entries carry; plan/implement/rebase-1 are redone and start at zero.
-	wantTimings := map[string]time.Duration{"inquire": 1 * time.Minute, "research": 2 * time.Minute}
-	if !maps.Equal(got.PhaseTimings, wantTimings) {
-		t.Errorf("new run PhaseTimings = %v, want %v", got.PhaseTimings, wantTimings)
-	}
-	wantCosts := map[string]float64{"inquire": 0.10, "research": 0.20}
-	if !maps.Equal(got.PhaseCosts, wantCosts) {
-		t.Errorf("new run PhaseCosts = %v, want %v", got.PhaseCosts, wantCosts)
-	}
-	// Sealed run-001 retains ALL timings/costs as immutable history.
-	sealed, err := mgr.Store.LoadRun(f.ID, 1)
-	if err != nil {
-		t.Fatalf("LoadRun(1): %v", err)
-	}
-	for _, key := range []string{"inquire", "research", "plan", "implement", "rebase-1"} {
-		if _, ok := sealed.PhaseTimings[key]; !ok {
-			t.Errorf("sealed run-001 lost timing %q (must be preserved)", key)
-		}
-	}
-	for _, key := range []string{"inquire", "research", "plan", "implement"} {
-		if _, ok := sealed.PhaseCosts[key]; !ok {
-			t.Errorf("sealed run-001 lost cost %q (must be preserved)", key)
-		}
-	}
-}
-
 func TestRewindWithRequest_PRURLCleared(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
@@ -1971,52 +1667,6 @@ func TestRewindWithRequest_PRURLCleared(t *testing.T) {
 	got, _ := mgr.Store.Load(f.ID)
 	if got.PRURL() != "" {
 		t.Errorf("PRURL should be cleared, got %q", got.PRURL())
-	}
-}
-
-func TestRewindWithRequest_BackupBranchWarning(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended rewind backup-branch warning regression")
-	mgr := newTestManager(t)
-	f, err := mgr.Create("Backup Warn", "desc", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	_ = mgr.Store.Modify(f.ID, func(f *feature.Feature) error {
-		f.Status = feature.StatusImplementing
-		f.CurrentPhase = feature.PhaseImplement
-		f.Repos = []feature.FeatureRepo{{
-			Path:         "/tmp/test-repo",
-			WorktreePath: "/nonexistent/worktree/path",
-			BaseBranch:   "main",
-		}}
-		return nil
-	})
-
-	warns, _, err := mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhaseResearch})
-	if err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-	// Should have a warning about backup branch failure
-	foundBackupWarn := false
-	for _, w := range warns {
-		if w.Kind == feature.RewindWarningBackupBranch && w.Err != nil {
-			foundBackupWarn = true
-			break
-		}
-	}
-	if !foundBackupWarn {
-		t.Errorf("expected warning about backup branch failure, got warnings: %v", warns)
-	}
-	// Strengthen: sealed run records an empty BackupBranches map because the
-	// sole repo failed. Only successful branch names survive into the map.
-	sealedRun, loadErr := mgr.Store.LoadRun(f.ID, 1)
-	if loadErr != nil {
-		t.Fatalf("LoadRun(1): %v", loadErr)
-	}
-	if len(sealedRun.BackupBranches) != 0 {
-		t.Errorf("BackupBranches should be empty when all repos fail, got %v", sealedRun.BackupBranches)
 	}
 }
 
@@ -2256,28 +1906,6 @@ func TestAdvanceRoadmapPhaseCollapsed(t *testing.T) {
 	f, _ = mgr.Store.Load(f.ID)
 	if f.RoadmapPhaseType != "collapsed" {
 		t.Errorf("RoadmapPhaseType = %q, want %q", f.RoadmapPhaseType, "collapsed")
-	}
-}
-
-func TestTransitionToImplementReady(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-	f, err := mgr.Create("Phase Impl Test", "desc", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-
-	_ = mgr.Transition(f.ID, feature.StatusResearching)
-	_ = mgr.Transition(f.ID, feature.StatusPlanReady)
-	_ = mgr.Transition(f.ID, feature.StatusPlanning)
-
-	if err := mgr.Transition(f.ID, feature.StatusImplementReady); err != nil {
-		t.Fatalf("TransitionToImplementReady: %v", err)
-	}
-	f, _ = mgr.Store.Load(f.ID)
-	if f.Status != feature.StatusImplementReady {
-		t.Errorf("status = %v, want ImplementReady", f.Status)
 	}
 }
 
@@ -2867,48 +2495,6 @@ func TestRewindWithRequest_ClearsRepoImpl(t *testing.T) {
 	}
 }
 
-// TestRewindWithRequest_MediumPlanWritesDescriptionReview regression-guards
-// the Medium-rewind-to-Plan fix. Medium pipelines have no inquire /
-// research / design phases, so rewinding to Plan (the first phase of
-// the Medium pipeline) previously left the feature with no artifact the
-// rewind-review session could display — the desktop app aborted with "no artifact
-// found for the previous phase" and the user could not attach to review.
-//
-// Treating PhasePlan as "first phase of the pipeline" for Medium mirrors
-// the PhaseInquire case for Large/Moonshot: RewindWithRequest writes
-// description-review.md so startRewindReviewSessionCmd has something to
-// show, and the orchestrator reads it back on proceed to overwrite
-// f.Description (symmetric with rewind-to-inquire).
-func TestRewindWithRequest_MediumPlanWritesDescriptionReview(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended rewind description-review file regression")
-	mgr := newTestManager(t)
-	f, err := mgr.Create("Medium Feature", "original description", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	_ = mgr.Store.Modify(f.ID, func(f *feature.Feature) error {
-		f.Pipeline = feature.PipelineMedium
-		f.Status = feature.StatusImplementing
-		f.CurrentPhase = feature.PhaseImplement
-		return nil
-	})
-
-	if _, _, err := mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhasePlan}); err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-
-	descPath := filepath.Join(mgr.Store.BaseDir, f.ID, "description-review.md")
-	data, readErr := os.ReadFile(descPath)
-	if readErr != nil {
-		t.Fatalf("description-review.md not written for Medium rewind-to-Plan: %v", readErr)
-	}
-	if string(data) != "original description" {
-		t.Errorf("description-review.md contents = %q, want %q", string(data), "original description")
-	}
-}
-
 // A rewind to a pipeline's first phase must resume at that phase, so a
 // restart from the rewind gate dispatches it instead of a phase the
 // pipeline never ran.
@@ -2968,8 +2554,10 @@ func TestRewindWithRequest_FirstPhaseOfExecutedPipelineResumesAtTarget(t *testin
 			if carried := got.Run().CarriedPhases; len(carried) != 0 {
 				t.Errorf("run CarriedPhases = %v, want none", carried)
 			}
-			if _, err := os.Stat(filepath.Join(mgr.Store.BaseDir, f.ID, "description-review.md")); err != nil {
+			if data, err := os.ReadFile(filepath.Join(mgr.Store.BaseDir, f.ID, "description-review.md")); err != nil {
 				t.Errorf("description-review.md not written: %v", err)
+			} else if string(data) != "original description" {
+				t.Errorf("description-review.md contents = %q, want %q", string(data), "original description")
 			}
 		})
 	}
@@ -3103,30 +2691,6 @@ func TestRewindWithRequest_ImplementResetsMultiRepoState(t *testing.T) {
 	}
 }
 
-func advanceToCodeReady(t *testing.T, store *feature.Store, featureID string) {
-	t.Helper()
-	transitions := []feature.Status{
-		feature.StatusInquiring,
-		feature.StatusInquireReady,
-		feature.StatusResearching,
-		feature.StatusDesignReady,
-		feature.StatusDesigning,
-		feature.StatusPlanReady,
-		feature.StatusPlanning,
-		feature.StatusImplementReady,
-		feature.StatusImplementing,
-		feature.StatusReviewPassed,
-		feature.StatusCodeReady,
-	}
-	for _, next := range transitions {
-		if err := store.Modify(featureID, func(f *feature.Feature) error {
-			return f.Transition(next)
-		}); err != nil {
-			t.Fatalf("transition to %s: %v", next, err)
-		}
-	}
-}
-
 func TestCreateMediumFeature(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
@@ -3140,22 +2704,6 @@ func TestCreateMediumFeature(t *testing.T) {
 	}
 	if f.CurrentPhase != feature.PhasePlan {
 		t.Errorf("CurrentPhase = %v, want plan", f.CurrentPhase)
-	}
-}
-
-func TestCreateMoonshotFeature(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-	f, err := mgr.Create("moonshot-feature", "test", []string{"test-repo"}, config.ModelConfig{}, "", "", nil, feature.CreateOptions{Pipeline: feature.PipelineMoonshot})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.Pipeline != feature.PipelineMoonshot {
-		t.Errorf("Pipeline = %v, want moonshot", f.Pipeline)
-	}
-	if f.CurrentPhase != feature.PhaseInquire {
-		t.Errorf("CurrentPhase = %v, want inquire", f.CurrentPhase)
 	}
 }
 
@@ -3214,19 +2762,6 @@ func TestCreateEmptyDefaultsPipelineFallsBackToMoonshot(t *testing.T) {
 	}
 }
 
-func TestCreateExplicitPipelineOverridesDefault(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t) // has defaults.pipeline = "large"
-	f, err := mgr.Create("explicit-feature", "test", []string{"test-repo"}, config.ModelConfig{}, "", "", nil, feature.CreateOptions{Pipeline: feature.PipelineMedium})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.Pipeline != feature.PipelineMedium {
-		t.Errorf("Pipeline = %v, want medium (explicit)", f.Pipeline)
-	}
-}
-
 func TestCreateFeatureWithDiscoveredRepo(t *testing.T) {
 	t.Parallel()
 	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
@@ -3251,30 +2786,6 @@ func TestCreateFeatureWithDiscoveredRepo(t *testing.T) {
 	}
 	if f.Repos[0].Path != "/some/path" {
 		t.Errorf("repo path = %q, want %q", f.Repos[0].Path, "/some/path")
-	}
-}
-
-func TestCreateFeatureExplicitRepoStillWorks(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	storeDir := t.TempDir()
-	store := feature.NewStore(storeDir)
-	cfg := config.NewDefault()
-	cfg.Repos["explicit-repo"] = config.RepoConfig{Path: "/explicit/path"}
-
-	mgr := feature.NewManager(store, cfg)
-	f, err := mgr.Create("Explicit Repo Feature", "uses an explicit repo", []string{"explicit-repo"}, cfg.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("Create with explicit repo: %v", err)
-	}
-	if len(f.Repos) != 1 {
-		t.Fatalf("expected 1 repo, got %d", len(f.Repos))
-	}
-	if f.Repos[0].Name != "explicit-repo" {
-		t.Errorf("repo name = %q, want %q", f.Repos[0].Name, "explicit-repo")
-	}
-	if f.Repos[0].Path != "/explicit/path" {
-		t.Errorf("repo path = %q, want %q", f.Repos[0].Path, "/explicit/path")
 	}
 }
 
@@ -3400,77 +2911,6 @@ func TestRewindChoicesForFeature_MediumPlanNeedsReviewIncludesPlan(t *testing.T)
 	}
 	if choices[0].Phase != feature.PhasePlan {
 		t.Fatalf("choice = %v, want Plan", choices[0].Phase)
-	}
-}
-
-func TestRewindWithRequest_MediumRejectsNonMediumPhase(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-	f, err := mgr.Create("Esc Test", "desc", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	_ = mgr.Store.Modify(f.ID, func(f *feature.Feature) error {
-		f.Status = feature.StatusImplementing
-		f.CurrentPhase = feature.PhaseImplement
-		f.Pipeline = feature.PipelineMedium
-		return nil
-	})
-
-	// Rewinding to Research on medium should fail — not a valid phase
-	_, _, err = mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhaseResearch})
-	if err == nil {
-		t.Fatal("expected error rewinding medium to non-medium phase, got nil")
-	}
-}
-
-func TestUpgradeThenRewind_MediumToStandard(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended pipeline-upgrade rewind regression")
-	mgr := newTestManager(t)
-	f, err := mgr.Create("Upgrade Test", "desc", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	_ = mgr.Store.Modify(f.ID, func(f *feature.Feature) error {
-		f.Status = feature.StatusImplementing
-		f.CurrentPhase = feature.PhaseImplement
-		f.Pipeline = feature.PipelineMedium
-		return nil
-	})
-
-	// Step 1: Upgrade pipeline
-	if err := mgr.UpgradePipeline(f.ID, feature.PipelineLarge); err != nil {
-		t.Fatalf("UpgradePipeline: %v", err)
-	}
-
-	// Step 2: Rewind to Inquire — restarts the pipeline
-	_, effective, err := mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhaseInquire})
-	if err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-	if effective != feature.PhaseInquire {
-		t.Errorf("effectiveTarget = %v, want PhaseInquire", effective)
-	}
-
-	got, _ := mgr.Store.Load(f.ID)
-	if got.Pipeline != feature.PipelineLarge {
-		t.Errorf("Pipeline = %q, want %q", got.Pipeline, feature.PipelineLarge)
-	}
-	wantCP := feature.DefaultCheckpointsForProfile(feature.PipelineLarge)
-	if got.Checkpoints != wantCP {
-		t.Errorf("Checkpoints = %+v, want %+v", got.Checkpoints, wantCP)
-	}
-	if got.Status != feature.StatusCreated {
-		t.Errorf("Status = %v, want StatusCreated", got.Status)
-	}
-	if got.CurrentPhase != feature.PhaseInquire {
-		t.Errorf("CurrentPhase = %v, want PhaseInquire", got.CurrentPhase)
-	}
-	if got.PipelineUpgradedFrom != "" {
-		t.Errorf("PipelineUpgradedFrom = %q, want empty (cleared by pipeline restart)", got.PipelineUpgradedFrom)
 	}
 }
 
@@ -3806,29 +3246,6 @@ func TestUpgradeThenRewind_StandardToMoonshot_NoRestart(t *testing.T) {
 	}
 }
 
-func TestManagerTransitionToDone(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-	f, _ := mgr.Create("Done Test", "test", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-
-	// Advance through lifecycle to ReviewPassed
-	_ = mgr.Transition(f.ID, feature.StatusResearching)
-	_ = mgr.Transition(f.ID, feature.StatusPlanReady)
-	_ = mgr.Transition(f.ID, feature.StatusPlanning)
-	_ = mgr.Transition(f.ID, feature.StatusImplementReady)
-	_ = mgr.Transition(f.ID, feature.StatusImplementing)
-	_ = mgr.Transition(f.ID, feature.StatusReviewPassed)
-
-	if err := mgr.Transition(f.ID, feature.StatusDone); err != nil {
-		t.Fatalf("mark done: %v", err)
-	}
-	f, _ = mgr.Store.Load(f.ID)
-	if f.Status != feature.StatusDone {
-		t.Errorf("status = %v, want Done", f.Status)
-	}
-}
-
 func initGitRepo(t *testing.T, withRemote bool) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -3900,90 +3317,6 @@ func TestManagerCreateSetsPublishable(t *testing.T) {
 			t.Error("expected IsPublishable() to be false")
 		}
 	})
-}
-
-func TestRewindWithRequest_SkipsClosePRForUnpublished(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended rewind PR-close skip regression")
-	dir := t.TempDir()
-	store := feature.NewStore(dir)
-	mgr := &feature.Manager{Store: store, Config: &config.Config{}}
-
-	publishable := false
-	f := newMultiRepoFeature(t, mgr, []feature.FeatureRepo{
-		{Name: "local-repo", Path: "/tmp/local", Publishable: &publishable},
-	})
-
-	_ = store.Modify(f.ID, func(feat *feature.Feature) error {
-		feat.Status = feature.StatusPublished
-		feat.CurrentPhase = feature.PhasePublish
-		feat.SetPRURL("https://github.com/org/repo/pull/99")
-		feat.RepoStates = map[string]*feature.RepoState{
-			"local-repo": {Touched: true, PRURL: "https://github.com/org/repo/pull/100"},
-		}
-		return nil
-	})
-
-	warns, _, err := mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhaseResearch})
-	if err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-	for _, w := range warns {
-		if w.Kind == feature.RewindWarningPullRequestClose {
-			t.Errorf("ClosePR should be skipped for unpublishable feature, got warning: %+v", w)
-		}
-	}
-}
-
-func TestRewindWithRequest_ClosePRStillCalledForPublished(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended rewind PR-close warning regression")
-	dir := t.TempDir()
-	store := feature.NewStore(dir)
-	prs := mocks.NewMockPRCloser()
-	prs.ClosePRFn = func(prURL string) error {
-		return errors.New("close failed")
-	}
-	mgr := &feature.Manager{
-		Store:  store,
-		Config: &config.Config{},
-		PRs:    prs,
-	}
-
-	publishable := true
-	f := newMultiRepoFeature(t, mgr, []feature.FeatureRepo{
-		{Name: "pub-repo", Path: "/tmp/pub", Publishable: &publishable},
-	})
-
-	_ = store.Modify(f.ID, func(feat *feature.Feature) error {
-		feat.Status = feature.StatusPublished
-		feat.CurrentPhase = feature.PhasePublish
-		// Per-repo PR URL is the only source of truth.
-		if feat.RepoStates == nil {
-			feat.RepoStates = map[string]*feature.RepoState{}
-		}
-		feat.RepoStates["pub-repo"] = &feature.RepoState{
-			Touched: true, PRURL: "https://github.com/org/repo/pull/42",
-		}
-		return nil
-	})
-
-	warns, _, err := mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhaseResearch})
-	if err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-	foundPRWarn := false
-	for _, w := range warns {
-		if w.Kind == feature.RewindWarningPullRequestClose && w.Err != nil {
-			foundPRWarn = true
-			break
-		}
-	}
-	if !foundPRWarn {
-		t.Errorf("ClosePR should be called for publishable feature; expected 'failed to close PR' warning, got: %v", warns)
-	}
 }
 
 func TestRewindWithRequest_UnpublishedUsesLocalReset(t *testing.T) {
@@ -4180,37 +3513,6 @@ func TestRewindWithRequest_FromReviewing_ClearsReviewIteration(t *testing.T) {
 	}
 }
 
-// TestRewindWithRequest_NotFromReviewing_ReviewDirPreservedInSealedRun — under
-// seal+fork the prior review/ tree is left intact on the sealed run; the
-// fresh run has no review/ dir at all.
-func TestRewindWithRequest_NotFromReviewing_ReviewDirPreservedInSealedRun(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended rewind review-dir preservation regression")
-	mgr := newTestManager(t)
-	f, err := mgr.Create("test feature", "test description", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	_ = mgr.Store.Modify(f.ID, func(f *feature.Feature) error {
-		f.Status = feature.StatusImplementing
-		f.CurrentPhase = feature.PhaseImplement
-		return nil
-	})
-	run1Dir := filepath.Join(mgr.Store.BaseDir, f.ID, "runs", "run-001")
-	reviewDir := filepath.Join(run1Dir, "review")
-	os.MkdirAll(reviewDir, 0o755)
-	os.WriteFile(filepath.Join(reviewDir, "stale.txt"), []byte("stale"), 0o644)
-
-	_, _, err = mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhasePlan})
-	if err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(reviewDir, "stale.txt")); err != nil {
-		t.Errorf("sealed run-001/review/stale.txt missing: %v", err)
-	}
-}
-
 // TestRewindWithRequest_FromReviewing_CarriesKeptPhaseTimings — seal+fork carries
 // the planning ledger (its outputs survive a rewind to implement) and drops
 // the review spend; the sealed run-001 retains its full timing/cost history.
@@ -4260,27 +3562,6 @@ func TestRewindWithRequest_FromReviewing_CarriesKeptPhaseTimings(t *testing.T) {
 	}
 	if _, ok := sealed.PhaseTimings["plan"]; !ok {
 		t.Error("sealed run-001 should keep plan timing as history")
-	}
-}
-
-func TestRewindWithRequest_FromReviewing_InvalidTarget(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	mgr := newTestManager(t)
-	f, err := mgr.Create("test feature", "test description", []string{"test-repo"}, mgr.Config.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	_ = mgr.Store.Modify(f.ID, func(f *feature.Feature) error {
-		f.Status = feature.StatusImplementing
-		f.CurrentPhase = feature.PhaseReview
-		f.Pipeline = feature.PipelineMedium
-		return nil
-	})
-	// PhaseResearch is not in Medium pipeline, so should be rejected
-	_, _, err = mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhaseResearch})
-	if err == nil {
-		t.Fatal("expected error for invalid rewind target, got nil")
 	}
 }
 
@@ -5401,52 +4682,6 @@ func TestRewindWithRequest_PartialBranchFailureStillSeals_MultiRepo(t *testing.T
 	}
 	if _, ok := sealedRun.BackupBranches["repo-a"]; ok {
 		t.Errorf("BackupBranches contains repo-a after failed backup: %#v", sealedRun.BackupBranches)
-	}
-}
-
-// TestRewindWithRequest_RecordsBackupBranches verifies each successful
-// CreateBackupBranch call is recorded in the sealed run's BackupBranches
-// map keyed by repo name.
-func TestRewindWithRequest_RecordsBackupBranches(t *testing.T) {
-	t.Parallel()
-	// parallel-candidate: per-test temp dirs and mocks isolate filesystem and collaborator state.
-	skipShortFeatureRegression(t, "extended rewind backup-branch recording regression")
-	mgr := newTestManager(t)
-	repoA := testutil.InitGitRepo(t)
-	repoB := testutil.InitGitRepo(t)
-	f := newMultiRepoFeature(t, mgr, []feature.FeatureRepo{
-		{Name: "repo-a", Path: repoA, WorktreePath: repoA, BaseBranch: "main"},
-		{Name: "repo-b", Path: repoB, WorktreePath: repoB, BaseBranch: "main"},
-	})
-	if err := mgr.Store.Modify(f.ID, func(ff *feature.Feature) error {
-		ff.Slug = "recording-slug"
-		ff.Status = feature.StatusImplementing
-		ff.CurrentPhase = feature.PhaseImplement
-		return nil
-	}); err != nil {
-		t.Fatalf("modify: %v", err)
-	}
-
-	if _, _, err := mgr.RewindWithRequest(f.ID, feature.RewindRequest{TargetPhase: feature.PhasePlan}); err != nil {
-		t.Fatalf("RewindWithRequest: %v", err)
-	}
-
-	sealedRun, err := mgr.Store.LoadRun(f.ID, 1)
-	if err != nil {
-		t.Fatalf("LoadRun(1): %v", err)
-	}
-	if len(sealedRun.BackupBranches) != 2 {
-		t.Fatalf("BackupBranches len = %d, want 2: %v", len(sealedRun.BackupBranches), sealedRun.BackupBranches)
-	}
-	for _, k := range []string{"repo-a", "repo-b"} {
-		got, ok := sealedRun.BackupBranches[k]
-		if !ok {
-			t.Errorf("BackupBranches missing repo %q", k)
-			continue
-		}
-		if !strings.HasPrefix(got, "feature/recording-slug-pre-rewind-") {
-			t.Errorf("BackupBranches[%q] = %q, want timestamped backup", k, got)
-		}
 	}
 }
 

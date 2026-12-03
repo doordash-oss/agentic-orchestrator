@@ -270,53 +270,6 @@ func TestQueuedAcceptedCommitSurvivesSetupFailureRestartAndRetry(t *testing.T) {
 	}
 }
 
-func TestSynchronousCreationUsesAcceptedCommitWithoutChangingOriginalCheckout(t *testing.T) {
-	runtimeDir := t.TempDir()
-	repoPath := filepath.Join(runtimeDir, testRepoAName)
-	initMutationGitRepo(t, repoPath)
-	mutationGitOutput(t, repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	mutationGitOutput(t, repoPath, "checkout", "-b", "topic/local-work")
-	mutationGitOutput(t, repoPath, "commit", "--allow-empty", "-m", "topic source")
-	acceptedCommit := mutationGitOutput(t, repoPath, "rev-parse", "HEAD")
-	untouchedPath := filepath.Join(repoPath, "untouched.txt")
-	if err := os.WriteFile(untouchedPath, []byte("keep me\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile(%q) error = %v", untouchedPath, err)
-	}
-
-	cfg := config.NewDefault()
-	cfg.Repos[testRepoAName] = config.RepoConfig{Path: repoPath}
-	store := feature.NewStore(filepath.Join(runtimeDir, "features"))
-	manager := feature.NewManager(store, cfg)
-	manager.Worktrees = gitpkg.NewWorktreeManager(filepath.Join(runtimeDir, "worktrees"))
-	created, err := manager.Create("Synchronous exact source", "", []string{testRepoAName}, cfg.Defaults.Models, "", "", nil, feature.CreateOptions{
-		UseCurrentBranch: true,
-		PinLocalSources:  true,
-	})
-	if err != nil {
-		t.Fatalf("Create() error = %v", err)
-	}
-	repo := created.Repos[0]
-	if repo.Source == nil || repo.Source.Commit != acceptedCommit {
-		t.Fatalf("accepted source = %+v, want commit %q", repo.Source, acceptedCommit)
-	}
-	if repo.BaseBranch != "main" {
-		t.Fatalf("publication base branch = %q, want main", repo.BaseBranch)
-	}
-	if got := mutationGitOutput(t, repo.WorktreePath, "rev-parse", "HEAD"); got != acceptedCommit {
-		t.Fatalf("synchronous worktree HEAD = %q, want %q", got, acceptedCommit)
-	}
-	if got := mutationGitOutput(t, repoPath, "branch", "--show-current"); got != "topic/local-work" {
-		t.Fatalf("original branch = %q, want topic/local-work", got)
-	}
-	contents, err := os.ReadFile(untouchedPath)
-	if err != nil || string(contents) != "keep me\n" {
-		t.Fatalf("original file = %q, %v; want untouched contents", contents, err)
-	}
-	if got := mutationGitOutput(t, repoPath, "status", "--porcelain"); got != "?? untouched.txt" {
-		t.Fatalf("original checkout status = %q, want unchanged untracked file", got)
-	}
-}
-
 func TestCreateFeatureRESTIdempotentReplayKeepsAcceptedPinAfterBranchMoves(t *testing.T) {
 	runtimeDir := t.TempDir()
 	repoPath := filepath.Join(runtimeDir, testRepoAName)

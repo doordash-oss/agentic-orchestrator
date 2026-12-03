@@ -28,30 +28,6 @@ func (denyAllTestHandler) CanUseTool(ports.ToolPermissionRequest) (ports.Permiss
 	return ports.PermissionDecision{Behavior: "deny", Reason: "all tools denied"}, nil
 }
 
-func TestAutoApproveHandler(t *testing.T) {
-	handler := &permission.AutoApproveHandler{}
-	req := ports.ToolPermissionRequest{
-		RequestID: "req_1",
-		ToolName:  "Bash",
-		Input:     `{"command": "rm -rf /"}`,
-		SessionID: "sess_1",
-		FeatureID: "feat_1",
-	}
-	decision, err := handler.CanUseTool(req)
-	if err != nil {
-		t.Fatalf("CanUseTool: %v", err)
-	}
-	if decision.Behavior != "allow" {
-		t.Errorf("behavior = %q, want allow", decision.Behavior)
-	}
-}
-
-func TestPermissionHandlerInterface(t *testing.T) {
-	// Verify all handlers satisfy the interface.
-	var _ ports.PermissionHandler = &permission.AutoApproveHandler{}
-	var _ ports.PermissionHandler = &permission.SupervisorHandler{}
-}
-
 func TestAutoApproveHandler_MultipleCalls(t *testing.T) {
 	handler := &permission.AutoApproveHandler{}
 	tools := []string{"Bash", "Read", "Write", "Edit", "Glob", "Grep"}

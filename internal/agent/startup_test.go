@@ -95,27 +95,7 @@ func TestFormatNoCLIMessage_TwoProviders(t *testing.T) {
 	}
 }
 
-func TestFormatNoCLIMessage_SingleProvider(t *testing.T) {
-	providers := []llm.LLMProvider{
-		&mockStartupProvider{name: "claude", installHint: "npm install -g @anthropic-ai/claude-code"},
-	}
-	msg := FormatNoCLIMessage(providers)
-	if !strings.Contains(msg, "claude") {
-		t.Error("missing provider name for single provider")
-	}
-}
-
 // --- CheckRequiredTools tests ---
-
-func TestCheckRequiredTools_GitPresent(t *testing.T) {
-	// On any dev machine, git should be available.
-	hard, _ := CheckRequiredTools()
-	for _, issue := range hard {
-		if issue.Code == errcat.MissingExecutable {
-			t.Skip("git not in PATH on this machine")
-		}
-	}
-}
 
 func TestCheckRequiredToolsMissingGitIsStructured(t *testing.T) {
 	isolateGitHubAuth(t)

@@ -34,17 +34,6 @@ func writeExecutableFile(t *testing.T, dir, name string, mode os.FileMode, conte
 	return path
 }
 
-// mustCanonical resolves symlinks so assertions survive symlinked temp roots
-// (e.g. /var -> /private/var on macOS).
-func mustCanonical(t *testing.T, path string) string {
-	t.Helper()
-	canonical, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		t.Fatalf("canonicalize %s: %v", path, err)
-	}
-	return canonical
-}
-
 func mustDigest(t *testing.T, path string) string {
 	t.Helper()
 	digest, err := DigestFile(path)
@@ -98,42 +87,6 @@ func TestStatFileRequiresRegularFile(t *testing.T) {
 	}
 }
 
-func TestCaptureExecutableAtRoundTrip(t *testing.T) {
-	content := "installed-v1-bytes"
-	exec := installExecutable(t, content)
-
-	if exec.Path != mustCanonical(t, exec.Path) {
-		t.Fatalf("path %s is not canonical", exec.Path)
-	}
-	if exec.ID.Mode != 0o755 {
-		t.Fatalf("mode = %o, want 755", exec.ID.Mode)
-	}
-	if exec.ID.Size != int64(len(content)) {
-		t.Fatalf("size = %d, want %d", exec.ID.Size, len(content))
-	}
-	if exec.Digest != mustDigest(t, exec.Path) {
-		t.Fatalf("digest %s does not match fresh digest", exec.Digest)
-	}
-	matches, err := exec.pathStillMatches()
-	if err != nil || !matches {
-		t.Fatalf("PathStillMatches = (%v, %v), want (true, nil)", matches, err)
-	}
-}
-
-func TestCaptureExecutableOfRunningBinary(t *testing.T) {
-	exec, err := CaptureExecutable()
-	if err != nil {
-		t.Fatalf("CaptureExecutable: %v", err)
-	}
-	if exec.Path == "" || exec.Digest == "" || exec.ID.Ino == 0 {
-		t.Fatalf("incomplete capture: %+v", exec)
-	}
-	matches, err := exec.pathStillMatches()
-	if err != nil || !matches {
-		t.Fatalf("PathStillMatches = (%v, %v), want (true, nil)", matches, err)
-	}
-}
-
 func TestPathStillMatchesFalseAfterReplacement(t *testing.T) {
 	exec := installExecutable(t, "v1")
 	replaceFile(t, exec.Path, "v2-replacement")
@@ -154,17 +107,5 @@ func TestPathStillMatchesSurvivesChmod(t *testing.T) {
 	matches, err := exec.pathStillMatches()
 	if err != nil || !matches {
 		t.Fatalf("PathStillMatches = (%v, %v), want (true, nil): chmod alone must not invalidate identity", matches, err)
-	}
-}
-
-func TestDigestFileDiffersByContent(t *testing.T) {
-	dir := t.TempDir()
-	a := writeExecutableFile(t, dir, "a", 0o644, []byte("one"))
-	b := writeExecutableFile(t, dir, "b", 0o644, []byte("two"))
-	if mustDigest(t, a) == mustDigest(t, b) {
-		t.Fatal("distinct contents produced identical digests")
-	}
-	if _, err := DigestFile(filepath.Join(dir, "missing")); err == nil {
-		t.Fatal("DigestFile on missing file: expected error")
 	}
 }

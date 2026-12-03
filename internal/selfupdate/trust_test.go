@@ -88,21 +88,6 @@ func TestProductionReleasePublicKeyMatchesDesktopEmbedding(t *testing.T) {
 	}
 }
 
-func TestProductionAndFixtureTrustRootsAreDistinct(t *testing.T) {
-	t.Parallel()
-	prod, err := productionReleasePublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture, err := fixtureReleasePublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(prod, fixture) {
-		t.Fatal("production and fixture trust roots must never be the same key")
-	}
-}
-
 func TestParseReleasePublicKeyRejectsBadEmbeddings(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

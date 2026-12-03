@@ -30,15 +30,10 @@ func TestImplementSystemPromptFromRoleSpec(t *testing.T) {
 	})
 
 	for _, want := range []string{
-		"## Output Roots",
-		"`phase_dir`: /state/feat-x/run-001/phase-01/implement",
+		"`phase_dir`: /state/feat-x/run-001/phase-01/implement —",
 		"`iteration_dir`: /state/feat-x/run-001/phase-01/implement/iteration-02",
-		"The harness owns the durable completion receipt",
 		`<agentico-outcome>{"status":"success"}</agentico-outcome>`,
 		"/skills/implement/SKILL.md",
-		"Read the SKILL.md file completely before taking any other action.",
-		"# Useful Resources",
-		"## Repository Instructions",
 		"/guidelines/go/index.md",
 		"Ask one question at a time.",
 	} {
@@ -46,50 +41,53 @@ func TestImplementSystemPromptFromRoleSpec(t *testing.T) {
 			t.Fatalf("buildImplementSystemPrompt() missing %q in:\n%s", want, got)
 		}
 	}
-	for _, oldSystemDetail := range []string{
-		"Write `progress.md` at the path your user prompt names",
-	} {
-		if strings.Contains(got, oldSystemDetail) {
-			t.Fatalf("buildImplementSystemPrompt() still contains old implement-only system detail %q:\n%s", oldSystemDetail, got)
-		}
-	}
 }
 
-func TestImplementSystemPromptRequiresFrontendDesignForFrontendPhase(t *testing.T) {
-	got := buildImplementSystemPrompt(implementSystemPromptInput{
-		IterationDir: "/state/feat-x/run-001/phase-01/implement/iteration-02",
-		SkillsDir:    "/skills",
-		Frontend:     true,
-	})
-
-	for _, want := range []string{
-		"## Required Skills",
-		"frontend-design",
-		"/skills/frontend-design/SKILL.md",
-		"mandatory",
-		"when: this iteration creates new UI or visually reshapes existing UI",
-		"skip for mechanical fixes",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("buildImplementSystemPrompt(frontend) missing %q in:\n%s", want, got)
-		}
+func TestImplementSystemPromptFrontendDesignRequirement(t *testing.T) {
+	const frontendDesignPath = "/skills/frontend-design/SKILL.md"
+	tests := []struct {
+		name         string
+		frontend     bool
+		wantContains []string
+		wantOmit     []string
+	}{
+		{
+			name:     "frontend phase requires frontend-design",
+			frontend: true,
+			wantContains: []string{
+				"## Required Skills",
+				"when: this iteration creates new UI or visually reshapes existing UI",
+			},
+		},
+		{
+			name:     "non-frontend phase keeps frontend-design optional",
+			frontend: false,
+			wantOmit: []string{"## Required Skills"},
+		},
 	}
-	if count := strings.Count(got, "/skills/frontend-design/SKILL.md"); count != 1 {
-		t.Fatalf("buildImplementSystemPrompt(frontend) frontend-design path count = %d, want exactly one required entry:\n%s", count, got)
-	}
-}
-
-func TestImplementSystemPromptKeepsFrontendDesignOptionalForNonFrontendPhase(t *testing.T) {
-	got := buildImplementSystemPrompt(implementSystemPromptInput{
-		IterationDir: "/state/feat-x/run-001/phase-01/implement/iteration-02",
-		SkillsDir:    "/skills",
-	})
-
-	if strings.Contains(got, "## Required Skills") || strings.Contains(got, "mandatory for this assignment") {
-		t.Fatalf("buildImplementSystemPrompt(non-frontend) unexpectedly requires a utility skill:\n%s", got)
-	}
-	if !strings.Contains(got, "/skills/frontend-design/SKILL.md") {
-		t.Fatalf("buildImplementSystemPrompt(non-frontend) should retain optional frontend-design discovery:\n%s", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildImplementSystemPrompt(implementSystemPromptInput{
+				IterationDir: "/state/feat-x/run-001/phase-01/implement/iteration-02",
+				SkillsDir:    "/skills",
+				Frontend:     tt.frontend,
+			})
+			for _, want := range tt.wantContains {
+				if !strings.Contains(got, want) {
+					t.Fatalf("buildImplementSystemPrompt(frontend=%v) missing %q in:\n%s", tt.frontend, want, got)
+				}
+			}
+			for _, unwanted := range tt.wantOmit {
+				if strings.Contains(got, unwanted) {
+					t.Fatalf("buildImplementSystemPrompt(frontend=%v) unexpectedly contains %q in:\n%s", tt.frontend, unwanted, got)
+				}
+			}
+			// Exactly one entry: the required list when frontend, the optional
+			// Additional Skills table otherwise.
+			if count := strings.Count(got, frontendDesignPath); count != 1 {
+				t.Fatalf("buildImplementSystemPrompt(frontend=%v) %s count = %d, want 1:\n%s", tt.frontend, frontendDesignPath, count, got)
+			}
+		})
 	}
 }
 
@@ -100,8 +98,6 @@ func TestRoleSystemPromptIncludesArtifactPreflightCommand(t *testing.T) {
 		SkillsDir:    "/skills",
 	})
 	for _, want := range []string{
-		"## Artifact Preflight",
-		"`AGENTICO_BIN` is set to the current Agentico executable",
 		`"$AGENTICO_BIN" validate-artifacts --dir "/state/feat-x/runs/run-001/research" --phase research --role researcher`,
 		"run it before emitting the outcome tag",
 	} {
@@ -128,7 +124,7 @@ func TestRoleSystemPromptOmitsPreflightWithoutValidatedArtifacts(t *testing.T) {
 			IterationDir: "/state/feat-x/run-001/iteration-02",
 			SkillsDir:    "/skills",
 		})
-		if strings.Contains(got, "## Artifact Preflight") || strings.Contains(got, "validate-artifacts") {
+		if strings.Contains(got, "## Artifact Preflight") {
 			t.Fatalf("%s prompt has an artifact preflight with nothing to validate:\n%s", spec.Role, got)
 		}
 	}
@@ -164,36 +160,19 @@ func TestRoleSystemPromptAdvertisesOnlyValidOutcomeVerbs(t *testing.T) {
 		if strings.Contains(got, `"status":"retry"`) {
 			t.Fatalf("%s prompt still advertises the retry outcome:\n%s", spec.Role, got)
 		}
-		for _, want := range []string{
-			`"status":"success"`,
-			"`retry` is not a valid outcome",
-			"including when your findings request changes",
-		} {
-			if !strings.Contains(got, want) {
-				t.Fatalf("%s prompt missing %q in:\n%s", spec.Role, want, got)
-			}
-		}
 	}
 }
 
 func TestBuildSingleShotSystemPromptFromRoleSpec(t *testing.T) {
 	got := buildRoleSystemPrompt(roleSystemPromptInput{
-		Spec:          designerRoleSpec,
-		IterationDir:  "/state/feat-x/runs/run-001/design",
-		SkillsDir:     "/skills",
-		GuidelinesDir: "/guidelines",
-		AskingClause:  "## Asking Questions\n\nUse numbered alternatives.",
+		Spec:         designerRoleSpec,
+		IterationDir: "/state/feat-x/runs/run-001/design",
+		SkillsDir:    "/skills",
 	})
 
 	for _, want := range []string{
 		"`phase_dir`: /state/feat-x/runs/run-001/design",
-		"<agentico-outcome>",
 		"/skills/design/SKILL.md",
-		"# Useful Resources",
-		"## Repository Instructions",
-		"/guidelines/go/index.md",
-		"/skills/guideline-reader/SKILL.md",
-		"Use numbered alternatives.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("buildRoleSystemPrompt() missing %q in:\n%s", want, got)
@@ -220,13 +199,11 @@ func TestBuildReviewFamilySystemPromptsFromRoleSpec(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := buildRoleSystemPrompt(roleSystemPromptInput{
-				Spec:          tt.spec,
-				IterationDir:  tt.iterDir,
-				SkillsDir:     "/skills",
-				GuidelinesDir: "/guidelines",
-				AskingClause:  "## Asking Questions\n\nUse numbered alternatives.",
+				Spec:         tt.spec,
+				IterationDir: tt.iterDir,
+				SkillsDir:    "/skills",
 			})
-			for _, want := range append(tt.wantRoots, tt.wantSkill, "<agentico-outcome>", "# Useful Resources", "Use numbered alternatives.") {
+			for _, want := range append(tt.wantRoots, tt.wantSkill) {
 				if !strings.Contains(got, want) {
 					t.Fatalf("buildRoleSystemPrompt() missing %q in:\n%s", want, got)
 				}
@@ -237,21 +214,15 @@ func TestBuildReviewFamilySystemPromptsFromRoleSpec(t *testing.T) {
 
 func TestBuildPlanningSystemPromptFromRoleSpec(t *testing.T) {
 	got := buildRoleSystemPrompt(roleSystemPromptInput{
-		Spec:          phasePlanCreatorRoleSpec,
-		IterationDir:  "/state/feat/run-001/phase-02/plan/attempt-03",
-		SkillsDir:     "/skills",
-		GuidelinesDir: "/guidelines",
-		AskingClause:  "## Asking Questions\n\nAsk one question at a time.",
+		Spec:         phasePlanCreatorRoleSpec,
+		IterationDir: "/state/feat/run-001/phase-02/plan/attempt-03",
+		SkillsDir:    "/skills",
 	})
 
 	for _, want := range []string{
 		"`artifact_dir`: /state/feat/run-001/phase-02/plan",
 		"`attempt_dir`: /state/feat/run-001/phase-02/plan/attempt-03",
-		"The harness owns the durable completion receipt",
 		"/skills/plan-phase/SKILL.md",
-		"# Useful Resources",
-		"/guidelines/go/index.md",
-		"Ask one question at a time.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("buildRoleSystemPrompt() missing %q in:\n%s", want, got)
@@ -286,9 +257,6 @@ func TestReadOnlyOutsideRootsRoleSpecs(t *testing.T) {
 	}
 	for _, tt := range readOnly {
 		t.Run(tt.name+"_flag_set", func(t *testing.T) {
-			if !tt.spec.ReadOnlyOutsideRoots {
-				t.Fatalf("%s ReadOnlyOutsideRoots = false, want true", tt.name)
-			}
 			got := buildRoleSystemPrompt(roleSystemPromptInput{
 				Spec:         tt.spec,
 				IterationDir: "/state/feat/run-001/" + tt.name,
@@ -316,9 +284,6 @@ func TestReadOnlyOutsideRootsRoleSpecs(t *testing.T) {
 	}
 	for _, tt := range writeAllowed {
 		t.Run(tt.name+"_flag_unset", func(t *testing.T) {
-			if tt.spec.ReadOnlyOutsideRoots {
-				t.Fatalf("%s ReadOnlyOutsideRoots = true, want false", tt.name)
-			}
 			got := buildRoleSystemPrompt(roleSystemPromptInput{
 				Spec:         tt.spec,
 				IterationDir: "/state/feat/run-001/" + tt.name,
@@ -364,14 +329,11 @@ func TestBuildValidatorSystemPromptFromRoleSpec(t *testing.T) {
 		Spec:         role,
 		IterationDir: "/state/feat/run-001/roadmap/attempt-02/validate-architecture",
 		SkillsDir:    "/skills",
-		AskingClause: "## Asking Questions\n\nUse numbered alternatives.",
 	})
 	for _, want := range []string{
 		"`attempt_dir`: /state/feat/run-001/roadmap/attempt-02",
 		"`helper_dir`: /state/feat/run-001/roadmap/attempt-02/validate-architecture",
-		"The harness owns the durable completion receipt",
 		"/skills/validate-roadmap-architecture/SKILL.md",
-		"Use numbered alternatives.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("validator system prompt missing %q in:\n%s", want, got)

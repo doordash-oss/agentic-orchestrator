@@ -15,15 +15,12 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"testing"
-
-	"github.com/doordash-oss/agentic-orchestrator/internal/errcat"
 )
 
-// promptRouteTarget records the prompt replies that still exist; every
-// other mutation keeps the nop behavior.
+// promptRouteTarget records the prompt replies; every other mutation keeps
+// the nop behavior.
 type promptRouteTarget struct {
 	nopMutationTarget
 	askUser []AskUserAnswerRequest
@@ -40,27 +37,12 @@ func (t *promptRouteTarget) SendHelp(req HelpAnswerRequest) (HelpSendResponse, e
 	return HelpSendResponse{FeatureID: "feat-1", SessionID: req.SessionID, Result: "sent"}, nil
 }
 
-// TestRetiredChatPromptRoutesAreNotFound pins the chat surface removal: the
-// two chat prompt routes answer the canonical 404 through the live handler
-// while the surviving prompt replies still reach the mutation target.
-func TestRetiredChatPromptRoutesAreNotFound(t *testing.T) {
+// TestPromptRepliesReachMutationTarget pins that the prompt reply routes
+// decode their bodies and reach the mutation target through the live handler.
+func TestPromptRepliesReachMutationTarget(t *testing.T) {
 	t.Parallel()
 	target := &promptRouteTarget{}
 	handler := NewHandler(HandlerOptions{Mutations: target, DisableHostValidation: true})
-
-	for _, path := range []string{"/api/v1/prompts/chat/start", "/api/v1/prompts/chat/end"} {
-		w := postTrustedJSON(handler, path, map[string]any{"message": "What is running?"})
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("POST %s status = %d body=%s; want 404", path, w.Code, w.Body.String())
-		}
-		var body ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
-			t.Fatalf("decode %s response: %v", path, err)
-		}
-		if body.Error.Code != string(errcat.NotFound) {
-			t.Fatalf("POST %s code = %q; want %q", path, body.Error.Code, errcat.NotFound)
-		}
-	}
 
 	w := postTrustedJSON(handler, "/api/v1/prompts/ask-user/answer", map[string]any{
 		"request_id": "ask-1",

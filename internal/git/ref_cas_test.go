@@ -78,7 +78,7 @@ func runGitRefTest(t *testing.T, dir string, args ...string) string {
 
 // TestCreateMergeCandidateProducesTwoParentCommit proves the merge candidate
 // is an explicit two-parent no-ff merge commit created without advancing the
-// parent ref.
+// parent ref or leaving its temporary worktree behind.
 func TestCreateMergeCandidateProducesTwoParentCommit(t *testing.T) {
 	repo := testutil.InitGitRepo(t)
 	testutil.CommitFile(t, repo, "base.txt", "base\n", "parent base")
@@ -123,6 +123,12 @@ func TestCreateMergeCandidateProducesTwoParentCommit(t *testing.T) {
 	subject := runGitRefTest(t, repo, "log", "-n", "1", "--format=%s", result.CandidateSHA)
 	if subject != "merge candidate" {
 		t.Fatalf("candidate subject = %q, want %q", subject, "merge candidate")
+	}
+
+	// No temporary worktree is left registered.
+	worktrees := runGitRefTest(t, repo, "worktree", "list", "--porcelain")
+	if got := strings.Count(worktrees, "worktree "); got != 1 {
+		t.Fatalf("worktree list = %q, want only the parent checkout after candidate creation", worktrees)
 	}
 }
 
@@ -240,62 +246,6 @@ func TestCreateMergeCandidateConflictReturnsFiles(t *testing.T) {
 	}
 }
 
-// TestCreateMergeCandidateWorktreeCleanAfter proves the parent worktree is
-// not altered by candidate creation — no leftover worktrees or merge state.
-func TestCreateMergeCandidateWorktreeCleanAfter(t *testing.T) {
-	repo := testutil.InitGitRepo(t)
-	testutil.CommitFile(t, repo, "base.txt", "base\n", "parent base")
-	parentTip := runGitRefTest(t, repo, "rev-parse", "HEAD")
-
-	runGitRefTest(t, repo, "checkout", "-b", "child-branch")
-	testutil.CommitFile(t, repo, "child.txt", "child work\n", "child commit")
-	childHead := runGitRefTest(t, repo, "rev-parse", "HEAD")
-	runGitRefTest(t, repo, "checkout", "main")
-
-	_, err := gitpkg.CreateMergeCandidate(repo, parentTip, childHead, "merge candidate")
-	if err != nil {
-		t.Fatalf("createMergeCandidate() error = %v", err)
-	}
-
-	// No leftover worktrees.
-	worktreeList := runGitRefTest(t, repo, "worktree", "list")
-	if strings.Count(worktreeList, "\n") > 0 {
-		// More than one line means extra worktrees remain.
-		lines := strings.Split(worktreeList, "\n")
-		var extra int
-		for _, line := range lines {
-			if line != "" && !strings.Contains(line, filepath.Base(repo)) {
-				extra++
-			}
-		}
-		if extra > 0 {
-			t.Fatalf("leftover worktrees after candidate creation: %s", worktreeList)
-		}
-	}
-}
-
-// TestUpdateRefCASSuccess proves a compare-and-swap ref update succeeds when
-// the ref matches the expected old SHA.
-func TestUpdateRefCASSuccess(t *testing.T) {
-	repo := testutil.InitGitRepo(t)
-	testutil.CommitFile(t, repo, "base.txt", "base\n", "parent base")
-	runGitRefTest(t, repo, "checkout", "-b", "feature/test")
-	oldSHA := runGitRefTest(t, repo, "rev-parse", "refs/heads/feature/test")
-
-	// Create a new commit on main to use as the new SHA.
-	runGitRefTest(t, repo, "checkout", "main")
-	testutil.CommitFile(t, repo, "new.txt", "new\n", "new commit")
-	newSHA := runGitRefTest(t, repo, "rev-parse", "HEAD")
-
-	if err := gitpkg.UpdateRefCAS(repo, "refs/heads/feature/test", oldSHA, newSHA); err != nil {
-		t.Fatalf("updateRefCAS() error = %v", err)
-	}
-	got := runGitRefTest(t, repo, "rev-parse", "refs/heads/feature/test")
-	if got != newSHA {
-		t.Fatalf("ref = %s, want %s", got, newSHA)
-	}
-}
-
 // TestUpdateRefCASMismatch proves a CAS mismatch returns RefCASMismatchError
 // with the observed SHA and does not move the ref.
 func TestUpdateRefCASMismatch(t *testing.T) {
@@ -311,18 +261,17 @@ func TestUpdateRefCASMismatch(t *testing.T) {
 
 	err := gitpkg.UpdateRefCAS(repo, "refs/heads/feature/test", wrongOldSHA, currentSHA)
 	var casErr *gitpkg.RefCASMismatchError
-	if err == nil {
-		t.Fatal("updateRefCAS() error = nil, want CAS mismatch")
+	if !errors.As(err, &casErr) {
+		t.Fatalf("updateRefCAS() error = %v, want *RefCASMismatchError", err)
 	}
-	if !strings.Contains(err.Error(), "expected") {
-		t.Fatalf("error = %v, want CAS mismatch detail", err)
+	if casErr.Expected != wrongOldSHA || casErr.Observed != currentSHA {
+		t.Fatalf("mismatch = expected %s observed %s, want expected %s observed %s", casErr.Expected, casErr.Observed, wrongOldSHA, currentSHA)
 	}
 	// The ref should not have moved.
 	got := runGitRefTest(t, repo, "rev-parse", "refs/heads/feature/test")
 	if got != currentSHA {
 		t.Fatalf("ref moved to %s, want unchanged %s", got, currentSHA)
 	}
-	_ = casErr
 }
 
 // TestReadRefSHA proves reading a ref returns the full SHA.
@@ -352,8 +301,7 @@ func TestReadRefSHAMissingRef(t *testing.T) {
 // TestCreateMergeCandidateRejectsContainedChildHead pins the no-op case: when
 // the child head is already contained in the parent tip, git has nothing to
 // merge and no commit is created. The call must fail with the typed sentinel
-// rather than the misleading parent-count message, and the parent ref must
-// not move.
+// and the parent ref must not move.
 func TestCreateMergeCandidateRejectsContainedChildHead(t *testing.T) {
 	repo := testutil.InitGitRepo(t)
 	testutil.CommitFile(t, repo, "base.txt", "base\n", "parent base")
@@ -376,9 +324,6 @@ func TestCreateMergeCandidateRejectsContainedChildHead(t *testing.T) {
 			}
 			if result != nil {
 				t.Fatalf("createMergeCandidate() result = %+v, want nil", result)
-			}
-			if strings.Contains(err.Error(), "want 2") {
-				t.Fatalf("createMergeCandidate() error = %q leaks the parent-count diagnostic", err)
 			}
 			if got := runGitRefTest(t, repo, "rev-parse", "refs/heads/main"); got != parentTip {
 				t.Fatalf("parent ref moved to %s, want %s", got, parentTip)

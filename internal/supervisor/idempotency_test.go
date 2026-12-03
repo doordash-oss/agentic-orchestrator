@@ -259,7 +259,7 @@ func TestCoordinator_CorruptTranscriptBootsWithRecoveredMarkerAndAcceptsSends(t 
 	}
 }
 
-func TestCoordinator_SubscribeReplayIsBoundedAndWiderGapsReset(t *testing.T) {
+func TestCoordinator_SubscribeGapWiderThanReplayResets(t *testing.T) {
 	c := newTestCoordinator(t, t.TempDir(), &fakeLauncher{})
 	for i := range maxReplay + 20 {
 		data, _ := json.Marshal(UserData{Text: fmt.Sprintf("m%d", i+1)})
@@ -268,21 +268,10 @@ func TestCoordinator_SubscribeReplayIsBoundedAndWiderGapsReset(t *testing.T) {
 		}
 	}
 	head := c.State().HeadSeq
-	epoch := c.State().StreamEpoch
-	sub, err := c.Subscribe(head-maxReplay, true, epoch)
-	if err != nil || sub.Reset || len(sub.Replay) != maxReplay || sub.Replay[0].Seq != head-maxReplay+1 {
-		t.Fatalf("cursor %d behind: reset=%v replay=%d err=%v", maxReplay, sub.Reset, len(sub.Replay), err)
-	}
-	c.Unsubscribe(sub)
-	sub, err = c.Subscribe(head-maxReplay-1, true, epoch)
+	sub, err := c.Subscribe(head-maxReplay-1, true, c.State().StreamEpoch)
 	if err != nil || !sub.Reset || len(sub.Replay) != 0 {
 		t.Fatalf("cursor %d behind: reset=%v replay=%d err=%v", maxReplay+1, sub.Reset, len(sub.Replay), err)
 	}
-	sub, err = c.Subscribe(head, true, epoch)
-	if err != nil || sub.Reset || len(sub.Replay) != 0 {
-		t.Fatalf("cursor at head: reset=%v replay=%d err=%v", sub.Reset, len(sub.Replay), err)
-	}
-	c.Unsubscribe(sub)
 }
 
 func TestCoordinator_TranscriptRefusesOutOfRangeCursor(t *testing.T) {

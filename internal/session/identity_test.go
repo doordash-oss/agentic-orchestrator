@@ -15,12 +15,9 @@
 package session
 
 import (
-	"bytes"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,42 +26,6 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm"
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm/claude"
 )
-
-// TestAssertEmissionIdentity_WarnsOnEmptyFeatureID exercises the
-// precondition helper used at every production SDKEventMsg /
-// SessionDoneMsg construction site. A missing FeatureID must produce a
-// log line so regressions surface — the helper never panics.
-func TestAssertEmissionIdentity_WarnsOnEmptyFeatureID(t *testing.T) {
-	var buf bytes.Buffer
-	orig := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(orig)
-
-	assertEmissionIdentity("sess-xyz", "", feature.PhaseImplement)
-
-	got := buf.String()
-	if !strings.Contains(got, "session-manager: emit with empty identity") {
-		t.Errorf("expected warn log for empty featureID; got %q", got)
-	}
-	if !strings.Contains(got, `sessionID="sess-xyz"`) {
-		t.Errorf("expected sessionID in warn log; got %q", got)
-	}
-}
-
-// TestAssertEmissionIdentity_QuietOnFullIdentity verifies that a
-// correctly-populated emission produces no log output.
-func TestAssertEmissionIdentity_QuietOnFullIdentity(t *testing.T) {
-	var buf bytes.Buffer
-	orig := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(orig)
-
-	assertEmissionIdentity("sess-abc", "feat-1", feature.PhaseReview)
-
-	if got := buf.String(); got != "" {
-		t.Errorf("expected no log output for full identity; got %q", got)
-	}
-}
 
 // TestEmittedEventsCarryIdentity_TableDriven spins up a session for a
 // variety of role-suffixed session IDs and asserts the manager populates

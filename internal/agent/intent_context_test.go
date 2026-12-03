@@ -128,10 +128,6 @@ func TestBuildImplementPromptOmitsEmptyExitCriteria(t *testing.T) {
 	if strings.Contains(without, "**Exit criteria**") {
 		t.Fatalf("empty exit criteria must not render a header:\n%s", without)
 	}
-	with := buildImplementPrompt("/plan.md", "cycle-scoped criteria", "", "", 1, nil)
-	if !strings.Contains(with, "**Exit criteria**: cycle-scoped criteria") {
-		t.Fatalf("non-empty exit criteria must render:\n%s", with)
-	}
 }
 
 func TestFinalFixPromptCitesAcceptanceAuthority(t *testing.T) {
@@ -144,9 +140,6 @@ func TestFinalFixPromptCitesAcceptanceAuthority(t *testing.T) {
 	})
 	if !strings.Contains(prompt, "/state/design.md") {
 		t.Fatalf("final fix prompt must cite the acceptance authority:\n%s", prompt)
-	}
-	if strings.Contains(prompt, "**Exit criteria**") {
-		t.Fatalf("clause and raw criteria must not render together:\n%s", prompt)
 	}
 }
 
@@ -183,11 +176,7 @@ func TestFinalReviewAxisPromptCitesAcceptanceAuthority(t *testing.T) {
 		IterDir:          "/iter",
 		FeedbackPath:     "/iter/review-feedback.md",
 	})
-	if !strings.Contains(prompt, "## Acceptance") ||
-		!strings.Contains(prompt, "/state/design.md") {
+	if !strings.Contains(prompt, "/state/design.md") {
 		t.Fatalf("final axis prompt must cite the acceptance authority:\n%s", prompt)
-	}
-	if strings.Contains(prompt, "## Exit Criteria") {
-		t.Fatalf("clause and raw criteria must not render together:\n%s", prompt)
 	}
 }

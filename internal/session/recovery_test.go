@@ -209,27 +209,6 @@ func TestExecuteRecoverySkipDeadProcess(t *testing.T) {
 	}
 }
 
-func TestRecoveryActionKey(t *testing.T) {
-	tests := []struct {
-		name      string
-		featureID string
-		repoName  string
-		want      string
-	}{
-		{name: "empty repo name", featureID: "feat-1", repoName: "", want: "feat-1"},
-		{name: "with repo name", featureID: "feat-1", repoName: "service-a", want: "feat-1:service-a"},
-		{name: "different feature and repo", featureID: "feat-2", repoName: "backend", want: "feat-2:backend"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ports.RecoveryActionKey(tt.featureID, tt.repoName)
-			if got != tt.want {
-				t.Errorf("RecoveryActionKey(%q, %q) = %q, want %q", tt.featureID, tt.repoName, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestScanForRecoveryMultipleRepoSessions(t *testing.T) {
 	dir := t.TempDir()
 

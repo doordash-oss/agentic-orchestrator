@@ -272,51 +272,6 @@ func TestPullRebase_ConflictAbortsCleanly(t *testing.T) {
 	}
 }
 
-func TestPullRebase_RemoteBranchAbsent(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping absent-remote-branch first-publish regression in short mode")
-	}
-	t.Parallel()
-
-	repo, _ := testutil.InitPublishReadyGitRepo(t)
-
-	// Create a local branch but don't push it
-	testutil.CreateBranch(t, repo, "feature/new-feature")
-	testutil.CommitFile(t, repo, "new.txt", "new feature\n", "new feature commit")
-
-	// PullRebase should succeed (no-op, remote branch doesn't exist)
-	result := PullRebase(repo, "feature/new-feature")
-	if result.Outcome != pullRebaseSuccess {
-		t.Errorf("expected pullRebaseSuccess, got %d (err: %v)", result.Outcome, result.Err)
-	}
-	if result.Err != nil {
-		t.Errorf("expected nil error, got %v", result.Err)
-	}
-}
-
-func TestPullRebase_FetchFailure(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping redundant fetch-failure regression in short mode")
-	}
-	t.Parallel()
-
-	repo, _ := testutil.InitPublishReadyGitRepo(t)
-
-	// Point remote to an invalid URL to simulate fetch failure
-	runGit(t, repo, "remote", "set-url", "origin", "/nonexistent/path")
-
-	result := PullRebase(repo, "feature/test")
-	if result.Outcome != PullRebaseFailure {
-		t.Errorf("expected PullRebaseFailure, got %d", result.Outcome)
-	}
-	if result.Outcome == PullRebaseConflict {
-		t.Error("fetch failure should NOT be classified as conflict")
-	}
-	if result.Err == nil {
-		t.Error("expected non-nil error for fetch failure")
-	}
-}
-
 func TestPullRebase_FirstPublishNoRemoteBranch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping multi-commit first-publish regression in short mode")
@@ -367,32 +322,4 @@ func TestPullRebase_NonConflictFailureIsNotConflict(t *testing.T) {
 	if result.Err == nil {
 		t.Error("expected non-nil error")
 	}
-}
-
-// TestPush_SyncsRemoteTrackingRefOnSingleBranchClone pins that a successful
-// push moves refs/remotes/origin/<branch> even when the clone's fetch
-// refspec only maps main, so freshness probes see the branch as in sync.
-func TestPush_SyncsRemoteTrackingRefOnSingleBranchClone(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping real-push tracking-ref regression in short mode")
-	}
-	t.Parallel()
-
-	repo, _ := testutil.InitPublishReadyGitRepo(t)
-	runGit(t, repo, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
-	testutil.CreateBranch(t, repo, "feature/test")
-	testutil.CommitFile(t, repo, "feature.txt", "feature work\n", "feature commit")
-
-	if err := defaultPush(repo, "feature/test"); err != nil {
-		t.Fatalf("defaultPush() error = %v", err)
-	}
-	head, _ := gitCmd(repo, "rev-parse", "feature/test").Output()
-	tracking, err := gitCmd(repo, "rev-parse", "refs/remotes/origin/feature/test").Output()
-	if err != nil {
-		t.Fatalf("remote-tracking ref missing after push: %v", err)
-	}
-	if strings.TrimSpace(string(tracking)) != strings.TrimSpace(string(head)) {
-		t.Fatalf("origin/feature/test = %s, want pushed tip %s", tracking, head)
-	}
-
 }

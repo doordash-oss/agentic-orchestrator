@@ -17,8 +17,11 @@ package opencode
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm"
@@ -153,6 +156,26 @@ func bridgeTestProtocol(t *testing.T, root string) *Protocol {
 	return p
 }
 
+// recordBridgeReplies points p's bridge at a local server and returns the paths
+// of the replies the protocol posts to it.
+func recordBridgeReplies(t *testing.T, p *Protocol) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var posted []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		posted = append(posted, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+	}))
+	t.Cleanup(server.Close)
+	p.bridge = newServerBridge(serverClient{addr: server.Listener.Addr().String(), password: "unused-password"})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), posted...)
+	}
+}
+
 func bridgeLineFor(t *testing.T, p *Protocol, line bridgeLine) []byte {
 	t.Helper()
 	line.Nonce = p.bridge.nonce
@@ -207,30 +230,36 @@ func TestParseLine_BridgeLines(t *testing.T) {
 
 	t.Run("reconcile resolves only requests seen before the pass", func(t *testing.T) {
 		p := bridgeTestProtocol(t, root)
+		replies := recordBridgeReplies(t, p)
 		p.ParseLine(bridgeLineFor(t, p, bridgeLine{Kind: bridgeLineReconcileBegin, Seq: 1}))
 		p.ParseLine(bridgeLineFor(t, p, asked("per_old", "ses_child")))
 		p.ParseLine(bridgeLineFor(t, p, bridgeLine{Kind: bridgeLineReconcileEnd, Seq: 1, Permissions: []string{"per_old"}}))
 		p.ParseLine(bridgeLineFor(t, p, bridgeLine{Kind: bridgeLineReconcileBegin, Seq: 2}))
 		p.ParseLine(bridgeLineFor(t, p, asked("per_new", "ses_child")))
 		p.ParseLine(bridgeLineFor(t, p, bridgeLine{Kind: bridgeLineReconcileEnd, Seq: 2}))
-		if _, held := p.bridged[bridgedPermissionPrefix+"per_old"]; held {
-			t.Fatal("request answered while disconnected is still held")
+		for _, id := range []string{"per_old", "per_new"} {
+			if err := p.RespondToControl(bridgedPermissionPrefix+id, true, nil, ""); err != nil {
+				t.Fatalf("answering %s: %v", id, err)
+			}
 		}
-		if _, held := p.bridged[bridgedPermissionPrefix+"per_new"]; !held {
-			t.Fatal("request first seen during the pass was resolved")
-		}
-		if err := p.RespondToControl(bridgedPermissionPrefix+"per_old", true, nil, ""); err != nil {
-			t.Fatalf("answering a resolved request: %v", err)
+		// per_old was answered while disconnected, so only per_new is still
+		// held and gets a reply.
+		if got, want := replies(), []string{"POST /permission/per_new/reply"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("posted replies = %q, want %q", got, want)
 		}
 	})
 
 	t.Run("replied event resolves a held request", func(t *testing.T) {
 		p := bridgeTestProtocol(t, root)
+		replies := recordBridgeReplies(t, p)
 		p.ParseLine(bridgeLineFor(t, p, asked("per_4", "ses_child")))
 		props, _ := json.Marshal(map[string]string{"sessionID": "ses_child", "requestID": "per_4", "reply": "once"})
 		p.ParseLine(bridgeLineFor(t, p, bridgeLine{Kind: bridgeLineEvent, Type: "permission.replied", Properties: props}))
-		if len(p.bridged) != 0 {
-			t.Fatalf("held after permission.replied: %v", p.bridged)
+		if err := p.RespondToControl(bridgedPermissionPrefix+"per_4", true, nil, ""); err != nil {
+			t.Fatalf("answering a resolved request: %v", err)
+		}
+		if got := replies(); len(got) != 0 {
+			t.Fatalf("posted replies = %q after permission.replied, want none", got)
 		}
 	})
 

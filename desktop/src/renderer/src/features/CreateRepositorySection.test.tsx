@@ -93,6 +93,13 @@ describe('CreateRepositorySection', () => {
         }),
       ),
     );
+    const refreshed = readySnapshot({
+      workspaceRoots: eligibleRoots,
+      repositories: [
+        { name: 'widget', path: '/work/space/widget', valid: true, featureReady: true },
+      ],
+    });
+    mock.api.getReadiness.mockResolvedValue(refreshed);
     const onReadinessChanged = vi.fn();
     renderSection(readyConnection('local-1'), onReadinessChanged);
     await user.type(screen.getByLabelText('Repository folder name'), 'widget');
@@ -109,8 +116,7 @@ describe('CreateRepositorySection', () => {
     expect(typeof request.idempotencyKey).toBe('string');
     // The authoritative catalog is re-read so every surface sees the new
     // repository; success announces the created repository.
-    await waitFor(() => expect(mock.api.getReadiness).toHaveBeenCalled());
-    await waitFor(() => expect(onReadinessChanged).toHaveBeenCalled());
+    await waitFor(() => expect(onReadinessChanged).toHaveBeenCalledWith(refreshed));
     expect(
       await screen.findByText(/Created widget at \/work\/space\/widget on this computer/),
     ).toBeInTheDocument();

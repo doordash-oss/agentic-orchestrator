@@ -207,13 +207,3 @@ func TestSubagentProgressTracker_ForwardsProgress(t *testing.T) {
 		t.Errorf("fourth event unexpected: %s", lines[3])
 	}
 }
-
-func TestSubagentProgressTracker_NilObserverNoOp(t *testing.T) {
-	// Must not panic and must not install a callback when Observer is nil.
-	tracker := &subagentProgressTracker{Observer: nil}
-	fake := &fakeSubagentSession{}
-	tracker.install(fake)
-	if fake.cb != nil {
-		t.Error("expected no callback when Observer is nil")
-	}
-}

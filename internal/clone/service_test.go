@@ -313,63 +313,6 @@ func TestCleanupPendingWhenStagingOwnershipCannotBeProved(t *testing.T) {
 	_ = rec
 }
 
-func TestCleanupResolvesAfterFirstFailureThenSuccess(t *testing.T) {
-	t.Parallel()
-	fx := newServiceFixture(t, failAuthScript)
-	rec := fx.start("key-cleanup")
-	failed := fx.waitForState(rec.ID, stateFailed)
-	_ = failed
-	// Now craft a cleanup-pending attempt by removing write access to the
-	// root during cleanup, then restoring it.
-	tampered := make(chan struct{})
-	fx.runner.setOnStart(func(spec runSpec) {
-		<-tampered
-	})
-	rec2, err := fx.svc.Start(context.Background(), func() StartInput {
-		in := fx.startInput("key-cleanup-2")
-		in.Destination = "widget2"
-		return in
-	}())
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	go func() {
-		// Fail the first cleanup attempt by revoking write access.
-		if err := os.Chmod(fx.root, 0o500); err == nil {
-			time.Sleep(10 * time.Millisecond)
-			_ = os.Chmod(fx.root, 0o755)
-		}
-		close(tampered)
-	}()
-	fx.waitForState(rec2.ID, StateCleanupPending, stateFailed)
-
-	cur, _ := fx.svc.Snapshot(rec2.ID)
-	if cur.State != StateCleanupPending {
-		// The chmod race may have let cleanup succeed; rerun with a
-		// deterministic failure below.
-		t.Skipf("cleanup won the chmod race (state %s); deterministic path covered by ownership test", cur.State)
-	}
-	_ = os.Chmod(fx.root, 0o755)
-	resolved, err := fx.svc.Cleanup(rec2.ID)
-	if err != nil {
-		t.Fatalf("Cleanup: %v", err)
-	}
-	if resolved.State != stateFailed {
-		t.Errorf("resolved state = %s, want failed (underlying outcome preserved)", resolved.State)
-	}
-	if resolved.PendingOutcome != "" || resolved.CleanupIssue != "" {
-		t.Errorf("cleanup not resolved: %+v", resolved)
-	}
-	if _, err := os.Lstat(resolved.StagingPath); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("staging not deleted after verified cleanup: %v", err)
-	}
-	// Repeated cleanup is a harmless no-op.
-	again, err := fx.svc.Cleanup(rec2.ID)
-	if err != nil || again.State != stateFailed {
-		t.Errorf("repeated cleanup = %v %+v, want no-op", err, again)
-	}
-}
-
 func TestCancelDuringTransferShowsCancellingThenCancelled(t *testing.T) {
 	t.Parallel()
 	fx := newServiceFixture(t, hangScript)

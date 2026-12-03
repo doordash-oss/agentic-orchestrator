@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installAgenticoMock, ipcError } from '../test/agenticoMock';
@@ -44,8 +44,7 @@ describe('ArchiveMode activity', () => {
       />
     );
     const view = render(archive(true));
-    await waitFor(() => expect(mock.api.getRun).toHaveBeenCalled());
-    expect(screen.getByText('Sealed run · Read only')).toBeVisible();
+    expect(await screen.findByText('Sealed by completed')).toBeVisible();
 
     view.rerender(archive(false));
     const hiddenRunCalls = mock.api.getRun.mock.calls.length;
@@ -57,12 +56,14 @@ describe('ArchiveMode activity', () => {
       }),
     );
     expect(mock.api.getRun).toHaveBeenCalledTimes(hiddenRunCalls);
-    expect(screen.getByText('Sealed run · Read only')).toBeVisible();
+    expect(screen.getByText('Sealed by completed')).toBeVisible();
 
+    // Activation refreshes in place: the old record stays until the new one lands.
+    mock.api.getRun.mockResolvedValue({ ...sealedRun, sealReason: 'Cancelled' });
     view.rerender(archive(true));
-    expect(screen.getByText('Sealed run · Read only')).toBeVisible();
+    expect(screen.getByText('Sealed by completed')).toBeVisible();
     expect(screen.queryByText('Loading run history…')).not.toBeInTheDocument();
-    await waitFor(() => expect(mock.api.getRun).toHaveBeenCalledTimes(hiddenRunCalls + 1));
+    expect(await screen.findByText('Sealed by cancelled')).toBeVisible();
   });
 });
 
@@ -91,8 +92,7 @@ describe('ArchiveMode error surfaces', () => {
   /** Asserts the single compact surface and drives its Retry once. */
   async function surfaceWithRetry() {
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
     await userEvent.click(within(surface).getByRole('button', { name: 'Retry' }));
     return surface;
   }
@@ -105,45 +105,51 @@ describe('ArchiveMode error surfaces', () => {
     renderArchive();
 
     await surfaceWithRetry();
-    await waitFor(() => expect(mock.api.getRun).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(await screen.findByText('Sealed by completed')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('renders one compact surface with the parsed code and a Retry that reloads the artifact list', async () => {
     const mock = installAgenticoMock();
     mock.api.getRun.mockResolvedValue(sealedRun);
-    mock.api.listRunArtifacts.mockRejectedValueOnce(
-      ipcError('E_INTERNAL', 'artifacts unavailable'),
-    );
+    mock.api.listRunArtifacts
+      .mockRejectedValueOnce(ipcError('E_INTERNAL', 'artifacts unavailable'))
+      .mockResolvedValue({ artifacts: [{ id: 'phase-plan.md', runNumber: 7 }] });
     renderArchive();
 
     await surfaceWithRetry();
-    await waitFor(() => expect(mock.api.listRunArtifacts).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'phase-plan.md' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('renders one compact surface with the parsed code and a Retry that reloads the historical sessions', async () => {
     const mock = installAgenticoMock();
     mock.api.getRun.mockResolvedValue(sealedRun);
-    mock.api.listRunSessions.mockRejectedValueOnce(
-      ipcError('E_INTERNAL', 'historical sessions unavailable'),
-    );
+    mock.api.listRunSessions
+      .mockRejectedValueOnce(ipcError('E_INTERNAL', 'historical sessions unavailable'))
+      .mockResolvedValue({ runNumber: 7, sessions: [] });
     renderArchive();
 
     await surfaceWithRetry();
-    await waitFor(() => expect(mock.api.listRunSessions).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(
+      await screen.findByText('No completed sessions were recorded for this run.'),
+    ).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('renders one compact surface with the parsed code and a Retry that reloads the bounded logs', async () => {
     const mock = installAgenticoMock();
     mock.api.getRun.mockResolvedValue(sealedRun);
-    mock.api.listRunLogs.mockRejectedValueOnce(ipcError('E_INTERNAL', 'bounded logs unavailable'));
+    mock.api.listRunLogs
+      .mockRejectedValueOnce(ipcError('E_INTERNAL', 'bounded logs unavailable'))
+      .mockResolvedValue({
+        logs: [{ id: 'log-1', path: 'implement.log', size: 10, modifiedAt: '2026-08-03' }],
+      });
     renderArchive();
 
     await surfaceWithRetry();
-    await waitFor(() => expect(mock.api.listRunLogs).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'Open log implement.log' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 
@@ -175,6 +181,29 @@ describe('ArchiveMode historical sessions', () => {
         },
       ],
     });
+    mock.api.getSessionTranscript.mockImplementation(
+      ({
+        sessionId,
+        featureId,
+        runNumber,
+      }: {
+        sessionId: string;
+        featureId: string;
+        runNumber: number;
+      }) =>
+        Promise.resolve({
+          sessionId,
+          cursor: { total: 1, start: 0, end: 1 },
+          messages: [
+            {
+              index: 0,
+              role: 'assistant',
+              type: 'text',
+              text: `${sessionId} of ${featureId}, run ${runNumber}`,
+            },
+          ],
+        }),
+    );
     render(
       <ArchiveMode
         featureId="abcd1234ef567890"
@@ -185,11 +214,6 @@ describe('ArchiveMode historical sessions', () => {
     );
 
     await userEvent.click(await screen.findByRole('button', { name: /f-phase-01-impl-01/ }));
-    expect(mock.api.getSessionTranscript).toHaveBeenCalledWith({
-      sessionId: 'f-phase-01-impl-01',
-      featureId: 'abcd1234ef567890',
-      runNumber: 7,
-      limit: 500,
-    });
+    expect(await screen.findByText('f-phase-01-impl-01 of abcd1234ef567890, run 7')).toBeVisible();
   });
 });

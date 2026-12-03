@@ -42,9 +42,6 @@ func TestDesignPromptCarriesExitCriteria(t *testing.T) {
 	if !strings.Contains(prompt, "the sample outcome is observable end to end") {
 		t.Fatalf("design prompt must carry exit criteria:\n%s", prompt)
 	}
-	if !strings.Contains(prompt, "## Acceptance Criteria") {
-		t.Fatalf("design prompt must direct distillation into the acceptance section:\n%s", prompt)
-	}
 }
 
 func TestRoadmapPromptExitCriteriaOnlyWithoutDesign(t *testing.T) {

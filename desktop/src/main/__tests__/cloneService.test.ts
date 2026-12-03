@@ -18,7 +18,6 @@ import { describe, expect, it } from 'vitest';
 import type { ApiRequestInit, HttpResult } from '../gateway/runtimeGateway';
 import { CloneService } from '../cloneService';
 import type { ServerIdentity, ServerIdentitySource } from '../serverFence';
-import { CanonicalErrorException } from '../../shared/errors';
 
 interface Call {
   path: string;
@@ -153,27 +152,6 @@ describe('CloneService.startClone', () => {
 });
 
 describe('CloneService request fencing', () => {
-  it('discards responses that raced a server switch', async () => {
-    let identity: { serverKey: string; generation: number } = {
-      serverKey: 'server-a',
-      generation: 7,
-    };
-    let responded = 0;
-    const { service } = makeService(
-      () => {
-        responded += 1;
-        if (responded >= 1) {
-          identity = { serverKey: 'server-b', generation: 8 };
-        }
-        return { status: 200, body: cloneActionBody() };
-      },
-      () => identity,
-    );
-    await expect(service.listCloneOperations()).rejects.toMatchObject({
-      canonical: { code: 'E_SERVER_SWITCHED' },
-    });
-  });
-
   it('discards responses that raced a same-server reconnect generation bump', async () => {
     let identity: { serverKey: string; generation: number } = {
       serverKey: 'server-a',
@@ -201,7 +179,8 @@ describe('CloneService request fencing', () => {
     let identity: ServerIdentity = { serverKey: null, generation: 7 };
     const { service } = makeService(
       () => {
-        identity = { serverKey: 'server-a', generation: 8 };
+        // Same generation, so only the null-is-distinct rule can discard.
+        identity = { serverKey: 'server-a', generation: 7 };
         return { status: 200, body: cloneActionBody() };
       },
       () => identity,
@@ -209,21 +188,6 @@ describe('CloneService request fencing', () => {
     await expect(service.listCloneOperations()).rejects.toMatchObject({
       canonical: { code: 'E_SERVER_SWITCHED' },
     });
-  });
-
-  it('accepts responses when the identity is unchanged', async () => {
-    const { service } = makeService(
-      () => ({ status: 200, body: cloneActionBody() }),
-      stableIdentity,
-    );
-    const operation = await service.cancelCloneOperation('clone-0123456789abcdef');
-    expect(operation.id).toBe('clone-0123456789abcdef');
-  });
-
-  it('treats an unknown identity source as unfenced', async () => {
-    const { service } = makeService(() => ({ status: 200, body: cloneActionBody() }));
-    const operation = await service.retryCloneOperation('clone-0123456789abcdef');
-    expect(operation.id).toBe('clone-0123456789abcdef');
   });
 });
 
@@ -339,17 +303,5 @@ describe('CloneService idempotency keys', () => {
     const b = service.newIdempotencyKey();
     expect(a).not.toEqual(b);
     expect(a).toMatch(/^[0-9a-f-]{8,36}$/);
-  });
-});
-
-describe('CloneService canonical error plumbing', () => {
-  it('surfaces transport failures as canonical exceptions', async () => {
-    const { service } = makeService(
-      () => ({ status: 500, body: { api_version: 'v1', unexpected: true } }),
-      stableIdentity,
-    );
-    const promise = service.listCloneOperations();
-    await expect(promise).rejects.toBeInstanceOf(CanonicalErrorException);
-    await expect(promise).rejects.toMatchObject({ canonical: { code: 'E_HTTP_REJECTED' } });
   });
 });

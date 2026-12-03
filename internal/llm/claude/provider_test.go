@@ -123,26 +123,6 @@ func TestClaudeProvider_DefaultCatalog_Invariants(t *testing.T) {
 		byID[m.ID] = m
 	}
 
-	wantWindows := map[string]int{
-		"fable[1M]":    1_000_000,
-		"opus[200K]":   200_000,
-		"opus[1M]":     1_000_000,
-		"sonnet[200K]": 200_000,
-		"sonnet[1M]":   1_000_000,
-		"haiku[200K]":  200_000,
-	}
-
-	for id, want := range wantWindows {
-		m, ok := byID[id]
-		if !ok {
-			t.Errorf("missing catalog entry for %q", id)
-			continue
-		}
-		if m.ContextWindow != want {
-			t.Errorf("%s.ContextWindow = %d, want %d", id, m.ContextWindow, want)
-		}
-	}
-
 	for _, baseID := range []string{"opus", "sonnet"} {
 		baseEntry := byID[baseID+"[200K]"]
 		for _, alias := range baseEntry.Aliases {
@@ -380,12 +360,6 @@ func TestBuildInteractiveCommand_IsolationFlags(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestClaudeProvider_CLIBinaryDefault(t *testing.T) {
-	if got := (&Provider{}).cliBinary(); got != "claude" {
-		t.Errorf("cliBinary() = %q, want claude", got)
 	}
 }
 

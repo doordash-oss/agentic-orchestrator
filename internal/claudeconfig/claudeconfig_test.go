@@ -39,15 +39,6 @@ func TestProjectDirName(t *testing.T) {
 	}
 }
 
-func TestProjectsDir(t *testing.T) {
-	t.Parallel()
-	got := ProjectsDir("/cfg", "/Users/a.b/repo")
-	want := filepath.Join("/cfg", "projects", "-Users-a-b-repo")
-	if got != want {
-		t.Errorf("ProjectsDir = %q, want %q", got, want)
-	}
-}
-
 func TestDir(t *testing.T) {
 	t.Parallel()
 	home := func() (string, error) { return "/home/u", nil }
@@ -79,21 +70,6 @@ func TestDir(t *testing.T) {
 	}
 	if _, err := Dir(env(""), nil); err == nil {
 		t.Error("Dir with nil home resolver: want error")
-	}
-}
-
-func TestDefaultDirHonoursEnvironment(t *testing.T) {
-	cfg := t.TempDir()
-	t.Setenv(EnvConfigDir, cfg)
-	if got, err := DefaultDir(); err != nil || got != cfg {
-		t.Errorf("DefaultDir = %q, %v; want %q", got, err, cfg)
-	}
-
-	home := t.TempDir()
-	t.Setenv(EnvConfigDir, "")
-	t.Setenv("HOME", home)
-	if got, err := DefaultDir(); err != nil || got != filepath.Join(home, ".claude") {
-		t.Errorf("DefaultDir = %q, %v; want %q", got, err, filepath.Join(home, ".claude"))
 	}
 }
 

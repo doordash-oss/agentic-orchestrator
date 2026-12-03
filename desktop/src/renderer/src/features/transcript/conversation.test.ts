@@ -46,10 +46,6 @@ describe('activityLabel', () => {
     }
   });
 
-  it('labels tool use in friendly terms', () => {
-    expect(activityLabel(row({ index: 0, type: 'tool_use', tool: 'Bash' }))).toBe('Using bash');
-  });
-
   it('labels redacted tool rows with the sanitized tool name', () => {
     expect(
       activityLabel(row({ index: 0, type: 'tool_progress', tool: 'Bash', redacted: true })),

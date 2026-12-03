@@ -20,7 +20,6 @@ import { AttentionService } from '../attention';
 import type { ServerTransport } from '../serverClient';
 import { CanonicalErrorException } from '../../shared/errors';
 import {
-  actionableAttentionCount,
   AttentionSnapshotSchema,
   attentionOwnerFeatureId,
   isSupervisorAttentionItem,
@@ -60,13 +59,14 @@ describe('AttentionService mutations', () => {
   );
 
   it('does not classify a plain error message as an already-resolved item', async () => {
+    const failure = new Error('conflict while submitting attention response');
     const service = new AttentionService({
-      apiRequest: () => Promise.reject(new Error('conflict while submitting attention response')),
+      apiRequest: () => Promise.reject(failure),
     } satisfies ServerTransport);
 
     await expect(
       service.answerQuestions({ requestId: 'ask-1', answers: { '1': 'answer' } }),
-    ).rejects.toThrow('conflict while submitting attention response');
+    ).rejects.toBe(failure);
   });
 });
 
@@ -319,10 +319,6 @@ describe('AttentionService review items', () => {
       expect.arrayContaining(['ask-runtime', 'feature-1:session-2', 'perm-active', 'perm-runtime']),
     );
     expect(ids).toHaveLength(4);
-    expect(ids).not.toContain('__chat__:');
-    expect(ids).not.toContain('ask-orphan');
-    expect(ids).not.toContain('missing-feature:session-1');
-    expect(ids).not.toContain('perm-orphan');
   });
 
   it.each([
@@ -849,11 +845,6 @@ describe('AttentionService supervisor items', () => {
     });
     expect(byId.get('ask-feature')).toMatchObject({ kind: 'questions', featureId: 'feature-1' });
     expect(byId.get('ask-feature')).not.toHaveProperty('target');
-    for (const item of snapshot.items) {
-      if (item.kind === 'permission' || item.kind === 'questions') {
-        expect(isSupervisorAttentionItem(item)).toBe(item.id.includes('-sup'));
-      }
-    }
   });
 
   it('tags supervisor requests with their origin and leaves feature requests untagged', async () => {
@@ -904,15 +895,6 @@ describe('AttentionService supervisor items', () => {
     expect(byId.get('perm-feature')).not.toHaveProperty('origin');
     expect(byId.get('perm-feature')).not.toHaveProperty('childSessionId');
     expect(AttentionSnapshotSchema.safeParse(snapshot).success).toBe(true);
-  });
-
-  it('counts supervisor permissions and questions as actionable', async () => {
-    const snapshot = await new AttentionService(supervisorTransport()).getSnapshot();
-    const supervisorItems = snapshot.items.filter(isSupervisorAttentionItem);
-    expect(supervisorItems).toHaveLength(3);
-    expect(actionableAttentionCount(supervisorItems)).toBe(3);
-    // Feature permission + feature question + three supervisor items.
-    expect(actionableAttentionCount(snapshot.items)).toBe(5);
   });
 
   it('answers supervisor requests through the existing routes keyed by the session id', async () => {

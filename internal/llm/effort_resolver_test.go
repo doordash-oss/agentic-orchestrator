@@ -67,18 +67,6 @@ func TestResolveEffortExplicitNoCapabilities(t *testing.T) {
 	}
 }
 
-func TestResolveEffortFromString(t *testing.T) {
-	caps := []llm.EffortLevel{llm.EffortLow, llm.EffortMedium, llm.EffortHigh}
-	eff, src := llm.ResolveEffortFromString("high", caps, llm.EffortLow)
-	if eff != llm.EffortHigh || src != llm.EffortSourceExplicit {
-		t.Errorf("from string: got (%s, %s), want (high, explicit)", eff, src)
-	}
-	eff, src = llm.ResolveEffortFromString("", caps, llm.EffortMedium)
-	if eff != llm.EffortMedium || src != llm.EffortSourceAuto {
-		t.Errorf("from empty string: got (%s, %s), want (medium, auto)", eff, src)
-	}
-}
-
 func TestEffortDrifted(t *testing.T) {
 	caps := []llm.EffortLevel{llm.EffortLow, llm.EffortMedium, llm.EffortHigh}
 	if !llm.EffortDrifted(llm.EffortMax, caps) {

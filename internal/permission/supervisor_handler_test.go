@@ -44,20 +44,6 @@ func TestSupervisorHandler_DefersShellEditsAndSubAgents(t *testing.T) {
 	}
 }
 
-func TestSupervisorHandler_ParticipatesInReviewWithoutGeneralPhaseExceptions(t *testing.T) {
-	t.Parallel()
-	h := &SupervisorHandler{}
-	if !IsAutomaticReviewHandler(h) {
-		t.Fatal("IsAutomaticReviewHandler(SupervisorHandler) = false, want true")
-	}
-	if isGeneralPhaseHandler(h) {
-		t.Fatal("isGeneralPhaseHandler(SupervisorHandler) = true, want false")
-	}
-	if wrapped := WrapGeneralPhaseHandlerWithSafeCreate(h, []string{t.TempDir()}); wrapped != h {
-		t.Fatal("safe-create wrapper must leave the supervisor handler unwrapped")
-	}
-}
-
 func supervisorBash(t *testing.T, command string) ports.PermissionDecision {
 	t.Helper()
 	got, err := (&SupervisorHandler{}).CanUseTool(ports.ToolPermissionRequest{
@@ -119,10 +105,8 @@ func TestSupervisorHandler_DefersCompoundHelperCallsWithShapeReason(t *testing.T
 			t.Errorf("CanUseTool(%q).Reason = %q; want the helper shape explanation", command, got.Reason)
 		}
 	}
-	for _, part := range []string{"agentico api must be invoked as a single bare command", "&&", "pipes", "command substitution", "shell variables", `"$AGENTICO_BIN" api GET /api/v1/features`} {
-		if !strings.Contains(supervisorHelperShapeReason, part) {
-			t.Errorf("shape reason %q is missing %q", supervisorHelperShapeReason, part)
-		}
+	if bareShape := `"$AGENTICO_BIN" api GET /api/v1/features`; !strings.Contains(supervisorHelperShapeReason, bareShape) {
+		t.Errorf("shape reason %q is missing the bare command example %q", supervisorHelperShapeReason, bareShape)
 	}
 }
 

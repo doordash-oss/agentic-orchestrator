@@ -19,26 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/doordash-oss/agentic-orchestrator/internal/claudeconfig"
 )
-
-func TestClaudeProjectsDirName(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"/Users/alice/Projects/myapp", "-Users-alice-Projects-myapp"},
-		{"/Users/bob.smith/code", "-Users-bob-smith-code"},
-		{"/home/user/.hidden/dir", "-home-user--hidden-dir"},
-	}
-	for _, tt := range tests {
-		got := claudeconfig.ProjectDirName(tt.input)
-		if got != tt.want {
-			t.Errorf("claudeconfig.ProjectDirName(%q) = %q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
 
 func TestReadTranscriptError_ApiErrorMessage(t *testing.T) {
 	dir := t.TempDir()

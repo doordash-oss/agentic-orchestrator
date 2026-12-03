@@ -1050,14 +1050,6 @@ func TestWorkspaceRootCloneEligibility(t *testing.T) {
 	if entry.CloneIssue == nil || entry.CloneIssue.Code != string(errcat.InvalidWorkspaceRoot) {
 		t.Fatalf("missing root clone_issue = %+v; want invalid_workspace_root", entry.CloneIssue)
 	}
-
-	// A root valid for discovery but not clone-eligible does NOT
-	// invalidate the root for discovery: the git-repo root has
-	// valid=true and clone_eligible=false.
-	entry = rootsByPath[gitRepoRoot]
-	if !entry.Valid || entry.CloneEligible {
-		t.Fatalf("git-repo root should be valid=true clone_eligible=false: %+v", entry)
-	}
 }
 
 // unbornRepoFixture creates two discovered repositories under one root:

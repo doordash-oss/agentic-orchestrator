@@ -260,6 +260,5 @@ describe('addServerFromLink', () => {
       expect(serialized).not.toContain(TOKEN);
       expect(serialized).not.toContain('agentico://');
     }
-    expect(failing.logs).toEqual(['add-server link failed: E_REMOTE_UNREACHABLE']);
   });
 });

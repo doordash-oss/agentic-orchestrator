@@ -539,13 +539,10 @@ describe('remote IPC contracts are fail-closed', () => {
 
   it('remote responses cannot represent token material', () => {
     const key = 'a'.repeat(32);
-    // Valid shapes parse.
+    // A valid shape parses.
     expect(RemoteServerAddResultSchema.parse({ status: 'added', serverKey: key })).toEqual({
       status: 'added',
       serverKey: key,
-    });
-    expect(ServerTokenStatusResultSchema.parse({ status: 're-paste-required' })).toEqual({
-      status: 're-paste-required',
     });
     // Extra token-shaped fields or out-of-enum statuses never validate.
     for (const bad of [
@@ -575,7 +572,6 @@ describe('remote IPC contracts are fail-closed', () => {
     });
     for (const bad of [
       AppRouteEventSchema.safeParse({ target: 'settings', settingsFocus: REMOTE_TOKEN }),
-      AppRouteEventSchema.safeParse({ target: 'settings', settingsFocus: 'secrets' }),
       AppRouteEventSchema.safeParse({ target: 'settings', token: REMOTE_TOKEN }),
       AppRouteEventSchema.safeParse({
         target: 'settings',

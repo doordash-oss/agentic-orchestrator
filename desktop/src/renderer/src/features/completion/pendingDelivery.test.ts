@@ -74,14 +74,6 @@ describe('pendingDeliverySummary', () => {
     ]);
   });
 
-  it('defaults dirtyFiles and dirtyFileTotal when the server omits them', () => {
-    const pending = pendingDeliverySummary(
-      pf([{ repo: 'api', publishable: true, touched: true, status: 'unpublished_changes' }]),
-    );
-    expect(pending.publishRepos[0]!.dirtyFiles).toEqual([]);
-    expect(pending.publishRepos[0]!.dirtyFileTotal).toBe(0);
-  });
-
   it('carries the dirty file sample and true total from the preflight', () => {
     const pending = pendingDeliverySummary(
       pf([

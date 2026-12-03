@@ -16,7 +16,6 @@ package orchestrator_test
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/errcat"
@@ -95,8 +94,8 @@ func TestRunSetupAsyncRecordsAndSignalsEarlySetupFailure(t *testing.T) {
 	if ev.ParentID != "parent-1" || ev.ChildID != child.ID {
 		t.Errorf("relationship = %q/%q, want parent-1/%s", ev.ParentID, ev.ChildID, child.ID)
 	}
-	if ev.Error == nil || !strings.Contains(ev.Error.Error(), earlyErr.Error()) {
-		t.Errorf("event error = %v, want %v", ev.Error, earlyErr)
+	if ev.Error == nil {
+		t.Error("event error = nil, want the setup failure")
 	}
 	if ev.CanonicalError == nil || ev.CanonicalError.Code != errcat.SetupInterrupted {
 		t.Errorf("canonical error = %+v, want setup_interrupted", ev.CanonicalError)

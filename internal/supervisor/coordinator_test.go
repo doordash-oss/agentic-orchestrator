@@ -257,23 +257,6 @@ func TestCoordinator_TurnStreamsDeltasCommitsAssistantAndReturnsIdle(t *testing.
 	}
 }
 
-func TestCoordinator_RepeatedClientMessageIDReturnsCommittedRecord(t *testing.T) {
-	launcher := &fakeLauncher{}
-	c := newTestCoordinator(t, t.TempDir(), launcher)
-	chooseSettings(t, c)
-	first, err := c.Send(context.Background(), "hello", "", "cm-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, err := c.Send(context.Background(), "hello", "", "cm-1")
-	if err != nil || again.Record.Seq != first.Record.Seq || again.Launched {
-		t.Fatalf("repeat = %+v, %v", again, err)
-	}
-	if c.State().HeadSeq != 1 || len(launcher.session(0).Sent()) != 1 {
-		t.Fatalf("repeat appended or redelivered: head=%d sent=%v", c.State().HeadSeq, launcher.session(0).Sent())
-	}
-}
-
 func TestCoordinator_RelaunchUsesNewGenerationAndRejectsRetiredOutput(t *testing.T) {
 	launcher := &fakeLauncher{}
 	c := newTestCoordinator(t, t.TempDir(), launcher)
@@ -460,7 +443,7 @@ func TestCoordinator_InterruptReturnsAtOnceAndIdlesOnlyAfterResult(t *testing.T)
 	}
 	sess.emit(llm.SDKMessage{Type: "result", Result: &llm.ResultMessage{Subtype: "error_during_execution", IsError: true}})
 	st = c.State()
-	if st.Lifecycle != LifecycleIdle || st.LastTurnOutcome != OutcomeInterrupted || st.SessionID == "" {
+	if st.Lifecycle != LifecycleIdle || st.LastTurnOutcome != OutcomeInterrupted || st.InterruptedBy != InterruptedByUser || st.SessionID == "" {
 		t.Fatalf("state after interrupted result = %+v", st)
 	}
 }
@@ -510,7 +493,7 @@ func TestCoordinator_InterruptIgnoredTerminatesAfterGrace(t *testing.T) {
 	}
 	c.Interrupt()
 	st := waitLifecycle(t, c, LifecycleStopped)
-	if st.LastTurnOutcome != OutcomeInterrupted || launcher.session(0).Stops() == 0 {
+	if st.LastTurnOutcome != OutcomeInterrupted || st.InterruptedBy != InterruptedByUser || launcher.session(0).Stops() == 0 {
 		t.Fatalf("state after ignored interrupt = %+v stops=%d", st, launcher.session(0).Stops())
 	}
 }

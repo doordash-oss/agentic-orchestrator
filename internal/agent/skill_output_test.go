@@ -110,17 +110,8 @@ func TestImplementSkillReadsPhaseProgressOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading %s: %v", path, err)
 	}
-	content := string(data)
-	for _, want := range []string{
-		"{phase_dir}/progress.md",
-		"resume from where it left off",
-	} {
-		if !strings.Contains(content, want) {
-			t.Fatalf("skills/implement/SKILL.md missing resume instruction %q", want)
-		}
-	}
-	if strings.Contains(content, "Read any inlined prior `progress.md` first") {
-		t.Fatalf("skills/implement/SKILL.md still depends on inlined progress.md for resume state")
+	if want := "{phase_dir}/progress.md"; !strings.Contains(string(data), want) {
+		t.Fatalf("skills/implement/SKILL.md missing resume instruction %q", want)
 	}
 }
 

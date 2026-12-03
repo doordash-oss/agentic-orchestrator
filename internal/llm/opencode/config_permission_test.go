@@ -87,20 +87,6 @@ func TestEditPermission_EmitsExactFileRoot(t *testing.T) {
 	}
 }
 
-// TestPermissionConfig_EditIsPatternMapForWritableRoots confirms a writable root
-// yields the path-pattern edit map (catch-all deny + per-root globs) that bounds
-// edits to mounted roots.
-func TestPermissionConfig_EditIsPatternMapForWritableRoots(t *testing.T) {
-	workDir := "/Users/x/.agentic-workflow/worktrees/feature/repo"
-	writableRoot := "/Users/x/.agentic-workflow/features/feat-1"
-
-	perm := permissionConfig(false, workDir, []string{writableRoot}, []string{workDir})
-
-	if _, ok := perm[permKeyEdit].(map[string]string); !ok {
-		t.Errorf("perm[%q] = %#v, want path-pattern map", permKeyEdit, perm[permKeyEdit])
-	}
-}
-
 // TestRootGlobs_EmitsLeadingSlashStrippedAbsoluteForm guards the implement-phase
 // regression where worktree edits were denied: OpenCode evaluates an edit against
 // a leading-slash-stripped absolute path ("Users/x/.../repo/file") when its

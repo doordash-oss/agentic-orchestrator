@@ -99,10 +99,8 @@ describe('ReviewSurface recovery and containment', () => {
     render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
 
     const alert = await screen.findByRole('alert');
-    expect(within(alert).getByText('Draft validation failed')).toHaveClass(
-      'error-surface__caption',
-    );
-    expect(within(alert).getByText('E_PAYLOAD_TOO_LARGE')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('Draft validation failed')).toBeVisible();
+    expect(within(alert).getByText('E_PAYLOAD_TOO_LARGE')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
     expect(screen.getByText('Draft validation failed.')).toBeVisible();
     expect(screen.queryByText('Validating the draft…')).toBeNull();
@@ -111,7 +109,6 @@ describe('ReviewSurface recovery and containment', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry validation' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled());
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(api.validateReview).toHaveBeenCalledTimes(2);
   });
 
   it('restores a matching local draft with an honest recovery label and can discard it', async () => {
@@ -170,17 +167,20 @@ describe('ReviewSurface recovery and containment', () => {
     await screen.findByText('Recovered unsaved draft');
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Preview' }));
-    const preview = screen.getByLabelText('Sanitized Markdown preview');
-    // Headings render as real elements.
-    expect(preview.querySelector('h1')).not.toBeNull();
-    expect(preview.querySelector('h2')).not.toBeNull();
-    // Lists render as real elements.
-    expect(preview.querySelector('ul')).not.toBeNull();
-    // Code blocks render as real elements.
-    expect(preview.querySelector('pre > code')).not.toBeNull();
-    // Scripts and unsafe links are inert.
-    expect(preview.querySelector('script')).toBeNull();
-    expect(preview.querySelector('a')).toBeNull();
+    const preview = within(screen.getByLabelText('Sanitized Markdown preview'));
+    // Headings, lists and code blocks render as real structure.
+    expect(preview.getByRole('heading', { level: 1, name: 'Plan' })).toBeVisible();
+    expect(preview.getByRole('heading', { level: 2, name: 'Overview' })).toBeVisible();
+    const list = preview.getByRole('list');
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Item one', 'Item two']);
+    expect(preview.getByRole('code')).toHaveTextContent('alert(1)');
+    // Scripts show as escaped text and unsafe links are never navigable.
+    expect(preview.getByText(/<script>alert\(1\)<\/script>/)).toBeVisible();
+    expect(preview.queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('opens explicit reconciliation when a recovered base revision is stale', async () => {
@@ -248,12 +248,11 @@ describe('ReviewSurface recovery and containment', () => {
     await screen.findByLabelText('Review editor');
     expect(await screen.findByText('Fix validation findings before approving.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
-    // Findings render as FieldError elements in the labelled findings list.
-    const findings = screen.getByLabelText('Validation findings');
-    const fieldError = within(findings).getByText('Phase plans need a top-level Markdown title.');
-    expect(fieldError).toHaveClass('field-error');
-    expect(fieldError).toHaveAttribute('id', 'review-finding-missing_title');
-    expect(document.querySelector('.review-surface__findings')).toBeNull();
+    // Findings render as visible messages in the labelled findings list.
+    const findings = screen.getByRole('list', { name: 'Validation findings' });
+    expect(
+      within(findings).getByText('Phase plans need a top-level Markdown title.'),
+    ).toBeVisible();
   });
 
   it('completes the save and warns when the local draft discard fails', async () => {
@@ -290,11 +289,11 @@ describe('ReviewSurface recovery and containment', () => {
     // A local recovery-copy failure renders as a compact ErrorSurface with
     // the old lead as its caption.
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
     expect(
       within(alert).getByText('Saved, but the local recovery copy could not be removed.'),
-    ).toHaveClass('error-surface__caption');
-    expect(within(alert).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    ).toBeVisible();
+    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
+    expect(within(alert).getByText('The disk is full.')).toBeVisible();
   });
 
   it('renders "Saving…" as a status line and a failed save as a compact ErrorSurface', async () => {
@@ -325,9 +324,8 @@ describe('ReviewSurface recovery and containment', () => {
 
     rejectSave(ipcError('E_INTERNAL', 'the server refused the draft'));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(alert).getByText('Save failed')).toHaveClass('error-surface__caption');
-    expect(within(alert).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(alert).getByText('Save failed')).toBeVisible();
+    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
     expect(within(alert).getByText('the server refused the draft')).toBeVisible();
     expect(screen.queryByText('Saving draft…')).not.toBeInTheDocument();
   });

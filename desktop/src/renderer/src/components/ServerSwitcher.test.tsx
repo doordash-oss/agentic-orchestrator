@@ -64,7 +64,7 @@ function renderSwitcher(
 
 describe('ServerSwitcher', () => {
   it('renders the current server name and opens the popover from its button', async () => {
-    const mock = renderSwitcher();
+    renderSwitcher();
     const trigger = screen.getByRole('button', { name: 'alpha — switch server' });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
@@ -72,7 +72,6 @@ describe('ServerSwitcher', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const listbox = await screen.findByRole('listbox', { name: 'Servers' });
     expect(listbox).toBeInTheDocument();
-    expect(mock.api.listServers).toHaveBeenCalled();
   });
 
   it('renders name, runtime dir, health, and the current marker per row', async () => {
@@ -174,13 +173,9 @@ describe('ServerSwitcher', () => {
     render(<ServerSwitcher currentLabel="alpha" tone="ready" enabled />);
     await userEvent.click(screen.getByRole('button', { name: 'alpha — switch server' }));
 
+    // The accessible name carries no " at <runtime dir>" for a remote row.
     const remote = await screen.findByRole('option', { name: 'far-box — Available' });
-    const badge = remote.querySelector('.settings-panel__server-kind');
-    expect(badge).not.toBeNull();
-    expect(badge).toHaveAttribute('data-kind', 'remote');
-    expect(badge).toHaveTextContent('Remote');
-    // No runtime-dir slot is rendered for a remote row.
-    expect(remote.querySelector('.server-switcher__runtime')).toHaveTextContent('');
+    expect(within(remote).getByText('Remote')).toBeVisible();
 
     await userEvent.click(remote);
     expect(mock.api.switchConnectionServer).toHaveBeenCalledWith({ serverKey: BETA_KEY });
@@ -211,10 +206,9 @@ describe('ServerSwitcher', () => {
     await userEvent.click(screen.getByRole('button', { name: 'alpha — switch server' }));
 
     const current = await screen.findByRole('option', { name: 'alpha at /rt/alpha — Connected' });
-    const badge = current.querySelector('.settings-panel__server-kind[data-kind="update"]');
-    expect(badge).toHaveTextContent('v2.0.0 available');
+    expect(within(current).getByText('v2.0.0 available')).toBeVisible();
     const other = screen.getByRole('option', { name: 'beta at /rt/beta — Available' });
-    expect(other.querySelector('.settings-panel__server-kind[data-kind="update"]')).toBeNull();
+    expect(within(other).queryByText(/^v1\.0\.0/)).toBeNull();
   });
 
   it('offers a fixed "Add Server…" row that deep-links to Settings → Servers', async () => {

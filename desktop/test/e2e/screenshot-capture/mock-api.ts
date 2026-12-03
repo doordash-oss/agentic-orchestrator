@@ -57,7 +57,6 @@ import {
   applyShellPatch,
   defaultSettings,
   defaultSettingsWindowPrefs,
-  type SettingsPaneId,
 } from '../../../src/shared/ipc';
 import { CANONICAL_ERROR_MESSAGE_PREFIX } from '../../../src/shared/errors';
 
@@ -441,7 +440,7 @@ const OVERVIEW_LANE_FEATURES: FeatureSnapshot[] = [
   {
     // Carries both a roadmap phase-of-total and an iteration number so the
     // sidebar's running-row sub-line reads "Implement · phase N/M ·
-    // iteration K" beside the pip row (see the sidebar screenshot capture).
+    // iteration K" beside the pip row.
     ...overviewLaneSnapshot(
       'readme-italian-1',
       'translate README to Italian',
@@ -521,67 +520,6 @@ const OVERVIEW_LANE_FEATURES: FeatureSnapshot[] = [
   ),
 ];
 
-/**
- * The palette-evidence catalogue: a mid-run feature whose authoritative action
- * catalogue enables some verbs, disables others with real reasons, and never
- * offers a few at all — so the Feature group photographs as the mixed state a
- * person actually sees, not a uniformly enabled list.
- */
-const COMMAND_PALETTE_FEATURE_SNAPSHOT: FeatureSnapshot = {
-  ...FEATURE_SNAPSHOT,
-  actions: [
-    {
-      id: 'start',
-      enabled: false,
-      disabledReasons: [{ code: 'already_running', message: 'The feature is already running.' }],
-    },
-    { id: 'pause-stop', enabled: true, disabledReasons: [] },
-    { id: 'rewind', enabled: true, disabledReasons: [] },
-    { id: 'restart', enabled: true, disabledReasons: [] },
-    {
-      id: 'resume',
-      enabled: false,
-      disabledReasons: [{ code: 'not_paused', message: 'The run is not paused at a gate.' }],
-    },
-    {
-      id: 'retry',
-      enabled: false,
-      disabledReasons: [{ code: 'no_failure', message: 'Nothing has failed to retry.' }],
-    },
-    {
-      id: 'publish',
-      enabled: false,
-      disabledReasons: [{ code: 'run_active', message: 'Review has not finished yet.' }],
-    },
-    {
-      id: 'merge',
-      enabled: false,
-      disabledReasons: [{ code: 'not_published', message: 'Publish the feature first.' }],
-    },
-    {
-      id: 'mark-done',
-      enabled: false,
-      disabledReasons: [{ code: 'run_active', message: 'The run is still in flight.' }],
-    },
-    {
-      id: 'cleanup',
-      enabled: false,
-      disabledReasons: [{ code: 'run_active', message: 'The run is still in flight.' }],
-    },
-    {
-      id: 'refactor',
-      enabled: false,
-      disabledReasons: [{ code: 'run_active', message: 'Wait for the run to come to rest.' }],
-    },
-    {
-      id: 'review-feedback',
-      enabled: false,
-      disabledReasons: [{ code: 'no_pull_request', message: 'No pull request is open yet.' }],
-    },
-    { id: 'delete', enabled: true, disabledReasons: [] },
-  ],
-};
-
 const OVERVIEW_LANE_SUMMARY: FeatureSummaryView[] = OVERVIEW_LANE_FEATURES.map((feature) => ({
   id: feature.id,
   name: feature.name,
@@ -597,166 +535,6 @@ const OVERVIEW_LANE_SUMMARY: FeatureSummaryView[] = OVERVIEW_LANE_FEATURES.map((
 
 const OVERVIEW_LANE_SNAPSHOTS: Record<string, FeatureSnapshot> = Object.fromEntries(
   OVERVIEW_LANE_FEATURES.map((feature) => [feature.id, feature]),
-);
-
-// --- Error-scenario fixtures: real surfaces carrying canonical errors -------
-
-const RUN_FAILED_ERROR = {
-  code: 'max_iterations',
-  class: 'blocking' as const,
-  title: 'Iteration budget exhausted',
-  summary: 'The Implement phase used every allowed iteration without passing verification.',
-  remediation: {
-    hint: 'Restart the run to keep going, or rewind to an earlier phase.',
-    actions: ['restart'],
-  },
-  context: { phase: { name: 'implement', iteration: 12 } },
-};
-
-const SETUP_FAILED_ERROR = {
-  code: 'worktree_setup_failed',
-  class: 'blocking' as const,
-  title: 'Workspace setup failed',
-  summary: 'A setup task exited with an error before the first phase could start.',
-  remediation: { hint: 'Fix the task, then retry setup.', actions: ['setup'] },
-  context: {
-    setup_task: { key: 'npm-install', kind: 'shell', label: 'npm ci' },
-    command: {
-      exit_code: 1,
-      log_paths: ['/Users/me/.agentic-orchestrator/logs/abcd1234/setup-npm-install.log'],
-    },
-  },
-};
-
-const ERROR_RUN_FAILED_SNAPSHOT: FeatureSnapshot = {
-  ...FEATURE_SNAPSHOT,
-  status: 'Failed',
-  currentPhase: 'Implement',
-  currentRoadmapPhase: 3,
-  totalRoadmapPhases: 5,
-  currentIteration: 12,
-  failure: RUN_FAILED_ERROR,
-  errors: [
-    {
-      ref: { scope: 'run', code: 'max_iterations', featureId: 'abcd1234ef567890' },
-      error: RUN_FAILED_ERROR,
-    },
-  ],
-  actions: [
-    {
-      id: 'start',
-      enabled: false,
-      disabledReasons: [{ code: 'already_started', message: 'This feature already ran.' }],
-    },
-    {
-      id: 'pause-stop',
-      enabled: false,
-      disabledReasons: [{ code: 'not_running', message: 'Nothing is running.' }],
-    },
-    { id: 'retry', enabled: true, disabledReasons: [] },
-    { id: 'restart', enabled: true, disabledReasons: [] },
-    { id: 'rewind', enabled: true, disabledReasons: [] },
-    { id: 'delete', enabled: true, disabledReasons: [] },
-  ],
-};
-
-const ERROR_SETUP_FAILED_SNAPSHOT: FeatureSnapshot = {
-  ...FEATURE_SNAPSHOT,
-  status: 'Created',
-  currentPhase: 'Setup',
-  activeRun: 0,
-  setupComplete: false,
-  setup: {
-    status: 'failed',
-    attempt: 2,
-    tasks: [
-      {
-        key: 'worktree:signal-lab',
-        kind: 'worktree',
-        label: 'Create worktree',
-        repo: 'signal-lab',
-        branch: 'feature/history-and-rewind',
-        status: 'done',
-        attempt: 1,
-      },
-      {
-        key: 'npm-install',
-        kind: 'shell',
-        label: 'npm ci',
-        repo: 'signal-lab',
-        status: 'failed',
-        attempt: 2,
-        error: SETUP_FAILED_ERROR,
-      },
-      { key: 'go-mod', kind: 'shell', label: 'go mod download', status: 'queued', attempt: 0 },
-    ],
-  },
-  failure: SETUP_FAILED_ERROR,
-  errors: [
-    {
-      ref: {
-        scope: 'setup',
-        code: 'worktree_setup_failed',
-        featureId: 'abcd1234ef567890',
-        taskKey: 'npm-install',
-      },
-      error: SETUP_FAILED_ERROR,
-    },
-  ],
-  actions: [
-    { id: 'setup', enabled: true, disabledReasons: [] },
-    {
-      id: 'start',
-      enabled: false,
-      disabledReasons: [{ code: 'setup_incomplete', message: 'Finish setup first.' }],
-    },
-    { id: 'delete', enabled: true, disabledReasons: [] },
-  ],
-};
-
-const ERROR_LANE_FAILED_FEATURE: FeatureSnapshot = {
-  ...overviewLaneSnapshot(
-    'billing-export-1',
-    'Nightly billing export',
-    'Failed',
-    'Implement',
-    ['agentic-orchestrator', 'taulu'],
-    '2026-07-23T06:10:00Z',
-    5_400,
-    'large',
-  ),
-  currentRoadmapPhase: 2,
-  totalRoadmapPhases: 4,
-  currentIteration: 12,
-  failure: RUN_FAILED_ERROR,
-  errors: [
-    {
-      ref: { scope: 'run', code: 'max_iterations', featureId: 'billing-export-1' },
-      error: RUN_FAILED_ERROR,
-    },
-  ],
-};
-
-const ERROR_LANE_FEATURES: FeatureSnapshot[] = [
-  ERROR_LANE_FAILED_FEATURE,
-  ...OVERVIEW_LANE_FEATURES,
-];
-
-const ERROR_LANE_SUMMARY: FeatureSummaryView[] = ERROR_LANE_FEATURES.map((feature) => ({
-  id: feature.id,
-  name: feature.name,
-  status: feature.status,
-  currentPhase: feature.currentPhase,
-  repos: feature.repos,
-  createdAt: feature.createdAt,
-  activeRun: feature.activeRun,
-  runCount: 1,
-  warnings: [],
-  errors: feature.errors,
-}));
-
-const ERROR_LANE_SNAPSHOTS: Record<string, FeatureSnapshot> = Object.fromEntries(
-  ERROR_LANE_FEATURES.map((feature) => [feature.id, feature]),
 );
 
 const CYCLES_FEATURE_SNAPSHOT: FeatureSnapshot = {
@@ -892,210 +670,6 @@ const AFTERCARE_FEATURE_SNAPSHOT: FeatureSnapshot = {
       freshness: 'in sync',
     },
   ],
-};
-
-/** Published with nothing to show: no pull request, no reachable diff. */
-const AFTERCARE_BARE_SNAPSHOT: FeatureSnapshot = {
-  ...AFTERCARE_FEATURE_SNAPSHOT,
-  name: 'Taulu TTL compaction',
-  slug: 'taulu-ttl-compaction',
-  repos: ['taulu'],
-  repoStatus: [{ name: 'taulu', publishable: false, touched: true, freshness: 'local only' }],
-};
-
-/** Code-ready with undelivered commits and Mark done blocked by the preflight. */
-const AFTERCARE_CODEREADY_SNAPSHOT: FeatureSnapshot = {
-  ...AFTERCARE_FEATURE_SNAPSHOT,
-  status: 'CodeReady',
-  currentPhase: 'Review',
-  actions: [
-    { id: 'rebase', enabled: true, disabledReasons: [] },
-    { id: 'refactor', enabled: true, disabledReasons: [] },
-    { id: 'review-feedback', enabled: true, disabledReasons: [] },
-    // The pull request already exists, so publishing again is the delivery of
-    // the new commits — the runway's `Publish new commits` row.
-    {
-      id: 'publish',
-      enabled: false,
-      disabledReasons: [{ code: 'already_published', message: 'Already published.' }],
-    },
-    { id: 'cleanup', enabled: true, disabledReasons: [] },
-    { id: 'mark-done', enabled: true, disabledReasons: [] },
-  ],
-};
-
-const REFACTOR_PASS_CHILD_ID = 'f73d148b32f070a2';
-
-/** Ready-to-start refactor child for the refactor-pass workspace scene. */
-const REFACTOR_PASS_CHILD_SNAPSHOT: FeatureSnapshot = {
-  ...AFTERCARE_FEATURE_SNAPSHOT,
-  id: REFACTOR_PASS_CHILD_ID,
-  name: 'Slop removal pass',
-  slug: 'slop-removal-pass',
-  status: 'Created',
-  currentPhase: 'Inquire',
-  pipeline: 'large',
-  description: 'Remove the redundancy the implementation run left behind.',
-  activeRun: 1,
-  parentId: AFTERCARE_FEATURE_SNAPSHOT.id,
-  parentKind: 'refactor',
-  active: true,
-  setupComplete: true,
-  setup: {
-    status: 'done',
-    attempt: 1,
-    tasks: [
-      {
-        key: 'worktree:agentic-orchestrator',
-        kind: 'worktree',
-        label: 'Create worktree',
-        repo: 'agentic-orchestrator',
-        branch: 'feature/slop-removal-pass',
-        status: 'done',
-        attempt: 1,
-      },
-    ],
-  },
-  timing: { totalSeconds: 0 },
-  repoStatus: [{ name: 'agentic-orchestrator', publishable: true, freshness: 'in sync' }],
-  actions: [
-    { id: 'start', enabled: true, disabledReasons: [] },
-    {
-      id: 'pause-stop',
-      enabled: false,
-      disabledReasons: [{ code: 'not_running', message: 'The pass has not started yet.' }],
-    },
-    {
-      id: 'discard',
-      enabled: true,
-      disabledReasons: [],
-      impactPreview: {
-        kind: 'child_discard',
-        subject: { id: REFACTOR_PASS_CHILD_ID, name: 'Slop removal pass' },
-        categories: [
-          { key: 'sessions', label: 'Sessions stopped', items: [] },
-          {
-            key: 'worktrees',
-            label: 'Disposable worktrees removed',
-            items: ['agentic-orchestrator … slop-removal-pass'],
-          },
-          {
-            key: 'branches',
-            label: 'Ephemeral branches removed',
-            items: ['feature/slop-removal-pass (repo agentic-orchestrator)'],
-          },
-        ],
-        retained: ['Review configuration retained', 'Pass becomes immutable Discarded history'],
-      },
-    },
-  ],
-};
-
-const REFACTOR_PASS_PARENT_SNAPSHOT: FeatureSnapshot = {
-  ...AFTERCARE_FEATURE_SNAPSHOT,
-  actions: AFTERCARE_FEATURE_SNAPSHOT.actions.map((action) => ({
-    ...action,
-    enabled: false,
-    disabledReasons: [
-      {
-        code: 'parent_locked',
-        message: 'parent mutations are locked while a child is active',
-      },
-    ],
-  })),
-  activeChild: {
-    id: REFACTOR_PASS_CHILD_ID,
-    name: 'Slop removal pass',
-    kind: 'refactor',
-    displayToken: `refactor:${REFACTOR_PASS_CHILD_ID}`,
-    displayState: 'Active — Created',
-    pipeline: 'large',
-    status: 'Created',
-    relationshipState: 'active',
-    startedAt: '2026-07-31T22:41:00Z',
-    cost: { totalUsd: 0, byPhase: {} },
-    integrationState: 'pending',
-    warnings: [],
-  },
-  childHistory: [
-    {
-      id: 'a1b2c3d4e5f60718',
-      name: 'Tighten IPC schemas',
-      kind: 'refactor',
-      displayToken: 'refactor:a1b2c3d4e5f60718',
-      displayState: 'Closed — Completed',
-      pipeline: 'medium',
-      status: 'Done',
-      relationshipState: 'completed',
-      outcome: 'completed',
-      startedAt: '2026-07-27T09:12:00Z',
-      closedAt: '2026-07-27T14:03:00Z',
-      cost: { totalUsd: 12.4, byPhase: {} },
-      integrationState: 'merged',
-      warnings: [],
-      diffSummary:
-        'Repository: agentic-orchestrator\n 14 files changed, 220 insertions(+), 412 deletions(-)',
-    },
-  ],
-};
-
-const REVIEW_FEEDBACK_PASS_CHILD_ID = 'c41e77b90ad35216';
-
-/**
- * A review-feedback pass instead of a refactor pass: same custody strip, but the
- * selected reviewer comments sit right under it, so one frame shows both the
- * station eyebrows and the comment-type chips.
- */
-const REVIEW_FEEDBACK_PASS_CHILD_SNAPSHOT: FeatureSnapshot = {
-  ...REFACTOR_PASS_CHILD_SNAPSHOT,
-  id: REVIEW_FEEDBACK_PASS_CHILD_ID,
-  name: 'Address review feedback',
-  slug: 'address-review-feedback',
-  description: 'Answer the reviewer comments left on pull request 107.',
-  parentKind: 'review-feedback',
-  setup: {
-    ...REFACTOR_PASS_CHILD_SNAPSHOT.setup!,
-    tasks: REFACTOR_PASS_CHILD_SNAPSHOT.setup!.tasks.map((task) => ({
-      ...task,
-      branch: 'feature/address-review-feedback',
-    })),
-  },
-  reviewFeedback: [
-    {
-      repo: 'agentic-orchestrator',
-      id: 4181,
-      type: 'review' as const,
-      path: 'internal/orchestrator/phase.go',
-      line: 214,
-      author: 'dana-reviewer',
-      body: 'The retry budget is read twice here — hoist it above the loop so both branches agree.',
-    },
-    {
-      repo: 'agentic-orchestrator',
-      id: 4182,
-      type: 'issue' as const,
-      author: 'dana-reviewer',
-      body: 'Packaged runs still write the evidence bundle under the old path on Linux.',
-    },
-    {
-      repo: 'agentic-orchestrator',
-      id: 4183,
-      type: 'review_body' as const,
-      author: 'sam-maintainer',
-      body: 'Solid pass overall. Two things to settle before merge, both noted inline.',
-    },
-  ],
-};
-
-const REVIEW_FEEDBACK_PASS_PARENT_SNAPSHOT: FeatureSnapshot = {
-  ...REFACTOR_PASS_PARENT_SNAPSHOT,
-  activeChild: {
-    ...REFACTOR_PASS_PARENT_SNAPSHOT.activeChild!,
-    id: REVIEW_FEEDBACK_PASS_CHILD_ID,
-    name: 'Address review feedback',
-    kind: 'review-feedback',
-    displayToken: `review-feedback:${REVIEW_FEEDBACK_PASS_CHILD_ID}`,
-  },
 };
 
 const RECOVERY_ITEMS: RecoveryItemView[] = [
@@ -1279,22 +853,6 @@ const CONNECTION_STATE: ConnectionState = {
   serverBuild: { version: '0.1.0', revision: '51e2a666cc81176e2fb24d9d8c54c840c2369936' },
 };
 
-const CONNECTION_STATE_EXTERNAL: ConnectionState = {
-  ...CONNECTION_STATE,
-  ownership: 'external',
-  kind: 'remote',
-  serverName: 'flux-agentico',
-};
-
-/** Mid-connect state for the connection-shell capture: two of the six
- * lifecycle stages (Resolve, Discover) are behind it, `connect` is current. */
-const CONNECTION_STATE_MID_CONNECT: ConnectionState = {
-  status: 'attaching',
-  stage: 'connect',
-  detail: 'Attaching to the resolved runtime…',
-  ownership: 'none',
-};
-
 /** Live run transcript with tool activity and bounded file-change diffs. */
 const RUN_SESSION_TRANSCRIPT: SessionTranscript['messages'] = [
   {
@@ -1337,10 +895,6 @@ const RUN_SESSION_TRANSCRIPT: SessionTranscript['messages'] = [
     text: 'The live preview now streams each file change with a capped diff view.',
   },
 ];
-
-function isBackgroundScene(scene: string): boolean {
-  return scene.startsWith('background-');
-}
 
 export const FEATURE_QUESTION_ITEM = {
   kind: 'questions',
@@ -1387,162 +941,6 @@ export const FEATURE_QUESTION_ITEM = {
 } satisfies AttentionSnapshot['items'][number];
 const FEATURE_QUESTION = FEATURE_QUESTION_ITEM.questions[0]!;
 
-/**
- * The compact ask the Bench mock shows: three short options with real
- * descriptions. `FEATURE_QUESTION_ITEM` above is deliberately extreme (a
- * paragraph-length prompt and four paragraph-length options) and exists to
- * prove the layout survives overflow; this one is what the surface looks like
- * in ordinary use, so design evidence is judged against it.
- */
-export const FEATURE_QUESTION_BENCH_ITEM = {
-  kind: 'questions',
-  id: 'ask-existing-translation',
-  featureId: 'abcd1234ef567890',
-  sessionId: 'sess-impl-03',
-  phase: 'Implement',
-  waitingSince: new Date(Date.now() - 6 * 60_000).toISOString(),
-  questions: [
-    {
-      index: 1,
-      question:
-        'There is already an Italian README at docs/it/README.md. What should happen to it?',
-      header: 'Existing translation',
-      multiSelect: false,
-      options: [
-        {
-          label: 'Replace it with the new translation',
-          description: 'Overwrites the file and keeps its path, so existing links stay valid.',
-          confidence: 0.88,
-        },
-        {
-          label: 'Keep both and cross-link them',
-          description:
-            'Leaves the old file in place and adds a banner at the top of each pointing to the other.',
-          confidence: 0.54,
-        },
-        {
-          label: 'Archive it as README.legacy.md',
-          description:
-            'Preserves the previous translation for reference without shadowing the new one.',
-          confidence: 0.41,
-        },
-      ],
-    },
-  ],
-} satisfies AttentionSnapshot['items'][number];
-const FEATURE_QUESTION_BENCH = FEATURE_QUESTION_BENCH_ITEM.questions[0]!;
-
-/**
- * The raw question text the transcript carries, so the turn's suppression
- * matches whichever question the scene actually has pending.
- */
-function sceneQuestion(scene: string): typeof FEATURE_QUESTION | typeof FEATURE_QUESTION_BENCH {
-  return scene === 'feature-question-bench' ? FEATURE_QUESTION_BENCH : FEATURE_QUESTION;
-}
-
-function backgroundAttentionItems(): AttentionSnapshot['items'] {
-  return [
-    {
-      kind: 'questions',
-      id: 'ask-runtime-exact-target',
-      waitingSince: '2026-07-19T14:19:00Z',
-      questions: [
-        {
-          index: 1,
-          question: 'Which background behavior should be verified first?',
-          header: 'Verification target',
-          multiSelect: false,
-          options: [
-            {
-              label: 'Close coordinator',
-              description: 'Exercise Keep Running before quit.',
-              confidence: 0.83,
-            },
-            {
-              label: 'Notification preview',
-              description: 'Check generic body by default.',
-              confidence: 0.64,
-            },
-            {
-              label: 'Native menu',
-              description: 'Confirm command routing parity.',
-              confidence: 0.58,
-            },
-          ],
-        },
-      ],
-    },
-  ];
-}
-
-/**
- * The mixed inbox the `attention-popover` scene shows, so the bell carries a
- * real count and the popover list holds three distinct feature-owned kinds.
- */
-const ATTENTION_POPOVER_ITEMS: AttentionSnapshot['items'] = [
-  {
-    kind: 'questions',
-    id: 'questions-signal-lab',
-    featureId: 'abcd1234ef567890',
-    waitingSince: new Date(Date.now() - 9 * 60_000).toISOString(),
-    questions: [
-      {
-        index: 1,
-        question: 'Which canary stage should the smoke test target?',
-        header: 'Canary stage',
-        multiSelect: false,
-        options: [{ label: 'Staging' }, { label: 'Production canary' }],
-      },
-    ],
-  },
-  {
-    kind: 'permission',
-    id: 'perm-rewrite-preview',
-    featureId: 'abcd1234ef567890',
-    sessionId: 'sess-impl-03',
-    phase: 'Implement',
-    toolName: 'Bash',
-    summary: 'Run the bounded verification command for the rewind preview.',
-    input: { command: 'npm run check -- --scope=rewind' },
-    waitingSince: new Date(Date.now() - 4 * 60_000).toISOString(),
-    autoApprove: { wouldFastPath: true },
-  },
-  {
-    kind: 'review',
-    id: 'review-craft-run-8',
-    featureId: 'abcd1234ef567890',
-    waitingSince: new Date(Date.now() - 2 * 60_000).toISOString(),
-    reviewKind: 'Craft',
-    phase: 'Review',
-  },
-];
-
-/**
- * The `update-popover` scene's inbox. That capture is about the update popover
- * and the footer dot, but it also shows the bell beside the Overview "Waiting on
- * you" lane, and those two read from different sources — the lane from the
- * feature summaries, the badge from this snapshot. One question owned by the
- * lane's single waiting feature (`updater-auto-1`) keeps the two agreeing at 1
- * rather than photographing a zero badge beside a populated lane.
- */
-const UPDATE_POPOVER_ITEMS: AttentionSnapshot['items'] = [
-  {
-    kind: 'questions',
-    id: 'questions-updater-auto-1',
-    featureId: 'updater-auto-1',
-    waitingSince: new Date(Date.now() - 6 * 60_000).toISOString(),
-    questions: [
-      {
-        index: 1,
-        question: 'Which signing identity should the updater use?',
-        header: 'Signing identity',
-        multiSelect: false,
-        options: [{ label: 'Developer ID' }, { label: 'Ad hoc' }],
-      },
-    ],
-  },
-];
-
 /** A never-launched supervisor conversation; capture scenes do not stream it. */
 const SUPERVISOR_STATE: SupervisorState = {
   contextUsage: null,
@@ -1573,38 +971,19 @@ function makeMockApi(
   let currentSettings: Settings = {
     ...defaultSettings(),
     theme: requestedTheme,
-    // The settings scenes open on their pane through the same persisted
-    // preference the app restores on open, rather than being routed there.
-    settingsWindow: { ...defaultSettingsWindowPrefs(), pane: settingsScenePane(scene) },
+    settingsWindow: defaultSettingsWindowPrefs(),
     shell: {
-      featureByServer:
-        scene === 'overview-lanes' ||
-        scene === 'error-overview-lanes' ||
-        scene === 'overview-empty' ||
-        scene === 'command-palette-overview' ||
-        // The update popover is evidenced over Overview; the attention popover
-        // is evidenced over a real feature cockpit, so it keeps the default.
-        scene === 'update-popover' ||
-        scene.startsWith('creation-sheet')
-          ? {}
-          : { [SERVER_KEY]: 'abcd1234ef567890' },
+      // Overview lanes open on Overview; every other scene restores the demo
+      // feature, as the app does for the last-selected feature.
+      featureByServer: scene === 'overview-lanes' ? {} : { [SERVER_KEY]: 'abcd1234ef567890' },
       sidebarCollapsed: false,
     },
   };
 
   return {
     platform: 'darwin',
-    // Every settings scene mounts the Settings window root; the other scenes
-    // mount the main app root, exactly as the real entry point chooses.
-    windowPurpose: scene.startsWith('settings-') ? 'settings' : 'main',
-    getConnectionStatus: () =>
-      Promise.resolve(
-        scene === 'connection-shell'
-          ? CONNECTION_STATE_MID_CONNECT
-          : scene.startsWith('settings-server-update')
-            ? CONNECTION_STATE_EXTERNAL
-            : CONNECTION_STATE,
-      ),
+    windowPurpose: 'main',
+    getConnectionStatus: () => Promise.resolve(CONNECTION_STATE),
     retryConnection: () => Promise.resolve(CONNECTION_STATE),
     restartConnection: () => Promise.resolve(CONNECTION_STATE),
     chooseConnectionServer: () => Promise.resolve(CONNECTION_STATE),
@@ -1669,244 +1048,26 @@ function makeMockApi(
     listRepositories: () => Promise.resolve(READY_SNAPSHOT.repositories),
     listFeatures: () =>
       Promise.resolve({
-        features:
-          scene === 'overview-lanes' ||
-          scene === 'error-overview-lanes' ||
-          scene === 'update-popover' ||
-          scene === 'command-palette-overview' ||
-          scene.startsWith('creation-sheet')
-            ? scene === 'error-overview-lanes'
-              ? ERROR_LANE_SUMMARY
-              : OVERVIEW_LANE_SUMMARY
-            : scene === 'overview-empty'
-              ? []
-              : FEATURE_SUMMARY,
+        features: scene === 'overview-lanes' ? OVERVIEW_LANE_SUMMARY : FEATURE_SUMMARY,
         warnings: [],
       }),
-    getFeature: (_featureId: string) => {
-      if (scene === 'command-palette-feature') {
-        return Promise.resolve(COMMAND_PALETTE_FEATURE_SNAPSHOT);
-      }
-      if (scene === 'error-run-failed') {
-        return Promise.resolve(ERROR_RUN_FAILED_SNAPSHOT);
-      }
-      if (scene === 'error-setup-failed') {
-        return Promise.resolve(ERROR_SETUP_FAILED_SNAPSHOT);
-      }
-      if (scene === 'error-action-rejected') {
-        return Promise.resolve(CYCLES_FEATURE_SNAPSHOT);
-      }
-      if (
-        scene === 'overview-lanes' ||
-        scene === 'error-overview-lanes' ||
-        scene === 'update-popover' ||
-        scene === 'command-palette-overview' ||
-        scene.startsWith('creation-sheet')
-      ) {
-        const snapshot =
-          scene === 'error-overview-lanes'
-            ? ERROR_LANE_SNAPSHOTS[_featureId]
-            : OVERVIEW_LANE_SNAPSHOTS[_featureId];
+    getFeature: (featureId: string) => {
+      if (scene === 'overview-lanes') {
+        const snapshot = OVERVIEW_LANE_SNAPSHOTS[featureId];
         if (snapshot !== undefined) {
           return Promise.resolve(snapshot);
         }
       }
-      if (scene === 'fork') {
-        return Promise.resolve({
-          ...FEATURE_SNAPSHOT,
-          activeRun: 9,
-          runCount: 9,
-          status: 'implementing',
-          actions: [
-            {
-              id: 'start',
-              enabled: false,
-              disabledReasons: [
-                { code: 'already_running', message: 'The feature is already running.' },
-              ],
-            },
-            { id: 'pause-stop', enabled: true, disabledReasons: [] },
-            { id: 'rewind', enabled: true, disabledReasons: [] },
-          ],
-        });
-      }
-      if (scene === 'repo-instrument' || scene === 'refactor-launch') {
-        return Promise.resolve(CYCLES_FEATURE_SNAPSHOT);
-      }
-      // The two hold surfaces get run statuses that make the rail agree with
-      // what the surface says: a question pending on a still-running phase
-      // reads `Waiting Nm`, a gate reads `Paused Nm`.
-      if (scene === 'feature-question-bench') {
-        return Promise.resolve({ ...FEATURE_SNAPSHOT, status: 'Implementing' });
-      }
-      if (scene === 'aftercare-verified' || scene === 'aftercare-inspector') {
-        return Promise.resolve(AFTERCARE_FEATURE_SNAPSHOT);
-      }
-      if (scene === 'aftercare-bare') {
-        return Promise.resolve(AFTERCARE_BARE_SNAPSHOT);
-      }
-      if (scene === 'aftercare-codeready') {
-        return Promise.resolve(AFTERCARE_CODEREADY_SNAPSHOT);
-      }
       if (scene.startsWith('aftercare')) {
         return Promise.resolve(AFTERCARE_FEATURE_SNAPSHOT);
       }
-      if (scene === 'refactor-pass') {
-        return Promise.resolve(
-          _featureId === REFACTOR_PASS_CHILD_ID
-            ? REFACTOR_PASS_CHILD_SNAPSHOT
-            : REFACTOR_PASS_PARENT_SNAPSHOT,
-        );
-      }
-      if (scene === 'refactor-pass-review') {
-        return Promise.resolve(
-          _featureId === REVIEW_FEEDBACK_PASS_CHILD_ID
-            ? REVIEW_FEEDBACK_PASS_CHILD_SNAPSHOT
-            : REVIEW_FEEDBACK_PASS_PARENT_SNAPSHOT,
-        );
-      }
-      if (scene === 'bulk-preview' || scene === 'bulk-queue') {
-        const id = _featureId;
-        if (id === 'alpha1234ef567890') {
-          return Promise.resolve({
-            ...CYCLES_FEATURE_SNAPSHOT,
-            id,
-            name: 'Alpha Feature',
-            status: 'paused',
-            actions: [
-              { id: 'start', enabled: false, disabledReasons: [] },
-              { id: 'pause-stop', enabled: false, disabledReasons: [] },
-              { id: 'resume', enabled: true, disabledReasons: [] },
-              { id: 'retry', enabled: false, disabledReasons: [] },
-              { id: 'restart', enabled: false, disabledReasons: [] },
-              { id: 'rewind', enabled: false, disabledReasons: [] },
-            ],
-          });
-        }
-        if (id === 'gamma1234ef567890') {
-          return Promise.resolve({
-            ...CYCLES_FEATURE_SNAPSHOT,
-            id,
-            name: 'Gamma Feature',
-            status: 'failed',
-            actions: [
-              { id: 'start', enabled: false, disabledReasons: [] },
-              { id: 'pause-stop', enabled: false, disabledReasons: [] },
-              { id: 'resume', enabled: false, disabledReasons: [] },
-              { id: 'retry', enabled: true, disabledReasons: [] },
-              { id: 'restart', enabled: false, disabledReasons: [] },
-              { id: 'rewind', enabled: false, disabledReasons: [] },
-            ],
-          });
-        }
-        if (id === 'epsilon1234ef567890') {
-          return Promise.resolve({
-            ...CYCLES_FEATURE_SNAPSHOT,
-            id,
-            name: 'Epsilon Feature',
-            status: 'paused',
-            actions: [
-              { id: 'start', enabled: false, disabledReasons: [] },
-              { id: 'pause-stop', enabled: false, disabledReasons: [] },
-              { id: 'resume', enabled: true, disabledReasons: [] },
-              { id: 'retry', enabled: false, disabledReasons: [] },
-              { id: 'restart', enabled: false, disabledReasons: [] },
-              { id: 'rewind', enabled: false, disabledReasons: [] },
-            ],
-          });
-        }
-        return Promise.resolve(CYCLES_FEATURE_SNAPSHOT);
-      }
       return Promise.resolve(FEATURE_SNAPSHOT);
     },
-    createFeature: () =>
-      scene === 'creation-sheet-error-form'
-        ? Promise.reject(
-            canonicalRejection({
-              code: 'internal',
-              class: 'blocking',
-              title: 'Something went wrong',
-              summary: 'The server hit an unexpected error while creating the feature.',
-              remediation: { hint: 'Try again. If it keeps failing, check the server log.' },
-              diagnostics:
-                'feature create: write feature.yaml: open /work/space/.agentic-orchestrator/features/translate-readme/feature.yaml: permission denied',
-            }),
-          )
-        : scene === 'creation-sheet-error'
-          ? Promise.reject(
-              canonicalRejection({
-                code: 'bad_request',
-                class: 'blocking',
-                title: 'Request rejected',
-                summary: 'The request was not valid.',
-                diagnostics: 'unknown repository "orchestrator-core"',
-              }),
-            )
-          : Promise.resolve({ featureId: 'abcd1234ef567890' } as CreateFeatureResult),
+    createFeature: () => Promise.resolve({ featureId: 'abcd1234ef567890' } as CreateFeatureResult),
     dispatchFeatureSetup: () => Promise.resolve({ result: 'setup_started' } as SetupDispatchResult),
-    dispatchFeatureAction: ({ action, featureId }) => {
-      if (scene === 'error-action-rejected') {
-        return Promise.reject(
-          canonicalRejection({
-            code: 'parent_worktrees_dirty',
-            class: 'blocking',
-            title: 'Parent worktree has uncommitted changes',
-            summary: 'The action cannot proceed while the parent branch has uncommitted work.',
-            remediation: {
-              hint: 'Commit or stash the changes in the listed repositories, then try again.',
-            },
-            context: {
-              repositories: [
-                {
-                  name: 'signal-lab',
-                  branch: 'feature/history-and-rewind',
-                  dirty_files: ['internal/orchestrator/completion.go', 'docs/notes.md'],
-                },
-              ],
-            },
-          }),
-        );
-      }
-      if (scene === 'bulk-queue' && featureId === 'alpha1234ef567890') {
-        return new Promise((resolve) =>
-          setTimeout(() => resolve({ featureId, action, result: 'started' }), 3_000),
-        );
-      }
-      if (scene === 'bulk-queue' && featureId === 'gamma1234ef567890') {
-        return new Promise((_, reject) =>
-          setTimeout(
-            () => reject(new Error('Server rejected retry: feature is no longer failed.')),
-            8_000,
-          ),
-        );
-      }
-      if (scene === 'bulk-queue' && featureId === 'epsilon1234ef567890') {
-        return new Promise((resolve) =>
-          setTimeout(() => resolve({ featureId, action, result: 'started' }), 5_000),
-        );
-      }
-      return Promise.resolve({ featureId, action, result: 'started' });
-    },
-    getAttention: () =>
-      Promise.resolve({
-        items: isBackgroundScene(scene)
-          ? backgroundAttentionItems()
-          : scene === 'attention-popover'
-            ? ATTENTION_POPOVER_ITEMS
-            : scene === 'update-popover'
-              ? UPDATE_POPOVER_ITEMS
-              : scene === 'recovery' || scene === 'recovery-constrained'
-                ? ([
-                    {
-                      kind: 'recovery' as const,
-                      id: 'recovery-scan',
-                      waitingSince: new Date(Date.now() - 120_000).toISOString(),
-                      liveCount: 1,
-                      deadCount: 1,
-                    },
-                  ] as AttentionSnapshot['items'])
-                : ([] as AttentionSnapshot['items']),
-      } as AttentionSnapshot),
+    dispatchFeatureAction: ({ action, featureId }) =>
+      Promise.resolve({ featureId, action, result: 'started' }),
+    getAttention: () => Promise.resolve({ items: [] } as AttentionSnapshot),
     answerPermission: () => Promise.resolve({ result: 'submitted' } as AttentionActionResult),
     answerQuestions: () => Promise.resolve({ result: 'submitted' } as AttentionActionResult),
     sendHelp: () => Promise.resolve({ result: 'submitted' } as AttentionActionResult),
@@ -1924,7 +1085,7 @@ function makeMockApi(
     },
     getSessionTranscript: ({ sessionId }) =>
       Promise.resolve(
-        scene.startsWith('feature-question')
+        scene === 'feature-question'
           ? ({
               sessionId,
               cursor: {
@@ -1939,9 +1100,9 @@ function makeMockApi(
                   role: 'assistant',
                   type: 'text',
                   text: [
-                    sceneQuestion(scene).question,
+                    FEATURE_QUESTION.question,
                     '',
-                    ...sceneQuestion(scene).options.map(
+                    ...FEATURE_QUESTION.options.map(
                       (option, index) =>
                         `${index + 1}. ${option.label}${index === 0 && !/\(Recommended\)$/i.test(option.label) ? ' (Recommended)' : ''} [confidence: ${option.confidence?.toFixed(2)}]`,
                     ),
@@ -2054,16 +1215,8 @@ function makeMockApi(
         originBranch: request.originBranch,
         localSha: request.expectedLocalSha,
       } as RepositorySourceReconcileResult),
-    // The creation-sheet scenes need real-looking attachment chips; every
-    // other scene keeps the picker inert.
-    pickCreationFiles: (kind) =>
-      Promise.resolve({
-        paths: scene.startsWith('creation-sheet')
-          ? kind === 'image'
-            ? ['/work/space/brief/reference-layout.png']
-            : ['/work/space/brief/acceptance-notes.md']
-          : [],
-      }),
+    // Screenshot scenes never attach files; keep the picker inert.
+    pickCreationFiles: () => Promise.resolve({ paths: [] }),
     readClipboardImage: () => Promise.resolve({ paths: [] }),
     importDroppedCreationFiles: () => ({ paths: [] }),
     // Screenshot scenes never exercise the remote upload path; keep it inert.
@@ -2071,9 +1224,7 @@ function makeMockApi(
     searchCreationFiles: (request) =>
       Promise.resolve({
         requestId: request.requestId,
-        files: scene.startsWith('creation-sheet')
-          ? [{ repoKey: 'signal-lab', path: 'docs/style-guide.md' }]
-          : [],
+        files: [],
         truncated: false,
         cancelled: false,
       }),
@@ -2388,39 +1539,39 @@ function makeMockApi(
         truncated: false,
       }),
     bulkPreview: () => Promise.resolve(BULK_PREVIEW_DATA),
-    getUpdates: () => Promise.resolve(updateStateForScene(scene)),
-    checkForUpdates: () => Promise.resolve(updateStateForScene(scene)),
+    getUpdates: () => Promise.resolve(readyUpdateState()),
+    checkForUpdates: () => Promise.resolve(readyUpdateState()),
     installUpdateWhenIdle: () =>
       Promise.resolve({
-        ...updateStateForScene(scene),
+        ...readyUpdateState(),
         status: 'scheduled' as const,
         message: 'Update installation is scheduled for the next idle window.',
       }),
     installUpdateNow: () =>
       Promise.resolve({
-        ...updateStateForScene(scene),
+        ...readyUpdateState(),
         status: 'installing' as const,
         message: 'Restarting to apply the verified update.',
       }),
     restartToUpdate: () =>
       Promise.resolve({
-        ...updateStateForScene(scene),
+        ...readyUpdateState(),
         status: 'installing' as const,
         message: 'Restarting to apply the verified update.',
       }),
-    getServerUpdate: () => Promise.resolve(serverUpdateStateForScene(scene)),
-    checkServerUpdate: () => Promise.resolve(serverUpdateStateForScene(scene)),
-    installServerUpdate: () => Promise.resolve(serverUpdateStateForScene(scene)),
-    cancelServerUpdate: () => Promise.resolve(serverUpdateStateForScene(scene)),
-    getDiagnostics: () => Promise.resolve(diagnosticsSnapshotForScene(scene)),
+    getServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
+    checkServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
+    installServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
+    cancelServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
+    getDiagnostics: () => Promise.resolve(diagnosticsSnapshot()),
     revealDiagnostics: () => Promise.resolve({ ok: true }),
     clearDiagnostics: () =>
       Promise.resolve({
-        ...diagnosticsSnapshotForScene(scene),
+        ...diagnosticsSnapshot(),
         entries: [],
         crashes: [],
         retention: {
-          ...diagnosticsSnapshotForScene(scene).retention,
+          ...diagnosticsSnapshot().retention,
           entryCount: 0,
           crashCount: 0,
           currentBytes: 0,
@@ -2428,8 +1579,6 @@ function makeMockApi(
       }),
     publishUiState: () => Promise.resolve({ accepted: true }),
     preflightCompletion: () => {
-      const isPublishScene = scene === 'completion-publish';
-      const isDeleteScene = scene === 'completion-delete';
       if (scene === 'aftercare-unpublished') {
         return Promise.resolve({
           featureId: 'abcd1234ef567890',
@@ -2452,43 +1601,7 @@ function makeMockApi(
           ],
         });
       }
-      if (scene === 'aftercare-codeready') {
-        return Promise.resolve({
-          featureId: 'abcd1234ef567890',
-          sourceRevision: 'rev-aftercare-mock',
-          canMarkDone: false,
-          markDoneBlocker: 'agentic-orchestrator has 3 commits that are not published yet',
-          repos: [
-            {
-              repo: 'agentic-orchestrator',
-              publishable: true,
-              touched: true,
-              status: 'unpublished_changes',
-              prUrl: 'https://github.com/doordash-oss/agentic-orchestrator/pull/107',
-              baseBranch: 'main',
-              branch: 'feature/configure-per-phase-effort-level',
-              freshness: 'up_to_date',
-              pendingCommits: 3,
-              pendingDirty: false,
-              pushMode: 'fast_forward',
-            },
-          ],
-        });
-      }
-      if (scene === 'aftercare-bare') {
-        return Promise.resolve({
-          featureId: 'abcd1234ef567890',
-          sourceRevision: 'rev-aftercare-mock',
-          canMarkDone: true,
-          repos: [{ repo: 'taulu', publishable: false, touched: true, status: 'completed' }],
-        });
-      }
-      if (
-        scene === 'aftercare' ||
-        scene === 'aftercare-verified' ||
-        scene === 'aftercare-inspector' ||
-        scene === 'aftercare-rebase-up-to-date'
-      ) {
+      if (scene === 'aftercare' || scene === 'aftercare-rebase-up-to-date') {
         return Promise.resolve({
           featureId: 'abcd1234ef567890',
           sourceRevision: 'rev-aftercare-mock',
@@ -2504,76 +1617,6 @@ function makeMockApi(
               branch: 'feature/configure-per-phase-effort-level',
               freshness: 'up_to_date',
             },
-          ],
-        });
-      }
-      if (isPublishScene) {
-        return Promise.resolve({
-          featureId: 'feat-electron-app',
-          sourceRevision: 'rev-completion-mock',
-          canMarkDone: true,
-          repos: [
-            {
-              repo: 'publish-api',
-              publishable: true,
-              touched: true,
-              status: 'already_published',
-              prUrl: 'https://github.example/agentico/publish-api/pull/42',
-              baseBranch: 'main',
-              branch: 'feature/electron-app',
-              freshness: 'up_to_date',
-            },
-            {
-              repo: 'publish-web',
-              publishable: true,
-              touched: true,
-              status: 'eligible',
-              error: {
-                code: 'publish_push_failed',
-                class: 'needs_action',
-                title: 'Repository publish failed',
-                summary: 'Publishing repository "publish-web" failed.',
-                remediation: {
-                  hint: 'Check the repository and remote, then retry.',
-                  actions: ['publish'],
-                },
-                context: {
-                  repositories: [{ name: 'publish-web', branch: 'feature/electron-app' }],
-                },
-                diagnostics: 'push denied by completion fixture; retry only this repository',
-              },
-              baseBranch: 'main',
-              branch: 'feature/electron-app',
-              freshness: 'behind',
-            },
-            {
-              repo: 'local-core',
-              publishable: false,
-              touched: true,
-              status: 'ineligible',
-              blocker: 'local-only repository — not configured for publishing',
-              baseBranch: 'main',
-              branch: 'feature/electron-app',
-              freshness: 'up_to_date',
-            },
-          ],
-        });
-      }
-      if (isDeleteScene) {
-        return Promise.resolve({
-          featureId: 'feat-electron-app',
-          sourceRevision: 'rev-completion-mock',
-          canMarkDone: false,
-          markDoneBlocker: 'feature is already done',
-          repos: [
-            {
-              repo: 'publish-api',
-              publishable: true,
-              touched: true,
-              status: 'completed',
-              prUrl: 'https://github.example/agentico/publish-api/pull/42',
-            },
-            { repo: 'local-core', publishable: false, touched: true, status: 'completed' },
           ],
         });
       }
@@ -2616,10 +1659,6 @@ function makeMockApi(
     },
     getRepositoryDiff: (_req: { featureId: string; repo: string; filePath?: string }) => {
       const repo = _req.repo;
-      // Worktrees reclaimed: the aftercare receipt must omit its Changes row.
-      if (scene === 'aftercare-bare') {
-        return Promise.reject(new Error('no_worktree: the feature worktrees have been cleaned'));
-      }
       const filePath = _req.filePath;
       const sampleDiff = `diff --git a/README.md b/README.md
 index 5c32b6a..8a9b3c1 100644
@@ -2683,50 +1722,6 @@ index 5c32b6a..8a9b3c1 100644
   };
 }
 
-/**
- * The pane each settings scene opens on. Every scene whose id names a pane
- * uses it directly; the update-flavoured scenes (`settings-updates-ready`,
- * `settings-updates-deb`, `settings-install-now-confirm`) all photograph the
- * Updates pane with different update states.
- */
-function settingsScenePane(scene: string): SettingsPaneId {
-  if (scene === 'settings-diagnostics') return 'diagnostics';
-  if (scene === 'settings-appearance') return 'appearance';
-  if (scene === 'settings-workspace-roots') return 'workspace-roots';
-  if (scene === 'settings-providers') return 'providers';
-  return 'updates';
-}
-
-function updateStateForScene(scene: string): UpdateState {
-  if (scene === 'settings-updates-deb') {
-    return {
-      status: 'available',
-      currentVersion: '0.1.0',
-      targetVersion: '0.2.0',
-      packageFormat: 'deb',
-      signatureStatus: 'verified',
-      checkedAt: '2026-07-20T10:00:00.000Z',
-      nextCheckAt: '2026-07-20T16:00:00.000Z',
-      releaseNotesUrl: 'https://github.com/doordash-oss/agentic-orchestrator/releases/tag/v0.2.0',
-      message: 'A verified DEB update is available.',
-      guidance: [
-        'DEB installs are updated by the package manager, not by in-app replacement.',
-        'Download the signed DEB and checksum from the GitHub release.',
-        'Install with: sudo apt install ./agentico_0.2.0_amd64.deb',
-      ],
-    };
-  }
-  // `update-popover` needs the active-work summary: it is what makes the popover
-  // offer Install When Idle, so all three actions are visible at once.
-  if (scene === 'update-popover' || scene === 'settings-install-now-confirm') {
-    return {
-      ...readyUpdateState(),
-      activeWorkSummary: '1 workflow. The supervisor is working.',
-    };
-  }
-  return readyUpdateState();
-}
-
 function readyUpdateState(): UpdateState {
   return {
     status: 'ready',
@@ -2741,39 +1736,7 @@ function readyUpdateState(): UpdateState {
   };
 }
 
-function serverUpdateStateForScene(scene: string): ServerUpdateState {
-  if (scene === 'settings-server-update-available') {
-    return {
-      status: 'available',
-      policy: 'notify',
-      currentVersion: '0.1.0',
-      latestVersion: '0.2.0',
-      targetVersion: '0.2.0',
-      releaseUrl: 'https://github.com/doordash-oss/agentic-orchestrator/releases/tag/v0.2.0',
-      installation: 'tarball',
-      signature: 'unverified',
-      lastCheckAt: '2026-07-20T10:00:00.000Z',
-      nextCheckAt: '2026-07-20T16:00:00.000Z',
-      activeWorkSummary: '2 features running, 1 clone in progress.',
-    };
-  }
-  if (scene === 'settings-server-update-auto') {
-    return {
-      status: 'scheduled',
-      policy: 'auto',
-      currentVersion: '0.1.0',
-      latestVersion: '0.2.0',
-      targetVersion: '0.2.0',
-      releaseUrl: 'https://github.com/doordash-oss/agentic-orchestrator/releases/tag/v0.2.0',
-      installation: 'tarball',
-      signature: 'verified',
-      method: 'idle',
-      stopActiveWork: false,
-      lastCheckAt: '2026-07-20T10:00:00.000Z',
-      nextCheckAt: '2026-07-20T16:00:00.000Z',
-      activeWorkSummary: '2 features running, 1 clone in progress.',
-    };
-  }
+function disabledServerUpdateState(): ServerUpdateState {
   return {
     status: 'disabled',
     policy: 'off',
@@ -2783,7 +1746,7 @@ function serverUpdateStateForScene(scene: string): ServerUpdateState {
   };
 }
 
-function diagnosticsSnapshotForScene(_scene: string): DiagnosticsSnapshot {
+function diagnosticsSnapshot(): DiagnosticsSnapshot {
   return {
     retention: {
       maxBytes: 25 * 1024 * 1024,
@@ -2866,14 +1829,4 @@ function requestedCaptureTheme(): 'light' | 'dark' {
   return param === 'light' ? 'light' : 'dark';
 }
 
-export {
-  SEALED_RUNS,
-  RUN_DETAIL,
-  RUN_ARTIFACTS,
-  SESSIONS,
-  FEATURE_SNAPSHOT,
-  CYCLES_FEATURE_SNAPSHOT,
-  AFTERCARE_FEATURE_SNAPSHOT,
-  REWIND_PREVIEW,
-  REWIND_RESULT,
-};
+export { CYCLES_FEATURE_SNAPSHOT };

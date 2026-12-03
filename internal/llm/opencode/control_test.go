@@ -254,16 +254,6 @@ func TestRespondToControl_WriteFailurePreservesPendingPermission(t *testing.T) {
 		t.Fatal("first RespondToControl(allow) succeeded, want injected write failure")
 	}
 
-	p.mu.Lock()
-	perm, ok := p.pendingPerms["53"]
-	p.mu.Unlock()
-	if !ok {
-		t.Fatal("pending permission was consumed after failed response write")
-	}
-	if perm.allowID != "opt-allow-once" {
-		t.Fatalf("pending allow option = %q, want opt-allow-once", perm.allowID)
-	}
-
 	if err := p.RespondToControl("53", true, nil, ""); err != nil {
 		t.Fatalf("retry RespondToControl(allow) error: %v", err)
 	}
@@ -276,11 +266,13 @@ func TestRespondToControl_WriteFailurePreservesPendingPermission(t *testing.T) {
 		t.Fatalf("retry outcome = %+v, want selected opt-allow-once", out.Result.Outcome)
 	}
 
-	p.mu.Lock()
-	_, ok = p.pendingPerms["53"]
-	p.mu.Unlock()
-	if ok {
-		t.Fatal("pending permission remained after successful response write")
+	// The successful write consumed the options: a repeat answer only releases
+	// OpenCode with a cancelled outcome.
+	if err := p.RespondToControl("53", true, nil, ""); err != nil {
+		t.Fatalf("repeat RespondToControl(allow) error: %v", err)
+	}
+	if repeat := decodePermissionResponse(t, buf.lastLine(t)); repeat.Result.Outcome.Outcome != OutcomeCancelled {
+		t.Fatalf("repeat outcome = %+v, want cancelled after the permission was consumed", repeat.Result.Outcome)
 	}
 }
 
@@ -985,22 +977,6 @@ func TestPromptEndTurn_MultiSentenceStemQuestionSurfacesOptions(t *testing.T) {
 	}
 	if !strings.HasPrefix(qs[0].Question, "How should the opt-in notification preview setting be scoped?") {
 		t.Fatalf("question = %q, want the multi-sentence stem", qs[0].Question)
-	}
-}
-
-// TestPromptEndTurn_InformationalListStaysCompletion proves a numbered list
-// with no question signal (no '?' stem, no confidence/(Recommended) markers)
-// is still a normal completion.
-func TestPromptEndTurn_InformationalListStaysCompletion(t *testing.T) {
-	p, _, promptID := newPostHandshakeProtocol(t)
-	streamAssistantText(t, p, strings.Join([]string{
-		"Here's what I changed.",
-		"1. Updated the handler to reject oversized bodies.",
-		"2. Added a regression test for the new limit.",
-	}, "\n"))
-	msgs := endTurn(t, p, promptID)
-	if !terminalResult(t, msgs).IsSuccess() {
-		t.Fatalf("informational list produced %+v, want a success result", msgs)
 	}
 }
 

@@ -15,8 +15,6 @@
 package feature
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -178,33 +176,6 @@ func TestStore_CleanupOrphanRuns(t *testing.T) {
 			},
 		},
 		{
-			name: "preserves non-committing active run",
-			id:   "feat-non-committing",
-			setup: func(t *testing.T, dir string, store *Store, id string) {
-				now := time.Now()
-				writeFeatureYAMLRaw(t, dir, &Feature{
-					ID:        id,
-					Name:      "Non-committing Test",
-					Slug:      "non-committing",
-					Status:    StatusCreated,
-					ActiveRun: 2,
-					RunCount:  2,
-				})
-				writeRunYAML(t, dir, id, &Run{
-					RunNumber:  1,
-					SealedAt:   &now,
-					SealReason: SealReasonRewind,
-				})
-				writeRunYAML(t, dir, id, &Run{RunNumber: 2})
-			},
-			wantDeleted: nil,
-			assert: func(t *testing.T, dir string, store *Store, id string) {
-				assertRunPresent(t, dir, id, 2)
-				post := readFeatureYAMLRaw(t, dir, id)
-				assertFeatureRunNumbers(t, post.ActiveRun, post.RunCount, 2, 2)
-			},
-		},
-		{
 			name: "preserves sealed historical run and active run",
 			id:   "feat-sealed-preserve",
 			setup: func(t *testing.T, dir string, store *Store, id string) {
@@ -230,6 +201,8 @@ func TestStore_CleanupOrphanRuns(t *testing.T) {
 			assert: func(t *testing.T, dir string, store *Store, id string) {
 				assertRunPresent(t, dir, id, 1)
 				assertRunPresent(t, dir, id, 2)
+				post := readFeatureYAMLRaw(t, dir, id)
+				assertFeatureRunNumbers(t, post.ActiveRun, post.RunCount, 2, 2)
 			},
 		},
 	}
@@ -324,28 +297,6 @@ func TestStore_CleanupOrphanRuns_EdgeCases(t *testing.T) {
 		}
 		if deleted != nil {
 			t.Errorf("deleted = %v, want nil", deleted)
-		}
-	})
-
-	t.Run("pre_runs_layout_no_op", func(t *testing.T) {
-		dir := t.TempDir()
-		store := NewStore(dir)
-		id := "feat-pre-runs"
-		// ActiveRun:0 is the pre-migration signal.
-		writeFeatureYAMLRaw(t, dir, &Feature{
-			ID:        id,
-			Name:      "Pre-runs Test",
-			Slug:      "pre-runs",
-			Status:    StatusCreated,
-			ActiveRun: 0,
-			RunCount:  0,
-		})
-		deleted, err := store.CleanupOrphanRuns(id)
-		if err != nil {
-			t.Fatalf("CleanupOrphanRuns: %v", err)
-		}
-		if deleted != nil {
-			t.Errorf("deleted = %v, want nil (pre-runs no-op)", deleted)
 		}
 	})
 
@@ -514,65 +465,6 @@ func TestStore_CleanupOrphanRuns_EdgeCases(t *testing.T) {
 		}
 	})
 
-	t.Run("reconciles_active_run_rollback_only_downward", func(t *testing.T) {
-		dir := t.TempDir()
-		store := NewStore(dir)
-		id := "feat-rollback-down"
-		// ActiveRun:2, but run-002 has committing:true (crashed skeleton).
-		writeFeatureYAMLRaw(t, dir, &Feature{
-			ID:        id,
-			Name:      "Rollback Down Test",
-			Slug:      "rollback-down",
-			Status:    StatusCreated,
-			ActiveRun: 2,
-			RunCount:  2,
-		})
-		writeRunYAML(t, dir, id, &Run{RunNumber: 1, SealedAt: ptrTime(time.Now())})
-		writeRunYAML(t, dir, id, &Run{RunNumber: 2, Committing: true})
-
-		deleted, err := store.CleanupOrphanRuns(id)
-		if err != nil {
-			t.Fatalf("CleanupOrphanRuns: %v", err)
-		}
-		if len(deleted) != 1 || deleted[0] != 2 {
-			t.Errorf("deleted = %v, want [2]", deleted)
-		}
-		post := readFeatureYAMLRaw(t, dir, id)
-		if post.ActiveRun != 1 || post.RunCount != 1 {
-			t.Errorf("reconciled ActiveRun/RunCount = %d/%d, want 1/1", post.ActiveRun, post.RunCount)
-		}
-	})
-
-	t.Run("does_not_roll_forward_when_higher_run_exists_and_is_preserved", func(t *testing.T) {
-		dir := t.TempDir()
-		store := NewStore(dir)
-		id := "feat-no-forward-roll"
-		writeFeatureYAMLRaw(t, dir, &Feature{
-			ID:        id,
-			Name:      "No Forward Roll Test",
-			Slug:      "no-forward-roll",
-			Status:    StatusCreated,
-			ActiveRun: 2,
-			RunCount:  2,
-		})
-		writeRunYAML(t, dir, id, &Run{RunNumber: 1, SealedAt: ptrTime(time.Now())})
-		writeRunYAML(t, dir, id, &Run{RunNumber: 2})
-		// run-003 committed, no committing flag, but run_number > ActiveRun.
-		writeRunYAML(t, dir, id, &Run{RunNumber: 3})
-
-		deleted, err := store.CleanupOrphanRuns(id)
-		if err != nil {
-			t.Fatalf("CleanupOrphanRuns: %v", err)
-		}
-		if len(deleted) != 1 || deleted[0] != 3 {
-			t.Errorf("deleted = %v, want [3]", deleted)
-		}
-		post := readFeatureYAMLRaw(t, dir, id)
-		if post.ActiveRun != 2 || post.RunCount != 2 {
-			t.Errorf("ActiveRun/RunCount = %d/%d, want 2/2 (no forward promotion)", post.ActiveRun, post.RunCount)
-		}
-	})
-
 	t.Run("already_consistent_no_write", func(t *testing.T) {
 		dir := t.TempDir()
 		store := NewStore(dir)
@@ -616,16 +508,3 @@ func TestStore_CleanupOrphanRuns_EdgeCases(t *testing.T) {
 
 // ptrTime returns a pointer to a time.Time value, for use in struct literals.
 func ptrTime(t time.Time) *time.Time { return &t }
-
-// assertErrorsIs is a tiny wrapper to keep the cleanup tests concise when
-// asserting against wrapped errors.
-func assertErrorsIs(t *testing.T, got, target error) {
-	t.Helper()
-	if !errors.Is(got, target) {
-		t.Errorf("errors.Is(%v, %v) = false", got, target)
-	}
-}
-
-// Unused symbols suppress unused-import hints when tests add/remove assertions.
-var _ = assertErrorsIs
-var _ = fmt.Errorf

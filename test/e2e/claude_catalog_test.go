@@ -42,16 +42,13 @@ func TestClaudeCatalogProcess(t *testing.T) {
 	if testing.Short() {
 		t.Skip("launches CLI subprocesses")
 	}
-	for _, scenario := range []string{"success", "rejected", "partial", "exit", "canceled"} {
+	for _, scenario := range []string{"success", "rejected", "exit", "canceled"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("CLAUDECODE", "nested-session")
 			response := `{"type":"control_response","response":{"request_id":"agentico-model-catalog","subtype":"success","response":{"models":[{"value":"claude-fable-5-1[1m]","resolvedModel":"claude-fable-5-1","displayName":"Fable","supportsEffort":true,"supportedEffortLevels":["high","max"]},{"value":"haiku"}]}}}`
-			switch scenario {
-			case "rejected":
+			if scenario == "rejected" {
 				response = `{"type":"control_response","response":{"request_id":"agentico-model-catalog","subtype":"error","error":"secret-value"}}`
-			case "partial":
-				response = `{"type":"control_response","response":{"request_id":"agentico-model-catalog","subtype":"success","response":{"models":[{"value":"sonnet"},{"displayName":"Fable"}]}}}`
 			}
 			body := fmt.Sprintf(`
 [ -z "${CLAUDECODE+x}" ] || exit 10

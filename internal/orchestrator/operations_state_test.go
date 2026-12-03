@@ -16,8 +16,8 @@ package orchestrator
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -125,10 +125,6 @@ func TestUpdateFeatureConfigOperation(t *testing.T) {
 
 func TestConfigOperationsRejectClosedChild(t *testing.T) {
 	operations := map[string]func(o *Orchestrator, id string) error{
-		"config update": func(o *Orchestrator, id string) error {
-			_, err := o.UpdateFeatureConfig(id, UpdateFeatureConfigInput{})
-			return err
-		},
 		"automatic review enablement": func(o *Orchestrator, id string) error {
 			return o.EnableFeatureAutomaticReview(id)
 		},
@@ -242,7 +238,7 @@ func TestRewindOperationGuards(t *testing.T) {
 			features:  func() []*feature.Feature { return nil },
 			target:    "rw-missing",
 			input:     func(*feature.Feature) RewindInput { return RewindInput{SourceRevision: "some-revision"} },
-			wantErr:   errors.New("loading feature for rewind guard"),
+			wantErr:   os.ErrNotExist,
 			wantSteps: []string{traceLockAcquired, traceLockReleased},
 		},
 		{
@@ -273,7 +269,7 @@ func TestRewindOperationGuards(t *testing.T) {
 					t.Fatalf("Rewind() error = %v, want a stale-preview rejection", err)
 				}
 			case tt.wantErr != nil:
-				if err == nil || (!errors.Is(err, tt.wantErr) && !strings.Contains(err.Error(), tt.wantErr.Error())) {
+				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("Rewind() error = %v, want %v", err, tt.wantErr)
 				}
 			default:

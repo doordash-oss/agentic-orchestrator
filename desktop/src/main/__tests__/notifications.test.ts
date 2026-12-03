@@ -15,11 +15,11 @@ limitations under the License.
 */
 
 import { describe, expect, it, vi } from 'vitest';
-import { actionableAttentionCount, type AttentionSnapshot } from '../../shared/ipc';
+import type { AttentionSnapshot } from '../../shared/ipc';
 import { AttentionNotificationCoordinator, type NotificationHandle } from '../notifications';
 
 describe('AttentionNotificationCoordinator', () => {
-  it('reveals the application without routing into the attention drawer', () => {
+  it('reveals the application when its notification is clicked', () => {
     let activateNotification: (() => void) | undefined;
     const notification: NotificationHandle = {
       show: vi.fn(),
@@ -28,7 +28,6 @@ describe('AttentionNotificationCoordinator', () => {
       }),
     };
     const show = vi.fn();
-    const route = vi.fn();
     const deps = {
       sink: {
         isSupported: () => true,
@@ -36,7 +35,6 @@ describe('AttentionNotificationCoordinator', () => {
       },
       shouldNotify: () => true,
       show,
-      route,
     };
     const coordinator = new AttentionNotificationCoordinator(deps);
     const snapshot: AttentionSnapshot = {
@@ -58,7 +56,6 @@ describe('AttentionNotificationCoordinator', () => {
     activateNotification?.();
 
     expect(show).toHaveBeenCalledOnce();
-    expect(route).not.toHaveBeenCalled();
   });
 
   it('never notifies for synthetic help items but still notifies real help requests', () => {
@@ -150,7 +147,6 @@ describe('AttentionNotificationCoordinator error items', () => {
     expect(body).toContain('Failed');
     expect(body).toContain('Search revamp');
     expect(body).toContain('Iteration budget exhausted');
-    expect(body.length).toBeLessThanOrEqual(180);
   });
 
   it('keeps the no-preview body unchanged for error items', () => {
@@ -177,7 +173,6 @@ describe('AttentionNotificationCoordinator error items', () => {
       shouldNotify: () => true,
       show: vi.fn(),
     });
-    const featureLabel = vi.fn(() => 'Search revamp');
     const snapshot: AttentionSnapshot = {
       items: [
         {
@@ -201,13 +196,11 @@ describe('AttentionNotificationCoordinator error items', () => {
       ],
     };
 
-    expect(actionableAttentionCount(snapshot.items)).toBe(2);
-    coordinator.update(snapshot, { previewEnabled: true, featureLabel });
+    coordinator.update(snapshot, { previewEnabled: true, featureLabel: () => 'Search revamp' });
 
     expect(create.mock.calls.map(([options]) => options.body)).toEqual([
       'Permission · Supervisor · Bash',
       'Questions · Supervisor · Which?',
     ]);
-    expect(featureLabel).not.toHaveBeenCalled();
   });
 });

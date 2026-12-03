@@ -76,25 +76,18 @@ func (h *fakeHandle) finish(res runResult) {
 	close(h.done)
 }
 
-// fakeRunner scripts clone executions. The script and onStart callbacks
-// are guarded so tests may retarget them while earlier workers still run.
+// fakeRunner scripts clone executions. The onStart callback is guarded so
+// tests may retarget it while earlier workers still run.
 type fakeRunner struct {
-	mu       sync.Mutex
-	starts   []*fakeHandle
-	nextPid  int
-	script   func(h *fakeHandle)
-	onStart  func(spec runSpec)
-	startErr error
+	mu      sync.Mutex
+	starts  []*fakeHandle
+	nextPid int
+	script  func(h *fakeHandle)
+	onStart func(spec runSpec)
 }
 
 func newFakeRunner(script func(h *fakeHandle)) *fakeRunner {
 	return &fakeRunner{script: script, nextPid: 40000}
-}
-
-func (r *fakeRunner) setScript(script func(h *fakeHandle)) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.script = script
 }
 
 func (r *fakeRunner) setOnStart(onStart func(spec runSpec)) {
@@ -103,25 +96,15 @@ func (r *fakeRunner) setOnStart(onStart func(spec runSpec)) {
 	r.onStart = onStart
 }
 
-func (r *fakeRunner) setStartErr(err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.startErr = err
-}
-
 func (r *fakeRunner) Start(spec runSpec) (runHandle, error) {
 	r.mu.Lock()
 	r.nextPid++
 	pid := r.nextPid
 	script := r.script
 	onStart := r.onStart
-	startErr := r.startErr
 	r.mu.Unlock()
 	if onStart != nil {
 		onStart(spec)
-	}
-	if startErr != nil {
-		return nil, startErr
 	}
 	h := &fakeHandle{
 		pid:      pid,
@@ -331,16 +314,5 @@ func makeGitRepo(t *testing.T) string {
 	}
 	run("add", ".")
 	run("commit", "-m", "initial")
-	return dir
-}
-
-// makeEmptyGitRepo creates a repository with no commits (unborn HEAD).
-func makeEmptyGitRepo(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	cmd := exec.Command("git", "init", "--initial-branch=main", dir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
-	}
 	return dir
 }

@@ -26,43 +26,6 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil"
 )
 
-func TestWorktreeCreateAndRemove(t *testing.T) {
-	if testing.Short() {
-		t.Skip("covered by TestFastWorktreeRepresentative in short mode")
-	}
-	t.Parallel()
-
-	repoDir := testutil.InitGitRepo(t)
-	wtBaseDir := t.TempDir()
-
-	mgr := NewWorktreeManager(wtBaseDir)
-
-	// Create worktree from HEAD (empty start point)
-	wtPath, err := mgr.Create(repoDir, "test-feature", "test-repo", "")
-	if err != nil {
-		t.Fatalf("create worktree: %v", err)
-	}
-
-	// Verify worktree exists
-	if _, err := os.Stat(wtPath); err != nil {
-		t.Fatalf("worktree not created: %v", err)
-	}
-
-	// Verify branch
-	branch := CurrentBranch(wtPath)
-	if branch != "feature/test-feature" {
-		t.Errorf("expected branch feature/test-feature, got %s", branch)
-	}
-
-	// Make a commit in worktree
-	testutil.CommitFile(t, wtPath, "test.txt", "test content\n", "Test commit")
-
-	// Remove worktree
-	if err := mgr.Remove(wtPath, true); err != nil {
-		t.Fatalf("remove worktree: %v", err)
-	}
-}
-
 func TestWorktreeCreateRejectsExistingBranchAtDifferentAcceptedCommit(t *testing.T) {
 	repo := testutil.InitGitRepo(t)
 	accepted := gitOutput(t, repo, "rev-parse", "HEAD")
@@ -335,31 +298,6 @@ func TestWorktreeThinStateQueries(t *testing.T) {
 				repo := initRepoOnBranch(t, "trunk")
 				if got := DefaultBranch(repo); got != "trunk" {
 					t.Errorf("DefaultBranch() = %q, want trunk", got)
-				}
-			},
-		},
-		{
-			name: "reset local without origin",
-			run: func(t *testing.T) {
-				t.Parallel()
-
-				repo := testutil.InitGitRepo(t)
-				if HasOriginRemote(repo) {
-					t.Fatal("HasOriginRemote() = true, want false before remote setup")
-				}
-				mgr := NewWorktreeManager(t.TempDir())
-				wtPath, err := mgr.Create(repo, "no-origin-feat", "repo", "")
-				if err != nil {
-					t.Fatalf("Create() error = %v", err)
-				}
-				testutil.CommitFile(t, wtPath, "file.txt", "data\n", "wt commit")
-				if err := mgr.ResetToBaseLocal(wtPath, "main"); err != nil {
-					t.Fatalf("ResetToBaseLocal() error = %v", err)
-				}
-				baseCommit := gitOutput(t, repo, "rev-parse", "main")
-				headCommit := gitOutput(t, wtPath, "rev-parse", "HEAD")
-				if headCommit != baseCommit {
-					t.Errorf("HEAD = %s, want base %s", headCommit, baseCommit)
 				}
 			},
 		},

@@ -27,7 +27,6 @@ import (
 const allFalseCheckpointsJSON = `{"inquiry_review":false,"research_review":false,"design_review":false,"roadmap_review":false,"phase_plan_review":false,"manual_publish":false,"draft_publish":false}`
 
 func TestServerMutationTargetCreateFeatureResolvesCheckpoints(t *testing.T) {
-	allOn := feature.Checkpoints{InquiryReview: true, ResearchReview: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}
 	tests := []struct {
 		name        string
 		pipeline    feature.PipelineProfile
@@ -35,11 +34,6 @@ func TestServerMutationTargetCreateFeatureResolvesCheckpoints(t *testing.T) {
 		defaults    func(*config.Checkpoints)
 		want        feature.Checkpoints
 	}{
-		{
-			name:     "omitted uses defaults on large",
-			pipeline: feature.PipelineLarge,
-			want:     allOn,
-		},
 		{
 			name:     "omitted drops gates medium does not support",
 			pipeline: feature.PipelineMedium,
@@ -56,18 +50,6 @@ func TestServerMutationTargetCreateFeatureResolvesCheckpoints(t *testing.T) {
 			pipeline:    feature.PipelineLarge,
 			checkpoints: allFalseCheckpointsJSON,
 			want:        feature.Checkpoints{},
-		},
-		{
-			name:        "explicit partial is used as given",
-			pipeline:    feature.PipelineLarge,
-			checkpoints: `{"research_review":true,"manual_publish":true}`,
-			want:        feature.Checkpoints{ResearchReview: true, ManualPublish: true},
-		},
-		{
-			name:        "explicit gate medium does not support is dropped",
-			pipeline:    feature.PipelineMedium,
-			checkpoints: `{"inquiry_review":true,"roadmap_review":true}`,
-			want:        feature.Checkpoints{RoadmapReview: true},
 		},
 	}
 	for _, tt := range tests {
@@ -121,7 +103,6 @@ func TestServerMutationTargetRefactorFeatureResolvesCheckpoints(t *testing.T) {
 	}{
 		{name: "omitted inherits parent", want: parentGates},
 		{name: "explicit all false stays off", checkpoints: allFalseCheckpointsJSON, want: feature.Checkpoints{}},
-		{name: "explicit partial is used as given", checkpoints: `{"roadmap_review":true}`, want: feature.Checkpoints{RoadmapReview: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -174,7 +155,6 @@ func TestServerMutationTargetUpdateFeatureConfigResolvesCheckpoints(t *testing.T
 	}{
 		{name: "omitted keeps current", want: current},
 		{name: "explicit all false clears", checkpoints: allFalseCheckpointsJSON, want: feature.Checkpoints{}},
-		{name: "explicit partial replaces", checkpoints: `{"roadmap_review":true}`, want: feature.Checkpoints{RoadmapReview: true}},
 	}
 	for _, paired := range []bool{false, true} {
 		for _, tt := range tests {

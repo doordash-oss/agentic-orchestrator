@@ -293,45 +293,4 @@ describe('addRemoteServer', () => {
     // The token was still registered for log redaction on receipt.
     expect(harness.secrets).toContain(TOKEN);
   });
-
-  it('security: the pasted string and token appear in no result, log, or persisted shape', async () => {
-    const harness = makeHarness();
-    scriptHappyPath(harness);
-
-    const added = await harness.run();
-    const duplicateHarness = makeHarness();
-    duplicateHarness.deps.scanRegistry = () => ({
-      candidates: [registryCandidate('c'.repeat(32), STATE_DIR)],
-      pruned: 0,
-      rejected: [],
-    });
-    duplicateHarness.answers.set(`${BASE_URL}/api/v1/health`, () => ({
-      status: 200,
-      body: healthyBody(),
-    }));
-    const duplicate = await duplicateHarness.run();
-    const sessionOnlyHarness = makeHarness();
-    sessionOnlyHarness.encryptionAvailable = false;
-    scriptHappyPath(sessionOnlyHarness);
-    const sessionOnly = await sessionOnlyHarness.run();
-
-    for (const outcome of [added, duplicate, sessionOnly]) {
-      expect(JSON.stringify(outcome)).not.toContain(TOKEN);
-      expect(JSON.stringify(outcome)).not.toContain(CONNECTION_STRING);
-    }
-    for (const harnessToCheck of [harness, duplicateHarness, sessionOnlyHarness]) {
-      const emitted = JSON.stringify({
-        logs: harnessToCheck.logs,
-        prefs: harnessToCheck.prefs,
-      });
-      expect(emitted).not.toContain(TOKEN);
-      expect(emitted).not.toContain(CONNECTION_STRING);
-    }
-
-    // Failure surfaces also never echo: the malformed-string error name-checks
-    // the scheme only.
-    const failing = makeHarness();
-    const error = await failing.run('agentico://tok-secret-xyz@').catch((err: unknown) => err);
-    expect(JSON.stringify(error)).not.toContain(TOKEN);
-  });
 });

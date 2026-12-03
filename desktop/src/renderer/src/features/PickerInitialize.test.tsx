@@ -397,27 +397,23 @@ describe('the picker: explicit initialization of an unborn clone', () => {
         }),
     );
 
-    const row = screen.getByRole('checkbox', { name: /^widget\b/ }).closest('li') as HTMLElement;
-    await user.click(within(row).getByRole('button', { name: /Create initial commit…/ }));
-    await user.click(within(row).getByRole('button', { name: /^Create initial commit$/ }));
+    const offerToggle = screen.getByRole('button', { name: /Create initial commit…/ });
+    await user.click(offerToggle);
+    await user.click(screen.getByRole('button', { name: /^Create initial commit$/ }));
     await waitFor(() => expect(mock.api.initializeRepository).toHaveBeenCalledTimes(1));
 
     // While pending, the same repository's affordances are suppressed:
     // the row toggle and the in-flight action both disable.
-    await waitFor(() =>
-      expect(within(row).getByRole('button', { name: /Create initial commit…/ })).toBeDisabled(),
-    );
-    expect(within(row).getByRole('button', { name: 'Creating…' })).toBeDisabled();
-    await user.click(within(row).getByRole('button', { name: /Create initial commit…/ }));
+    await waitFor(() => expect(offerToggle).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Creating…' })).toBeDisabled();
+    await user.click(offerToggle);
     expect(mock.api.initializeRepository).toHaveBeenCalledTimes(1);
 
-    release(widgetInitializeResult(widget));
+    // The resolution reconciles against a fresh catalog and adopts.
     mock.api.getReadiness.mockResolvedValue(
       snapshotWith([repo('repo-a', repoA), repo('widget', widget)]),
     );
-    // The pending resolution triggers the reconciliation read (via the
-    // refreshCatalog call) and the adoption.
-    await waitFor(() => expect(mock.api.getReadiness).toHaveBeenCalled());
+    release(widgetInitializeResult(widget));
     const adopted = await screen.findByRole('checkbox', { name: /^widget\b/ });
     await waitFor(() => expect(adopted).toBeChecked());
   });
@@ -436,7 +432,6 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     await openCloneView(user);
     await cloneUnborn(user, mock, widget, repo('repo-a', repoA));
 
-    const readsBefore = mock.api.getReadiness.mock.calls.length;
     mock.api.initializeRepository.mockRejectedValue(
       ipcError(
         'initialize_unavailable',
@@ -450,11 +445,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     expect(screen.getByRole('dialog', { name: 'Clone a repository' })).toBeInTheDocument();
     expect(screen.getByText('Succeeded')).toBeVisible();
 
-    // A lost response is reconciled by a fresh authoritative read...
-    await waitFor(() =>
-      expect(mock.api.getReadiness.mock.calls.length).toBeGreaterThan(readsBefore),
-    );
-    // ...and repeated invalidations never repeat the mutation.
+    // Repeated invalidations never repeat the mutation.
     mock.emitAppEvent({ type: 'invalidated', kind: 'clone.updated' });
     mock.emitAppEvent({ type: 'invalidated', kind: 'config.updated' });
     await new Promise((resolve) => setTimeout(resolve, 50));

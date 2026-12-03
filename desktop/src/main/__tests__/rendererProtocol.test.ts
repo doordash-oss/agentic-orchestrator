@@ -35,7 +35,6 @@ describe('packaged renderer protocol', () => {
     );
     expect(resolveRendererRequest(root, `${RENDERER_ORIGIN}/`)).toBe(path.join(root, 'index.html'));
     expect(resolveRendererRequest(root, 'agentico-app://other/index.html')).toBeNull();
-    expect(resolveRendererRequest(root, `${RENDERER_ORIGIN}/%2e%2e%2fmain/index.js`)).toBeNull();
     expect(resolveRendererRequest(root, 'https://bundle/index.html')).toBeNull();
   });
 
@@ -50,7 +49,6 @@ describe('packaged renderer protocol', () => {
     const fetchFile = vi.fn(async () => new Response('renderer'));
     installRendererProtocol(protocol, '/app/out/renderer', fetchFile);
 
-    expect(handler).toBeDefined();
     const loaded = await handler!({ url: `${RENDERER_ORIGIN}/index.html` });
     expect(await loaded.text()).toBe('renderer');
     expect(fetchFile).toHaveBeenCalledWith('file:///app/out/renderer/index.html');

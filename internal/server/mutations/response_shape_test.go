@@ -25,7 +25,6 @@ import (
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/agent"
 	"github.com/doordash-oss/agentic-orchestrator/internal/config"
-	"github.com/doordash-oss/agentic-orchestrator/internal/errcat"
 	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
 	gitadapter "github.com/doordash-oss/agentic-orchestrator/internal/git"
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm"
@@ -36,9 +35,10 @@ import (
 )
 
 // TestMutationTargetSuccessResponsesNameFeatureAndResult pins the success
-// vocabulary the module owns: every method whose response has a result
-// fills it with its exact result string, and names the feature (or, for a
-// child launch, the created child) wherever the response has a feature id.
+// vocabulary the module owns for methods no other test here pins: each
+// fills its result with its exact result string, and names the feature (or,
+// for a child launch, the created child) wherever the response has a feature
+// id.
 func TestMutationTargetSuccessResponsesNameFeatureAndResult(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -71,40 +71,6 @@ func TestMutationTargetSuccessResponsesNameFeatureAndResult(t *testing.T) {
 			}
 			return resp.FeatureID, resp.FeatureID, resp.Result
 		}},
-		{"SetupFeature", resultSetupStarted, func(t *testing.T) (string, string, string) {
-			runtimeDir := t.TempDir()
-			cfg := config.NewDefault()
-			cfg.Repos[testRepoAName] = config.RepoConfig{Path: filepath.Join(runtimeDir, testRepoAName)}
-			store := feature.NewStore(filepath.Join(runtimeDir, "features"))
-			manager := feature.NewManager(store, cfg)
-			worktrees := mocks.NewMockWorktreeOps()
-			worktrees.CreateFn = func(_, featureSlug, repoName, _ string) (string, error) {
-				return filepath.Join(runtimeDir, "worktrees", featureSlug, repoName), nil
-			}
-			manager.Worktrees = worktrees
-			target := newMutationTarget(Deps{Orchestrator: orchestrator.New(orchestrator.Deps{Manager: manager, Store: store}, orchestrator.Hooks{})})
-			f, err := manager.Create("response shape setup", "desc", []string{testRepoAName}, cfg.Defaults.Models, "", "", nil, feature.CreateOptions{
-				QueueSetup: true, Pipeline: feature.PipelineMedium,
-			})
-			if err != nil {
-				t.Fatalf("Create feature: %v", err)
-			}
-			resp, err := target.RunFeatureLifecycle(f.ID, serverruntime.FeatureActionSetup, serverruntime.GuardedFeatureActionRequest{})
-			target.orch.WaitForCycles()
-			if err != nil {
-				t.Fatalf("SetupFeature() error = %v", err)
-			}
-			return resp.FeatureID, f.ID, resp.Result
-		}},
-		{"StartFeature", resultStarted, func(t *testing.T) (string, string, string) {
-			store, manager, f := newMutationTestFeature(t, "response shape start", feature.CreateOptions{Pipeline: feature.PipelineLarge}, feature.StatusCreated, 0)
-			target := newMutationTarget(Deps{Orchestrator: orchestrator.New(orchestrator.Deps{Manager: manager, Store: store}, orchestrator.Hooks{})})
-			resp, err := target.RunFeatureLifecycle(f.ID, serverruntime.FeatureActionStart, serverruntime.GuardedFeatureActionRequest{})
-			if err != nil {
-				t.Fatalf("StartFeature() error = %v", err)
-			}
-			return resp.FeatureID, f.ID, resp.Result
-		}},
 		{"StopFeature", resultStopped, func(t *testing.T) (string, string, string) {
 			store, manager, f := newMutationTestFeature(t, "response shape stop", feature.CreateOptions{Pipeline: feature.PipelineLarge}, feature.StatusCreated, 0)
 			target := newMutationTarget(Deps{Orchestrator: orchestrator.New(orchestrator.Deps{Manager: manager, Store: store}, orchestrator.Hooks{})})
@@ -116,54 +82,6 @@ func TestMutationTargetSuccessResponsesNameFeatureAndResult(t *testing.T) {
 				t.Fatalf("StopFeature() error = %v", err)
 			}
 			return resp.FeatureID, f.ID, resp.Result
-		}},
-		{"RestartFeature", resultRestarted, func(t *testing.T) (string, string, string) {
-			target, f := newResponseShapeImplementTarget(t, "response shape restart", func(ff *feature.Feature) {
-				ff.Status = feature.StatusFailed
-				ff.Run().Failure = &errcat.FailureRecord{Code: errcat.SessionCrashed, Diagnostics: "previous worker died"}
-			})
-			resp, err := target.RestartFeature(f.ID, serverruntime.RestartFeatureRequest{})
-			if err != nil {
-				t.Fatalf("RestartFeature() error = %v", err)
-			}
-			return resp.FeatureID, f.ID, resp.Result
-		}},
-		{"UpdateFeatureConfig", resultUpdated, func(t *testing.T) (string, string, string) {
-			runtimeDir := t.TempDir()
-			configPath := filepath.Join(runtimeDir, "config.yaml")
-			cfg := config.NewDefault()
-			cfg.Repos[testRepoAName] = config.RepoConfig{Path: filepath.Join(runtimeDir, testRepoAName)}
-			if err := config.Save(configPath, cfg); err != nil {
-				t.Fatalf("Save config: %v", err)
-			}
-			store := feature.NewStore(filepath.Join(runtimeDir, "features"))
-			manager := feature.NewManager(store, cfg)
-			f, err := manager.Create("response shape config", "desc", []string{testRepoAName}, cfg.Defaults.Models, "", "", nil, feature.CreateOptions{Pipeline: feature.PipelineMedium})
-			if err != nil {
-				t.Fatalf("Create feature: %v", err)
-			}
-			target := newRESTCreateFeatureTarget(store, manager, cfg, configPath)
-			resp, err := target.UpdateFeatureConfig(f.ID, serverruntime.FeatureConfigMutationRequest{
-				Models:      config.ModelConfig{Implementation: testModelClaudeSonnet},
-				Inquireness: testInquirenessHigh,
-				Pipeline:    feature.PipelineMedium,
-			})
-			if err != nil {
-				t.Fatalf("UpdateFeatureConfig() error = %v", err)
-			}
-			return resp.FeatureID, f.ID, resp.Result
-		}},
-		{"AnswerPermission", resultAnswered, func(t *testing.T) (string, string, string) {
-			sess := newResponseShapePermissionSession()
-			sessions := &mutationTargetSessionManager{sessions: []ports.SessionView{sess}}
-			target := newMutationTarget(Deps{Orchestrator: mutationTargetOrchestrator(sessions), Sessions: sessions})
-			resp, err := target.AnswerPermission(serverruntime.PermissionAnswerRequest{
-				RequestID: testPermRequestID, SessionID: testSessionPermissionID, Decision: "allow_once",
-			})
-			if err != nil {
-				t.Fatalf("AnswerPermission() error = %v", err)
-			}
-			return "", "", resp.Result
 		}},
 		{"AnswerPermission retry_auto_review", resultReviewed, func(t *testing.T) (string, string, string) {
 			sess := &responseShapeRetryReviewSession{mutationTargetSessionView: newResponseShapePermissionSession()}
@@ -178,57 +96,6 @@ func TestMutationTargetSuccessResponsesNameFeatureAndResult(t *testing.T) {
 			}
 			if len(sess.retried) != 1 || sess.retried[0] != testPermRequestID {
 				t.Fatalf("RetryAutomaticReview calls = %v; want %s", sess.retried, testPermRequestID)
-			}
-			return "", "", resp.Result
-		}},
-		{"AnswerAskUser", resultAnswered, func(t *testing.T) (string, string, string) {
-			sess := newMutationTargetSessionView(testSessionAskID, "feat-ask", feature.PhaseInquire)
-			sess.StatusVal = ports.SessionWaitingHelp
-			sess.pending = []*llm.ControlRequestMessage{{
-				Type: wireTypeControlRequest, RequestID: testAskRequestID,
-				Request: llm.ControlRequest{
-					Subtype: wireSubtypeCanUseTool, ToolName: toolNameAskUserQuestion,
-					Input: json.RawMessage(`{"questions":[{"question":"Which DB?"}]}`),
-				},
-			}}
-			sessions := &mutationTargetSessionManager{sessions: []ports.SessionView{sess}}
-			target := newMutationTarget(Deps{Orchestrator: mutationTargetOrchestrator(sessions), Sessions: sessions})
-			resp, err := target.AnswerAskUser(serverruntime.AskUserAnswerRequest{
-				RequestID: testAskRequestID, SessionID: testSessionAskID, Answers: textReplies(map[string]string{"1": "Postgres"}),
-			})
-			if err != nil {
-				t.Fatalf("AnswerAskUser() error = %v", err)
-			}
-			return "", "", resp.Result
-		}},
-		{"SendHelp", resultSent, func(t *testing.T) (string, string, string) {
-			sess := newMutationTargetSessionView(testSessionHelpID, testFeatureHelpID, feature.PhaseImplement)
-			sess.StatusVal = ports.SessionWaitingHelp
-			sessions := &mutationTargetSessionManager{sessions: []ports.SessionView{sess}}
-			target := newMutationTarget(Deps{Orchestrator: mutationTargetOrchestrator(sessions), Sessions: sessions})
-			resp, err := target.SendHelp(serverruntime.HelpAnswerRequest{
-				FeatureID: testFeatureHelpID, SessionID: testSessionHelpID, Message: "Use the existing migration path.",
-			})
-			if err != nil {
-				t.Fatalf("SendHelp() error = %v", err)
-			}
-			return resp.FeatureID, testFeatureHelpID, resp.Result
-		}},
-		{"RuntimeConfig changed", resultUpdated, func(t *testing.T) (string, string, string) {
-			target := newResponseShapeRuntimeConfigTarget(t)
-			resp, err := target.RuntimeConfig(serverruntime.RuntimeConfigMutationRequest{
-				Defaults: serverruntime.RuntimeDefaultsMutation{MaxIterations: 8},
-			})
-			if err != nil {
-				t.Fatalf("RuntimeConfig() error = %v", err)
-			}
-			return "", "", resp.Result
-		}},
-		{"RuntimeConfig unchanged", resultUnchanged, func(t *testing.T) (string, string, string) {
-			target := newResponseShapeRuntimeConfigTarget(t)
-			resp, err := target.RuntimeConfig(serverruntime.RuntimeConfigMutationRequest{})
-			if err != nil {
-				t.Fatalf("RuntimeConfig() error = %v", err)
 			}
 			return "", "", resp.Result
 		}},
@@ -252,18 +119,6 @@ func TestMutationTargetSuccessResponsesNameFeatureAndResult(t *testing.T) {
 			}
 			return resp.FeatureID, f.ID, resp.Result
 		}},
-		{"PublishFeature", resultPublished, func(t *testing.T) (string, string, string) {
-			target, manager, _, f := newPublishActionTarget(t)
-			target.orch.SetPublishRepoFn(func(featureID, repoName string) (string, error) {
-				prURL := "https://github.com/acme/repo-a/pull/12"
-				return prURL, manager.SetRepoPublished(featureID, repoName, prURL)
-			})
-			resp, err := target.PublishFeature(f.ID, serverruntime.PublishFeatureRequest{Repos: []string{testRepoAName}})
-			if err != nil {
-				t.Fatalf("PublishFeature() error = %v", err)
-			}
-			return resp.FeatureID, f.ID, resp.Result
-		}},
 		{"MergeFeature", resultMerged, func(t *testing.T) (string, string, string) {
 			target, featureID := newResponseShapeLocalMergeTarget(t)
 			resp, err := target.RunFeatureLifecycle(featureID, serverruntime.FeatureActionMerge, serverruntime.GuardedFeatureActionRequest{})
@@ -271,39 +126,6 @@ func TestMutationTargetSuccessResponsesNameFeatureAndResult(t *testing.T) {
 				t.Fatalf("MergeFeature() error = %v", err)
 			}
 			return resp.FeatureID, featureID, resp.Result
-		}},
-		{"RewindFeature", resultRewound, func(t *testing.T) (string, string, string) {
-			store, manager, f := newMutationTestFeature(t, "response shape rewind", feature.CreateOptions{Pipeline: feature.PipelineMedium}, feature.StatusCodeReady, feature.PhasePublish)
-			if err := store.Modify(f.ID, func(ff *feature.Feature) error {
-				ff.RepoStates = map[string]*feature.RepoState{testRepoAName: {Touched: true}}
-				return nil
-			}); err != nil {
-				t.Fatalf("prepare feature: %v", err)
-			}
-			target := newMutationTarget(Deps{Orchestrator: orchestrator.New(orchestrator.Deps{Manager: manager, Store: store}, orchestrator.Hooks{})})
-			resp, err := target.RewindFeature(f.ID, serverruntime.RewindFeatureRequest{TargetPhase: phaseNameImplement})
-			if err != nil {
-				t.Fatalf("RewindFeature() error = %v", err)
-			}
-			return resp.FeatureID, f.ID, resp.Result
-		}},
-		{"RetryFeature", resultRetried, func(t *testing.T) (string, string, string) {
-			target, f := newResponseShapeImplementTarget(t, "response shape retry", func(ff *feature.Feature) {
-				ff.Status = feature.StatusFailed
-				ff.MaxIterations = 10
-				ff.Run().Failure = &errcat.FailureRecord{
-					Code: errcat.IterationBudgetExhausted,
-					Context: &errcat.RecordContext{
-						Phase:        &errcat.CodePhase{Name: phaseNameImplement},
-						Repositories: []errcat.CodeRepository{{Name: testRepoAName}},
-					},
-				}
-			})
-			resp, err := target.RunFeatureLifecycle(f.ID, serverruntime.FeatureActionRetry, serverruntime.GuardedFeatureActionRequest{})
-			if err != nil {
-				t.Fatalf("RetryFeature() error = %v", err)
-			}
-			return resp.FeatureID, f.ID, resp.Result
 		}},
 		{"RebaseFeature", resultCreated, func(t *testing.T) (string, string, string) {
 			target, parentID := newResponseShapeRebaseTarget(t)
@@ -319,42 +141,12 @@ func TestMutationTargetSuccessResponsesNameFeatureAndResult(t *testing.T) {
 			}
 			return resp.FeatureID, resp.FeatureID, resp.Result
 		}},
-		{"RefactorFeature", resultCreated, func(t *testing.T) (string, string, string) {
-			target, store, parent := newChildLaunchTarget(t)
-			resp, err := target.RefactorFeature(parent.ID, serverruntime.RefactorFeatureRequest{Name: "Rework auth"})
-			if err != nil {
-				t.Fatalf("RefactorFeature() error = %v", err)
-			}
-			if child, err := store.Load(resp.FeatureID); err != nil || child.Parent == nil || child.Parent.ParentID != parent.ID {
-				t.Fatalf("stored refactor child = %+v, %v", child, err)
-			}
-			return resp.FeatureID, resp.FeatureID, resp.Result
-		}},
-		{"ReviewFeedbackFeature", resultCreated, func(t *testing.T) (string, string, string) {
-			target, store, parent, revision := newReviewFeedbackLaunchTarget(t, nil)
-			resp, err := target.ReviewFeedbackFeature(parent.ID, serverruntime.ReviewFeedbackFeatureRequest{ExpectedRevision: int(revision)})
-			if err != nil {
-				t.Fatalf("ReviewFeedbackFeature() error = %v", err)
-			}
-			if child, err := store.Load(resp.FeatureID); err != nil || child.Parent == nil || child.Parent.ParentID != parent.ID {
-				t.Fatalf("stored feedback child = %+v, %v", child, err)
-			}
-			return resp.FeatureID, resp.FeatureID, resp.Result
-		}},
 		{"MarkDone", resultDone, func(t *testing.T) (string, string, string) {
 			store, manager, f := newMutationTestFeature(t, "response shape done", feature.CreateOptions{}, feature.StatusPublished, feature.PhasePublish)
 			target := newMutationTarget(Deps{Orchestrator: orchestrator.New(orchestrator.Deps{Manager: manager, Store: store}, orchestrator.Hooks{})})
 			resp, err := target.RunFeatureLifecycle(f.ID, serverruntime.FeatureActionMarkDone, serverruntime.GuardedFeatureActionRequest{})
 			if err != nil {
 				t.Fatalf("MarkDone() error = %v", err)
-			}
-			return resp.FeatureID, f.ID, resp.Result
-		}},
-		{"CleanupFeature", resultCleaned, func(t *testing.T) (string, string, string) {
-			target, _, f, _ := newCleanupActionTarget(t)
-			resp, err := target.CleanupFeature(f.ID, serverruntime.CleanupActionRequest{})
-			if err != nil {
-				t.Fatalf("CleanupFeature() error = %v", err)
 			}
 			return resp.FeatureID, f.ID, resp.Result
 		}},
@@ -377,41 +169,6 @@ func TestMutationTargetSuccessResponsesNameFeatureAndResult(t *testing.T) {
 			}
 		})
 	}
-}
-
-// newResponseShapeImplementTarget creates a feature parked in the implement
-// phase with a plan artifact, applies mutate, and returns a target whose
-// orchestrator dispatches implementation to a no-op runner.
-func newResponseShapeImplementTarget(t *testing.T, name string, mutate func(*feature.Feature)) (*mutationTarget, *feature.Feature) {
-	t.Helper()
-	runtimeDir := t.TempDir()
-	cfg := config.NewDefault()
-	cfg.Repos[testRepoAName] = config.RepoConfig{Path: filepath.Join(runtimeDir, testRepoAName)}
-	store := feature.NewStore(filepath.Join(runtimeDir, "features"))
-	manager := feature.NewManager(store, cfg)
-	f, err := manager.Create(name, "desc", []string{testRepoAName}, cfg.Defaults.Models, "", "", nil)
-	if err != nil {
-		t.Fatalf("Create feature: %v", err)
-	}
-	planPath := filepath.Join(runtimeDir, "plan.md")
-	if err := os.WriteFile(planPath, []byte("# Plan\n\n## Tasks\n\n**Repo:** repo-a\n\n- Implement it.\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile plan: %v", err)
-	}
-	if err := store.Modify(f.ID, func(ff *feature.Feature) error {
-		ff.CurrentPhase = feature.PhaseImplement
-		ff.Artifacts = map[string]string{"plan": planPath}
-		mutate(ff)
-		return nil
-	}); err != nil {
-		t.Fatalf("prepare feature: %v", err)
-	}
-	orch := orchestrator.New(orchestrator.Deps{Manager: manager, Store: store}, orchestrator.Hooks{})
-	orch.SetRunMultiRepoImplFn(func(*feature.Feature, string) (chan *agent.OrchestratorResult, error) {
-		ch := make(chan *agent.OrchestratorResult)
-		close(ch)
-		return ch, nil
-	})
-	return newMutationTarget(Deps{Orchestrator: orch}), f
 }
 
 func newResponseShapePermissionSession() *mutationTargetSessionView {
@@ -437,17 +194,6 @@ type responseShapeRetryReviewSession struct {
 func (s *responseShapeRetryReviewSession) RetryAutomaticReview(requestID string) error {
 	s.retried = append(s.retried, requestID)
 	return nil
-}
-
-func newResponseShapeRuntimeConfigTarget(t *testing.T) *mutationTarget {
-	t.Helper()
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	cfg := config.NewDefault()
-	cfg.Defaults.MaxIterations = 3
-	if err := config.Save(configPath, cfg); err != nil {
-		t.Fatalf("Save config: %v", err)
-	}
-	return newMutationTarget(Deps{Config: cfg, ConfigPath: configPath})
 }
 
 // responseShapeRecoveryOperator is a recovery operator whose execution

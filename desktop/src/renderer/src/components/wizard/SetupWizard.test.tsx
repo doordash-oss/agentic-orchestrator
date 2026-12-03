@@ -25,13 +25,12 @@ import {
   readySnapshot,
   unreadySnapshot,
 } from '../../test/agenticoMock';
-import { dispatchMediaChange, matchMediaState } from '../../test/setup';
+import { matchMediaState } from '../../test/setup';
 import { SetupWizard } from './SetupWizard';
 
 beforeEach(() => {
   matchMediaState.darkScheme = true;
   matchMediaState.reducedMotion = false;
-  delete document.documentElement.dataset['theme'];
 });
 
 /** Renders the wizard the way the gate does: snapshot state fed by actions. */
@@ -43,6 +42,10 @@ function Harness({ initial }: { initial: RuntimeReadinessSnapshot }) {
 /** Providers satisfied, models still outstanding. */
 const modelsStep = () =>
   unreadySnapshot({ providers: [{ name: 'claude', installed: true, ready: true }] });
+
+/** The provider list item that names the given provider. */
+const providerRow = (name: string): HTMLElement =>
+  screen.getAllByRole('listitem').find((item) => within(item).queryByText(name) !== null)!;
 
 describe('SetupWizard provider step', () => {
   it('renders server-reported executable, version, and authentication state per provider', async () => {
@@ -131,25 +134,21 @@ describe('SetupWizard provider step', () => {
 
     const row = screen.getByText('claude').closest('li')!;
     expect(within(row).getByText('unreachable')).toBeInTheDocument();
-    expect(within(row).getByText('provider_endpoint_unreachable')).toHaveClass(
-      'error-surface__code',
-    );
+    const warning = within(row).getByRole('status');
+    expect(within(warning).getByText('provider_endpoint_unreachable')).toBeInTheDocument();
+    expect(within(warning).getByText('Provider endpoint unreachable')).toBeInTheDocument();
   });
 
   it('renders each provider issue through a compact ErrorSurface with the code tag', () => {
     installAgenticoMock();
     render(<Harness initial={unreadySnapshot()} />);
 
-    const claudeRow = screen.getByText('claude').closest('li')!;
-    const claudeCode = within(claudeRow).getByText('unauthenticated');
-    expect(claudeCode).toHaveClass('error-surface__code');
-    expect(claudeCode.closest('.error-surface')).toHaveClass('error-surface--compact');
-
-    const codexRow = screen.getByText('codex').closest('li')!;
-    expect(within(codexRow).getByText('missing_executable')).toHaveClass('error-surface__code');
-    // The legacy issue markup is gone.
-    expect(document.querySelector('.provider-row__issue')).toBeNull();
-    expect(document.querySelector('.setup-wizard__code')).toBeNull();
+    expect(
+      within(within(providerRow('claude')).getByRole('alert')).getByText('unauthenticated'),
+    ).toBeInTheDocument();
+    expect(
+      within(within(providerRow('codex')).getByRole('alert')).getByText('missing_executable'),
+    ).toBeInTheDocument();
   });
 
   it('copies the missing-executable install command from the provider surface', async () => {
@@ -204,31 +203,18 @@ describe('SetupWizard cross-cutting a11y and presentation', () => {
     installAgenticoMock();
     render(<Harness initial={unreadySnapshot()} />);
     const track = screen.getByRole('group', { name: 'Setup progress' });
-    const current = track.querySelector('[aria-current="step"]');
-    expect(current).not.toBeNull();
-    expect(current).toHaveClass('phase-rail__segment');
+    expect(within(track).getByRole('listitem', { name: 'Providers, current' })).toHaveAttribute(
+      'aria-current',
+      'step',
+    );
   });
 
-  it('adapts to narrow windows via the viewport hook', async () => {
+  it('pairs the provider status glyph with text and hides the glyph from assistive tech', () => {
     installAgenticoMock();
     render(<Harness initial={unreadySnapshot()} />);
-    const wizard = screen.getByLabelText(/first-launch setup/i);
-    expect(wizard).not.toHaveAttribute('data-narrow');
-    dispatchMediaChange('(max-width: 480px)', true);
-    await waitFor(() => expect(wizard).toHaveAttribute('data-narrow', 'true'));
-  });
-
-  it('renders under both themes with text+icon status cues (never color alone)', () => {
-    installAgenticoMock();
-    for (const theme of ['light', 'dark'] as const) {
-      document.documentElement.dataset['theme'] = theme;
-      const { unmount } = render(<Harness initial={unreadySnapshot()} />);
-      const state = document.querySelector('.provider-row__state');
-      expect(state).not.toBeNull();
-      expect(state!.textContent).toMatch(/needs attention/i);
-      expect(state!.querySelector('[aria-hidden="true"]')).not.toBeNull();
-      unmount();
-    }
+    const claude = providerRow('claude');
+    expect(within(claude).getByText(/needs attention/i)).toBeVisible();
+    expect(within(claude).getByText('✕')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('collapses help text and persists only the presentation preference', async () => {
@@ -274,17 +260,9 @@ describe('SetupWizard cross-cutting a11y and presentation', () => {
       />,
     );
     const banner = screen.getByRole('alert');
-    expect(banner).toHaveClass(
-      'error-surface',
-      'error-surface--compact',
-      'error-surface--blocking',
-    );
-    expect(within(banner).getByText('invalid_configuration')).toHaveClass('error-surface__code');
+    expect(within(banner).getByText('invalid_configuration')).toBeInTheDocument();
     expect(banner).toHaveTextContent('Invalid configuration');
     expect(banner).toHaveTextContent(/config\.yaml is unreadable/i);
     expect(banner).toHaveTextContent(/fix config\.yaml/i);
-    // The legacy banner markup is gone.
-    expect(document.querySelector('.setup-wizard__banner')).toBeNull();
-    expect(document.querySelector('.setup-wizard__error')).toBeNull();
   });
 });

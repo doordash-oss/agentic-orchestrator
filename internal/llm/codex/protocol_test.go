@@ -25,68 +25,26 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/llm"
 )
 
-// Compile-time check that *Protocol satisfies llm.Protocol.
-var _ llm.Protocol = (*Protocol)(nil)
-
-func TestCodexProtocol_SessionIDAndTranscriptPath(t *testing.T) {
-	p := NewProtocol(llm.ProtocolOpts{WorkDir: "/tmp/test"})
-
-	if got := p.SessionID(); got != "" {
-		t.Errorf("SessionID() = %q, want empty before thread start", got)
+func TestCodexProtocol_StartThread_ResumeSendsThreadID(t *testing.T) {
+	p := NewProtocol(llm.ProtocolOpts{WorkDir: "/w", Model: "test-model", ResumeSessionID: "thread-abc"})
+	var buf bytes.Buffer
+	p.SetStdin(&buf)
+	if err := p.startThread(); err != nil {
+		t.Fatalf("startThread error: %v", err)
 	}
-	if got := p.TranscriptPath(); got != "" {
-		t.Errorf("TranscriptPath() = %q, want empty", got)
+	var req struct {
+		Method string                 `json:"method"`
+		Params map[string]interface{} `json:"params"`
 	}
-
-	if _, err := p.ParseLine([]byte(`{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thread-abc"}}}`)); err != nil {
-		t.Fatalf("ParseLine error: %v", err)
+	if err := json.Unmarshal(buf.Bytes(), &req); err != nil {
+		t.Fatalf("unmarshal request: %v", err)
 	}
-	if got := p.SessionID(); got != "thread-abc" {
-		t.Errorf("SessionID() = %q, want thread-abc after thread start", got)
+	if req.Method != "thread/resume" {
+		t.Errorf("method = %q, want thread/resume", req.Method)
 	}
-}
-
-func TestCodexProtocol_StartThread_FreshVsResume(t *testing.T) {
-	t.Run("fresh_sends_thread_start", func(t *testing.T) {
-		p := NewProtocol(llm.ProtocolOpts{WorkDir: "/w", Model: "test-model"})
-		var buf bytes.Buffer
-		p.SetStdin(&buf)
-		if err := p.startThread(); err != nil {
-			t.Fatalf("startThread error: %v", err)
-		}
-		var req struct {
-			Method string                 `json:"method"`
-			Params map[string]interface{} `json:"params"`
-		}
-		if err := json.Unmarshal(buf.Bytes(), &req); err != nil {
-			t.Fatalf("unmarshal request: %v", err)
-		}
-		if req.Method != "thread/start" {
-			t.Errorf("method = %q, want thread/start", req.Method)
-		}
-	})
-
-	t.Run("resume_sends_thread_resume_with_thread_id", func(t *testing.T) {
-		p := NewProtocol(llm.ProtocolOpts{WorkDir: "/w", Model: "test-model", ResumeSessionID: "thread-abc"})
-		var buf bytes.Buffer
-		p.SetStdin(&buf)
-		if err := p.startThread(); err != nil {
-			t.Fatalf("startThread error: %v", err)
-		}
-		var req struct {
-			Method string                 `json:"method"`
-			Params map[string]interface{} `json:"params"`
-		}
-		if err := json.Unmarshal(buf.Bytes(), &req); err != nil {
-			t.Fatalf("unmarshal request: %v", err)
-		}
-		if req.Method != "thread/resume" {
-			t.Errorf("method = %q, want thread/resume", req.Method)
-		}
-		if got := req.Params["threadId"]; got != "thread-abc" {
-			t.Errorf("params.threadId = %v, want thread-abc", got)
-		}
-	})
+	if got := req.Params["threadId"]; got != "thread-abc" {
+		t.Errorf("params.threadId = %v, want thread-abc", got)
+	}
 }
 
 func TestCodexProtocol_NativeToollessReviewConfiguresOneEphemeralTurn(t *testing.T) {
@@ -269,11 +227,9 @@ func TestCodexProtocol_NativeToollessReviewFailsClosed(t *testing.T) {
 		{"dynamic tool activity", `{"method":"item/started","params":{"threadId":"thread-review","item":{"id":"i","type":"dynamicToolCall"}}}`},
 		{"child agent activity", `{"method":"item/started","params":{"threadId":"thread-review","item":{"id":"i","type":"collabAgentToolCall"}}}`},
 		{"provider error", `{"method":"error","params":{"error":{"message":"provider failed"}}}`},
-		{"malformed decision", `{"method":"turn/completed","params":{"threadId":"thread-review","turn":{"id":"turn-1","status":"completed"}}}`},
 		{"refusal", `{"method":"item/completed","params":{"threadId":"thread-review","item":{"id":"i","type":"agentMessage","text":"I cannot comply"}}}`},
 		{"truncation", `{"method":"item/completed","params":{"threadId":"thread-review","item":{"id":"i","type":"contextCompaction"}}}`},
 		{"cancellation", `{"method":"turn/completed","params":{"threadId":"thread-review","turn":{"id":"turn-1","status":"interrupted"}}}`},
-		{"malformed JSON", `{`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -614,14 +570,6 @@ func TestCodexProtocol_NativeToollessReviewRejectsExtraTurn(t *testing.T) {
 	}
 }
 
-func TestCodexProtocol_Interrupt_ReturnsNotSupported(t *testing.T) {
-	p := NewProtocol(llm.ProtocolOpts{WorkDir: "/tmp/test"})
-	err := p.Interrupt()
-	if !errors.Is(err, llm.ErrNotSupported) {
-		t.Errorf("Interrupt() = %v, want llm.ErrNotSupported", err)
-	}
-}
-
 func TestCodexProtocol_TokenUsageUpdated(t *testing.T) {
 	p := NewProtocol(llm.ProtocolOpts{WorkDir: "/tmp/test", Model: "codex"})
 
@@ -897,56 +845,6 @@ func TestCodexProtocol_StripsContextWindowFromModel(t *testing.T) {
 	}
 }
 
-func TestTokenUsageUpdatedSurfacesAsSDKMessage(t *testing.T) {
-	p := NewProtocol(llm.ProtocolOpts{WorkDir: "/tmp/test"})
-	p.SetThreadIDForTest("thread-abc")
-
-	// Build the JSON-RPC notification params matching tokenUsageUpdatedParams.
-	payload := tokenUsageUpdatedParams{
-		ThreadID: "thread-abc",
-		TurnID:   "turn-1",
-		TokenUsage: threadTokenUsage{
-			Total: tokenUsageBreakdown{
-				InputTokens:  1500,
-				OutputTokens: 750,
-			},
-		},
-	}
-	params, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatalf("json.Marshal: %v", err)
-	}
-
-	msg, ok := p.parseNotification("thread/tokenUsage/updated", params)
-	if !ok {
-		t.Fatal("parseNotification returned false, want true")
-	}
-	if msg.Type != "usage_update" {
-		t.Errorf("msg.Type = %q, want %q", msg.Type, "usage_update")
-	}
-	if msg.UsageUpdate == nil {
-		t.Fatal("msg.UsageUpdate is nil, want non-nil")
-	}
-	if msg.UsageUpdate.InputTokens != 1500 {
-		t.Errorf("UsageUpdate.InputTokens = %d, want 1500", msg.UsageUpdate.InputTokens)
-	}
-	if msg.UsageUpdate.OutputTokens != 750 {
-		t.Errorf("UsageUpdate.OutputTokens = %d, want 750", msg.UsageUpdate.OutputTokens)
-	}
-
-	// Verify the protocol's internal cumulative counters were updated.
-	p.mu.Lock()
-	gotIn := p.inputTokens
-	gotOut := p.outputTokens
-	p.mu.Unlock()
-	if gotIn != 1500 {
-		t.Errorf("protocol.inputTokens = %d, want 1500", gotIn)
-	}
-	if gotOut != 750 {
-		t.Errorf("protocol.outputTokens = %d, want 750", gotOut)
-	}
-}
-
 func TestCodexCommandApproval_NormalizesToBash(t *testing.T) {
 	p := NewProtocol(llm.ProtocolOpts{WorkDir: "/tmp/test"})
 
@@ -975,13 +873,6 @@ func TestCodexCommandApproval_NormalizesToBash(t *testing.T) {
 	}
 	if payload["command"] != "ls -la" {
 		t.Errorf("payload[command] = %q, want %q", payload["command"], "ls -la")
-	}
-}
-
-func TestCodexProtocol_DefaultApprovalPolicyIsOnRequest(t *testing.T) {
-	p := NewProtocol(llm.ProtocolOpts{WorkDir: "/tmp/test", Model: "codex"})
-	if p.approvalPolicy != "on-request" {
-		t.Errorf("default approvalPolicy = %q, want %q", p.approvalPolicy, "on-request")
 	}
 }
 

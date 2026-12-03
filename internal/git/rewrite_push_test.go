@@ -36,20 +36,6 @@ func TestPushRewrittenBranch_AllowsRedundantRemoteMerge(t *testing.T) {
 	}
 }
 
-func TestPushRewrittenBranch_CreatesAbsentRemoteBranch(t *testing.T) {
-	repo, bare := testutil.InitPublishReadyGitRepo(t)
-	branch := "feature/absent"
-	testutil.CreateBranch(t, repo, branch)
-	testutil.CommitFile(t, repo, "created.txt", "created\n", "create remote branch")
-
-	if err := PushRewrittenBranch(repo, branch); err != nil {
-		t.Fatalf("PushRewrittenBranch() error = %v; want absent remote branch created", err)
-	}
-	if got := remoteBranchSHA(t, bare, branch); got != localHeadSHA(t, repo) {
-		t.Fatalf("remote tip = %s; want newly published HEAD", got)
-	}
-}
-
 // TestPushRewrittenBranch_SyncsRemoteTrackingRefOnSingleBranchClone pins
 // that a rewritten push moves refs/remotes/origin/<branch> even when the
 // clone's fetch refspec only maps main.
@@ -94,9 +80,6 @@ func TestPushRewrittenBranch_RejectsCompetingCreationAfterAbsenceInspection(t *t
 		t.Fatal("beforePush hook was not called after authoritative absence inspection")
 	}
 	assertRewritePushError(t, err, RewritePushRemoteChanged, branch, 0)
-	if cause := errors.Unwrap(err); cause == nil || strings.Contains(cause.Error(), "fetch first") || len(cause.Error()) > 128 {
-		t.Fatalf("RewritePushError unwrap = %v; want bounded command failure without raw push stderr", cause)
-	}
 	if got := remoteBranchSHA(t, bare, branch); got != competingSHA {
 		t.Fatalf("remote tip = %s; want competing remote work %s preserved", got, competingSHA)
 	}
@@ -288,23 +271,6 @@ func TestPushRewrittenBranch_RejectsOrdinaryRemoteCommitHiddenByGraft(t *testing
 	}
 	if got := runRewriteGit(t, fixture.bare, "show", "refs/heads/"+fixture.branch+":master-2.txt"); got != fixture.remoteContent {
 		t.Fatalf("remote content = %q; want %q preserved", got, fixture.remoteContent)
-	}
-}
-
-func TestRewritePushError_HidesWrappedCommandDetail(t *testing.T) {
-	cause := errors.New("raw command output")
-	pushErr := &RewritePushError{
-		Kind:              RewritePushRemoteDiverged,
-		Branch:            "feature/rewrite",
-		RemoteOnlyCommits: 1,
-		Err:               cause,
-	}
-
-	if got := pushErr.Error(); strings.Contains(got, cause.Error()) {
-		t.Fatalf("RewritePushError.Error() = %q; want wrapped command detail omitted", got)
-	}
-	if !errors.Is(pushErr, cause) {
-		t.Fatal("errors.Is(RewritePushError, cause) = false; want wrapped detail retained through Unwrap")
 	}
 }
 

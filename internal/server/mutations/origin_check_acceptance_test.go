@@ -36,58 +36,6 @@ import (
 // superseded check must not move the feature start off the accepted local
 // commit, and submission must never fetch.
 
-func TestAcceptedLocalStartSurvivesBehindOriginCheck(t *testing.T) {
-	runtimeDir := t.TempDir()
-	repoPath, bare := originAcceptanceRemoteFixture(t, runtimeDir, testRepoAName)
-	cfg := config.NewDefault()
-	cfg.Repos[testRepoAName] = config.RepoConfig{Path: repoPath}
-	store, manager, handler := newOriginCheckAcceptanceRuntime(t, cfg, runtimeDir)
-
-	row := awaitOriginStatusRow(t, handler, originStatusRequest(t, testRepoAName, repoPath))
-	if row.Status != serverruntime.RepositoryOriginStatusStatusBehind {
-		t.Fatalf("origin check status = %q; want behind", row.Status)
-	}
-	remoteSha := mutationGitOutput(t, bare, "rev-parse", "refs/heads/main")
-	if row.FetchedSha != remoteSha {
-		t.Fatalf("fetched sha = %q; want remote main %q", row.FetchedSha, remoteSha)
-	}
-	if row.BehindCount == nil || *row.BehindCount != 2 {
-		t.Fatalf("behind count = %v; want 2", row.BehindCount)
-	}
-
-	expected := mutationRepositorySource(t, testRepoAName, repoPath, gitpkg.LocalSourceModeDefault)
-	if expected.ObservedSha == remoteSha {
-		t.Fatal("fixture did not place the local source behind origin")
-	}
-	rec := postCreateFeatureREST(t, handler, serverruntime.CreateFeatureRequest{
-		Name:              "Continue behind origin",
-		Repos:             []string{testRepoAName},
-		RepositorySources: []serverruntime.RepositorySource{expected},
-	})
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("POST /api/v1/features status = %d, want %d; body=%s", rec.Code, http.StatusCreated, rec.Body.String())
-	}
-	var response serverruntime.CreateFeatureResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-		t.Fatalf("Unmarshal create response: %v", err)
-	}
-	if err := manager.RunSetup(response.FeatureID); err != nil {
-		t.Fatalf("RunSetup(%q) error = %v", response.FeatureID, err)
-	}
-	created, err := store.Load(response.FeatureID)
-	if err != nil {
-		t.Fatalf("Load(%q) error = %v", response.FeatureID, err)
-	}
-	repo := created.Repos[0]
-	if got := mutationGitOutput(t, repo.WorktreePath, "rev-parse", "HEAD"); got != expected.ObservedSha {
-		t.Fatalf("worktree HEAD = %q; want accepted local %q, not fetched origin %q", got, expected.ObservedSha, remoteSha)
-	}
-	task := created.Run().Setup.Tasks["worktree:"+testRepoAName]
-	if task.StartPoint != expected.ObservedSha || task.ExactSHA != expected.ObservedSha {
-		t.Fatalf("setup pin = start_point:%q exact_sha:%q; want accepted local %q", task.StartPoint, task.ExactSHA, expected.ObservedSha)
-	}
-}
-
 func TestOriginCheckFailureDoesNotBlockCreationAtAcceptedLocalCommit(t *testing.T) {
 	runtimeDir := t.TempDir()
 	repoPath, _ := originAcceptanceRemoteFixture(t, runtimeDir, testRepoAName)

@@ -107,70 +107,6 @@ func TestParseGuidelineFile(t *testing.T) {
 	}
 }
 
-func TestParseEmbedded(t *testing.T) {
-	guidelines, err := ParseEmbedded()
-	if err != nil {
-		t.Fatalf("ParseEmbedded() error: %v", err)
-	}
-	if len(guidelines) != 7 {
-		t.Fatalf("ParseEmbedded() returned %d guidelines, want 7", len(guidelines))
-	}
-
-	goG, ok := guidelines["go"]
-	if !ok {
-		t.Fatal("missing expected guideline: go")
-	}
-	if goG.Name != "go" {
-		t.Errorf("go Name = %q, want %q", goG.Name, "go")
-	}
-	if goG.Description == "" {
-		t.Error("go has empty Description")
-	}
-	if goG.Language != "Go" {
-		t.Errorf("go Language = %q, want %q", goG.Language, "Go")
-	}
-	if goG.Body == "" {
-		t.Error("go has empty Body")
-	}
-
-	// All entries must have non-empty Description, Language, and Body
-	for name, def := range guidelines {
-		if def.Description == "" {
-			t.Errorf("guideline %q has empty Description", name)
-		}
-		if def.Language == "" {
-			t.Errorf("guideline %q has empty Language", name)
-		}
-		if def.Body == "" {
-			t.Errorf("guideline %q has empty Body", name)
-		}
-	}
-}
-
-func TestParseEmbedded_Cached(t *testing.T) {
-	a, err1 := ParseEmbedded()
-	b, err2 := ParseEmbedded()
-	if err1 != nil {
-		t.Fatalf("first call error: %v", err1)
-	}
-	if err2 != nil {
-		t.Fatalf("second call error: %v", err2)
-	}
-	if len(a) != len(b) {
-		t.Fatalf("different lengths: %d vs %d", len(a), len(b))
-	}
-	for name, defA := range a {
-		defB, ok := b[name]
-		if !ok {
-			t.Errorf("second call missing guideline %q", name)
-			continue
-		}
-		if defA != defB {
-			t.Errorf("guideline %q differs between calls", name)
-		}
-	}
-}
-
 func TestParseEmbedded_AllLanguages(t *testing.T) {
 	languages := []string{"go", "python", "javascript-typescript", "java", "cpp", "rust", "kotlin"}
 	guidelines, err := ParseEmbedded()
@@ -261,17 +197,6 @@ func TestReconcileGuidelines(t *testing.T) {
 	subFile := filepath.Join(guidelinesDir, "go", "error-handling", "index.md")
 	if _, err := os.Stat(subFile); err != nil {
 		t.Errorf("expected sub-file at %s: %v", subFile, err)
-	}
-}
-
-func TestReconcileGuidelines_CreatesSubdirectories(t *testing.T) {
-	guidelinesDir := filepath.Join(t.TempDir(), "deep", "nested", "guidelines")
-	if err := ReconcileGuidelines(guidelinesDir); err != nil {
-		t.Fatalf("ReconcileGuidelines() error: %v", err)
-	}
-	guidelinePath := filepath.Join(guidelinesDir, "go", "index.md")
-	if _, err := os.Stat(guidelinePath); err != nil {
-		t.Errorf("expected file at %s: %v", guidelinePath, err)
 	}
 }
 

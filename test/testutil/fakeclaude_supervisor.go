@@ -21,11 +21,6 @@ const (
 	// FakeSupervisorPermBash requests a blocking Bash permission and
 	// replies once the control response arrives.
 	FakeSupervisorPermBash = "SUPERVISOR_PERM_BASH"
-	// FakeSupervisorPermEdit requests a blocking Edit permission.
-	FakeSupervisorPermEdit = "SUPERVISOR_PERM_EDIT"
-	// FakeSupervisorPermAgent requests a blocking sub-agent (Task)
-	// permission.
-	FakeSupervisorPermAgent = "SUPERVISOR_PERM_AGENT"
 	// FakeSupervisorPermRead requests a read-only tool the supervisor
 	// handler auto-allows; the request must never surface.
 	FakeSupervisorPermRead = "SUPERVISOR_PERM_READ"
@@ -248,8 +243,6 @@ while IFS= read -r line; do
         *` + FakeSupervisorPartial + `*) mode=hold; partial ;;
         *` + FakeSupervisorStubborn + `*) mode=stubborn ;;
         *` + FakeSupervisorPermBash + `*) mode=wait; request Bash '{"command":"make test"}' ;;
-        *` + FakeSupervisorPermEdit + `*) mode=wait; request Edit '{"file_path":"main.go","old_string":"a","new_string":"b"}' ;;
-        *` + FakeSupervisorPermAgent + `*) mode=wait; request Task '{"description":"explore","prompt":"look around"}' ;;
         *` + FakeSupervisorPermRead + `*) mode=wait; request Read '{"file_path":"README.md"}' ;;
         *` + FakeSupervisorAsk + `*) mode=wait; request AskUserQuestion '{"questions":[{"question":"Which branch?","header":"Branch","options":[{"label":"main","description":"default"},{"label":"dev","description":"work"}],"multiSelect":false}]}' ;;
         *) reply ;;

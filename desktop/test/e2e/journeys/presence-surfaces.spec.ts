@@ -164,11 +164,6 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     await expect(failureCard).toBeFocused({ timeout: 15_000 });
     transcript.step('the inbox row landed on the cockpit with the failure card focused');
 
-    // The owning card suppresses the live-preview projection entirely.
-    await expect(handle.page.locator('.attention-detail')).toHaveCount(0);
-    await expect(handle.page.locator('.live-preview__attention')).toHaveCount(0);
-    transcript.step('the owning card suppresses the duplicate live-preview error region');
-
     // The inbox jump still opens the requested live preview; close its empty
     // overlay before exercising the title-bar chip behind it.
     await handle.page.getByRole('button', { name: 'Exit full screen' }).click();

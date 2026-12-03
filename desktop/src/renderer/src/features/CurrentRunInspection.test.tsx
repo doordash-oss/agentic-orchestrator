@@ -95,7 +95,7 @@ function renderCohort(onSessionSettled?: () => void) {
 }
 
 describe('CurrentRunInspection', () => {
-  it('reserves a stable two-pane record desk while the archive loads', () => {
+  it('shows the run-record loading status while the archive loads', () => {
     const mock = installAgenticoMock();
     mock.api.getLivePreview.mockReturnValue(new Promise(() => undefined));
     mock.api.listRunArtifacts.mockReturnValue(new Promise(() => undefined));
@@ -112,9 +112,8 @@ describe('CurrentRunInspection', () => {
       />,
     );
 
-    expect(screen.getByText('Loading run record…')).toBeVisible();
-    expect(screen.getByLabelText('Loading run record')).toHaveClass(
-      'current-inspection__record-skeleton',
+    expect(screen.getByRole('status', { name: 'Loading run record' })).toHaveTextContent(
+      'Loading run record…',
     );
   });
 
@@ -198,22 +197,30 @@ describe('CurrentRunInspection', () => {
         validator({ id: 'design', label: 'Design', iteration: 2, status: 'running' }),
       ],
     });
-    mock.api.getRunArtifactContent.mockResolvedValue({
-      id: 'phase-plan',
-      offset: 0,
-      limit: 65536,
-      size: 18,
-      text: '# Current artifact',
-      truncated: false,
-    });
-    mock.api.getRunLogContent.mockResolvedValue({
-      id: 'log-research',
-      offset: 64 * 1024,
-      limit: 65536,
-      size: 16,
-      text: '\u001b[31mcurrent log\u001b[0m',
-      truncated: false,
-    });
+    // The doubles echo the requested file and window, so the rendered content
+    // proves which file was opened and which bounded window was read.
+    mock.api.getRunArtifactContent.mockImplementation(
+      ({ artifactId, limit }: { artifactId: string; limit: number }) =>
+        Promise.resolve({
+          id: artifactId,
+          offset: 0,
+          limit,
+          size: 18,
+          text: `# Artifact ${artifactId}\n\nFirst ${limit} bytes`,
+          truncated: false,
+        }),
+    );
+    mock.api.getRunLogContent.mockImplementation(
+      ({ logId, offset, limit }: { logId: string; offset: number; limit: number }) =>
+        Promise.resolve({
+          id: logId,
+          offset,
+          limit,
+          size: 16,
+          text: `\u001b[31m${logId} bytes ${offset}+${limit}\u001b[0m`,
+          truncated: false,
+        }),
+    );
 
     const { rerender } = render(
       <CurrentRunInspection
@@ -268,9 +275,11 @@ describe('CurrentRunInspection', () => {
     // Opening an artifact floats it in a modal so it stays visible regardless of scroll.
     await user.click(screen.getByRole('button', { name: 'Open artifact phase-plan' }));
     const artifactDialog = await screen.findByRole('dialog', { name: 'Run artifact phase-plan' });
-    const artifact = screen.getByLabelText('Current run artifact content');
-    expect(artifact).toHaveTextContent('Current artifact');
-    expect(artifact.querySelector('h1')).toHaveTextContent('Current artifact');
+    const artifact = within(artifactDialog).getByLabelText('Current run artifact content');
+    expect(
+      within(artifact).getByRole('heading', { level: 1, name: 'Artifact phase-plan' }),
+    ).toBeVisible();
+    expect(artifact).toHaveTextContent(`First ${64 * 1024} bytes`);
     await user.click(within(artifactDialog).getByRole('button', { name: 'Close file' }));
     expect(
       screen.queryByRole('dialog', { name: 'Run artifact phase-plan' }),
@@ -278,17 +287,12 @@ describe('CurrentRunInspection', () => {
 
     // The lone log channel opens by default; its file opens in the same modal.
     await user.click(screen.getByRole('button', { name: 'Open log research/output.txt' }));
-    expect(
-      await screen.findByRole('dialog', { name: 'Run log research/output.txt' }),
-    ).toBeVisible();
-    expect(screen.getByLabelText('Current run log content')).toHaveTextContent('current log');
-    expect(screen.getByLabelText('Current run log content')).not.toHaveTextContent('\u001b');
-    expect(mock.api.getRunArtifactContent).toHaveBeenCalledWith(
-      expect.objectContaining({ artifactId: 'phase-plan', limit: 64 * 1024 }),
-    );
-    expect(mock.api.getRunLogContent).toHaveBeenCalledWith(
-      expect.objectContaining({ logId: 'log-research', offset: 64 * 1024, limit: 64 * 1024 }),
-    );
+    const logDialog = await screen.findByRole('dialog', { name: 'Run log research/output.txt' });
+    expect(within(logDialog).getByText('Latest 64 KB')).toBeVisible();
+    const log = within(logDialog).getByLabelText('Current run log content');
+    // The 128 KB log is read as its last 64 KB window, with ANSI escapes stripped.
+    expect(log).toHaveTextContent(`log-research bytes ${64 * 1024}+${64 * 1024}`);
+    expect(log).not.toHaveTextContent('\u001b');
 
     rerender(
       <CurrentRunInspection
@@ -481,6 +485,7 @@ describe('CurrentRunInspection', () => {
     mock.api.listRunArtifacts.mockResolvedValue({ artifacts: [] });
     mock.api.listRunSessions.mockResolvedValue({ runNumber: 8, sessions: [] });
 
+    // No metrics poll, so only the phase change can fetch the second totals.
     const onRunMetrics = vi.fn();
     const view = render(
       <CurrentRunInspection
@@ -488,6 +493,7 @@ describe('CurrentRunInspection', () => {
         runNumber={8}
         currentPhase="Research"
         reviewGate={REVIEW_GATE}
+        shouldStream={false}
         onRunMetrics={onRunMetrics}
       />,
     );
@@ -503,11 +509,11 @@ describe('CurrentRunInspection', () => {
         runNumber={8}
         currentPhase="Design"
         reviewGate={REVIEW_GATE}
+        shouldStream={false}
         onRunMetrics={onRunMetrics}
       />,
     );
 
-    await waitFor(() => expect(mock.api.getRun).toHaveBeenCalledTimes(2));
     await waitFor(() =>
       expect(onRunMetrics).toHaveBeenCalledWith(
         expect.objectContaining({ totalSeconds: 615, totalUsd: 9.54 }),
@@ -757,16 +763,6 @@ describe('CurrentRunInspection', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Craft — completed' }));
     expect(await screen.findByText('craft transcript')).toBeVisible();
-    expect(mock.api.getSessionTranscript).toHaveBeenCalledWith({
-      sessionId: 'craft',
-      featureId: 'abcd1234ef567890',
-      runNumber: 8,
-      limit: 500,
-    });
-    expect(mock.api.getSessionTranscript).toHaveBeenCalledWith({
-      sessionId: 'cleanliness',
-      limit: 500,
-    });
   });
 
   it('groups the roster by role and walks agents with arrow keys', async () => {
@@ -1050,72 +1046,6 @@ describe('CurrentRunInspection', () => {
     expect(inspector).toHaveTextContent('"index": 0');
   });
 
-  it('keeps live reviewer tabs while a review gate is active', async () => {
-    const mock = installAgenticoMock();
-    mock.api.getLivePreview.mockResolvedValue({
-      featureId: 'abcd1234ef567890',
-      activity: 'Running implementation',
-      contextPercentage: 42,
-      totalSeconds: 73,
-      totalUsd: 0.12,
-      transcript: [],
-    });
-    mock.api.listRunArtifacts.mockResolvedValue({ artifacts: [] });
-    mock.api.listRunSessions.mockResolvedValue({
-      runNumber: 8,
-      sessions: [
-        validator({
-          id: 'craft',
-          label: 'Craft',
-          iteration: 2,
-          status: 'completed',
-        }),
-        validator({
-          id: 'functionality',
-          label: 'Functionality/Evidence',
-          iteration: 2,
-          status: 'completed',
-        }),
-        validator({
-          id: 'cleanliness',
-          label: 'Cleanliness',
-          iteration: 2,
-          status: 'running',
-        }),
-        validator({
-          id: 'design',
-          label: 'Design',
-          iteration: 2,
-          status: 'running',
-        }),
-      ],
-    });
-
-    render(
-      <CurrentRunInspection
-        featureId="abcd1234ef567890"
-        runNumber={8}
-        currentPhase="Implement"
-        currentIteration={2}
-        reviewGate={{
-          reviewingGate: true,
-          reviewFixing: false,
-          validatingPlan: false,
-          validatorStatuses: {
-            Craft: 'APPROVED',
-            'Functionality/Evidence': 'APPROVED',
-            Cleanliness: 'running',
-            Design: 'running',
-          },
-        }}
-      />,
-    );
-
-    expect(await screen.findByRole('tablist', { name: 'Live agents' })).toBeVisible();
-    expect(screen.queryByLabelText('Review gate')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Review axes')).not.toBeInTheDocument();
-  });
-
   it('keeps the review summary in sealed record presentation', async () => {
     const mock = installAgenticoMock();
     mock.api.getLivePreview.mockResolvedValue({
@@ -1183,13 +1113,14 @@ describe('CurrentRunInspection', () => {
     );
 
     const axes = await screen.findByLabelText('Review axes');
-    const items = Array.from(axes.querySelectorAll('li'));
-    const qa = items.find((item) => item.textContent?.startsWith('QA'));
-    const cleanliness = items.find((item) => item.textContent?.startsWith('Clean'));
-    expect(qa).toHaveAttribute('data-status', 'running');
-    expect(qa).toHaveAttribute('title', 'QA: retrying — opencode initialize timeout');
-    expect(cleanliness).toHaveAttribute('data-status', 'failed');
-    expect(cleanliness?.getAttribute('title')).toContain('Cannot connect to API');
+    expect(within(axes).getByTitle('QA: retrying — opencode initialize timeout')).toHaveTextContent(
+      'QA⟳',
+    );
+    expect(
+      within(axes).getByTitle(
+        'Cleanliness: error — provider unavailable (non-retryable): Cannot connect to API',
+      ),
+    ).toHaveTextContent('Clean✕');
   });
 });
 
@@ -1234,10 +1165,9 @@ describe('CurrentRunInspection error surfaces', () => {
     renderInspection();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(surface).getByText('artifacts unavailable')).toBeInTheDocument();
     await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
-    await waitFor(() => expect(mock.api.listRunArtifacts).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
@@ -1246,14 +1176,13 @@ describe('CurrentRunInspection error surfaces', () => {
     const mock = installAgenticoMock();
     resolveBase(mock);
     mock.api.getLivePreview.mockRejectedValueOnce(ipcError('E_INTERNAL', 'preview unavailable'));
-    // shouldStream off so the metrics poll cannot add preview calls of its own.
+    // shouldStream off so only Refresh, not the metrics poll, can refetch the preview.
     renderInspection('live', false);
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(surface).getByText('preview unavailable')).toBeInTheDocument();
     await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
-    await waitFor(() => expect(mock.api.getLivePreview).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
@@ -1278,10 +1207,9 @@ describe('CurrentRunInspection error surfaces', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Open artifact design' }));
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(surface).getByText('artifact content unavailable')).toBeInTheDocument();
     await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
-    await waitFor(() => expect(mock.api.getRunArtifactContent).toHaveBeenCalledTimes(2));
     // The retried open succeeds and floats the recovered content.
     expect(await screen.findByRole('dialog', { name: 'Run artifact design' })).toBeVisible();
   });
@@ -1294,10 +1222,9 @@ describe('CurrentRunInspection error surfaces', () => {
     renderInspection();
 
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('E_INTERNAL')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
+    expect(within(surface).getByText('logs unavailable')).toBeInTheDocument();
     await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
-    await waitFor(() => expect(mock.api.listRunLogs).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 });

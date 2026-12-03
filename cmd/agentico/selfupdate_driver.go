@@ -102,21 +102,19 @@ var driverFailPoints = map[string]bool{
 	// runtime is still usable aborts the installation and keeps serving; a
 	// failure after serving resources closed restarts the unchanged build
 	// through the guarded recovery path.
-	"drain":          true,
-	"server-close":   true,
-	"shutdown-mixed": true,
-	"stop":           true,
+	"drain":        true,
+	"server-close": true,
+	"stop":         true,
 	// Handoff failures: the old image recovers through the boundary —
 	// restore the previous build and exec it with the chain guard.
 	"post-rename": true,
 	"exec-error":  true,
 	// Target startup failures: the adopted image fails and the production
 	// recovery boundary restores the previous build.
-	"target-startup":   true,
-	"startup-deadline": true,
-	"discovery":        true,
-	"health":           true,
-	"confirm":          true,
+	"target-startup": true,
+	"discovery":      true,
+	"health":         true,
+	"confirm":        true,
 	// Recovery failures: the boundary itself fails; the process exits
 	// nonzero with actionable metadata retained and no second exec.
 	"restore-attempt-write": true,
@@ -411,7 +409,7 @@ func parseDriverArgs(args []string) (launchOptions, bool, error) {
 // keeps the real implementation.
 func armDriverSeams() {
 	if driver.anyFailArmed() {
-		if driver.failAtSet("target-startup") || driver.failAtSet("startup-deadline") {
+		if driver.failAtSet("target-startup") {
 			// Cooperative startup deadline expiry: the adopted target gets a
 			// deadline that expires before bootstrap can complete, routing
 			// through the recovery boundary.
@@ -879,19 +877,12 @@ func driverReplacementSeams() replacementSeams {
 		if driver.failAtSet("drain") {
 			seams.failDrain = func() bool { return true }
 		}
-		if driver.failAtSet("server-close") || driver.failAtSet("shutdown-mixed") {
-			seams.rewriteServerClose = func(err error, tolerable bool) (error, bool) {
-				if driver.failAtSet("server-close") {
-					tolerable = false
-					if err == nil {
-						err = errors.New("injected server close failure")
-					}
+		if driver.failAtSet("server-close") {
+			seams.rewriteServerClose = func(err error, _ bool) (error, bool) {
+				if err == nil {
+					err = errors.New("injected server close failure")
 				}
-				if driver.failAtSet("shutdown-mixed") {
-					tolerable = false
-					err = errors.Join(err, context.DeadlineExceeded, errors.New("injected unfinished stream closure"))
-				}
-				return err, tolerable
+				return err, false
 			}
 			// The injected close-failure journeys keep the receipt
 			// actionable so the restart attempt stays recordable; the

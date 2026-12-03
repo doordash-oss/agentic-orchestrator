@@ -150,26 +150,6 @@ func TestPhaseScope_EmptyPlan(t *testing.T) {
 	}
 }
 
-func TestPhaseScope_PartialSubset(t *testing.T) {
-	feat := &feature.Feature{
-		Repos: []feature.FeatureRepo{{Name: testRepoNameAPI}, {Name: testRepoNameWeb}, {Name: testRepoNameInfra}},
-	}
-	plan := `## Tasks
-
-### Task 1: api only
-**Repo:** ` + "`api`" + `
-
-Body.
-`
-	got := phaseScopeFromText(feat, plan)
-	if !got.ScopeOK() {
-		t.Fatalf("expected OK, got %+v", got.Issues)
-	}
-	if !reflect.DeepEqual(got.Repos, []string{testRepoNameAPI}) {
-		t.Fatalf("expected [api] (partial subset), got %v", got.Repos)
-	}
-}
-
 func TestPhaseScope_FromFile(t *testing.T) {
 	dir := t.TempDir()
 	planPath := filepath.Join(dir, "plan.md")

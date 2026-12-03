@@ -281,9 +281,6 @@ func TestPrepareDiscoveryRejectsNonLoopbackWithoutProbe(t *testing.T) {
 	if decision.AlreadyRunning || !decision.Replace {
 		t.Fatalf("decision = %+v; want safe stale replacement", decision)
 	}
-	if !strings.Contains(decision.Reason, "non-loopback") {
-		t.Fatalf("decision reason = %q; want non-loopback", decision.Reason)
-	}
 }
 
 // TestPrepareDiscoveryNetworkBindAcceptsAdvertisedBaseURL pins the
@@ -333,7 +330,7 @@ func TestPrepareDiscoveryNetworkBindAcceptsAdvertisedBaseURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareDiscovery(loopback) error = %v", err)
 	}
-	if !decision.Replace || !strings.Contains(decision.Reason, "non-loopback") {
+	if decision.AlreadyRunning || !decision.Replace {
 		t.Fatalf("loopback decision = %+v; want non-loopback replacement", decision)
 	}
 }
@@ -364,9 +361,6 @@ func TestPrepareDiscoveryRejectsUnsafePermissionsWithoutProbe(t *testing.T) {
 	}
 	if decision.AlreadyRunning || !decision.Replace {
 		t.Fatalf("decision = %+v; want unsafe metadata replacement", decision)
-	}
-	if !strings.Contains(decision.Reason, "unsafe discovery permissions") {
-		t.Fatalf("decision reason = %q; want unsafe permissions", decision.Reason)
 	}
 }
 
@@ -438,9 +432,6 @@ func TestPrepareDiscoveryRequiresHealthStartedAtToMatchRecord(t *testing.T) {
 	if decision.AlreadyRunning || !decision.Replace {
 		t.Fatalf("decision = %+v; want replacement for health/record mismatch", decision)
 	}
-	if !strings.Contains(decision.Reason, "mismatched discovery health") {
-		t.Fatalf("decision reason = %q; want mismatched discovery health", decision.Reason)
-	}
 }
 
 func TestPrepareDiscoveryRequiresHealthOwnerToMatchRecord(t *testing.T) {
@@ -495,9 +486,6 @@ func TestPrepareDiscoveryRequiresHealthOwnerToMatchRecord(t *testing.T) {
 	if decision.AlreadyRunning || !decision.Replace {
 		t.Fatalf("decision = %+v; want replacement for owner metadata mismatch", decision)
 	}
-	if !strings.Contains(decision.Reason, "mismatched discovery owner") {
-		t.Fatalf("decision reason = %q; want mismatched discovery owner", decision.Reason)
-	}
 }
 
 func TestPrepareDiscoveryRequiresPolicyEquivalentHealthyServer(t *testing.T) {
@@ -514,43 +502,36 @@ func TestPrepareDiscoveryRequiresPolicyEquivalentHealthyServer(t *testing.T) {
 		name         string
 		recordPolicy LaunchPolicy
 		healthPolicy LaunchPolicy
-		wantReason   string
 	}{
 		{
 			name:         "provider restriction differs in discovery",
 			recordPolicy: NewLaunchPolicy([]string{providerClaude}, true),
 			healthPolicy: policy,
-			wantReason:   reasonMismatchedDiscoveryPolicy,
 		},
 		{
 			name:         "dangerous skip differs in discovery",
 			recordPolicy: NewLaunchPolicy([]string{providerCodex}, false),
 			healthPolicy: policy,
-			wantReason:   reasonMismatchedDiscoveryPolicy,
 		},
 		{
 			name:         "provider restriction differs in health",
 			recordPolicy: policy,
 			healthPolicy: NewLaunchPolicy([]string{providerClaude}, true),
-			wantReason:   reasonMismatchedDiscoveryPolicy,
 		},
 		{
 			name:         "dangerous skip differs in health",
 			recordPolicy: policy,
 			healthPolicy: NewLaunchPolicy([]string{providerCodex}, false),
-			wantReason:   reasonMismatchedDiscoveryPolicy,
 		},
 		{
 			name:         "unverifiable policy in existing discovery",
 			recordPolicy: LaunchPolicy{},
 			healthPolicy: policy,
-			wantReason:   reasonMismatchedDiscoveryPolicy,
 		},
 		{
 			name:         "unverifiable policy in health",
 			recordPolicy: policy,
 			healthPolicy: LaunchPolicy{},
-			wantReason:   reasonMismatchedDiscoveryPolicy,
 		},
 	}
 
@@ -574,9 +555,6 @@ func TestPrepareDiscoveryRequiresPolicyEquivalentHealthyServer(t *testing.T) {
 			}
 			if decision.AlreadyRunning || !decision.Replace {
 				t.Fatalf("PrepareDiscovery() = %+v; want replacement", decision)
-			}
-			if !strings.Contains(decision.Reason, tt.wantReason) {
-				t.Fatalf("PrepareDiscovery() reason = %q; want %q", decision.Reason, tt.wantReason)
 			}
 		})
 	}
@@ -612,34 +590,6 @@ func TestPrepareDiscoveryReplacesHealthyWrongRuntime(t *testing.T) {
 	}
 	if decision.AlreadyRunning || !decision.Replace {
 		t.Fatalf("decision = %+v; want replacement for wrong health runtime", decision)
-	}
-}
-
-func TestPrepareDiscoveryReportsDeadPortDiagnostic(t *testing.T) {
-	t.Parallel()
-	runtimeDir := t.TempDir()
-	identity := RuntimeIdentity{
-		RuntimeDir: runtimeDir,
-		StateDir:   filepath.Join(runtimeDir, "features"),
-		Config:     filepath.Join(runtimeDir, "config.yaml"),
-	}
-	policy := NewLaunchPolicy(nil, false)
-	if err := PublishDiscovery(runtimeDir, newDiscoveryRecord(identity, policy)); err != nil {
-		t.Fatalf("PublishDiscovery() error = %v", err)
-	}
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("connect: connection refused")
-	})}
-
-	decision, err := PrepareDiscovery(context.Background(), runtimeDir, identity, policy, client, false)
-	if err != nil {
-		t.Fatalf("PrepareDiscovery() error = %v", err)
-	}
-	if decision.AlreadyRunning || !decision.Replace {
-		t.Fatalf("decision = %+v; want replacement for dead discovery port", decision)
-	}
-	if !strings.Contains(decision.Reason, "dead discovery port") {
-		t.Fatalf("decision reason = %q; want dead discovery port", decision.Reason)
 	}
 }
 

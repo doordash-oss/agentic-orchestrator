@@ -27,13 +27,11 @@ import (
 func GenerateIDForTest() string { return generateID() }
 
 // StoreSaveHook is a test-only hook that, when set, causes saveUnlocked to
-// fail on the Nth call (optionally only for a specific feature ID). This
-// lets external tests exercise error paths in paired config updates without
-// modifying the file system.
+// fail on the Nth call. This lets external tests exercise error paths in
+// paired config updates without modifying the file system.
 type StoreSaveHook struct {
-	FailOnFeatureID string
-	FailOnCall      int
-	currentCall     int
+	FailOnCall  int
+	currentCall int
 }
 
 // SetSaveHook installs a test-only save interceptor on the Store.
@@ -41,9 +39,7 @@ func (s *Store) SetSaveHook(h *StoreSaveHook) {
 	s.SetSaveInterceptor(func(f *Feature) error {
 		h.currentCall++
 		if h.FailOnCall > 0 && h.currentCall == h.FailOnCall {
-			if h.FailOnFeatureID == "" || h.FailOnFeatureID == f.ID {
-				return fmt.Errorf("test-injected save failure on call %d for %s", h.currentCall, f.ID)
-			}
+			return fmt.Errorf("test-injected save failure on call %d for %s", h.currentCall, f.ID)
 		}
 		return nil
 	})

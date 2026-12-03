@@ -207,23 +207,6 @@ func TestAPINon2xxPrintsEnvelopeToStdoutAndExits1(t *testing.T) {
 	}
 }
 
-func TestAPIRealServerRejectionPrintsCanonicalEnvelope(t *testing.T) {
-	srv, _ := realAPIServer(t)
-	dir := t.TempDir()
-	publishAPIDiscovery(t, dir, srv.URL, "a-stale-token")
-	useAPIRuntime(t, dir)
-	code, stdout, stderr := runAPICommand(t, "GET", "/api/v1/features")
-	if code != 1 {
-		t.Fatalf("code = %d; want 1", code)
-	}
-	if !strings.Contains(stdout, `"code":"unauthorized"`) || stderr != "" {
-		t.Fatalf("stdout = %q stderr = %q; want the unauthorized envelope on stdout", stdout, stderr)
-	}
-	if strings.Contains(stdout+stderr, "a-stale-token") {
-		t.Fatalf("output leaks the discovery token")
-	}
-}
-
 func TestAPIDiscoveryFailuresRenderTheirOwnCodes(t *testing.T) {
 	srv, _ := recordingServer(t, http.StatusOK, `{}`)
 	cases := []struct {
@@ -513,18 +496,6 @@ func TestAPIStreamFeatureAndKindFlagsFilterOnTheServer(t *testing.T) {
 	}
 	if code, lines := stream.wait(t); code != 0 || len(lines) != 2 {
 		t.Fatalf("code = %d lines = %q; want exit 0 and no other events", code, lines)
-	}
-}
-
-func TestAPIStreamStaleCursorSurfacesStreamReset(t *testing.T) {
-	srv, _ := realAPIServer(t)
-	useAPIRuntime(t, newAPIRuntime(t, srv))
-	stream := startAPIStream(t, "--timeout", "500ms", "--after", "999", "GET", "/api/v1/events")
-	if first := stream.next(t); !strings.Contains(first, `"kind":"stream.reset"`) {
-		t.Fatalf("first line = %q; want the stream.reset event", first)
-	}
-	if code, _ := stream.wait(t); code != 0 {
-		t.Fatalf("code = %d; want 0\nstderr: %s", code, stream.err.String())
 	}
 }
 

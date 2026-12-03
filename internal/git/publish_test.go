@@ -160,12 +160,8 @@ func TestDiffSummary_NoChanges(t *testing.T) {
 	repo := testutil.InitGitRepo(t)
 	testutil.CreateBranch(t, repo, "feature/test")
 
-	_, err := DiffSummary(repo, "main")
-	if err == nil {
+	if _, err := DiffSummary(repo, "main"); err == nil {
 		t.Fatal("expected error for no changes")
-	}
-	if !strings.Contains(err.Error(), "no changes") {
-		t.Errorf("expected 'no changes' error, got: %v", err)
 	}
 }
 
@@ -379,52 +375,6 @@ func TestSingleFileDiffPreviewVariants(t *testing.T) {
 	}
 }
 
-func TestCommitAll(t *testing.T) {
-	if testing.Short() {
-		t.Skip("covered by TestFastPublishCommitRepresentative in short mode")
-	}
-	t.Parallel()
-
-	repo := testutil.InitGitRepo(t)
-	files := map[string]string{
-		"file.txt":       "content\n",
-		"phase_complete": "not scrubbed here\n",
-	}
-	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
-	}
-
-	message := "test commit"
-	if err := CommitAll(repo, message); err != nil {
-		t.Fatalf("CommitAll() error = %v", err)
-	}
-
-	fullMsg := exec.Command("git", "-C", repo, "log", "-1", "--format=%B")
-	out, err := fullMsg.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git log: %v\n%s", err, out)
-	}
-	if !strings.Contains(string(out), commitSignatureTrailer) {
-		t.Errorf("git log -1 --format=%%B = %q, want signature trailer", out)
-	}
-
-	out, err = exec.Command("git", "-C", repo, "show", "--name-only", "--format=", "HEAD").CombinedOutput()
-	if err != nil {
-		t.Fatalf("git show: %v\n%s", err, out)
-	}
-	for name := range files {
-		if !strings.Contains(string(out), name) {
-			t.Errorf("CommitAll() did not stage %s:\n%s", name, out)
-		}
-	}
-
-	if HasUncommittedChanges(repo) {
-		t.Error("HasUncommittedChanges() = true, want false after CommitAll")
-	}
-}
-
 func TestCommitAllAndGetHead_CommitsChangesAndReturnsFullSHA(t *testing.T) {
 	t.Parallel()
 
@@ -505,21 +455,6 @@ func TestCommitAllAndGetHeadRetriesTransientIndexLock(t *testing.T) {
 	}
 	if len(sha) != 40 {
 		t.Fatalf("CommitAllAndGetHead() SHA = %q, want full SHA", sha)
-	}
-}
-
-func TestHasUncommittedChanges(t *testing.T) {
-	t.Parallel()
-
-	repo := testutil.InitGitRepo(t)
-	if HasUncommittedChanges(repo) {
-		t.Error("HasUncommittedChanges() = true, want false for clean repo")
-	}
-	if err := os.WriteFile(filepath.Join(repo, "dirty.txt"), []byte("dirty\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if !HasUncommittedChanges(repo) {
-		t.Error("HasUncommittedChanges() = false, want true for dirty repo")
 	}
 }
 

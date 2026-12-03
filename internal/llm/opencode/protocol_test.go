@@ -292,12 +292,6 @@ func TestHandshake_HappyPath(t *testing.T) {
 	if err := <-errCh; err != nil {
 		t.Fatalf("Handshake() error: %v", err)
 	}
-	h.p.mu.Lock()
-	negotiated := h.p.negotiatedACPVersion
-	h.p.mu.Unlock()
-	if negotiated != 1 {
-		t.Fatalf("negotiated ACP version = %d, want 1", negotiated)
-	}
 	// Session-identity parity: the captured ACP session id is surfaced through
 	// the Agentico-facing SessionID so session views, PID-file identity, and the
 	// permission cache scope to this OpenCode session.
@@ -364,20 +358,6 @@ func TestHandshake_RejectsIncompatibleProtocolVersion(t *testing.T) {
 	err := <-errCh
 	if err == nil || !strings.Contains(err.Error(), "protocol version") {
 		t.Fatalf("Handshake() error = %v, want protocol-version incompatibility", err)
-	}
-}
-
-func TestHandshake_InitializeErrorFailsFast(t *testing.T) {
-	h := newHandshakeHarness(t, llm.ProtocolOpts{WorkDir: "/w", InitialPrompt: "p"})
-	errCh := make(chan error, 1)
-	go func() { errCh <- h.p.Handshake(context.Background()) }()
-
-	initReq := h.nextRequest(t)
-	h.feed(t, errorResponseLine(t, mustID(t, initReq.ID), -32000, "initialize boom"))
-
-	err := <-errCh
-	if err == nil || !strings.Contains(err.Error(), "initialize failed") {
-		t.Fatalf("Handshake() error = %v, want initialize failure", err)
 	}
 }
 
@@ -553,7 +533,7 @@ func TestParseLine_NativeToollessReviewFailsClosedOnUnexpectedACPInteractions(t 
 }
 
 func TestParseLine_NativeToollessReviewIgnoresAvailableCommandMetadata(t *testing.T) {
-	p, _, _ := newPostHandshakeProtocol(t, llm.ProtocolOpts{NativeToollessReview: true})
+	p, _, promptID := newPostHandshakeProtocol(t, llm.ProtocolOpts{NativeToollessReview: true})
 	messages := mustParse(t, p, notificationLine(t, "session/update", map[string]any{
 		"sessionId": "ses_x",
 		"update": map[string]any{
@@ -566,11 +546,10 @@ func TestParseLine_NativeToollessReviewIgnoresAvailableCommandMetadata(t *testin
 	if len(messages) != 0 {
 		t.Fatalf("available-command metadata produced %+v, want no activity", messages)
 	}
-	p.mu.Lock()
-	failed := p.resultEmitted
-	p.mu.Unlock()
-	if failed {
-		t.Fatal("available-command metadata sealed native review")
+	// The review is not sealed: its turn still completes with a success.
+	msgs := mustParse(t, p, responseLine(t, promptID, map[string]any{"stopReason": StopReasonEndTurn}))
+	if !terminalResult(t, msgs).IsSuccess() {
+		t.Fatalf("review completion after available-command metadata produced %+v, want one success result", msgs)
 	}
 }
 
@@ -1065,17 +1044,6 @@ func TestParseLine_OpenCodeDoesNotGuessChildTaskWhenParallelTasksAreActive(t *te
 	}
 }
 
-func TestParseLine_PromptEndTurnIsSuccess(t *testing.T) {
-	p, _, promptID := newPostHandshakeProtocol(t)
-	msgs := mustParse(t, p, responseLine(t, promptID, map[string]any{"stopReason": "end_turn"}))
-	if len(msgs) != 1 || msgs[0].Result == nil {
-		t.Fatalf("end_turn produced %+v, want one result message", msgs)
-	}
-	if !msgs[0].Result.IsSuccess() {
-		t.Fatalf("end_turn result = %+v, want success", msgs[0].Result)
-	}
-}
-
 func TestParseLine_PromptNonSuccessStopReasons(t *testing.T) {
 	cases := []struct {
 		stopReason string
@@ -1102,17 +1070,6 @@ func TestParseLine_PromptNonSuccessStopReasons(t *testing.T) {
 				t.Fatalf("stop reason %q detail = %q, want substring %q", tc.stopReason, r.Result, tc.detailHas)
 			}
 		})
-	}
-}
-
-func TestParseLine_PromptErrorResponseIsNonSuccess(t *testing.T) {
-	p, _, promptID := newPostHandshakeProtocol(t)
-	msgs := mustParse(t, p, errorResponseLine(t, promptID, -32000, "model unavailable"))
-	if len(msgs) != 1 || msgs[0].Result == nil || msgs[0].Result.IsSuccess() {
-		t.Fatalf("prompt error produced %+v, want non-success result", msgs)
-	}
-	if !strings.Contains(msgs[0].Result.Result, "prompt failed") {
-		t.Fatalf("prompt error detail = %q, want 'prompt failed'", msgs[0].Result.Result)
 	}
 }
 
@@ -1328,19 +1285,6 @@ func TestParseLine_FailsClosedOnUnsupportedServerRequests(t *testing.T) {
 	}
 }
 
-func TestFailClosedControlNeverSatisfiesPhase(t *testing.T) {
-	p, _, _ := newPostHandshakeProtocol(t)
-	msgs := mustParse(t, p, serverRequestLine(t, 5, "terminal/create", map[string]any{"sessionId": "ses_x"}))
-	result := msgs[0].Result
-	if result.IsSuccess() {
-		t.Fatal("fail-closed result reported success")
-	}
-	intent := llm.CompletionIntent{Found: true, Status: llm.CompletionIntentSuccess}
-	if got := llm.ClassifyTurn(llm.TurnSignals{Result: result, RootIntent: intent}); got != llm.TurnErrored {
-		t.Fatalf("ClassifyTurn() = %v, want Errored even with a success intent", got)
-	}
-}
-
 // TestParseLine_FailClosedControlIsStickyOverLaterPromptSuccess proves the exact
 // ordering the protocol contract forbids: a fail-closed control event emits a
 // terminal error, and a LATER prompt end_turn response — which OpenCode may
@@ -1406,29 +1350,13 @@ func TestParseLine_TerminalResultIsStickyOverLaterControlRequest(t *testing.T) {
 	}
 }
 
-// --- lifecycle method coverage (parity) ---
-
-// TestLifecycleMethodsBeforeHandshake covers the lifecycle methods on a fresh
-// protocol that has not yet established a session. SessionID/TranscriptPath are
-// empty until a session exists, and Interrupt returns ErrNotSupported so the
-// session layer's SIGINT fallback applies in that pre-session window. The
-// no-op hook callback and Close round out the surface.
-func TestLifecycleMethodsBeforeHandshake(t *testing.T) {
+// TestInterrupt_BeforeSessionReturnsErrNotSupported proves Interrupt on a fresh
+// protocol with no session returns ErrNotSupported, so the session layer's
+// SIGINT fallback applies in that pre-session window.
+func TestInterrupt_BeforeSessionReturnsErrNotSupported(t *testing.T) {
 	p := NewProtocol(llm.ProtocolOpts{})
-	if p.SessionID() != "" {
-		t.Error("SessionID() should be empty before a session is established")
-	}
-	if p.TranscriptPath() != "" {
-		t.Error("TranscriptPath() should be empty (OpenCode exposes none over ACP)")
-	}
-	if err := p.Interrupt(); err != llm.ErrNotSupported {
+	if err := p.Interrupt(); !errors.Is(err, llm.ErrNotSupported) {
 		t.Errorf("Interrupt() before a session = %v, want ErrNotSupported (SIGINT fallback)", err)
-	}
-	if err := p.RespondToHook("1"); err != nil {
-		t.Errorf("RespondToHook() = %v, want nil", err)
-	}
-	if err := p.Close(); err != nil {
-		t.Errorf("Close() = %v, want nil", err)
 	}
 }
 

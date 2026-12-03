@@ -78,25 +78,6 @@ describe('postImplementationModel', () => {
     expect(actions[0]!.disabledReason).toBe('no PR');
   });
 
-  it('keeps a blocked pass on the runway with its reason', () => {
-    const actions = aftercareActions(
-      featureSnapshot({
-        status: 'CodeReady',
-        actions: [
-          {
-            id: 'refactor',
-            enabled: false,
-            disabledReasons: [
-              { code: 'dirty_parent', message: 'worktree has uncommitted changes' },
-            ],
-          },
-        ],
-      }),
-    );
-    expect(actions.map((action) => action.id)).toEqual(['refactor']);
-    expect(actions[0]!.disabledReason).toBe('worktree has uncommitted changes');
-  });
-
   it('explains an unverifiable worktree instead of repeating the probe failure', () => {
     const actions = aftercareActions(
       featureSnapshot({

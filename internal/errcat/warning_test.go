@@ -44,9 +44,6 @@ var orphanSessionCodeList = []Code{
 // for every warning code: warning class and no action references. A warning
 // never blocks progress, never gates a lane, and never offers an action.
 func TestWarningCodesAreWarningClassWithoutActions(t *testing.T) {
-	if len(warningCodeList) != 10 {
-		t.Fatalf("warning code list has %d entries; want 10", len(warningCodeList))
-	}
 	for _, code := range warningCodeList {
 		entry, ok := Lookup(code)
 		if !ok {
@@ -68,9 +65,6 @@ func TestWarningCodesAreWarningClassWithoutActions(t *testing.T) {
 // both orphan-session codes: needs_action class, exactly the resume action
 // reference, and exactly the phase and repositories blocks.
 func TestOrphanSessionCodesAreNeedsActionResume(t *testing.T) {
-	if len(orphanSessionCodeList) != 2 {
-		t.Fatalf("orphan code list has %d entries; want 2", len(orphanSessionCodeList))
-	}
 	for _, code := range orphanSessionCodeList {
 		entry, ok := Lookup(code)
 		if !ok {

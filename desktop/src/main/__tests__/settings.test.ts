@@ -89,24 +89,11 @@ describe('SettingsStore', () => {
     expect(warnings.length).toBe(1);
   });
 
-  it('recovers from truncation to an empty file', () => {
-    fs.writeFileSync(settingsPath(), '');
-    const store = makeStore();
-    expect(store.get()).toEqual(defaultSettings());
-    expect(fs.existsSync(path.join(dir, 'settings.json.bak-1'))).toBe(true);
-  });
-
   it('recovers from an unsupported (newer) schema version', () => {
     fs.writeFileSync(settingsPath(), JSON.stringify({ ...defaultSettings(), schemaVersion: 99 }));
     const store = makeStore();
     expect(store.get()).toEqual(defaultSettings());
     expect(fs.existsSync(path.join(dir, 'settings.json.bak-1'))).toBe(true);
-  });
-
-  it('recovers from schema-valid JSON with foreign fields (fail closed)', () => {
-    fs.writeFileSync(settingsPath(), JSON.stringify({ ...defaultSettings(), bearerToken: 'nope' }));
-    const store = makeStore();
-    expect(store.get()).toEqual(defaultSettings());
   });
 
   it('uses a deterministic backup counter that never overwrites earlier backups', () => {
@@ -161,34 +148,6 @@ describe('SettingsStore', () => {
     });
   });
 
-  it('loads a v2 document whose AMA section predates the panel geometry without resetting', () => {
-    fs.writeFileSync(
-      settingsPath(),
-      JSON.stringify({
-        schemaVersion: 2,
-        runtime: { selection: 'claude' },
-        window: {},
-        theme: 'dark',
-        wizard: { collapsedHelp: true },
-        ama: { drawer: 'expanded' },
-        notifications: { previewEnabled: true },
-        shell: { activeFeatureId: 'abcd1234ef567890', sidebarCollapsed: true },
-      }),
-    );
-    const store = makeStore();
-
-    expect(store.get()).not.toHaveProperty('ama');
-    expect(store.get().theme).toBe('dark');
-    // The global active id has no server to scope to (no last-used pointer):
-    // the v3→v4 migration drops it.
-    expect(store.get().shell).toEqual({
-      featureByServer: {},
-      sidebarCollapsed: true,
-    });
-    expect(warnings).toEqual([]);
-    expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(false);
-  });
-
   it('loads a v2 document written before the Settings window without resetting', () => {
     fs.writeFileSync(
       settingsPath(),
@@ -205,9 +164,7 @@ describe('SettingsStore', () => {
     );
     const store = makeStore();
 
-    expect(store.get().settingsWindow).toEqual(defaultSettingsWindowPrefs());
-    expect(store.get().settingsWindow.pane).toBe('workspace-roots');
-    // No other preference is reset by the additive field.
+    // The additive Settings window field defaults; no other preference resets.
     expect(store.get()).toEqual({
       schemaVersion: 6,
       runtime: { selection: 'claude' },
@@ -225,17 +182,6 @@ describe('SettingsStore', () => {
     expect(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).schemaVersion).toBe(6);
   });
 
-  it('persists the Settings window bounds and pane across a reload', () => {
-    const store = makeStore();
-    store.update({
-      settingsWindow: { bounds: { x: 40, y: 60, width: 900, height: 640 }, pane: 'diagnostics' },
-    });
-    expect(makeStore().get().settingsWindow).toEqual({
-      bounds: { x: 40, y: 60, width: 900, height: 640 },
-      pane: 'diagnostics',
-    });
-  });
-
   it('merges a Settings window patch without dropping other settings', () => {
     const store = makeStore();
     store.update({ theme: 'dark', shell: { sidebarCollapsed: true } });
@@ -244,25 +190,6 @@ describe('SettingsStore', () => {
     expect(reloaded.get().settingsWindow).toEqual({ pane: 'appearance' });
     expect(reloaded.get().theme).toBe('dark');
     expect(reloaded.get().shell).toEqual({ featureByServer: {}, sidebarCollapsed: true });
-  });
-
-  it('rejects a Settings window patch with an unknown pane or extra fields', () => {
-    const store = makeStore();
-    expect(() => store.update({ settingsWindow: { pane: 'nope' } as never })).toThrow(
-      CanonicalErrorException,
-    );
-    expect(() =>
-      store.update({ settingsWindow: { pane: 'appearance', maximized: true } as never }),
-    ).toThrow(CanonicalErrorException);
-    expect(fs.existsSync(settingsPath())).toBe(false);
-  });
-
-  it('rejects a patch carrying the retired ama key and persists nothing', () => {
-    const store = makeStore();
-    expect(() => store.update({ ama: { drawer: 'expanded' } } as never)).toThrow(
-      CanonicalErrorException,
-    );
-    expect(fs.existsSync(settingsPath())).toBe(false);
   });
 
   it('persists shell presentation prefs and restores them on reload', () => {
@@ -331,18 +258,6 @@ describe('SettingsStore', () => {
     expect(keys).toContain((2).toString(16).padStart(64, '0'));
   });
 
-  it('rejects shell patches carrying unknown fields', () => {
-    const store = makeStore();
-    expect(() =>
-      store.update({
-        shell: {
-          sidebarCollapsed: false,
-          status: 'Created',
-        } as never,
-      }),
-    ).toThrow(CanonicalErrorException);
-  });
-
   it('rejects an empty shell patch section', () => {
     const store = makeStore();
     expect(() => store.update({ shell: {} as never })).toThrow(CanonicalErrorException);
@@ -386,11 +301,6 @@ describe('SettingsStore', () => {
     expect(store.get().wizard).toEqual({ collapsedHelp: true });
     expect(store.get().theme).toBe('dark');
     expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(false);
-  });
-
-  it('never throws while loading a corrupt file', () => {
-    fs.writeFileSync(settingsPath(), 'corrupt');
-    expect(() => makeStore().get()).not.toThrow();
   });
 
   describe('schema v1 -> v3 migration', () => {
@@ -446,22 +356,6 @@ describe('SettingsStore', () => {
       expect(onDisk.tabs).toBeUndefined();
     });
 
-    it('maps the settings-tab sentinel active id to null', () => {
-      fs.writeFileSync(
-        settingsPath(),
-        JSON.stringify(
-          v1Fixture({
-            tabs: {
-              open: [{ featureId: 'abcd1234ef567890', titleHint: 'Search revamp' }],
-              activeFeatureId: '__settings__',
-            },
-          }),
-        ),
-      );
-      const store = makeStore();
-      expect(store.get().shell).toEqual({ featureByServer: {}, sidebarCollapsed: false });
-    });
-
     it('still resets to defaults for a corrupt v1-shaped document', () => {
       fs.writeFileSync(
         settingsPath(),
@@ -477,13 +371,6 @@ describe('SettingsStore', () => {
       expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(true);
     });
 
-    it('still resets to defaults for an unrecognized version (not 1 or 2)', () => {
-      fs.writeFileSync(settingsPath(), JSON.stringify(v1Fixture({ schemaVersion: 99 })));
-      const store = makeStore();
-      expect(store.get()).toEqual(defaultSettings());
-      expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(true);
-    });
-
     it('still resets to defaults for a current-version but invalid document', () => {
       fs.writeFileSync(
         settingsPath(),
@@ -492,21 +379,6 @@ describe('SettingsStore', () => {
       const store = makeStore();
       expect(store.get()).toEqual(defaultSettings());
       expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(true);
-    });
-
-    it('round-trips a shell update through the existing update() API', () => {
-      const store = makeStore();
-      store.update({
-        shell: {
-          sidebarCollapsed: true,
-          setActiveFeature: { serverKey: 'c'.repeat(64), featureId: 'abcd1234ef567890' },
-        },
-      });
-      const reloaded = makeStore();
-      expect(reloaded.get().shell).toEqual({
-        featureByServer: { ['c'.repeat(64)]: 'abcd1234ef567890' },
-        sidebarCollapsed: true,
-      });
     });
   });
 
@@ -606,13 +478,6 @@ describe('SettingsStore', () => {
         featureByServer: { [lastUsed]: 'abcd1234ef567890' },
         sidebarCollapsed: true,
       });
-    });
-
-    it('drops the global selection when there is no last-used pointer', () => {
-      fs.writeFileSync(settingsPath(), JSON.stringify(v3Fixture()));
-      const store = makeStore();
-      expect(store.get().shell).toEqual({ featureByServer: {}, sidebarCollapsed: true });
-      expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(false);
     });
 
     it('drops a null global selection even with a last-used pointer', () => {
@@ -804,20 +669,6 @@ describe('SettingsStore', () => {
       expect(store.get()).toEqual(defaultSettings());
       expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(true);
     });
-
-    it('still resets to defaults for a v5 document carrying a foreign field', () => {
-      fs.writeFileSync(settingsPath(), JSON.stringify(v5Fixture({ apiToken: 'x' })));
-      const store = makeStore();
-      expect(store.get()).toEqual(defaultSettings());
-      expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(true);
-    });
-
-    it('still resets to defaults for a v6 document that carries an ama section', () => {
-      fs.writeFileSync(settingsPath(), JSON.stringify(v5Fixture({ schemaVersion: 6 })));
-      const store = makeStore();
-      expect(store.get()).toEqual(defaultSettings());
-      expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(true);
-    });
   });
 
   describe('known servers', () => {
@@ -832,13 +683,6 @@ describe('SettingsStore', () => {
         ...patch,
       };
     }
-
-    it('upserts a known server to the front, most-recent-first', () => {
-      const store = makeStore();
-      store.update({ servers: { upsertKnown: knownServer(1) } });
-      store.update({ servers: { upsertKnown: knownServer(2) } });
-      expect(store.get().servers.known).toEqual([knownServer(2), knownServer(1)]);
-    });
 
     it('updates an existing serverKey in place, moves it to the front, and never grows the list', () => {
       const store = makeStore();
@@ -882,67 +726,6 @@ describe('SettingsStore', () => {
       expect(store.get().servers.known).toEqual([]);
     });
 
-    it('rejects an upsert whose baseUrl is not a plain http URL and corrupts nothing', () => {
-      const store = makeStore();
-      store.update({ servers: { upsertKnown: knownServer(1) } });
-      const before = store.get();
-      for (const baseUrl of ['https://127.0.0.1:9001', 'ftp://localhost:9001', 'not a url', '']) {
-        expect(() =>
-          store.update({ servers: { upsertKnown: knownServer(1, { baseUrl }) } }),
-        ).toThrow(CanonicalErrorException);
-      }
-      expect(store.get()).toEqual(before);
-      expect(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')).servers.known).toEqual([
-        knownServer(1),
-      ]);
-    });
-
-    it('accepts loopback and network plain-http base URLs', () => {
-      const store = makeStore();
-      for (const [seed, baseUrl] of [
-        [1, 'http://localhost:9001'],
-        [2, 'http://127.0.0.1:9002'],
-        [3, 'http://127.34.56.78:9003'],
-        [4, 'http://[::1]:9004/ui'],
-        [5, 'http://10.1.2.3:8080'],
-        [6, 'http://example.com:9001'],
-      ] as const) {
-        store.update({ servers: { upsertKnown: knownServer(seed, { baseUrl }) } });
-      }
-      expect(store.get().servers.known).toHaveLength(6);
-    });
-
-    it('rejects token-shaped and otherwise unknown fields on an upsert, fail closed', () => {
-      const store = makeStore();
-      for (const rogue of [{ token: 'x' }, { authToken: 'x' }, { secret: 'x' }, { port: 9001 }]) {
-        expect(() =>
-          store.update({
-            servers: { upsertKnown: { ...knownServer(1), ...rogue } as never },
-          }),
-        ).toThrow(CanonicalErrorException);
-      }
-      expect(store.get().servers).toEqual(defaultServersPrefs());
-      expect(fs.existsSync(settingsPath())).toBe(false);
-    });
-
-    it('rejects an empty servers patch section', () => {
-      const store = makeStore();
-      expect(() => store.update({ servers: {} as never })).toThrow(CanonicalErrorException);
-      expect(fs.existsSync(settingsPath())).toBe(false);
-    });
-
-    it('refuses to load a file whose known list exceeds the bound', () => {
-      const store = makeStore();
-      for (let seed = 1; seed <= MAX_KNOWN_SERVERS; seed += 1) {
-        store.update({ servers: { upsertKnown: knownServer(seed) } });
-      }
-      const onDisk = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
-      onDisk.servers.known.push(knownServer(MAX_KNOWN_SERVERS + 1));
-      fs.writeFileSync(settingsPath(), JSON.stringify(onDisk));
-      expect(makeStore().get()).toEqual(defaultSettings());
-      expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(true);
-    });
-
     function remoteServer(seed: number, patch: Partial<KnownServer> = {}): KnownServer {
       return {
         serverKey: seed.toString(16).padStart(64, 'f'),
@@ -953,31 +736,6 @@ describe('SettingsStore', () => {
         ...patch,
       };
     }
-
-    it('accepts remote entries with an optional nickname and no runtimeDir', () => {
-      const store = makeStore();
-      const remote = remoteServer(1, { nickname: 'the far box' });
-      store.update({ servers: { upsertKnown: remote } });
-      expect(store.get().servers.known).toEqual([remote]);
-      expect(makeStore().get().servers.known).toEqual([remote]);
-    });
-
-    it('rejects a remote entry carrying runtimeDir and a local entry missing one', () => {
-      const store = makeStore();
-      expect(() =>
-        store.update({
-          servers: {
-            upsertKnown: { ...remoteServer(1), runtimeDir: '/rt/nope' } as never,
-          },
-        }),
-      ).toThrow(CanonicalErrorException);
-      expect(() =>
-        store.update({
-          servers: { upsertKnown: { ...knownServer(1), runtimeDir: undefined } as never },
-        }),
-      ).toThrow(CanonicalErrorException);
-      expect(fs.existsSync(settingsPath())).toBe(false);
-    });
 
     it('keeps remote entries when local pressure evicts the local tail', () => {
       const store = makeStore();

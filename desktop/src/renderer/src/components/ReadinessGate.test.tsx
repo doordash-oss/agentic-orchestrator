@@ -63,7 +63,6 @@ describe('ReadinessGate first snapshot', () => {
     mock.api.getReadiness.mockReturnValue(new Promise(() => {}));
     render(<ReadinessGate />);
     expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
-    expect(mock.api.getReadiness).not.toHaveBeenCalled();
     expect(mock.api.getRuntimeReadiness).toHaveBeenCalledTimes(1);
   });
 
@@ -86,10 +85,9 @@ describe('ReadinessGate first snapshot', () => {
     // The parsed canonical error renders as one compact ErrorSurface; the
     // hand-written remediation sentence is gone.
     const surface = await screen.findByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(screen.getByText('E_NOT_CONNECTED')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('E_NOT_CONNECTED')).toBeInTheDocument();
     expect(screen.queryByText(/readiness check could not be completed/i)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await userEvent.click(within(surface).getByRole('button', { name: /retry/i }));
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: /set up agentico/i })).toBeInTheDocument(),
     );
@@ -207,8 +205,7 @@ describe('ReadinessGate partial readiness', () => {
     expect(banner).not.toBeNull();
     // The banner is the compact canonical surface; its role follows the class.
     const surface = within(banner!).getByRole('alert');
-    expect(surface).toHaveClass('error-surface', 'error-surface--compact');
-    expect(within(surface).getByText('invalid_configuration')).toHaveClass('error-surface__code');
+    expect(within(surface).getByText('invalid_configuration')).toBeInTheDocument();
     expect(within(surface).getByText('Invalid configuration')).toBeVisible();
     expect(within(surface).getByRole('button', { name: 'Open setup' })).toBeVisible();
     // The sheet never opens on its own.
@@ -242,8 +239,6 @@ describe('ReadinessGate partial readiness', () => {
 
     const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
     expect(sheet).toHaveAttribute('aria-modal', 'true');
-    expect(sheet).toHaveClass('sheet');
-    expect(sheet.parentElement).toHaveClass('sheet-scrim');
     // The configuration issue leads; every gate otherwise passes, so the
     // active step is the final one.
     expect(within(sheet).getByText('invalid_configuration')).toBeVisible();
@@ -399,7 +394,8 @@ describe('ReadinessGate partial readiness', () => {
     await user.click(newFeature);
 
     const creation = await screen.findByRole('dialog', { name: 'New feature' });
-    expect(await within(creation).findByText('not_ready')).toHaveClass('error-surface__code');
-    expect(within(creation).getByText('Runtime not ready')).toBeVisible();
+    const alert = await within(creation).findByRole('alert');
+    expect(within(alert).getByText('not_ready')).toBeInTheDocument();
+    expect(within(alert).getByText('Runtime not ready')).toBeVisible();
   });
 });

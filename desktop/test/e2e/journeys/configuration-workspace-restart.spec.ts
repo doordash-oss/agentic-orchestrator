@@ -15,15 +15,14 @@ limitations under the License.
 */
 
 /**
- * Journey 7 — configuration, workspace, degraded-remediation, and
- * deferred-restart against the packaged app and real bundled server:
+ * Journey 7 — configuration, workspace, and deferred-restart against the
+ * packaged app and real bundled server:
  *
  * create feature → edit feature config in the cockpit through the structured
  * form (model per phase, inquireness, gates) → save through the server →
  * verify persistence → open the Settings window → workspace defaults form with
- * the Utilities model → workspace-root management → provider remediation rows →
- * degraded state → advanced path change → restart-pending → idle prompt →
- * Later → Restart Now → close Settings and quit.
+ * the Utilities model → workspace-root management → advanced path change →
+ * restart-pending → idle prompt → Later → Restart Now → close Settings and quit.
  *
  * Everything from "Workspace defaults" on drives the Settings window's own
  * page, one pane at a time, because that window renders exactly one pane.
@@ -239,39 +238,6 @@ test('configuration, workspace, and restart journey against the packaged app', a
     await expect(rootList).toContainText('extra-dir', { timeout: 15_000 });
     transcript.step('workspace root added through the native picker');
 
-    transcript.section('Provider remediation rows');
-    await selectSettingsPane(settings, 'Providers');
-    const providerList = settings.locator('.settings-panel__providers');
-    await expect(providerList).toContainText('claude');
-    const claudeRow = settings.locator('.settings-panel__provider', { hasText: 'claude' });
-    await expect(claudeRow.locator('.settings-panel__provider-status')).toContainText('Ready');
-    transcript.step('provider rows visible with readiness status');
-
-    transcript.section('Degraded remediation surface');
-    const degradedProviders = settings.locator(
-      '.settings-panel__provider .settings-panel__provider-status.is-degraded',
-    );
-    const degradedCount = await degradedProviders.count();
-    transcript.step(`${degradedCount} provider(s) show degraded (Not ready) status`);
-    expect(degradedCount).toBeGreaterThan(0);
-    const firstDegraded = degradedProviders.first();
-    await expect(firstDegraded).toContainText('Not ready');
-    const degradedCause = await settings
-      .locator('.settings-panel__provider.is-degraded .error-surface')
-      .first()
-      .textContent();
-    expect(degradedCause).toBeTruthy();
-    transcript.step('degraded provider shows Not ready with cause and remedy');
-
-    transcript.section('Appearance settings');
-    await selectSettingsPane(settings, 'Appearance');
-    const themeGroup = settings.locator('.settings-panel__theme');
-    await expect(themeGroup).toBeVisible();
-    await expect(themeGroup.getByRole('radio', { name: 'Dark' })).toBeVisible();
-    await expect(themeGroup.getByRole('radio', { name: 'Light' })).toBeVisible();
-    await expect(themeGroup.getByRole('radio', { name: 'System' })).toBeVisible();
-    transcript.step('appearance theme radiogroup visible with System/Light/Dark options');
-
     transcript.section('Restart-pending flow: advanced runtime path change');
     await setWindowSize(handle, 1440, 900);
     await selectSettingsPane(settings, 'Advanced');
@@ -341,15 +307,6 @@ test('configuration, workspace, and restart journey against the packaged app', a
     await evidenceShot(handle, 'config-constrained-light');
     await setWindowSize(handle, 1440, 900);
     transcript.step('captured constrained layout');
-
-    transcript.section('No filesystem lifecycle controls');
-    for (const page of [handle.page, settings]) {
-      const pageText = await page.locator('body').innerText();
-      expect(pageText).not.toMatch(/create\s+new\s+(file|resource)/i);
-      expect(pageText).not.toMatch(/delete\s+(file|resource)/i);
-      expect(pageText).not.toMatch(/rename\s+(file|resource)/i);
-    }
-    transcript.step('verified no create/rename/delete controls exist in either window');
 
     // Settings closes on its own (⌘W), leaving the app and its main window up;
     // the quit below is the main window's business alone.

@@ -9,6 +9,12 @@
 # Implementation Context
 
 {{ template "fix_worktrees" .Repos }}**Plan**: {{ .PlanPath }}
+{{- if .DesignArtifactPath }}
+
+**Approved design**: {{ .DesignArtifactPath }}
+
+The plan defines this iteration's scope. Consult relevant design sections for constraints and details the plan leaves open. Surface material conflicts before changing scope.
+{{- end }}
 {{- if .ExitCriteria }}
 
 **Exit criteria**: {{ .ExitCriteria }}

@@ -41,6 +41,7 @@ import (
 func TestBuildImplementPrompt(t *testing.T) {
 	prompt := buildImplementPrompt(
 		"/tmp/plans/plan.md",
+		"/tmp/design.md",
 		"Relevant tests pass",
 		"Fix the auth bug",
 		"Use JWT",
@@ -50,6 +51,7 @@ func TestBuildImplementPrompt(t *testing.T) {
 
 	checks := []string{
 		"/tmp/plans/plan.md",
+		"/tmp/design.md",
 		"Relevant tests pass",
 		"Fix the auth bug",
 		"Use JWT",
@@ -300,6 +302,7 @@ func TestBuildHelpAnswers(t *testing.T) {
 func TestBuildImplementPromptWithHelpAnswers(t *testing.T) {
 	prompt := buildImplementPrompt(
 		"/tmp/plan.md",
+		"",
 		"criteria",
 		"",
 		"Q: What auth?\nA: Use JWT",

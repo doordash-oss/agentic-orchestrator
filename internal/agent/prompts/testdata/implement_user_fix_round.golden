@@ -8,6 +8,10 @@ Make every change in these worktrees. Other checkouts of the same repositories e
 
 **Plan**: /state/feat-x/run-1/phase-1/plan.md
 
+**Approved design**: /state/feat-x/run-1/design/design.md
+
+The plan defines this iteration's scope. Consult relevant design sections for constraints and details the plan leaves open. Surface material conflicts before changing scope.
+
 **Exit criteria**: Relevant tests pass.
 This is iteration 2. Resume according to the implement skill handoff rules and use the context below.
 

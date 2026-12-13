@@ -125,11 +125,14 @@ func planValidatorRoleSpec(axis planValidatorAxis) roleSpec {
 // validateSpecializedUserInput is the data passed to
 // validate_specialized.user.tmpl.
 type validateSpecializedUserInput struct {
-	Name             string
-	Description      string
-	ExitCriteria     string
-	AcceptanceClause string
-	RiskLevel        string
+	DesignArtifactPath string
+	RoadmapPath        string
+	PhaseNumber        int
+	Name               string
+	Description        string
+	ExitCriteria       string
+	AcceptanceClause   string
+	RiskLevel          string
 
 	DomainName string
 	PlanPath   string

@@ -146,7 +146,7 @@ func TestValidateSpecializedPromptBranches(t *testing.T) {
 				PlanPath:      "/roadmap.md",
 				IsRoadmapKind: true,
 			},
-			wantContains: []string{"/roadmap.md"},
+			wantContains: []string{"/roadmap.md", "Sign in with Google."},
 			wantOmit:     []string{"## Feature Under Review", "## Prior Phase Context", "## Research Findings"},
 		},
 	}

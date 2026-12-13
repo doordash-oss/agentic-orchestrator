@@ -124,7 +124,7 @@ func TestResolvePromptIntentMissingHeadingFallsBackToRaw(t *testing.T) {
 }
 
 func TestBuildImplementPromptOmitsEmptyExitCriteria(t *testing.T) {
-	without := buildImplementPrompt("/plan.md", "", "", "", 1, nil)
+	without := buildImplementPrompt("/plan.md", "", "", "", "", 1, nil)
 	if strings.Contains(without, "**Exit criteria**") {
 		t.Fatalf("empty exit criteria must not render a header:\n%s", without)
 	}
@@ -178,5 +178,45 @@ func TestFinalReviewAxisPromptCitesAcceptanceAuthority(t *testing.T) {
 	})
 	if !strings.Contains(prompt, "/state/design.md") {
 		t.Fatalf("final axis prompt must cite the acceptance authority:\n%s", prompt)
+	}
+}
+
+func TestStrategicAndPhaseContext(t *testing.T) {
+	design := writeArtifact(t, "design.md", "## Acceptance Criteria\nPreserve scrolling.\n")
+	f := &feature.Feature{Name: "feature", Description: "Owner priority", ExitCriteria: "original checks", Artifacts: map[string]string{"design": design, "roadmap": "/stored.md"}}
+	phase := RoadmapPhase{Number: 4, Name: "History"}
+	creator := buildRoadmapPromptWithResearch(f, design, "/research.md", nil)
+	scope := testPlanValidatorAxis(t, "validate-roadmap-scope")
+	critic := buildSpecializedValidationPromptForArtifact(f, "/draft.md", design, "", scope, validationArtifactRoadmap, planValidationExtras{})
+	for _, prompt := range []string{creator, critic} {
+		if !strings.Contains(prompt, f.Description) || strings.Count(prompt, design) != 1 || strings.Contains(prompt, f.ExitCriteria) || strings.Contains(prompt, "## Research Findings") {
+			t.Errorf("strategic brief/design routing failed:\n%s", prompt)
+		}
+	}
+	validator := testPlanValidatorAxis(t, "validate-phase-plan-scope")
+	check := buildSpecializedValidationPromptForArtifact(f, "/phase.md", "", "", validator, validationArtifactPhasePlan, planValidationExtras{PhaseNumber: 4, RoadmapPath: "/approved.md"})
+	if !strings.Contains(check, "/approved.md (focus on Phase 4)") || strings.Contains(check, "/stored.md") {
+		t.Fatalf("phase validator lost assigned roadmap: %s", check)
+	}
+	for _, prompt := range []string{
+		buildPhasePlanPromptWithResearch(f, "/approved.md", "/research.md", phase, nil),
+		buildPhasePlanRevisionPrompt(f, "", "/phase.md", "feedback", phase, 2, nil),
+		buildImplementPrompt("/phase.md", design, "", "", "", 2, nil), check,
+	} {
+		if !strings.Contains(prompt, design) || strings.Contains(prompt, f.Description) || strings.Contains(prompt, "Preserve scrolling.") {
+			t.Errorf("phase must receive design by reference only: %s", prompt)
+		}
+	}
+	// Older designs can still constrain a phase even when the roadmap owns acceptance.
+	legacy := writeArtifact(t, "legacy.md", "# Design without acceptance heading")
+	f.Artifacts["design"] = legacy
+	f.Artifacts["roadmap"] = writeArtifact(t, "roadmap.md", "## Overall Exit Criteria\nDone.")
+	check = buildSpecializedValidationPromptForArtifact(f, "/phase.md", "", "", validator, validationArtifactPhasePlan, planValidationExtras{})
+	if !strings.Contains(check, legacy) || !strings.Contains(check, "## Overall Exit Criteria") {
+		t.Errorf("phase validator lost design or roadmap acceptance: %s", check)
+	}
+	f.Artifacts = nil
+	if prompt := buildPhasePlanPromptWithResearch(f, "/approved.md", "/research.md", phase, nil); strings.Contains(prompt, "Approved design:") {
+		t.Errorf("missing design incorrectly referenced: %s", prompt)
 	}
 }

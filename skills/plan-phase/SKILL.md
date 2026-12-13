@@ -24,6 +24,8 @@ Read the approved roadmap end-to-end. Focus on **Phase N** (the phase number nam
 
 If the prompt includes a Research Document, use it opportunistically after the roadmap: skim for sections relevant to Phase N, read those end-to-end before relying on them, and read the whole document if its structure is unclear, Phase N depends broadly on it, or a skim surfaces a conflict. The approved roadmap remains the source of phase scope and desired behavior — don't expand the phase just because research mentions adjacent possibilities.
 
+Consult relevant approved design sections for constraints the roadmap summarizes. Preserve shared requirements in applicable tasks and verification. Escalate conflicts that would change scope.
+
 ### 2. Explore the Codebase Tactically (optional)
 
 Use sub-agents (`codebase-locator`, `codebase-analyzer`, `codebase-pattern-finder`) for **targeted** lookups only. You are not re-discovering the architecture. You are confirming:

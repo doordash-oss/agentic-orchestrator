@@ -39,8 +39,9 @@ var phasePlanReviserRoleSpec = roleSpec{
 
 // phasePlanRevisionUserInput is the data passed to phase_plan_revision.user.tmpl.
 type phasePlanRevisionUserInput struct {
-	Attempt int
-	Phase   phasePlanView
+	DesignArtifactPath string
+	Attempt            int
+	Phase              phasePlanView
 
 	Feedback string
 

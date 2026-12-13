@@ -18,7 +18,7 @@ Implement the approved phase plan. You own code, development-time testing, the p
 
 Never create or edit `phase_complete`.
 
-1. Read the full phase plan.
+1. Read the full phase plan. Consult applicable design sections when needed.
 2. If `{phase_dir}/progress.md` exists, read it and resume from where it left off. Reviewer feedback and the current plan override stale notes.
 3. Confirm every Task `**Repo:** <name>` is mounted. If the plan or repo scope is contradictory, call the formal AskUserQuestion control and continue after the answer.
 4. Build a dependency graph from `Blocked by`, shared files, repo tags, and acceptance criteria.

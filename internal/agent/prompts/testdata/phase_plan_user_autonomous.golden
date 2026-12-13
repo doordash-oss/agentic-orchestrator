@@ -4,6 +4,10 @@
 
 Roadmap: /state/feat-x/run-1/roadmap/plan.md (focus on Phase 2)
 
+Approved design: /state/feat-x/run-1/design/design.md
+
+Consult the sections relevant to this phase. Carry applicable constraints, including those shared across phases, into tasks and verification within the roadmap's assigned scope.
+
 ## Phase Goal (from roadmap)
 
 Make the login button work.

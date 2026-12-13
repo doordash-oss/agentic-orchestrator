@@ -23,7 +23,8 @@ import (
 )
 
 // promptIntent is the statement of feature intent a downstream prompt
-// carries. Raw intent (description, exit criteria) stops at the first
+// carries for acceptance. Strategic prompts also show the original brief
+// separately as context. Raw acceptance inputs stop at the first
 // distillation artifact that actually contains its cited section: a
 // design's `## Acceptance Criteria` section, or — when the pipeline
 // produced no such design — the roadmap's `## Overall Exit Criteria`

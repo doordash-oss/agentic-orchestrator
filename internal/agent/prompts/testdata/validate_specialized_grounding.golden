@@ -10,6 +10,11 @@ Feature acceptance is defined by the `## Acceptance Criteria` section of the app
 
 **Risk Level**: medium
 
+## Approved Roadmap
+
+Read the approved roadmap at: /state/feat-x/run-1/roadmap/roadmap.md (focus on Phase 2)
+Check assigned work and applicable cross-phase constraints within this phase's scope.
+
 ## Prior Phase Context
 
 The worktree is on a feature branch that already contains commits from earlier phases. Symbols introduced by those commits ARE EXPECTED to ground as EXISTS against this worktree — do NOT flag them as missing because they are absent on `master`. Read the prior-phase plans below and treat every symbol their Grounding / Changes Required sections listed as EXISTS on this branch:

@@ -31,7 +31,7 @@ If the roadmap or plan references human decisions, those are **binding**.
 
 ### 1. Roadmap-To-Task Coverage
 
-- Identify what the approved roadmap assigns to this phase.
+- Identify what the approved roadmap assigns to this phase. Check applicable shared design constraints and their verification. Respect later explicit decisions.
 - Confirm each roadmap-assigned deliverable is represented by one or more task descriptions or task acceptance criteria.
 - Silent omission is a FAIL.
 - Moving roadmap-assigned work to a later phase is a FAIL unless the roadmap already approved that move.

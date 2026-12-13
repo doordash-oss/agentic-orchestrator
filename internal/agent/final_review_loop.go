@@ -820,7 +820,7 @@ func (s *featureFinalReviewLoopState) runFinalReviewAxis(ctx context.Context, it
 		Gate:                  implementationReviewGateFinal,
 		AxisLabel:             axis.Name,
 		Repos:                 featureRepoViews(cfg.Feature),
-		FeatureDescription:    intent.Description,
+		FeatureDescription:    cfg.Feature.Description,
 		DesignArtifactPath:    cfg.Feature.DesignArtifactPath(),
 		LiveRunAxis:           axis.ExecutionPosture == reviewPostureLiveRun,
 		ExitCriteria:          intent.ExitCriteria,

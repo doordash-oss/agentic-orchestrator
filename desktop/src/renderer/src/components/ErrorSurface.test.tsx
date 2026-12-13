@@ -20,6 +20,7 @@ import { createRef, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanonicalError } from '../../../shared/api/parse';
 import { ErrorSurface, type ErrorSurfaceAction } from './ErrorSurface';
+import { installAgenticoMock } from '../test/agenticoMock';
 import { ExplainChatProvider } from '../explainChat';
 
 afterEach(cleanup);
@@ -135,6 +136,23 @@ describe('ErrorSurface disclosure order', () => {
     expect(repo).toBeVisible();
     expect(diagnostics).toBeVisible();
   });
+
+  it.each(['full', 'compact'] as const)(
+    'copies only the raw diagnostic text when the %s disclosure is open',
+    async (variant) => {
+      const { api } = installAgenticoMock();
+      const user = userEvent.setup();
+      render(<ErrorSurface variant={variant} error={FULL_ERROR} />);
+      const summary = screen.getByText(variant === 'full' ? 'Diagnostics' : 'More detail');
+      expect(screen.queryByRole('button', { name: 'Copy diagnostics' })).toBeNull();
+      await user.click(summary);
+      await user.click(await screen.findByRole('button', { name: 'Copy diagnostics' }));
+      expect(api.writeClipboardText).toHaveBeenCalledWith(FULL_ERROR.diagnostics);
+      expect(await screen.findByRole('button', { name: 'Copied' })).toBeVisible();
+      await user.click(summary);
+      expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
+    },
+  );
 
   it('renders no disclosure or action when remediation, context, and diagnostics are absent', () => {
     for (const variant of ['full', 'compact'] as const) {

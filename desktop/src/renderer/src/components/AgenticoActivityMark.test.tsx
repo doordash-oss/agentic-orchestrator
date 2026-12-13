@@ -36,13 +36,13 @@ function installAnimation() {
 }
 
 describe('AgenticoActivityMark', () => {
-  it('keeps the orbit through rerenders and resolves from its current pose', () => {
+  it('keeps the moving ridges through rerenders and resolves from its current pose', () => {
     installAnimation();
     const pose = 'path("M 5 6 C 8 4 14 4 18 8")';
     vi.spyOn(window, 'getComputedStyle').mockReturnValue({ d: pose } as CSSStyleDeclaration);
     const { rerender } = render(<AgenticoActivityMark state="working" />);
     expect(animate).toHaveBeenCalledTimes(2);
-    const orbits = animate.mock.results.map((result) => result.value);
+    const ridges = animate.mock.results.map((result) => result.value);
     rerender(<AgenticoActivityMark state="working" />);
     expect(animate).toHaveBeenCalledTimes(2);
     rerender(<AgenticoActivityMark state="complete" />);
@@ -51,7 +51,7 @@ describe('AgenticoActivityMark', () => {
       { d: pose },
       { d: 'path("M 5.5 12.5 C 7 14 8.5 15.5 10 17")' },
     ]);
-    orbits.forEach((animation) => expect(animation.cancel).toHaveBeenCalledOnce());
+    ridges.forEach((animation) => expect(animation.cancel).toHaveBeenCalledOnce());
   });
 
   it('renders historical completion without replaying the animation', () => {
@@ -64,9 +64,9 @@ describe('AgenticoActivityMark', () => {
   it('stops when reduced motion is enabled, and never animates the finish', () => {
     installAnimation();
     const { rerender } = render(<AgenticoActivityMark state="working" />);
-    const orbits = animate.mock.results.map((result) => result.value);
+    const ridges = animate.mock.results.map((result) => result.value);
     act(() => dispatchMediaChange('(prefers-reduced-motion: reduce)', true));
-    orbits.forEach((animation) => expect(animation.cancel).toHaveBeenCalledOnce());
+    ridges.forEach((animation) => expect(animation.cancel).toHaveBeenCalledOnce());
     rerender(<AgenticoActivityMark state="complete" />);
     expect(animate).toHaveBeenCalledTimes(2);
   });

@@ -171,11 +171,7 @@ export function ActivityIndicator({
       <div className="conversation__activity-line" role={active ? 'status' : undefined}>
         {mark ??
           (active ? (
-            <span className="conversation__thinking" aria-hidden="true">
-              {Array.from({ length: 8 }, (_, index) => (
-                <span key={index} />
-              ))}
-            </span>
+            <AgenticoActivityMark state="working" />
           ) : (
             <span className="conversation__activity-mark" aria-hidden="true">
               ·
@@ -665,6 +661,7 @@ export function ConversationTranscript({
   const scrollRef = useRef<HTMLElement>(null);
   const rowsStartRef = useRef<HTMLSpanElement>(null);
   const stickToBottom = useRef(true);
+  const [readingHistory, setReadingHistory] = useState(false);
   const lastItem = items.at(-1);
   const runningTasks = items.flatMap((item) =>
     item.kind === 'tasks' ? item.tasks.filter((task) => task.state === 'running') : [],
@@ -674,7 +671,16 @@ export function ConversationTranscript({
 
   useEffect(() => {
     const element = scrollRef.current;
-    if (element !== null && stickToBottom.current) element.scrollTop = element.scrollHeight;
+    if (element === null || !stickToBottom.current) return;
+    // A long decision can exceed the viewport. Start at its question, keeping
+    // the normal bottom anchor for short turns and streamed replies.
+    const question = hasTrailing ? element.querySelector('.question-turn') : null;
+    if (question && question.getBoundingClientRect().height > element.clientHeight - 32) {
+      element.scrollTop +=
+        question.getBoundingClientRect().top - element.getBoundingClientRect().top - 16;
+    } else {
+      element.scrollTop = element.scrollHeight;
+    }
   }, [items, waiting, hasTrailing]);
 
   useEffect(() => {
@@ -709,6 +715,7 @@ export function ConversationTranscript({
         const element = event.currentTarget;
         stickToBottom.current =
           element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX;
+        setReadingHistory(!stickToBottom.current);
         captureAnchor();
         if (onNearTop !== undefined && element.scrollTop <= NEAR_TOP_PX) onNearTop();
       }}
@@ -814,6 +821,36 @@ export function ConversationTranscript({
         />
       ) : null}
       {trailing}
+      {readingHistory && !hasTrailing && items.length > 0 ? (
+        <div className="conversation__jump">
+          <button
+            type="button"
+            onClick={() => {
+              const scroll = scrollRef.current;
+              if (!scroll) return;
+              scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'instant' });
+              stickToBottom.current = true;
+              setReadingHistory(false);
+              scroll.focus({ preventScroll: true });
+            }}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M8 2v11m-5-5 5 5 5-5" />
+            </svg>
+            Jump to latest
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

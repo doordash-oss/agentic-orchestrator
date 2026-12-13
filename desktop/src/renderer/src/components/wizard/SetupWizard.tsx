@@ -26,6 +26,7 @@ limitations under the License.
  * external flow: the server-supplied CLI command is shown for copying — the
  * app never runs provider auth itself and never sees provider credentials.
  */
+import { AgenticoMonogram } from '../icons';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ProviderReadiness, RuntimeReadinessSnapshot } from '../../../../shared/ipc';
 import { useNarrowViewport } from '../../hooks';
@@ -256,7 +257,10 @@ export function SetupWizard({
       {...(narrow ? { 'data-narrow': 'true' } : {})}
     >
       <header className="shell-card__identity">
-        <h1 className="shell-card__title">Set up Agentico</h1>
+        <h1 className="shell-card__title">
+          <AgenticoMonogram width={36} height={36} />
+          Set up Agentico
+        </h1>
         <div className="setup-wizard__header-actions">
           {helpToggle}
           {onDefer !== undefined ? (

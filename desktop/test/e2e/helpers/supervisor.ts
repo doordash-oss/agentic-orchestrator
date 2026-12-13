@@ -53,9 +53,7 @@ export async function chooseSupervisorModel(page: Page): Promise<void> {
   const model = popover.getByRole('group', { name: 'Claude' }).getByRole('radio', {
     name: /^(?:Claude )?Haiku(?: \(200K\))?$/,
   });
-  const label = (
-    await model.locator('..').locator('.supervisor-chip__option-name').innerText()
-  ).trim();
+  const label = (await model.locator('..').locator('.model-choice__name').innerText()).trim();
   await model.locator('..').click();
   await expect(page.getByTestId('supervisor-model-chip')).toHaveAccessibleName(
     `Claude ${label} · Default`,

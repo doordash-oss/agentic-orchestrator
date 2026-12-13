@@ -53,7 +53,7 @@ export function PhaseRailTrack({
 }: PhaseRailTrackProps): React.ReactElement {
   return (
     <ol className="phase-rail__track" role="group" aria-label={label}>
-      {segments.map((segment) => {
+      {segments.map((segment, index) => {
         const isCurrent = segment.state === 'current';
         return (
           <li
@@ -63,10 +63,15 @@ export function PhaseRailTrack({
             data-held={segment.held}
             data-tone={isCurrent || tone === 'sealed' ? tone : 'progress'}
             aria-label={segment.accessibleName}
+            title={segment.accessibleName}
             {...(isCurrent ? { 'aria-current': 'step' as const } : {})}
           >
             {isCurrent ? dot : null}
-            <span className="phase-rail__bar" aria-hidden="true" />
+            <span
+              className="phase-rail__bar"
+              aria-hidden="true"
+              data-step={segment.state === 'completed' ? '✓' : index + 1}
+            />
             <span className="phase-rail__label" aria-hidden="true">
               {segment.label}
             </span>

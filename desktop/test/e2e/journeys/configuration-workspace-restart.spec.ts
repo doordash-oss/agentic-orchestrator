@@ -115,6 +115,7 @@ test('configuration, workspace, and restart journey against the packaged app', a
     await implementationPicker.click();
     const pickerPanel = configuration.getByRole('listbox', { name: 'Implementation model' });
     await expect(pickerPanel).toBeVisible();
+    await evidenceShot(handle, 'configuration-model-picker');
     const defaultOptionLabel = await pickerPanel.getByRole('option').first().textContent();
     expect(defaultOptionLabel).toContain('Default —');
     transcript.step(`implementation picker names the effective default: "${defaultOptionLabel}"`);

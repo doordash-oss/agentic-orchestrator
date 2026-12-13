@@ -18,7 +18,7 @@ limitations under the License.
  * Narrow-viewport "Switch Server…" routing (packaged app): below the 700px
  * sidebar auto-collapse the sidebar footer — the switcher's wide-layout home —
  * is display:none. The menu item and the palette command must still land on a
- * visible, usable Servers listbox, served by the narrow dock under the
+ * visible, usable Servers listbox, served by the controls in the
  * toolbar. Both routes are driven end to end, and each hands over a real
  * server choice:
  *   menu route    → click the other server's row, the workspace switches
@@ -164,6 +164,8 @@ test('narrow window: the menu and palette "Switch Server…" routes open a usabl
     // The narrow dock puts the same switcher control where it stays visible.
     const dockControl = handle.page.getByRole('button', { name: 'alpha — switch server' });
     await expect(dockControl).toBeVisible();
+    await expect(dockControl).toBeInViewport();
+    await expect(handle.page.locator('.toolbar__leading')).toContainText('alpha');
     transcript.step('sidebar hidden; the docked switcher control is the visible home');
 
     transcript.section('Menu route: Navigate ▸ Switch Server… opens the listbox in view');

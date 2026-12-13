@@ -252,6 +252,18 @@ test('transcript accepts wheel and focused keyboard scrolling', async ({ page })
   await transcript.focus();
   await transcript.press('Home');
   await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBe(0);
+  const jump = transcript.getByRole('button', { name: 'Jump to latest' });
+  await expect(jump).toBeInViewport();
+  await jump.click();
+  await expect(jump).toBeHidden();
+  await expect(transcript).toBeFocused();
+  await expect
+    .poll(() =>
+      transcript.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop)),
+    )
+    .toBeLessThan(1);
+  await transcript.press('Home');
+  await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBe(0);
   await transcript.press('PageDown');
   await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 });

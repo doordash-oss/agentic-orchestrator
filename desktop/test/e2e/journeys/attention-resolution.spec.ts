@@ -99,14 +99,20 @@ test('packaged inbox and cockpit resolve real attention classes from the bundled
     await handle.page.getByRole('option', { name: /Packaged Attention Resolution/ }).click();
     let inbox = await openInbox(handle);
     let attentionDetail = await expandInboxItem(handle, inbox, /Permission/);
-    await expect(attentionDetail.getByText(/Bash .*printf allow-once/).first()).toBeVisible();
+    await expect(attentionDetail.getByText('Bash', { exact: true })).toBeVisible();
+    await expect(attentionDetail.getByLabel('Command', { exact: true })).toHaveText(
+      'printf allow-once',
+    );
     await evidenceShot(handle, 'attention-permission-allow-once');
     await evidenceShot(handle, 'attention-permission-allow-once-light');
     await closeInbox(handle.page);
     await setTheme(handle, 'dark');
     inbox = await openInbox(handle);
     attentionDetail = await expandInboxItem(handle, inbox, /Permission/);
-    await expect(attentionDetail.getByText(/Bash .*printf allow-once/).first()).toBeVisible();
+    await expect(attentionDetail.getByText('Bash', { exact: true })).toBeVisible();
+    await expect(attentionDetail.getByLabel('Command', { exact: true })).toHaveText(
+      'printf allow-once',
+    );
     await evidenceShot(handle, 'attention-permission-allow-once-dark');
     await closeInbox(handle.page);
     await setTheme(handle, 'light');
@@ -167,6 +173,10 @@ test('packaged inbox and cockpit resolve real attention classes from the bundled
     inbox = await openInbox(handle);
     attentionDetail = await expandInboxItem(handle, inbox, /Permission/);
     await expect(attentionDetail.getByText(/npm test/).first()).toBeVisible();
+    await expect(attentionDetail.getByRole('button', { name: /Allow and remember/ })).toHaveCount(
+      0,
+    );
+    await attentionDetail.getByRole('button', { name: 'More options' }).click();
     const rememberButton = attentionDetail.getByRole('button', {
       name: /Allow and remember Bash\(npm test \*\)/,
     });

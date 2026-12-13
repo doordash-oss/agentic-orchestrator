@@ -654,7 +654,12 @@ export function SettingsPanel({
           </p>
           <div className="settings-panel__theme" role="radiogroup" aria-label="Appearance theme">
             {(['system', 'light', 'dark'] as const).map((pref) => (
-              <label key={pref} className="settings-panel__theme-option">
+              <label key={pref} className="settings-panel__theme-option" data-preview={pref}>
+                <span className="settings-panel__preview" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
                 <input
                   type="radio"
                   name="settings-theme"

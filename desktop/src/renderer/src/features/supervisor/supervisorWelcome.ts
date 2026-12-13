@@ -22,16 +22,11 @@ limitations under the License.
 
 /** Short lines about building with agents. One is shown per day. */
 export const SUPERVISOR_INSPIRATIONS: readonly string[] = [
-  'Describe the outcome. Let the agents work out the path.',
-  'Every great feature starts as a clear sentence.',
-  'Ask the question you would ask a colleague who has read everything.',
-  'The best plan is the one you can explain in a paragraph.',
-  'Small, well-named phases ship faster than one heroic push.',
-  'Curiosity is the only prerequisite. Everything else is in the repo.',
-  'Say what done looks like, and the rest becomes a pipeline.',
-  'A good review is a conversation, not a verdict.',
-  'Momentum comes from the next small step, taken now.',
-  'You bring the judgment. Agentico brings the hands.',
+  'What would you like to build today?',
+  'Start with an idea, a question or a codebase.',
+  'Which part of your project should we explore?',
+  'What would you like to work on?',
+  'Describe a feature or ask about your code.',
 ];
 
 /** Time-of-day greeting, matching the local clock of the given moment. */

@@ -43,7 +43,7 @@ func resolvePromptIntent(f *feature.Feature) promptIntent {
 	if p := f.DesignArtifactPath(); p != "" && artifactHasSection(p, "## Acceptance Criteria") {
 		return promptIntent{AcceptanceClause: acceptanceClause("## Acceptance Criteria", "approved design", p)}
 	}
-	if p := f.Artifacts["roadmap"]; p != "" && artifactHasSection(p, "## Overall Exit Criteria") {
+	if p := f.ArtifactPath("roadmap"); p != "" && artifactHasSection(p, "## Overall Exit Criteria") {
 		return promptIntent{AcceptanceClause: acceptanceClause("## Overall Exit Criteria", "approved roadmap", p)}
 	}
 	return promptIntent{Description: f.Description, ExitCriteria: f.ExitCriteria}

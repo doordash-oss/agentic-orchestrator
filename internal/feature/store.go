@@ -474,6 +474,7 @@ func (s *Store) saveUnlocked(f *Feature) error {
 	if f.ActiveRun == 0 {
 		f.ActiveRun = 1
 	}
+	f.artifactDir = s.runDirUnlocked(f.ID, f.ActiveRun)
 	if f.RunCount < f.ActiveRun {
 		f.RunCount = f.ActiveRun
 	}
@@ -645,6 +646,7 @@ func (s *Store) loadUnlocked(id string) (*Feature, error) {
 	if err := yaml.Unmarshal(runData, &run); err != nil {
 		return nil, fmt.Errorf("parsing run file: %w", err)
 	}
+	f.artifactDir = s.runDirUnlocked(id, f.ActiveRun)
 	f.SetRun(&run)
 	return &f, nil
 }

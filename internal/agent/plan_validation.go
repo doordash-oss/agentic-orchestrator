@@ -1013,7 +1013,7 @@ func buildSpecializedValidationPromptForArtifact(f *feature.Feature, planPath, r
 	}
 	roadmapPath := extras.RoadmapPath
 	if kind == validationArtifactPhasePlan && roadmapPath == "" {
-		roadmapPath = f.Artifacts["roadmap"]
+		roadmapPath = f.ArtifactPath("roadmap")
 	}
 
 	return prompts.MustRender(prompts.TemplateValidateSpecializedUser, validateSpecializedUserInput{
@@ -2152,7 +2152,7 @@ func formatPlanContractViolationFeedback(role Role, violations []ProtocolViolati
 func resolvePlanArtifactPath(store FeatureStore, featureID, artifactDir string) string {
 	if store != nil {
 		if f, err := store.Load(featureID); err == nil && f.Artifacts != nil {
-			if p := f.Artifacts["plan"]; p != "" {
+			if p := f.ArtifactPath("plan"); p != "" {
 				// Try as absolute path
 				if filepath.IsAbs(p) {
 					if _, err := os.Stat(p); err == nil {

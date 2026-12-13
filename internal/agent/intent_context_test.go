@@ -220,3 +220,44 @@ func TestStrategicAndPhaseContext(t *testing.T) {
 		t.Errorf("missing design incorrectly referenced: %s", prompt)
 	}
 }
+
+func TestRewoundPromptArtifactPaths(t *testing.T) {
+	store := feature.NewStore(t.TempDir())
+	f := &feature.Feature{ID: "rewound", SchemaVersion: feature.SchemaVersionCurrent, ActiveRun: 2, RunCount: 2, Artifacts: map[string]string{
+		"design": "design/spec.md", "research": "research/report.md", "roadmap": "roadmap/roadmap.md",
+	}}
+	dir := store.RunDir(f.ID, 2)
+	for key, heading := range map[string]string{"design": "## Acceptance Criteria", "roadmap": "## Overall Exit Criteria"} {
+		path := filepath.Join(dir, f.Artifacts[key])
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(heading+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Save(f); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load(f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	design := filepath.Join(dir, "design/spec.md")
+	roadmap := filepath.Join(dir, "roadmap/roadmap.md")
+	plan := buildPhasePlanPromptWithResearch(got, roadmap, got.ResearchArtifactPath(), RoadmapPhase{Number: 1}, nil)
+	validator := buildSpecializedValidationPromptForArtifact(got, "/plan.md", "", "", testPlanValidatorAxis(t, "validate-phase-plan-scope"), validationArtifactPhasePlan, planValidationExtras{})
+	impl := buildImplementPrompt("/plan.md", got.DesignArtifactPath(), "", "", "", 1, nil)
+	for _, prompt := range []string{plan, validator, impl} {
+		if !strings.Contains(prompt, design) {
+			t.Errorf("missing active design %q in %s", design, prompt)
+		}
+	}
+	if !strings.Contains(plan, filepath.Join(dir, "research/report.md")) || !strings.Contains(validator, roadmap) || !strings.Contains(validator, "## Acceptance Criteria") || strings.Contains(validator, "## Overall Exit Criteria") {
+		t.Fatalf("wrong research, roadmap or acceptance authority:\n%s\n%s", plan, validator)
+	}
+	delete(got.Artifacts, "design")
+	if !strings.Contains(resolvePromptIntent(got).AcceptanceClause, roadmap) {
+		t.Fatal("relative roadmap did not supply fallback acceptance")
+	}
+}

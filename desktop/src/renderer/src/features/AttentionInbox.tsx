@@ -18,6 +18,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useId,
   useRef,
   useState,
   type Dispatch,
@@ -48,7 +49,6 @@ import { parseIpcError } from '../wizard/ipcError';
 import { ErrorSurface } from '../components/ErrorSurface';
 import { useRegisteredErrorCard } from '../components/errorCardRegistry';
 import { ToolbarPopover, ToolbarPopoverAnchor } from '../components/ToolbarPopover';
-import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { formatWaitingDuration } from './phaseRail';
 import { defined } from '../../../shared/defined';
 
@@ -418,32 +418,102 @@ export function AttentionInbox({
   );
 }
 
-/**
- * Split button offered on a Bash prompt when auto mode is off but would have
- * handled the request. The main action allows the command and turns auto mode
- * on for this feature; the chevron menu offers the workspace-wide choice.
- * Running sessions pick the change up on their next command.
- */
-function AutoModeSplitButton({
+type PermissionItem = Extract<AttentionItem, { kind: 'permission' }>;
+
+function PermissionInput({ item }: { item: PermissionItem }) {
+  const [raw, setRaw] = useState(false);
+  const input = item.input ?? {};
+  const command = input['command'];
+  // Only replace JSON when a single plain command accounts for the entire
+  // payload. Keep additional arguments and control characters inspectable.
+  const simple =
+    item.toolName === 'Bash' &&
+    typeof command === 'string' &&
+    command.trim() !== '' &&
+    Object.keys(input).length === 1 &&
+    !/\p{Cf}/u.test(command);
+  const showSummary = item.summary && item.summary !== command;
+  return (
+    <div className="permission-input">
+      {showSummary && <p className="permission-input__summary">{item.summary}</p>}
+      <div className="permission-input__body">
+        <span className="permission-input__tool">
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="m3 5 5 5-5 5m7 0h7" />
+          </svg>
+          {item.toolName}
+        </span>
+        <pre dir="ltr" aria-label={simple && !raw ? 'Command' : 'Structured tool input'}>
+          {simple && !raw ? command : JSON.stringify(input, null, 2)}
+        </pre>
+        {simple && (
+          <button
+            className="permission-input__raw"
+            type="button"
+            aria-label="View raw input"
+            aria-pressed={raw}
+            title={raw ? 'Show command' : 'View raw input'}
+            onClick={() => setRaw(!raw)}
+          >
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              strokeWidth="1.6"
+              stroke="currentColor"
+              fill="none"
+              strokeLinecap="round"
+            >
+              <path d="M7 3Q4.5 3 4.5 6v1Q4.5 10 2 10q2.5 0 2.5 3v1q0 3 2.5 3M13 3q2.5 0 2.5 3v1q0 3 2.5 3-2.5 0-2.5 3v1q0 3-2.5 3" />
+            </svg>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Keep a one-time decision separate from changing future approvals. The
+// disclosure itself never grants access, even for a single available rule.
+function PermissionRequest({
   item,
   busy,
   submit,
+  onJump,
 }: {
-  item: Extract<AttentionItem, { kind: 'permission' }>;
+  item: PermissionItem;
   busy: boolean;
   submit(action: AttentionAction, options?: AttentionSubmitOptions): void;
+  onJump?: (featureId: string) => void;
 }) {
-  const menuRef = useRef<HTMLDetailsElement>(null);
-  useDetailsDismiss(menuRef, '.attention-split__toggle');
+  const [expanded, setExpanded] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const optionsId = useId();
+  const optionsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (expanded) optionsRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [expanded]);
+  const request = { requestId: item.id, ...defined('sessionId', item.sessionId) };
+  const answer = (decision: 'deny' | 'allow_once') =>
+    submit(() => window.agentico.answerPermission({ ...request, decision }));
+  const remember = item.remember;
   const offer = item.autoApprove;
-  if (offer === undefined) return null;
-  const answer = (scope: AutoApproveScope) => {
-    if (menuRef.current !== null) menuRef.current.open = false;
+  const autoMode = (scope: AutoApproveScope) =>
     submit(
       () =>
         window.agentico.answerPermission({
-          requestId: item.id,
-          ...defined('sessionId', item.sessionId),
+          ...request,
           decision: 'allow_once',
           autoApproveScope: scope,
         }),
@@ -454,45 +524,143 @@ function AutoModeSplitButton({
             : 'Allowed. Auto mode is on for all features.',
       },
     );
-  };
-  const why = offer.wouldFastPath
-    ? 'Auto mode would have approved this command on its own: it matches the safe build and test fast path.'
-    : 'Auto mode would have sent this command to a reviewer model, which approves it or hands it back to you.';
-  const featureScoped = item.featureId !== undefined;
+  const scopes: AutoApproveScope[] =
+    item.featureId !== undefined ? ['feature', 'workspace'] : ['workspace'];
   return (
-    <div className="attention-split" role="group" aria-label="Enable auto mode">
-      <button
-        className="attention-button attention-split__main"
-        disabled={busy}
-        title={`${why} Allows this command now and turns auto mode on${featureScoped ? ' for this feature' : ' for all features'}.`}
-        onClick={() => answer(featureScoped ? 'feature' : 'workspace')}
-      >
-        {featureScoped ? 'Enable auto mode (this feature only)' : 'Enable auto mode (all features)'}
-      </button>
-      {featureScoped ? (
-        <details ref={menuRef} className="attention-split__more">
-          <summary
-            className="attention-button attention-split__toggle"
-            aria-label="More auto mode options"
-            aria-disabled={busy}
+    <div
+      className="attention-detail attention-detail--permission"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && expanded) {
+          event.stopPropagation();
+          event.preventDefault();
+          setExpanded(false);
+          moreRef.current?.focus();
+        }
+      }}
+    >
+      <AttentionContextMeta item={item} />
+      <PermissionInput item={item} />
+      {item.automaticReview !== undefined ? (
+        <section aria-label="Automatic review status" className="permission-review">
+          <p>
+            {item.automaticReview.paused
+              ? 'Automatic review paused after two failures; permissions require your approval.'
+              : 'Automatic review could not approve this request; your permission is required.'}
+          </p>
+          <p>
+            Reviewer: {item.automaticReview.provider || 'Unavailable'}
+            {item.automaticReview.model ? ` / ${item.automaticReview.model}` : ''}
+          </p>
+          <p>{item.automaticReview.reason}</p>
+          {item.automaticReview.paused ? (
+            <p>
+              New requests can retry automatically after the cooldown. You can retry this request
+              now.
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className="permission-link"
+            disabled={busy}
+            onClick={() =>
+              submit(
+                () =>
+                  window.agentico.answerPermission({
+                    ...request,
+                    decision: 'retry_auto_review',
+                  }),
+                {
+                  successNotice:
+                    'Automatic review retried. Requests still requiring approval remain here.',
+                },
+              )
+            }
           >
-            <ChevronDownIcon className="attention-split__chevron" aria-hidden="true" />
-          </summary>
-          <div className="attention-split__menu" role="menu" aria-label="Auto mode scope">
+            Retry automatic review
+          </button>
+        </section>
+      ) : null}
+
+      <div className="permission-actions">
+        {(remember !== undefined || offer !== undefined) && (
+          <button
+            type="button"
+            ref={moreRef}
+            disabled={busy}
+            className="permission-link"
+            aria-expanded={expanded}
+            aria-controls={expanded ? optionsId : undefined}
+            onClick={() => setExpanded(!expanded)}
+          >
+            More options <ChevronDownIcon />
+          </button>
+        )}
+        <AttentionJumpAction item={item} onJump={onJump} />
+        <div className="permission-actions__decision">
+          <button
+            type="button"
+            className="attention-button"
+            disabled={busy}
+            onClick={() => answer('deny')}
+          >
+            Deny
+          </button>
+          <button
+            type="button"
+            className="attention-button attention-button--primary"
+            disabled={busy}
+            onClick={() => answer('allow_once')}
+          >
+            Allow once
+          </button>
+        </div>
+      </div>
+      {expanded && (
+        <div
+          id={optionsId}
+          ref={optionsRef}
+          className="permission-options"
+          role="group"
+          aria-label="Future approvals"
+        >
+          {remember !== undefined && (
             <button
               type="button"
-              role="menuitem"
-              className="attention-split__item"
               disabled={busy}
-              title={`${why} Allows this command now and turns auto mode on for all features.`}
-              onClick={() => answer('workspace')}
+              onClick={() =>
+                submit(() =>
+                  window.agentico.answerPermission({
+                    ...request,
+                    decision: 'allow_remember',
+                    rememberPattern: remember.pattern,
+                    rememberScope: remember.scope,
+                  }),
+                )
+              }
             >
-              Enable auto mode (all features)
-              <small>Safe commands run; a reviewer model screens the rest</small>
+              <span>Allow and remember</span>{' '}
+              <small>
+                <code>{remember.pattern}</code> · {remember.scopeDisplay}
+              </small>
             </button>
-          </div>
-        </details>
-      ) : null}
+          )}
+          {offer !== undefined && (
+            <>
+              {scopes.map((scope) => (
+                <button key={scope} type="button" disabled={busy} onClick={() => autoMode(scope)}>
+                  <span>Allow and enable auto mode</span>{' '}
+                  <small>{scope === 'feature' ? 'This feature only' : 'All features'}</small>
+                </button>
+              ))}
+              <p>
+                {offer.wouldFastPath
+                  ? 'This command qualifies for automatic approval. A reviewer checks commands outside the safe build and test rules.'
+                  : 'A reviewer would check this command. Only commands matching safe build and test rules run automatically.'}
+              </p>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -519,117 +687,7 @@ export function AttentionDetail({
 
   if (item.kind === 'permission')
     return (
-      <div className="attention-detail">
-        <AttentionContextMeta item={item} />
-        <p className="attention-detail__summary">
-          <strong>{item.toolName}</strong>
-          {item.summary === undefined ? '' : ` - ${item.summary}`}
-        </p>
-        <pre aria-label="Structured tool input">{JSON.stringify(item.input ?? {}, null, 2)}</pre>
-        {item.remember !== undefined ? (
-          <p className="attention-detail__remember">
-            Remember preview: <code>{item.remember.pattern}</code> in{' '}
-            <code>{item.remember.scopeDisplay}</code>
-          </p>
-        ) : null}
-        {item.automaticReview !== undefined ? (
-          <section aria-label="Automatic review status" className="attention-detail__remember">
-            <p>
-              {item.automaticReview.paused
-                ? 'Automatic review paused after two failures; permissions require your approval.'
-                : 'Automatic review could not approve this request; your permission is required.'}
-            </p>
-            <p>
-              Reviewer: {item.automaticReview.provider || 'Unavailable'}
-              {item.automaticReview.model ? ` / ${item.automaticReview.model}` : ''}
-            </p>
-            <p>{item.automaticReview.reason}</p>
-            {item.automaticReview.paused ? (
-              <p>
-                New requests can retry automatically after the cooldown. You can retry this request
-                now.
-              </p>
-            ) : null}
-          </section>
-        ) : null}
-        <div className="attention-detail__actions">
-          <button
-            className="attention-button attention-button--primary"
-            disabled={busy}
-            onClick={() =>
-              submit(() =>
-                window.agentico.answerPermission({
-                  requestId: item.id,
-                  ...defined('sessionId', item.sessionId),
-                  decision: 'allow_once',
-                }),
-              )
-            }
-          >
-            Allow once
-          </button>
-          <button
-            className="attention-button"
-            disabled={busy}
-            onClick={() =>
-              submit(() =>
-                window.agentico.answerPermission({
-                  requestId: item.id,
-                  ...defined('sessionId', item.sessionId),
-                  decision: 'deny',
-                }),
-              )
-            }
-          >
-            Deny
-          </button>
-          {item.automaticReview !== undefined ? (
-            <button
-              className="attention-button"
-              disabled={busy}
-              onClick={() =>
-                submit(
-                  () =>
-                    window.agentico.answerPermission({
-                      requestId: item.id,
-                      ...defined('sessionId', item.sessionId),
-                      decision: 'retry_auto_review',
-                    }),
-                  {
-                    successNotice:
-                      'Automatic review retried. Requests still requiring approval remain here.',
-                  },
-                )
-              }
-            >
-              Retry automatic review
-            </button>
-          ) : null}
-          {item.autoApprove !== undefined ? (
-            <AutoModeSplitButton item={item} busy={busy} submit={submit} />
-          ) : null}
-          {item.remember !== undefined ? (
-            <button
-              className="attention-button"
-              disabled={busy}
-              onClick={() =>
-                submit(() =>
-                  window.agentico.answerPermission({
-                    requestId: item.id,
-                    ...defined('sessionId', item.sessionId),
-                    decision: 'allow_remember',
-                    rememberPattern: item.remember!.pattern,
-                    rememberScope: item.remember!.scope,
-                  }),
-                )
-              }
-            >
-              Allow and remember {item.remember.pattern} ({item.remember.scopeDisplay})
-            </button>
-          ) : null}
-          <AttentionJumpAction item={item} onJump={onJump} />
-        </div>
-      </div>
+      <PermissionRequest key={detailKey} item={item} busy={busy} submit={submit} onJump={onJump} />
     );
 
   if (item.kind === 'questions') {
@@ -652,136 +710,14 @@ export function AttentionDetail({
     return (
       <div className="attention-detail attention-detail--questions">
         <AttentionContextMeta item={item} />
-        {item.questions.map((question, questionIndex) => {
-          const draft = questionDraft[question.index] ?? { selected: [], freeText: '' };
-          let recommendedIndex = -1;
-          let highestConfidence = Number.NEGATIVE_INFINITY;
-          if (!question.multiSelect) {
-            question.options.forEach((option, optionIndex) => {
-              if (option.confidence !== undefined && option.confidence > highestConfidence) {
-                highestConfidence = option.confidence;
-                recommendedIndex = optionIndex;
-              }
-            });
-          }
-          const freeTextHintId = `${detailKey}:${questionIndex}:free-text-hint`;
-          const chooseOption = (index: number, checked: boolean) =>
-            setQuestionDraft(setDrafts, detailKey, question.index, {
-              selected: question.multiSelect
-                ? checked
-                  ? [...new Set([...draft.selected, index])]
-                  : draft.selected.filter((value) => value !== index)
-                : [index],
-              freeText: '',
-            });
-          const handleKeys = (event: ReactKeyboardEvent<HTMLFieldSetElement>) => {
-            if (event.metaKey || event.ctrlKey || event.altKey) return;
-            const target = event.target as HTMLElement;
-            const typing = target instanceof HTMLInputElement && target.type === 'text';
-            if (event.key === 'Enter') {
-              if (!complete || busy) return;
-              event.preventDefault();
-              submitAnswers();
-              return;
-            }
-            if (typing) return;
-            const digit = Number.parseInt(event.key, 10);
-            if (!Number.isInteger(digit) || digit < 1) return;
-            if (digit <= question.options.length) {
-              event.preventDefault();
-              chooseOption(digit, !draft.selected.includes(digit));
-            } else if (digit === question.options.length + 1) {
-              event.preventDefault();
-              event.currentTarget
-                .querySelector<HTMLInputElement>('.attention-free-text__input')
-                ?.focus();
-            }
-          };
-          return (
-            <fieldset key={question.index} className="attention-question" onKeyDown={handleKeys}>
-              <legend>
-                {item.questions.length > 1 ? (
-                  <span className="attention-question__progress">
-                    Question {questionIndex + 1} of {item.questions.length}
-                  </span>
-                ) : null}
-                <span className="attention-question__header">{question.header}</span>
-                <span className="attention-question__prompt" role="heading" aria-level={3}>
-                  {question.question}
-                </span>
-              </legend>
-              {question.multiSelect ? (
-                <p className="attention-question__cue">Choose every option that applies.</p>
-              ) : null}
-              {question.options.map((option, optionIndex) => {
-                const recommended = optionIndex === recommendedIndex;
-                const selected =
-                  draft.freeText.trim() === '' && draft.selected.includes(optionIndex + 1);
-                return (
-                  <label
-                    key={optionIndex}
-                    className="attention-option"
-                    data-recommended={recommended ? true : undefined}
-                    data-selected={selected ? true : undefined}
-                  >
-                    <input
-                      className="sr-only"
-                      type={question.multiSelect ? 'checkbox' : 'radio'}
-                      name={`${detailKey}:${question.index}`}
-                      value={optionIndex + 1}
-                      checked={draft.selected.includes(optionIndex + 1)}
-                      onChange={(event) =>
-                        chooseOption(optionIndex + 1, event.currentTarget.checked)
-                      }
-                    />
-                    <span className="attention-option__number" aria-hidden="true">
-                      {optionIndex + 1}
-                    </span>
-                    <span className="attention-option__copy">
-                      <span className="attention-option__heading">
-                        <span className="attention-option__label">
-                          {displayQuestionOptionLabel(option.label)}
-                        </span>
-                        {recommended ? (
-                          <span className="attention-option__recommended">Recommended</span>
-                        ) : null}
-                      </span>
-                      {option.description === undefined ? null : (
-                        <span className="attention-option__description">{option.description}</span>
-                      )}
-                    </span>
-                  </label>
-                );
-              })}
-              <label
-                className="attention-option attention-option--other"
-                data-selected={draft.freeText.trim() === '' ? undefined : true}
-              >
-                <span className="attention-option__number" aria-hidden="true">
-                  {question.options.length + 1}
-                </span>
-                <span className="attention-option__copy">
-                  <span className="attention-option__label">Other</span>
-                  <input
-                    className="attention-free-text__input"
-                    aria-label={`${question.header} free text`}
-                    aria-describedby={freeTextHintId}
-                    placeholder="Type your own answer here"
-                    value={draft.freeText}
-                    onChange={(event) =>
-                      setQuestionDraft(setDrafts, detailKey, question.index, {
-                        freeText: event.target.value,
-                      })
-                    }
-                  />
-                  <span id={freeTextHintId} className="attention-free-text__hint">
-                    Typing here replaces your selection.
-                  </span>
-                </span>
-              </label>
-            </fieldset>
-          );
-        })}
+        <QuestionFields
+          item={item}
+          busy={busy}
+          drafts={drafts}
+          setDrafts={setDrafts}
+          complete={complete}
+          submitAnswers={submitAnswers}
+        />
         <div className="attention-detail__actions">
           <AttentionJumpAction item={item} onJump={onJump} />
           <button
@@ -941,6 +877,21 @@ function AttentionContextMeta({ item }: { item: AttentionItem }) {
   return (
     <header className="attention-ask">
       <span className="attention-ask__eyebrow">
+        {item.kind === 'permission' && (
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          >
+            <path d="m10 1.7 6.6 2.6v5.1c0 4-3 7.1-6.6 8.9-3.6-1.8-6.6-4.9-6.6-8.9V4.3zM10 7v3.5M10 13v.05" />
+          </svg>
+        )}
         {attentionAskLabel(item)}
         {isSubagentAttentionItem(item) ? <SubagentTag /> : null}
       </span>
@@ -1081,4 +1032,220 @@ export function questionAnswer(draft: QuestionAnswerDraft | undefined): string |
       ? draft.selected
       : ''
     : draft.freeText;
+}
+
+/** Shared by the inbox and transcript. Scope radio names to the mounted
+ * instance so opening the inbox cannot uncheck a draft in the transcript. */
+export function QuestionFields({
+  item,
+  busy,
+  drafts,
+  setDrafts,
+  complete,
+  submitAnswers,
+  turn = false,
+}: {
+  item: Extract<AttentionItem, { kind: 'questions' }>;
+  busy: boolean;
+  drafts: AttentionDrafts;
+  setDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
+  complete: boolean;
+  submitAnswers(): void;
+  turn?: boolean;
+}) {
+  const instance = useId();
+  const detailKey = `${item.kind}:${item.id}`;
+  const questionDraft = drafts.questions[detailKey] ?? {};
+  const subagent = isSubagentAttentionItem(item);
+  return (
+    <>
+      {item.questions.map((question, questionIndex) => {
+        const draft = questionDraft[question.index] ?? { selected: [], freeText: '' };
+        let recommendedIndex = -1;
+        let highestConfidence = Number.NEGATIVE_INFINITY;
+        if (!question.multiSelect) {
+          question.options.forEach((option, optionIndex) => {
+            if (option.confidence !== undefined && option.confidence > highestConfidence) {
+              highestConfidence = option.confidence;
+              recommendedIndex = optionIndex;
+            }
+          });
+        }
+        const freeTextHintId = `${instance}:${questionIndex}:free-text-hint`;
+        const chooseOption = (index: number, checked: boolean) =>
+          setQuestionDraft(setDrafts, detailKey, question.index, {
+            selected: question.multiSelect
+              ? checked
+                ? [...new Set([...draft.selected, index])]
+                : draft.selected.filter((value) => value !== index)
+              : [index],
+            freeText: '',
+          });
+        const handleKeys = (event: ReactKeyboardEvent<HTMLFieldSetElement>) => {
+          if (
+            busy ||
+            event.nativeEvent.isComposing ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey
+          )
+            return;
+          const target = event.target as HTMLElement;
+          const typing = target instanceof HTMLInputElement && target.type === 'text';
+          if (event.key === 'Enter') {
+            if (!complete) return;
+            event.preventDefault();
+            submitAnswers();
+            return;
+          }
+          if (typing) return;
+          const digit = Number.parseInt(event.key, 10);
+          if (!Number.isInteger(digit) || digit < 1) return;
+          if (digit <= question.options.length) {
+            event.preventDefault();
+            chooseOption(digit, !draft.selected.includes(digit));
+          } else if (digit === question.options.length + 1) {
+            event.preventDefault();
+            event.currentTarget
+              .querySelector<HTMLInputElement>('.attention-free-text__input')
+              ?.focus();
+          }
+        };
+        return (
+          <fieldset
+            key={question.index}
+            className="attention-question"
+            disabled={busy}
+            onKeyDown={handleKeys}
+          >
+            <legend>
+              <span className="question-turn__head">
+                <span className="question-turn__lead">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 20 20"
+                    width="17"
+                    height="17"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M6 15.5H5a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-5L6 18z" />
+                    <path d="M8 7a2.1 2.1 0 1 1 3 2l-1 .6v.5M10 12.5v.1" />
+                  </svg>
+                  <span className="question-turn__topic">{question.header}</span>
+                  {turn && subagent && questionIndex === 0 && <SubagentTag />}
+                </span>
+                {turn || item.questions.length > 1 ? (
+                  <span className="question-turn__meta">
+                    {turn && item.phase !== undefined ? `${item.phase} · ` : ''}
+                    {item.questions.length === 1
+                      ? 'waiting on you'
+                      : `${turn ? 'question' : 'Question'} ${questionIndex + 1} of ${item.questions.length}`}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                className="question-turn__prompt"
+                data-long={question.question.length > 180 || undefined}
+                role="heading"
+                aria-level={3}
+              >
+                {question.question}
+              </span>
+            </legend>
+            {question.multiSelect ? (
+              <p className="attention-question__cue">Choose every option that applies.</p>
+            ) : null}
+            {question.options.map((option, optionIndex) => {
+              const recommended = optionIndex === recommendedIndex;
+              const selected =
+                draft.freeText.trim() === '' && draft.selected.includes(optionIndex + 1);
+              return (
+                <label
+                  key={optionIndex}
+                  className="attention-option"
+                  data-recommended={recommended ? true : undefined}
+                  data-selected={selected ? true : undefined}
+                >
+                  <input
+                    className="sr-only"
+                    type={question.multiSelect ? 'checkbox' : 'radio'}
+                    name={`${instance}:${question.index}`}
+                    value={optionIndex + 1}
+                    checked={selected}
+                    onChange={(event) => chooseOption(optionIndex + 1, event.currentTarget.checked)}
+                  />
+                  <span className="attention-option__number" aria-hidden="true">
+                    {optionIndex + 1}
+                  </span>
+                  <span className="attention-option__copy">
+                    <span className="attention-option__heading">
+                      <span className="attention-option__label">
+                        {displayQuestionOptionLabel(option.label)}
+                      </span>
+                      {recommended ? (
+                        <span className="attention-option__recommended">Recommended</span>
+                      ) : null}
+                    </span>
+                    {option.description === undefined ? null : (
+                      <span className="attention-option__description">{option.description}</span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+            <label
+              className="attention-option attention-option--other"
+              data-selected={draft.freeText.trim() === '' ? undefined : true}
+            >
+              <svg
+                className="attention-option__pen"
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="1.4"
+                fill="none"
+              >
+                <path d="m2 14 3.6-.9 8.1-8.2a1.9 1.9 0 0 0-2.6-2.6l-8.2 8.1zM9.5 4l2.6 2.6" />
+              </svg>
+              <span className="attention-option__number" aria-hidden="true">
+                {question.options.length + 1}
+              </span>
+              <span className="attention-option__copy">
+                <span className="attention-option__label">{turn ? 'Your answer' : 'Other'}</span>
+                <input
+                  className="attention-free-text__input"
+                  aria-label={`${question.header} free text`}
+                  aria-describedby={turn ? undefined : freeTextHintId}
+                  placeholder={
+                    turn && draft.selected.length > 0
+                      ? 'Type your own answer to replace the selected options'
+                      : 'Type your own answer here'
+                  }
+                  value={draft.freeText}
+                  onChange={(event) =>
+                    setQuestionDraft(setDrafts, detailKey, question.index, {
+                      freeText: event.target.value,
+                    })
+                  }
+                />
+                {!turn && (
+                  <span id={freeTextHintId} className="attention-free-text__hint">
+                    Typing here replaces your selection.
+                  </span>
+                )}
+              </span>
+            </label>
+          </fieldset>
+        );
+      })}
+    </>
+  );
 }

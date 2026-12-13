@@ -35,7 +35,9 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ATTENTION_SUBMITTED_NOTICE,
   attentionOwnerFeatureId,
+  type AttentionItem,
   isPendingReviewStatus,
   isSyntheticHelpItem,
   type AttentionError,
@@ -48,6 +50,7 @@ import {
 } from '../../../shared/ipc';
 import { ErrorSurface, type ErrorSurfaceAction } from '../components/ErrorSurface';
 import { buildCanonicalError } from '../../../shared/errors';
+import { StageIcon } from '../components/icons';
 import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { useModalDismiss } from '../components/useModalDismiss';
 import { retryAction as retryLoadAction, useMediaQuery, type LoadState } from '../hooks';
@@ -103,7 +106,6 @@ import {
   type AttentionDrafts,
 } from './AttentionInbox';
 import { QuestionComposer, QuestionConversationTurn, questionAnswersRequest } from './QuestionTurn';
-import type { AttentionItem } from '../../../shared/ipc';
 import {
   actionById,
   catalogErrorAction,
@@ -153,10 +155,8 @@ interface FeatureCockpitProps {
   /** Persist a new selected run number (or null to return to current). */
   onSelectRun?(runNumber: number | null): void;
   /**
-   * Toolbar-owned DOM node the cockpit's status chip, contextual primary
-   * verbs, and completion controls portal into. When absent (e.g. this
-   * cockpit rendered standalone in a test), they render inline exactly as
-   * before.
+   * Mount the inspector in one place for both the drawer and the split
+   * view. Standalone cockpits render it inline when the host is absent.
    */
   actionsHost?: HTMLElement | null;
   /**
@@ -442,49 +442,34 @@ function CockpitActionBar({
         ? createPortal(overflow, overflowMenuHost)
         : overflow;
 
-  const inspectorToggle = isNarrow ? (
+  const toggle = (
     <button
       ref={inspectorButtonRef}
       type="button"
-      className="cockpit__inspector-toggle"
-      aria-controls="cockpit-inspector-drawer"
-      onClick={onOpenInspector}
+      className="toolbar__inspector-toggle"
+      title={isNarrow ? 'Inspector' : 'Toggle inspector'}
+      aria-label={isNarrow ? 'Inspector' : 'Toggle inspector'}
+      aria-pressed={isNarrow ? undefined : inspectorOpen}
+      aria-controls={isNarrow ? 'cockpit-inspector-drawer' : undefined}
+      onClick={isNarrow ? onOpenInspector : onToggleInspector}
     >
-      Inspector
+      <svg
+        aria-hidden="true"
+        width="18"
+        height="16"
+        viewBox="0 0 18 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      >
+        <rect x="1.75" y="2.75" width="14.5" height="10.5" rx="2.75" />
+        <line x1="11.25" y1="3.25" x2="11.25" y2="12.75" />
+      </svg>
     </button>
-  ) : (
-    (() => {
-      // The trailing split-view pane's toggle lives in the toolbar
-      // chrome, not the cockpit's own action bar — it portals into the
-      // toolbar-owned slot the same way the ⋯ overflow menu does, and
-      // renders inline when no host is mounted (e.g. a standalone test).
-      const toggle = (
-        <button
-          ref={inspectorButtonRef}
-          type="button"
-          className="toolbar__inspector-toggle"
-          aria-label="Toggle inspector"
-          aria-pressed={inspectorOpen}
-          onClick={onToggleInspector}
-        >
-          <svg
-            aria-hidden="true"
-            width="18"
-            height="16"
-            viewBox="0 0 18 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          >
-            <rect x="1.75" y="2.75" width="14.5" height="10.5" rx="2.75" />
-            <line x1="11.25" y1="3.25" x2="11.25" y2="12.75" />
-          </svg>
-        </button>
-      );
-      return inspectorToggleHost != null ? createPortal(toggle, inspectorToggleHost) : toggle;
-    })()
   );
+  const inspectorToggle =
+    inspectorToggleHost != null ? createPortal(toggle, inspectorToggleHost) : toggle;
 
   return (
     <div className="toolbar__cockpit-actions" role="group" aria-label="Feature actions">
@@ -971,6 +956,11 @@ export function FeatureCockpit({
   const stale = streamStale || refreshFailed;
   const [busy, setBusy] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  useEffect(() => {
+    if (announcement !== 'Response submitted.') return;
+    const timer = window.setTimeout(() => setAnnouncement(''), 3000);
+    return () => window.clearTimeout(timer);
+  }, [announcement]);
   const [actionError, setActionError] = useState<{
     action:
       | 'Start'
@@ -1719,7 +1709,7 @@ export function FeatureCockpit({
     if (attentionBusy !== null) return;
     setAttentionBusy(item.id);
     try {
-      const { notice } = await runAttentionSubmit(
+      const { notice, latest } = await runAttentionSubmit(
         action,
         async () => {
           const latest = await refreshAttention();
@@ -1728,7 +1718,12 @@ export function FeatureCockpit({
         },
         options,
       );
-      setAnnouncement(notice);
+      // The refresh can already have advanced to a different request. Avoid
+      // showing a wait for a snapshot that is now on screen.
+      const stillPending = latest.some((entry) => entry.kind === item.kind && entry.id === item.id);
+      setAnnouncement(
+        notice === ATTENTION_SUBMITTED_NOTICE && !stillPending ? 'Response submitted.' : notice,
+      );
     } catch (error) {
       setAnnouncement(attentionErrorMessage(error));
     } finally {
@@ -1812,11 +1807,32 @@ export function FeatureCockpit({
               type="button"
               role="tab"
               aria-selected={resolvedSurface === surface.id}
+              tabIndex={resolvedSurface === surface.id ? 0 : -1}
               disabled={!surface.available}
               className="cockpit__segment"
               data-active={resolvedSurface === surface.id}
+              onKeyDown={(event) => {
+                if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+                const tabs =
+                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                    'button:enabled',
+                  );
+                if (!tabs?.length) return;
+                const index = Array.from(tabs).indexOf(event.currentTarget);
+                const next = {
+                  ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                  ArrowRight: (index + 1) % tabs.length,
+                  Home: 0,
+                  End: tabs.length - 1,
+                }[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                tabs[next]?.focus();
+                tabs[next]?.click();
+              }}
               onClick={() => setActiveSurface(surface.id)}
             >
+              <StageIcon stage={surface.id} />
               {surface.label}
               {surface.id === 'live' && resolvedSurface !== 'live' && stopAction !== undefined ? (
                 <span className="cockpit__segment-dot" aria-label="Live activity in progress" />

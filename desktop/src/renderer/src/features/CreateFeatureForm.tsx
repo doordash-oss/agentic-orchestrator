@@ -1974,11 +1974,11 @@ export function CreateFeatureForm({
                   disabled={index > stepIndex}
                   onClick={() => setStepIndex(index)}
                 >
-                  {railState === 'done' ? (
-                    <span className="creation-sheet__rail-check" aria-hidden="true">
-                      ✓
-                    </span>
-                  ) : null}
+                  <span
+                    className="creation-sheet__rail-check"
+                    aria-hidden="true"
+                    data-step={railState === 'done' ? '✓' : index + 1}
+                  />
                   <span className="creation-sheet__rail-label">{step}</span>
                 </button>
               );
@@ -2502,18 +2502,27 @@ export function CreateFeatureForm({
                         <ErrorSurface error={sourceState.error} />
                       ) : null}
                       <p className="creation-sheet__row-hint">
-                        Selected sources are compared with their origin branches automatically.
-                        Checks only fetch from origin — they never change your repositories — and
-                        creation always starts from the local source you accept. Update from origin
-                        fast-forwards exactly one branch in the original repository on the connected
-                        server: an unoccupied branch moves only its ref, while a branch checked out
-                        there also advances the repository's files and requires a clean checkout
-                        with no untracked files. Incoming files never overwrite ignored content,
-                        branches checked out in other linked worktrees must be updated in those
-                        worktrees, and ahead or diverged branches are never rewound. Resolve local
-                        work outside Agentico before checking again; a valid local commit can still
-                        be accepted with a warning after a refused update or a failed check.
+                        Agentico checks origin automatically. Your feature starts from the local
+                        commit you accept. Updating a branch changes the original repository on the
+                        connected server.
                       </p>
+                      <details className="creation-sheet__source-help">
+                        <summary>How checks and updates work</summary>
+                        <p>
+                          Checks only fetch from origin. You can still accept a valid local commit
+                          with a warning if the check fails or an update is refused.
+                        </p>
+                        <p>
+                          Update from origin fast-forwards one branch. For an unoccupied branch,
+                          only the reference moves. For a checked-out branch, files also change.
+                          Commit or stash changes and remove untracked files before updating. Update
+                          branches in linked worktrees from their own worktrees.
+                        </p>
+                        <p>
+                          Incoming files never overwrite ignored content. Agentico never rewinds
+                          branches that are ahead or have diverged.
+                        </p>
+                      </details>
                     </fieldset>
                   </section>
                 ) : null}

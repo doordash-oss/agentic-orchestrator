@@ -305,6 +305,17 @@ export function CommandPalette({
             ))
           )}
         </div>
+        <footer className="command-palette__footer" aria-hidden="true">
+          <span>
+            <kbd>↑</kbd> <kbd>↓</kbd> Navigate
+          </span>
+          <span>
+            <kbd>Enter</kbd> Select
+          </span>
+          <span>
+            <kbd>Esc</kbd> Close
+          </span>
+        </footer>
       </div>
     </div>
   );

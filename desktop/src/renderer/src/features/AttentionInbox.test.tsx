@@ -181,41 +181,72 @@ function PermissionDetailHarness({
   );
 }
 
-describe('permission auto mode split button', () => {
-  it('stays hidden when the server made no offer', () => {
-    installAgenticoMock();
-    render(<PermissionDetailHarness item={permissionItem} />);
-    expect(screen.queryByRole('group', { name: 'Enable auto mode' })).toBeNull();
+describe('permission decisions', () => {
+  it('shows a simple command once and keeps raw input available without granting access', async () => {
+    const mock = installAgenticoMock();
+    const user = userEvent.setup();
+    render(<PermissionDetailHarness item={{ ...permissionItem, summary: 'printf attention' }} />);
+    expect(screen.getAllByText('printf attention')).toHaveLength(1);
+    expect(screen.getByLabelText('Command')).toHaveTextContent('printf attention');
+    expect(screen.queryByRole('button', { name: 'More options' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'View raw input' }));
+    expect(screen.getByLabelText('Structured tool input')).toHaveTextContent(
+      '"command": "printf attention"',
+    );
+    expect(mock.api.answerPermission).not.toHaveBeenCalled();
   });
 
-  it('allows and turns auto mode on for this feature, with all features behind the chevron', async () => {
+  it('shows all fields immediately when there are additional tool arguments', () => {
+    render(
+      <PermissionDetailHarness
+        item={{ ...permissionItem, input: { command: 'npm test', cwd: '/project' } }}
+      />,
+    );
+    const input = screen.getByLabelText('Structured tool input');
+    expect(input).toHaveTextContent('npm test');
+    expect(input).toHaveTextContent('/project');
+    expect(screen.queryByRole('button', { name: 'View raw input' })).toBeNull();
+  });
+
+  it('separates persistent choices from a one-time decision and closes them with Escape', async () => {
     const mock = installAgenticoMock();
     const user = userEvent.setup();
     render(
       <PermissionDetailHarness
-        item={{ ...permissionItem, autoApprove: { wouldFastPath: true } }}
+        item={{
+          ...permissionItem,
+          autoApprove: { wouldFastPath: true },
+          remember: { pattern: 'Bash(printf *)', scope: 'global', scopeDisplay: 'global' },
+        }}
       />,
     );
-    const split = screen.getByRole('group', { name: 'Enable auto mode' });
-    const main = within(split).getByRole('button', {
-      name: 'Enable auto mode (this feature only)',
-    });
-    expect(main).toHaveAttribute('title', expect.stringContaining('safe build and test fast path'));
-
-    await user.click(main);
+    const more = screen.getByRole('button', { name: 'More options' });
+    expect(screen.queryByRole('button', { name: /Allow and remember/ })).toBeNull();
+    await user.click(more);
+    expect(screen.getByRole('button', { name: /Allow and remember/ })).toHaveTextContent(
+      'Bash(printf *) · global',
+    );
+    expect(screen.getByRole('group', { name: 'Future approvals' })).toHaveTextContent(
+      'qualifies for automatic approval',
+    );
+    await user.keyboard('{Escape}');
+    expect(more).toHaveFocus();
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(mock.api.answerPermission).not.toHaveBeenCalled();
+    await user.click(more);
+    await user.click(
+      screen.getByRole('button', { name: /Allow and enable auto mode This feature only/ }),
+    );
     expect(mock.api.answerPermission).toHaveBeenLastCalledWith({
       requestId: 'perm-1',
       sessionId: 'session-1',
       decision: 'allow_once',
       autoApproveScope: 'feature',
     });
-
-    const all = within(split).getByRole('menuitem', { name: /Enable auto mode \(all features\)/ });
-    expect(all).not.toBeVisible();
-    await user.click(within(split).getByLabelText('More auto mode options'));
-    expect(all).toBeVisible();
-    await user.click(all);
+    await user.click(
+      screen.getByRole('button', { name: /Allow and enable auto mode All features/ }),
+    );
     expect(mock.api.answerPermission).toHaveBeenLastCalledWith({
       requestId: 'perm-1',
       sessionId: 'session-1',
@@ -224,7 +255,7 @@ describe('permission auto mode split button', () => {
     });
   });
 
-  it('offers only the all-features choice for a request without a feature', () => {
+  it('offers only all features for an ownerless command and explains automatic review', async () => {
     installAgenticoMock();
     const { featureId: _omit, ...ownerless } = permissionItem as Extract<
       AttentionItem,
@@ -233,13 +264,11 @@ describe('permission auto mode split button', () => {
     render(
       <PermissionDetailHarness item={{ ...ownerless, autoApprove: { wouldFastPath: false } }} />,
     );
-    const split = screen.getByRole('group', { name: 'Enable auto mode' });
-    const main = within(split).getByRole('button', { name: 'Enable auto mode (all features)' });
-    expect(main).toHaveAttribute(
-      'title',
-      expect.stringContaining('sent this command to a reviewer model'),
-    );
-    expect(within(split).queryByLabelText('More auto mode options')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'More options' }));
+    const options = screen.getByRole('group', { name: 'Future approvals' });
+    expect(within(options).getAllByRole('button')).toHaveLength(1);
+    expect(within(options).getByRole('button', { name: /All features/ })).toBeVisible();
+    expect(options).toHaveTextContent('A reviewer would check this command');
   });
 });
 

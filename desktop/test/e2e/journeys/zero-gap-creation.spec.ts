@@ -187,6 +187,21 @@ test('the creation sheet covers scoped files, initialization, the contract, setu
       if (body instanceof HTMLElement) body.scrollTop = 0;
     });
     await evidenceShot(app, SHOTS.contract);
+    const effort = creationSheet.getByLabel('Implementation effort');
+    const initialEffort = await effort.inputValue();
+    await effort.click();
+    await expect.poll(() => effort.evaluate((el) => el.matches(':open'))).toBe(true);
+    await evidenceShot(app, 'creation-effort-picker');
+    await app.page.keyboard.press('Escape');
+    await expect.poll(() => effort.evaluate((el) => el.matches(':open'))).toBe(false);
+    await expect(app.page.getByRole('dialog', { name: 'Discard feature draft' })).toHaveCount(0);
+    await expect(effort).toHaveValue(initialEffort);
+    await effort.click();
+    await app.page.keyboard.press('ArrowDown');
+    await app.page.keyboard.press('Enter');
+    await expect(effort).toHaveValue('low');
+    await effort.selectOption(initialEffort);
+    await expect(creationSheet).toBeVisible();
     await app.page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
     const acceptedCommits = {
       'creation-lab': gitText(repo, 'rev-parse', 'HEAD'),

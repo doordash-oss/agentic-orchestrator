@@ -1016,8 +1016,16 @@ export function WorkspaceShell({
       toggleActiveInspector();
     } else if (routeRequest.event.target === 'select-feature') {
       const featureId = routeRequest.event.featureId;
-      if (featureId !== undefined) {
-        selectFromChrome({ kind: 'feature', featureId });
+      if (featureId !== undefined && !blockingModalOpen()) {
+        const destination: Destination = { kind: 'feature', featureId };
+        selectFromChrome(destination);
+        // A search result opens with its own focus, like a step Back would.
+        restoreTokenRef.current += 1;
+        pendingRestoreRef.current = {
+          serverKey: scopeKey,
+          destination,
+          token: restoreTokenRef.current,
+        };
       }
     } else if (routeRequest.event.target === 'switch-server') {
       setSwitcherRoute({ id: routeRequest.id });
@@ -1037,6 +1045,7 @@ export function WorkspaceShell({
     openSetupSheet,
     requestNewConversation,
     routeRequest,
+    scopeKey,
     selectFeature,
     selectSupervisor,
     setupIncomplete,

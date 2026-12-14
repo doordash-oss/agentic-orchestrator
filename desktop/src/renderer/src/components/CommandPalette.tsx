@@ -108,15 +108,18 @@ export function CommandPalette({
   // The selected feature's live action catalogue, or null while it is unknown.
   const [activeActions, setActiveActions] = useState<readonly FeatureActionLike[] | null>(null);
   const [features, setFeatures] = useState<readonly FeatureSummaryView[]>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeId, setActiveId] = useState<PaletteEntry['id'] | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const selectedRef = useRef<HTMLButtonElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
 
-  const close = useCallback(() => {
+  const close = useCallback((options: { restoreFocus?: boolean } = {}) => {
     setOpen(false);
     setQuery('');
+    // A successful route to a feature hands focus to that destination; the
+    // closing palette must not pull it back to the opener.
+    if (options.restoreFocus === false) return;
     // Return focus to the opener only if nothing claimed it meanwhile: a
     // routed command that focuses its own control (Switch Server…) keeps it.
     requestAnimationFrame(() => {
@@ -127,6 +130,20 @@ export function CommandPalette({
         (dialogRef.current?.contains(active) ?? false);
       if (unclaimed) returnFocus.current?.focus();
     });
+  }, []);
+
+  /** Only the latest list read may land; an older one never replaces it. */
+  const featureReadRef = useRef(0);
+  const refreshFeatures = useCallback(() => {
+    const read = ++featureReadRef.current;
+    window.agentico
+      .listFeatures()
+      .then((list) => {
+        if (read === featureReadRef.current) setFeatures(list.features);
+      })
+      .catch(() => {
+        // A failed refresh keeps the results already showing.
+      });
   }, []);
 
   const openPalette = useCallback(() => {
@@ -152,12 +169,21 @@ export function CommandPalette({
         close();
       }
     };
+    // The feature list follows the runtime while the palette is open, so a
+    // result that moves keeps its identity under the highlight.
+    const unsubscribe = open
+      ? window.agentico.onAppEvent((event) => {
+          if (event.type !== 'invalidated') return;
+          if (event.kind === 'resync' || event.kind.startsWith('feature')) refreshFeatures();
+        })
+      : () => {};
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      unsubscribe();
       window.removeEventListener('keydown', onKeyDown);
       layer?.close();
     };
-  }, [close, open, openPalette]);
+  }, [close, open, openPalette, refreshFeatures]);
 
   useEffect(() => {
     if (routeRequest?.event.target === 'palette') {
@@ -197,18 +223,13 @@ export function CommandPalette({
       });
     // Navigating to a feature by name needs the whole list, not just the
     // selection; the runtime owns it, so it is fetched per open.
-    window.agentico
-      .listFeatures()
-      .then((list) => {
-        if (alive) setFeatures(list.features);
-      })
-      .catch(() => {
-        if (alive) setFeatures([]);
-      });
+    setFeatures([]);
+    refreshFeatures();
     return () => {
       alive = false;
+      featureReadRef.current += 1;
     };
-  }, [open, connection.serverKey]);
+  }, [open, connection.serverKey, refreshFeatures]);
 
   const entries = useMemo(
     () =>
@@ -225,7 +246,7 @@ export function CommandPalette({
   );
 
   const featureEntries = useMemo(
-    () => features.map((feature) => featureNavEntry(feature, onRoute, close)),
+    () => featureNavEntries(features, onRoute, close),
     [close, features, onRoute],
   );
 
@@ -241,12 +262,20 @@ export function CommandPalette({
     ];
   }, [entries, featureEntries, query]);
 
+  // The highlight follows an identity, so a result list that reorders or
+  // refreshes underneath keeps the same row active; a new query starts over.
   useEffect(() => {
-    setActiveIndex(0);
+    setActiveId(null);
   }, [query, open]);
 
   const selectable = useMemo(() => filtered.filter((entry) => entry.disabled !== true), [filtered]);
-  const activeEntry = selectable[Math.min(activeIndex, Math.max(selectable.length - 1, 0))];
+  const activeEntry =
+    selectable.find((entry) => entry.id === activeId) ?? selectable[0] ?? undefined;
+  const activeIndex = activeEntry === undefined ? 0 : selectable.indexOf(activeEntry);
+  const setActiveIndex = (update: (current: number) => number): void => {
+    const next = selectable[update(activeIndex)];
+    if (next !== undefined) setActiveId(next.id);
+  };
 
   // The highlighted row is the only keyboard-focus signifier the palette has —
   // focus itself stays in the search input — so it has to follow the arrow keys
@@ -285,7 +314,7 @@ export function CommandPalette({
   };
 
   return (
-    <div className="command-palette__backdrop" role="presentation" onMouseDown={close}>
+    <div className="command-palette__backdrop" role="presentation" onMouseDown={() => close()}>
       <div
         ref={dialogRef}
         className="command-palette"
@@ -327,10 +356,7 @@ export function CommandPalette({
                       disabled={entry.disabled === true || busy}
                       data-selected={selected}
                       onMouseEnter={() => {
-                        const index = selectable.findIndex(
-                          (candidate) => candidate.id === entry.id,
-                        );
-                        if (index >= 0) setActiveIndex(index);
+                        if (selectable.includes(entry)) setActiveId(entry.id);
                       }}
                       onClick={() => void runEntry(entry)}
                     >
@@ -377,26 +403,54 @@ function rankedFeatureMatches(entries: PaletteEntry[], needle: string): PaletteE
   return scored.sort((a, b) => a.rank - b.rank).map((match) => match.entry);
 }
 
-/** A row that selects the feature in the sidebar, the same as clicking it. */
-function featureNavEntry(
-  feature: FeatureSummaryView,
+/** The first repository and how many more, e.g. "web-app +2". */
+function repositoryLabel(feature: FeatureSummaryView): string | undefined {
+  const [first, ...rest] = feature.repos;
+  if (first === undefined) return undefined;
+  return rest.length > 0 ? `${first} +${rest.length}` : first;
+}
+
+/**
+ * Rows that select a feature through the navigation owner, the same as
+ * clicking it in the list. Features that share a name also show their
+ * first repository and extra count, plus a short identifier when even that
+ * is shared, so the intended one can be told apart before opening it.
+ */
+function featureNavEntries(
+  features: readonly FeatureSummaryView[],
   onRoute: (event: AppRouteEvent) => void,
-  close: () => void,
-): PaletteEntry {
-  const phase = displayPhaseLabel(feature.currentPhase);
-  return {
-    id: `feature-nav.${feature.id}`,
-    label: feature.name,
-    group: 'feature-nav',
-    detail:
+  close: (options?: { restoreFocus?: boolean }) => void,
+): PaletteEntry[] {
+  const byName = new Map<string, FeatureSummaryView[]>();
+  for (const feature of features) {
+    const key = feature.name.trim().toLocaleLowerCase();
+    byName.set(key, [...(byName.get(key) ?? []), feature]);
+  }
+  return features.map((feature) => {
+    const phase = displayPhaseLabel(feature.currentPhase);
+    const parts = [
       phase === ''
         ? displayStatusLabel(feature.status)
         : `${displayStatusLabel(feature.status)} · ${phase}`,
-    run: () => {
-      onRoute({ target: 'select-feature', featureId: feature.id });
-      close();
-    },
-  };
+    ];
+    const namesakes = byName.get(feature.name.trim().toLocaleLowerCase()) ?? [];
+    if (namesakes.length > 1) {
+      const repos = repositoryLabel(feature);
+      if (repos !== undefined) parts.push(repos);
+      const sameRepos = namesakes.filter((other) => repositoryLabel(other) === repos);
+      if (sameRepos.length > 1) parts.push(`#${feature.id.slice(0, 6)}`);
+    }
+    return {
+      id: `feature-nav.${feature.id}` as const,
+      label: feature.name,
+      group: 'feature-nav' as const,
+      detail: parts.join(' · '),
+      run: () => {
+        onRoute({ target: 'select-feature', featureId: feature.id });
+        close({ restoreFocus: false });
+      },
+    };
+  });
 }
 
 function buildEntries({

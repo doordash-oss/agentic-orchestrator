@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '../../../shared/ipc';
@@ -309,6 +309,115 @@ describe('CommandPalette feature search', () => {
     await screen.findByRole('dialog', { name: 'Command palette' });
     await userEvent.type(screen.getByLabelText('Search features and commands'), 'zzzznope');
     expect(await screen.findByText('No features or commands match.')).toBeInTheDocument();
+  });
+});
+
+describe('CommandPalette tells features apart', () => {
+  function row(id: string, name: string, repos: string[], createdAt = '2026-08-01T00:00:00Z') {
+    return {
+      id,
+      name,
+      status: 'Implementing',
+      currentPhase: 'implement',
+      repos,
+      createdAt,
+      activeRun: 1,
+      runCount: 1,
+      warnings: [],
+      errors: [],
+    };
+  }
+
+  function renderWith(onRoute = vi.fn()) {
+    render(
+      <CommandPalette
+        ready
+        routeRequest={{ id: 1, event: { target: 'palette' } }}
+        onRoute={onRoute}
+      />,
+    );
+    return onRoute;
+  }
+
+  it('shows repositories, then a short identifier, for features with the same name and phase', async () => {
+    installAgenticoMock({
+      features: [
+        row('aaaaaa1111111111', 'Login fix', ['web', 'api']),
+        row('bbbbbb2222222222', 'Login fix', ['mobile']),
+        row('cccccc3333333333', 'Login fix', ['mobile']),
+        row('dddddd4444444444', 'Other work', ['web']),
+      ],
+    });
+    renderWith();
+    await screen.findByRole('dialog', { name: 'Command palette' });
+    await userEvent.type(screen.getByLabelText('Search features and commands'), 'login');
+    const group = await screen.findByRole('region', { name: 'Features' });
+    const texts = within(group)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(texts).toStrictEqual([
+      'Login fixImplementing · Implement · web +1',
+      'Login fixImplementing · Implement · mobile · #bbbbbb',
+      'Login fixImplementing · Implement · mobile · #cccccc',
+    ]);
+  });
+
+  it('opens a result beyond the eighth feature, once, through the navigation route', async () => {
+    const features = Array.from({ length: 12 }, (_, index) =>
+      row(`feature${String(index).padStart(9, '0')}`, `Task ${index}`, ['repo']),
+    );
+    installAgenticoMock({ features });
+    const onRoute = renderWith();
+    await screen.findByRole('dialog', { name: 'Command palette' });
+    await userEvent.type(screen.getByLabelText('Search features and commands'), 'task 11');
+    await waitFor(() =>
+      expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Task 11'),
+    );
+    await userEvent.keyboard('{Enter}{Enter}');
+    expect(onRoute).toHaveBeenCalledTimes(1);
+    expect(onRoute).toHaveBeenCalledWith({
+      target: 'select-feature',
+      featureId: 'feature000000011',
+    });
+  });
+
+  it('keeps the highlighted identity when the list reorders during search', async () => {
+    const first = row('first00000000001', 'Deploy alpha', ['repo'], '2026-08-02T00:00:00Z');
+    const second = row('second0000000002', 'Deploy beta', ['repo'], '2026-08-01T00:00:00Z');
+    const mock = installAgenticoMock({ features: [first, second] });
+    const onRoute = renderWith();
+    await screen.findByRole('dialog', { name: 'Command palette' });
+    await userEvent.type(screen.getByLabelText('Search features and commands'), 'deploy');
+    await waitFor(() =>
+      expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Deploy alpha'),
+    );
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Deploy beta');
+
+    // The runtime reorders the list while the person is choosing.
+    mock.api.listFeatures.mockResolvedValue({ features: [second, first], warnings: [] });
+    act(() => mock.emitAppEvent({ type: 'invalidated', kind: 'feature' } as never));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('region', { name: 'Features' })).getAllByRole('option')[0],
+      ).toHaveTextContent('Deploy beta'),
+    );
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Deploy beta');
+    await userEvent.keyboard('{Enter}');
+    expect(onRoute).toHaveBeenCalledWith({
+      target: 'select-feature',
+      featureId: 'second0000000002',
+    });
+  });
+
+  it('cancels with Escape without routing anywhere', async () => {
+    installAgenticoMock({ features: [row('only000000000001', 'Solo', ['repo'])] });
+    const onRoute = renderWith();
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' });
+    await userEvent.type(screen.getByLabelText('Search features and commands'), 'solo');
+    await userEvent.keyboard('{Escape}');
+    expect(palette).not.toBeInTheDocument();
+    expect(onRoute).not.toHaveBeenCalled();
   });
 });
 

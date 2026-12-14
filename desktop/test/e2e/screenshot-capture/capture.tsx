@@ -19,6 +19,7 @@ import { createRoot } from 'react-dom/client';
 
 import '../../../src/renderer/src/styles/tokens.css';
 import '../../../src/renderer/src/styles/app.css';
+import '../../../src/renderer/src/styles/sidebar.css';
 import '../../../src/renderer/src/styles/controls.css';
 import '../../../src/renderer/src/styles/supervisor-welcome.css';
 import '../../../src/renderer/src/styles/supervisor-margin.css';

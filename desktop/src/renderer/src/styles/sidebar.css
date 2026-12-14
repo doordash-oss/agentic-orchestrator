@@ -211,11 +211,11 @@ limitations under the License.
   white-space: nowrap;
 }
 
-/* The compact state or phase never pushes past the edge: it keeps its own
- * width up to a cap and ellipsizes after that. */
+/* The compact state or phase keeps its words while the name yields; past a
+ * cap it ellipsizes too, so neither ever pushes past the edge. */
 .sidebar__row-state {
-  flex: 0 1 auto;
-  max-width: 45%;
+  flex: 0 0 auto;
+  max-width: 50%;
   font: var(--type-meta);
   color: var(--muted);
   overflow: hidden;

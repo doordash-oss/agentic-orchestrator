@@ -119,6 +119,22 @@ body {
 /* The chrome buttons (sidebar toggle, palette, page action, inspector,
  * recovery, update, New feature) are control families in controls.css. */
 
+/* Back and Forward sit hard against the title they change: a quiet pair of
+ * 16 px chevrons, each a full hit target, separated from the name by the
+ * toolbar's ordinary gap. Unavailable directions stay in place (and in the
+ * tab order, with their reason as the tooltip) so the title never shifts. */
+.toolbar__history {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.toolbar__history-button {
+  min-width: var(--control-height);
+  padding: 0;
+}
+
 .toolbar__title {
   flex: 1 1 auto;
   min-width: 0;

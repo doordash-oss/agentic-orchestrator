@@ -58,6 +58,7 @@ limitations under the License.
   .supervisor-composer__stop,
   .toolbar__sidebar-toggle,
   .toolbar__palette-search,
+  .toolbar__history-button,
   .toolbar__page-action,
   .toolbar__inspector-toggle,
   .toolbar__recovery,
@@ -172,6 +173,7 @@ limitations under the License.
 :is(
   .toolbar__sidebar-toggle,
   .toolbar__palette-search,
+  .toolbar__history-button,
   .toolbar__page-action,
   .toolbar__inspector-toggle,
   .toolbar__recovery,

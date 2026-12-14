@@ -131,11 +131,15 @@ import { setupBannerIssue } from '../wizard/deriveWizardState';
 import { retryAction, useConnectionState, useMediaQuery, type LoadState } from '../hooks';
 import { defined } from '../../../shared/defined';
 import {
+  blockingModalOpen,
   destinationFeatureId,
   destinationFromFeatureId,
+  historyKeyDirection,
   useSessionNavigation,
+  useSessionNavigationVersion,
   type Destination,
 } from '../navigation/sessionNavigation';
+import { isMacPlatform } from '../../../shared/commands';
 
 /**
  * The loaded list remembers which server it was read from, so a late result
@@ -278,6 +282,7 @@ export function WorkspaceShell({
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
   const navigation = useSessionNavigation();
+  const navigationVersion = useSessionNavigationVersion(navigation);
   // A named server introduces itself by name; a name-less (older) server
   // keeps the generic ready label. Display-only — the footer row still owns
   // exactly one interactive element.
@@ -410,7 +415,8 @@ export function WorkspaceShell({
     featureOrder: string[];
     navigateFeature(featureId: string): void;
     toggleSidebar(): void;
-  }>({ featureOrder: [], navigateFeature: () => {}, toggleSidebar: () => {} });
+    traverse(direction: 'back' | 'forward'): void;
+  }>({ featureOrder: [], navigateFeature: () => {}, toggleSidebar: () => {}, traverse: () => {} });
 
   // ⌘2-9: the 1st-8th feature by absolute sidebar position, counting across
   // every lane regardless of its disclosure state (unlike Arrow/Home/End,
@@ -422,7 +428,19 @@ export function WorkspaceShell({
   // them bail out untouched when a text input, textarea, or contenteditable
   // element has focus, matching the ⌘K guard in CommandPalette.
   useEffect(() => {
+    const isMac = isMacPlatform(navigator.platform);
     const onKeyDown = (event: KeyboardEvent): void => {
+      // History keys work from text fields too (one Back from a review must
+      // resume the Supervisor draft), but never inside Monaco, where ⌘[ / ⌘]
+      // indent and outdent, and never during IME composition.
+      const direction = historyKeyDirection(event, isMac);
+      if (direction !== null) {
+        if (event.target instanceof Element && event.target.closest('.monaco-editor') !== null)
+          return;
+        event.preventDefault();
+        shortcutRef.current.traverse(direction);
+        return;
+      }
       if (isEditingShortcutTarget(event.target)) return;
       if (event.metaKey && event.ctrlKey && event.key.toLowerCase() === 's') {
         event.preventDefault();
@@ -616,6 +634,38 @@ export function WorkspaceShell({
     [visit],
   );
 
+  /** Mirrors the store's current destination into the shell state, without pushing. */
+  const reflectCurrent = useCallback(() => {
+    const featureId = destinationFeatureId(navigation.current(scopeKey) ?? { kind: 'supervisor' });
+    if ((shellStateRef.current?.featureByServer[scopeKey] ?? null) === featureId) return;
+    persistPatch({ setActiveFeature: { serverKey: scopeKey, featureId } });
+  }, [navigation, persistPatch, scopeKey]);
+
+  /**
+   * One step Back or Forward. Rechecked at dispatch: a modal dialog owns the
+   * window (nothing moves beneath it, and the move is dropped rather than
+   * replayed), and a direction with no stop is a no-op.
+   */
+  const traverse = useCallback(
+    (direction: 'back' | 'forward') => {
+      if (blockingModalOpen()) return;
+      const target =
+        direction === 'back' ? navigation.back(scopeKey) : navigation.forward(scopeKey);
+      if (target === null) return;
+      reflectCurrent();
+    },
+    [navigation, reflectCurrent, scopeKey],
+  );
+
+  /** A keyboard-scan move through the list: one history stop for the whole scan. */
+  const previewDestination = useCallback(
+    (destination: Destination) => {
+      navigation.preview(scopeKey, destination);
+      reflectCurrent();
+    },
+    [navigation, reflectCurrent, scopeKey],
+  );
+
   /**
    * The sidebar header's chrome-cluster toggle (the toolbar's leading zone
    * hosts it while collapsed): click-to-collapse/expand, persisted
@@ -650,11 +700,15 @@ export function WorkspaceShell({
             }
           : current,
       );
-      selectSupervisor();
+      // A confirmed deletion repairs history instead of pushing: every stop
+      // for the feature goes, and if it was current, Supervisor takes its
+      // place so both directions survive.
+      navigation.removeFeature(scopeKey, featureId);
+      reflectCurrent();
       // One authoritative refetch; the optimistic filter above already hides the row.
       loadList();
     },
-    [loadList, selectSupervisor],
+    [loadList, navigation, reflectCurrent, scopeKey],
   );
 
   const attentionByFeature = useMemo(() => {
@@ -775,6 +829,8 @@ export function WorkspaceShell({
       // The Supervisor page has nothing to inspect, so there is no toggle to offer.
       inspectorAvailable: activeFeatureId !== null,
       setupIncomplete,
+      canGoBack: navigation.backTarget(scopeKey) !== null,
+      canGoForward: navigation.forwardTarget(scopeKey) !== null,
       featureCommands: featureCommandEnablement(cockpitMatches ? cockpitUi.actions : null, {
         hasSelection: liveSelectedFeatureId !== null,
       }),
@@ -783,6 +839,8 @@ export function WorkspaceShell({
     cockpitUi,
     effectiveSidebarCollapsed,
     liveSelectedFeatureId,
+    navigation,
+    navigationVersion,
     runtimeReady,
     scopeKey,
     setupIncomplete,
@@ -813,6 +871,8 @@ export function WorkspaceShell({
     // never closes the sheet or touches the draft.
     if (routeRequest.event.target === 'home') {
       selectSupervisor();
+    } else if (routeRequest.event.target === 'back' || routeRequest.event.target === 'forward') {
+      traverse(routeRequest.event.target);
     } else if (routeRequest.event.target === 'supervisor') {
       selectSupervisor();
       const { draft, errorReference } = routeRequest.event;
@@ -863,6 +923,7 @@ export function WorkspaceShell({
     selectSupervisor,
     setupIncomplete,
     shell,
+    traverse,
   ]);
 
   // The supervisor status store decides read-ness from the selected page:
@@ -921,7 +982,24 @@ export function WorkspaceShell({
 
   // Keep the global ⌘2-9/⌘⌃S listener's stale-closure guard current every
   // render — see the ref's declaration above for why it isn't itself a hook.
-  shortcutRef.current = { featureOrder, navigateFeature: selectFeature, toggleSidebar };
+  shortcutRef.current = { featureOrder, navigateFeature: selectFeature, toggleSidebar, traverse };
+
+  const destinationLabel = (destination: Destination | null): string | null =>
+    destination === null
+      ? null
+      : destination.kind === 'supervisor'
+        ? 'Supervisor'
+        : featureLabel(destination.featureId);
+  const toolbarHistory = {
+    back: {
+      targetLabel: destinationLabel(navigation.backTarget(scopeKey)),
+      onMove: () => traverse('back'),
+    },
+    forward: {
+      targetLabel: destinationLabel(navigation.forwardTarget(scopeKey)),
+      onMove: () => traverse('forward'),
+    },
+  };
 
   /**
    * Roving tabindex: ArrowUp/ArrowDown/Home/End move focus AND selection
@@ -933,7 +1011,13 @@ export function WorkspaceShell({
    * used for the run-cohort roster in CurrentRunInspection.
    */
   const onSidebarListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      // Explicit activation commits the scan where it stands.
+      navigation.endScan(scopeKey);
+      return;
+    }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
     const rows = Array.from(
       event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]'),
     ).filter((row) => {
@@ -954,11 +1038,18 @@ export function WorkspaceShell({
     if (target === undefined) return;
     event.preventDefault();
     target.focus();
-    if (target.id === 'sidebar-supervisor') {
-      selectSupervisor();
-    } else {
-      selectFeature(target.id.slice('sidebar-row-'.length));
-    }
+    previewDestination(
+      target.id === 'sidebar-supervisor'
+        ? { kind: 'supervisor' }
+        : { kind: 'feature', featureId: target.id.slice('sidebar-row-'.length) },
+    );
+  };
+
+  // Leaving the list (into the pane, the toolbar, anywhere) ends a scan.
+  const onSidebarListBlur = (event: React.FocusEvent<HTMLDivElement>): void => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    navigation.endScan(scopeKey);
   };
 
   // The Claude-Desktop-style window-chrome cluster: exactly one instance,
@@ -1015,6 +1106,7 @@ export function WorkspaceShell({
           role="listbox"
           aria-label="Features"
           onKeyDown={onSidebarListKeyDown}
+          onBlur={onSidebarListBlur}
         >
           <SidebarSupervisorRow
             selected={selection.kind === 'supervisor'}
@@ -1102,6 +1194,7 @@ export function WorkspaceShell({
           leading={effectiveSidebarCollapsed ? chromeControls : undefined}
           title={toolbarTitle}
           subline={toolbarSubline}
+          history={toolbarHistory}
           showTrailing={showTrailingToolbar}
           onNewFeature={() => openCreation()}
           newFeatureButtonRef={newFeatureButtonRef}

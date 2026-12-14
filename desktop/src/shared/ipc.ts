@@ -821,6 +821,9 @@ export const AppRouteEventSchema = z
       'palette',
       'help',
       'home',
+      // One step through the current server's session history.
+      'back',
+      'forward',
       'settings',
       'attention',
       // Selects the Supervisor page and focuses its composer, optionally
@@ -3775,6 +3778,9 @@ const MainWindowUiStateSchema = z.strictObject({
    * incomplete setup — the only time the Navigate menu's Setup… item is live.
    */
   setupIncomplete: z.boolean(),
+  /** Whether the session history has a Back or Forward stop on this server. */
+  canGoBack: z.boolean(),
+  canGoForward: z.boolean(),
   /** `feature.*` command id → enabled, from the same catalogue the palette reads. */
   featureCommands: z.record(z.string().min(1).max(64), z.boolean()),
 });
@@ -3793,7 +3799,9 @@ export function sameMainWindowUiState(a: MainWindowUiState, b: MainWindowUiState
     a.sidebarCollapsed !== b.sidebarCollapsed ||
     a.inspectorOpen !== b.inspectorOpen ||
     a.inspectorAvailable !== b.inspectorAvailable ||
-    a.setupIncomplete !== b.setupIncomplete
+    a.setupIncomplete !== b.setupIncomplete ||
+    a.canGoBack !== b.canGoBack ||
+    a.canGoForward !== b.canGoForward
   ) {
     return false;
   }
@@ -3816,6 +3824,8 @@ export function disabledMainWindowUiState(): MainWindowUiState {
     inspectorOpen: false,
     inspectorAvailable: false,
     setupIncomplete: false,
+    canGoBack: false,
+    canGoForward: false,
     featureCommands: {},
   };
 }

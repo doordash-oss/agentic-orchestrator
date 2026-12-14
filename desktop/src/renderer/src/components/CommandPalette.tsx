@@ -19,9 +19,11 @@ import {
   COMMAND_CATALOGUE,
   FEATURE_COMMANDS,
   NO_ACTIVE_FEATURE_REASON,
+  commandAccelerator,
   commandById,
   displayAccelerator,
   featureCommandState,
+  isMacPlatform,
   type CommandDescriptor,
   type CommandGroup,
   type CommandId,
@@ -34,6 +36,7 @@ import { DEFAULT_RUNTIME_ID } from '../../../shared/ipc';
 import type { AppRouteEvent, FeatureSummaryView, RoutedRequest } from '../../../shared/ipc';
 import { useConnectionState } from '../hooks';
 import { defined } from '../../../shared/defined';
+import { useSessionNavigation, useSessionNavigationVersion } from '../navigation/sessionNavigation';
 
 /**
  * The palette lists two kinds of row: the command catalogue, grouped by its own
@@ -80,6 +83,16 @@ export function CommandPalette({
 }) {
   const [open, setOpen] = useState(false);
   const connection = useConnectionState();
+  const navigation = useSessionNavigation();
+  // Subscribing re-renders the palette whenever a history position changes.
+  useSessionNavigationVersion(navigation);
+  const historyServerKey = connection.serverKey ?? DEFAULT_RUNTIME_ID;
+  const canGoBack = navigation.backTarget(historyServerKey) !== null;
+  const canGoForward = navigation.forwardTarget(historyServerKey) !== null;
+  const history = useMemo(
+    () => ({ back: canGoBack, forward: canGoForward }),
+    [canGoBack, canGoForward],
+  );
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [activeFeatureId, setActiveFeatureId] = useState<string | null>(null);
@@ -183,8 +196,17 @@ export function CommandPalette({
   }, [open, connection.serverKey]);
 
   const entries = useMemo(
-    () => buildEntries({ ready, setupIncomplete, activeFeatureId, activeActions, onRoute, close }),
-    [activeFeatureId, activeActions, close, onRoute, ready, setupIncomplete],
+    () =>
+      buildEntries({
+        ready,
+        setupIncomplete,
+        history,
+        activeFeatureId,
+        activeActions,
+        onRoute,
+        close,
+      }),
+    [activeFeatureId, activeActions, close, history, onRoute, ready, setupIncomplete],
   );
 
   const featureEntries = useMemo(
@@ -365,6 +387,7 @@ function featureNavEntry(
 function buildEntries({
   ready,
   setupIncomplete,
+  history,
   activeActions,
   activeFeatureId,
   onRoute,
@@ -372,6 +395,7 @@ function buildEntries({
 }: {
   ready: boolean;
   setupIncomplete: boolean;
+  history: { back: boolean; forward: boolean };
   activeActions: readonly FeatureActionLike[] | null;
   activeFeatureId: string | null;
   onRoute(event: AppRouteEvent): void;
@@ -383,7 +407,7 @@ function buildEntries({
       command.paletteVisible === true &&
       // Setup… exists only while there is setup left to do.
       (command.id !== 'global.setup' || setupIncomplete),
-  ).map((command) => globalEntry(command, { ready, activeFeatureId }, onRoute, close));
+  ).map((command) => globalEntry(command, { ready, activeFeatureId, history }, onRoute, close));
 
   const featureEntries = FEATURE_COMMANDS.map((command) =>
     featureEntry(command, activeFeatureId, activeActions, close),
@@ -402,7 +426,11 @@ function globalPaletteEntry(close: () => void): PaletteEntry {
 
 function globalEntry(
   command: CommandDescriptor,
-  context: { ready: boolean; activeFeatureId: string | null },
+  context: {
+    ready: boolean;
+    activeFeatureId: string | null;
+    history: { back: boolean; forward: boolean };
+  },
   onRoute: (event: AppRouteEvent) => void,
   close: () => void,
 ): PaletteEntry {
@@ -416,16 +444,28 @@ function globalEntry(
   // the inspector additionally needs a feature to inspect.
   const needsRuntime = target !== 'settings' && target !== 'setup';
   const needsSelection = command.id === 'global.toggle-inspector';
+  // Back and Forward need a stop in their direction on this server.
+  const noHistoryStop =
+    (target === 'back' && !context.history.back) ||
+    (target === 'forward' && !context.history.forward);
   const disabled =
-    (needsRuntime && !context.ready) || (needsSelection && context.activeFeatureId === null);
+    (needsRuntime && !context.ready) ||
+    (needsSelection && context.activeFeatureId === null) ||
+    noHistoryStop;
+  const accelerator = commandAccelerator(command, isMacPlatform(navigator.platform));
   return {
     ...command,
+    ...defined('accelerator', accelerator),
     disabled,
     disabledReason: !disabled
       ? undefined
       : needsRuntime && !context.ready
         ? 'Runtime is not ready.'
-        : NO_ACTIVE_FEATURE_REASON,
+        : noHistoryStop
+          ? target === 'back'
+            ? 'Nothing to go back to.'
+            : 'Nothing to go forward to.'
+          : NO_ACTIVE_FEATURE_REASON,
     run: () => {
       onRoute({ target });
       close();

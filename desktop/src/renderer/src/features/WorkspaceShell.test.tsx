@@ -706,7 +706,8 @@ describe('WorkspaceShell sidebar', () => {
     expect(
       screen.queryByRole('region', { name: 'Settings and readiness' }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
+    // The only Back is the title's history control, with nowhere to go.
+    expect(screen.getByRole('button', { name: 'Back' })).toHaveAttribute('aria-disabled', 'true');
     expect(
       await screen.findByRole('region', { name: 'Feature Search revamp' }),
     ).toBeInTheDocument();
@@ -1349,6 +1350,155 @@ describe('WorkspaceShell keyboard shortcuts', () => {
       }),
     );
     expectSidebarCollapsed(true);
+  });
+});
+
+describe('WorkspaceShell session history', () => {
+  function selected(name: RegExp | string) {
+    return screen.getByRole('option', { name });
+  }
+
+  it('steps Back and Forward from the title without pushing, and a new choice clears Forward', async () => {
+    installWaitingAndDoneMock();
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await screen.findByRole('option', { name: /Needs a decision/ });
+    const back = screen.getByRole('button', { name: 'Back' });
+    const forward = screen.getByRole('button', { name: 'Forward' });
+    expect(back).toHaveAttribute('aria-disabled', 'true');
+    expect(back).toHaveAttribute('title', 'Nothing to go back to');
+
+    // Supervisor → waiting → done (inside the collapsed lane, by ⌘3).
+    await user.click(selected(/Needs a decision/));
+    fireEvent.keyDown(window, { key: '3', metaKey: true });
+    await waitFor(() =>
+      expect(selected(/Finished feature/)).toHaveAttribute('aria-selected', 'true'),
+    );
+    expect(back).not.toHaveAttribute('aria-disabled');
+    expect(back.getAttribute('title')).toMatch(/^Back to Needs a decision/);
+
+    await user.click(back);
+    expect(selected(/Needs a decision/)).toHaveAttribute('aria-selected', 'true');
+    expect(forward.getAttribute('title')).toMatch(/^Forward to Finished feature/);
+    await user.click(back);
+    expect(selected('Supervisor')).toHaveAttribute('aria-selected', 'true');
+    expect(back).toHaveAttribute('aria-disabled', 'true');
+
+    // Clicking a disabled direction does nothing.
+    await user.click(back);
+    expect(selected('Supervisor')).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(forward);
+    expect(selected(/Needs a decision/)).toHaveAttribute('aria-selected', 'true');
+    // Re-selecting the current destination keeps Forward.
+    await user.click(selected(/Needs a decision/));
+    expect(forward).not.toHaveAttribute('aria-disabled');
+    // A new distinct choice clears it.
+    await user.click(selected('Supervisor'));
+    expect(forward).toHaveAttribute('aria-disabled', 'true');
+    expect(back.getAttribute('title')).toMatch(/^Back to Needs a decision/);
+  });
+
+  it('moves once per Alt+Left / Alt+Right, even from a text field', async () => {
+    installWaitingAndDoneMock();
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await user.click(await screen.findByRole('option', { name: /Needs a decision/ }));
+
+    const input = document.createElement('textarea');
+    document.body.appendChild(input);
+    input.focus();
+    try {
+      fireEvent.keyDown(input, { key: 'ArrowLeft', altKey: true });
+      expect(selected('Supervisor')).toHaveAttribute('aria-selected', 'true');
+      fireEvent.keyDown(input, { key: 'ArrowRight', altKey: true });
+      expect(selected(/Needs a decision/)).toHaveAttribute('aria-selected', 'true');
+      // Shifted (selection-extending) and composing keystrokes stay with the field.
+      fireEvent.keyDown(input, { key: 'ArrowLeft', altKey: true, shiftKey: true });
+      fireEvent.keyDown(input, { key: 'ArrowLeft', altKey: true, isComposing: true });
+      expect(selected(/Needs a decision/)).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('drops a move while a modal dialog owns the window, and never replays it', async () => {
+    installWaitingAndDoneMock();
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await user.click(await screen.findByRole('option', { name: /Needs a decision/ }));
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(dialog);
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Back', hidden: true }));
+    expect(selected(/Needs a decision/)).toHaveAttribute('aria-selected', 'true');
+    dialog.remove();
+    // Nothing queued: dismissing the dialog does not move.
+    await act(async () => {});
+    expect(selected(/Needs a decision/)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('collapses a keyboard scan to one stop, and a scan back to its start leaves history intact', async () => {
+    installWaitingAndDoneMock();
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    const supervisorRow = await screen.findByRole('option', { name: 'Supervisor' });
+    const waitingRow = await screen.findByRole('option', { name: /Needs a decision/ });
+    const back = screen.getByRole('button', { name: 'Back' });
+    const forward = screen.getByRole('button', { name: 'Forward' });
+
+    // Build Supervisor → waiting, step Back so Forward holds waiting.
+    await user.click(waitingRow);
+    await user.click(back);
+    expect(forward).not.toHaveAttribute('aria-disabled');
+
+    // A scan that ends where it started changes nothing.
+    supervisorRow.focus();
+    await user.keyboard('{ArrowDown}{ArrowUp}');
+    expect(supervisorRow).toHaveAttribute('aria-selected', 'true');
+    expect(forward).not.toHaveAttribute('aria-disabled');
+    expect(back).toHaveAttribute('aria-disabled', 'true');
+
+    // Several previews are one stop: Back returns to the origin.
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    expect(waitingRow).toHaveAttribute('aria-selected', 'true');
+    expect(waitingRow).toHaveFocus();
+    fireEvent.keyDown(waitingRow, { key: 'ArrowLeft', altKey: true });
+    expect(supervisorRow).toHaveAttribute('aria-selected', 'true');
+    expect(back).toHaveAttribute('aria-disabled', 'true');
+    // Forward returns to the last preview.
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+    expect(waitingRow).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('publishes Back and Forward availability for the native menu', async () => {
+    const [waiting, done] = waitingAndDoneFixture();
+    const mock = installAgenticoMock({
+      features: [waiting, done].map(summaryOf),
+      feature: waiting,
+      connection: {
+        status: 'ready',
+        stage: 'ready',
+        detail: 'Runtime ready.',
+        ownership: 'app-owned',
+        kind: 'local',
+      },
+    });
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await user.click(await screen.findByRole('option', { name: /Needs a decision/ }));
+    const lastPush = () => {
+      const calls = mock.api.publishUiState.mock.calls;
+      return calls[calls.length - 1]![0] as MainWindowUiState;
+    };
+    await waitFor(() => expect(lastPush().canGoBack).toBe(true));
+    expect(lastPush().canGoForward).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(lastPush().canGoForward).toBe(true));
+    expect(lastPush().canGoBack).toBe(false);
   });
 });
 

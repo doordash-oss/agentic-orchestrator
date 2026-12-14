@@ -508,6 +508,8 @@ describe('registerIpcHandlers', () => {
       inspectorOpen: true,
       inspectorAvailable: true,
       setupIncomplete: true,
+      canGoBack: true,
+      canGoForward: false,
       featureCommands: { 'feature.start': true, 'feature.delete': false },
     };
 

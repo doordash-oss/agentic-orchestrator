@@ -15,7 +15,12 @@ limitations under the License.
 */
 
 import { useEffect, useRef, useState } from 'react';
-import { COMMAND_CATALOGUE, displayAccelerator } from '../../../shared/commands';
+import {
+  COMMAND_CATALOGUE,
+  commandAccelerator,
+  displayAccelerator,
+  isMacPlatform,
+} from '../../../shared/commands';
 import type { RoutedRequest } from '../../../shared/ipc';
 
 export function HelpOverlay({ routeRequest }: { routeRequest: RoutedRequest | null }) {
@@ -66,14 +71,19 @@ export function HelpOverlay({ routeRequest }: { routeRequest: RoutedRequest | nu
           </button>
         </header>
         <dl>
-          {COMMAND_CATALOGUE.filter((command) => command.accelerator).map((command) => (
-            <div key={command.id}>
-              <dt>{command.label}</dt>
-              <dd>
-                <kbd>{displayAccelerator(command.accelerator ?? '')}</kbd>
-              </dd>
-            </div>
-          ))}
+          {COMMAND_CATALOGUE.flatMap((command) => {
+            const accelerator = commandAccelerator(command, isMacPlatform(navigator.platform));
+            return accelerator === undefined
+              ? []
+              : [
+                  <div key={command.id}>
+                    <dt>{command.label}</dt>
+                    <dd>
+                      <kbd>{displayAccelerator(accelerator)}</kbd>
+                    </dd>
+                  </div>,
+                ];
+          })}
         </dl>
       </section>
     </div>

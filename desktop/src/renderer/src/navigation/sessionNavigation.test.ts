@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 import {
   destinationFeatureId,
   destinationFromFeatureId,
+  historyKeyDirection,
   MAX_SESSION_HISTORY,
   sameDestination,
   SessionNavigation,
@@ -108,5 +109,216 @@ describe('destination helpers', () => {
     expect(sameDestination(feature('f1'), feature('f1'))).toBe(true);
     expect(sameDestination(feature('f1'), feature('f2'))).toBe(false);
     expect(sameDestination(SUPERVISOR_DESTINATION, { kind: 'supervisor' })).toBe(true);
+  });
+});
+
+describe('SessionNavigation traversal', () => {
+  const walk = (nav: SessionNavigation, ...ids: string[]) => {
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    for (const id of ids) nav.visit('a', feature(id));
+  };
+
+  it('moves Back and Forward without pushing and reports both targets', () => {
+    const nav = new SessionNavigation();
+    walk(nav, 'A', 'B');
+    expect(nav.backTarget('a')).toEqual(feature('A'));
+    expect(nav.forwardTarget('a')).toBeNull();
+
+    expect(nav.back('a')).toEqual(feature('A'));
+    expect(nav.current('a')).toEqual(feature('A'));
+    expect(nav.forwardTarget('a')).toEqual(feature('B'));
+    expect(nav.back('a')).toEqual(SUPERVISOR_DESTINATION);
+    expect(nav.back('a')).toBeNull();
+    expect(nav.forward('a')).toEqual(feature('A'));
+    expect(nav.history('a')).toEqual([SUPERVISOR_DESTINATION, feature('A'), feature('B')]);
+  });
+
+  it('keeps Forward on a repeated selection and clears it only on a new distinct choice', () => {
+    const nav = new SessionNavigation();
+    walk(nav, 'A', 'B');
+    nav.back('a');
+    expect(nav.visit('a', feature('A'))).toBe(false);
+    expect(nav.forwardTarget('a')).toEqual(feature('B'));
+    expect(nav.visit('a', feature('C'))).toBe(true);
+    expect(nav.forwardTarget('a')).toBeNull();
+    expect(nav.history('a')).toEqual([SUPERVISOR_DESTINATION, feature('A'), feature('C')]);
+  });
+
+  it('keeps the current position when the bound drops old entries', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    for (let index = 0; index < MAX_SESSION_HISTORY + 3; index += 1) {
+      nav.visit('a', feature(`f${String(index)}`));
+    }
+    nav.back('a');
+    expect(nav.current('a')).toEqual(feature(`f${String(MAX_SESSION_HISTORY + 1)}`));
+    expect(nav.forwardTarget('a')).toEqual(feature(`f${String(MAX_SESSION_HISTORY + 2)}`));
+  });
+
+  it('remembers the latest view of each destination per server', () => {
+    const nav = new SessionNavigation();
+    nav.rememberView('a', feature('A'), 'changes', { file: 'x' });
+    nav.rememberView('a', feature('A'), 'changes', { file: 'y' });
+    expect(nav.recallView('a', feature('A'), 'changes')).toEqual({ file: 'y' });
+    expect(nav.recallView('b', feature('A'), 'changes')).toBeUndefined();
+    nav.forgetViews('a', feature('A'));
+    expect(nav.recallView('a', feature('A'), 'changes')).toBeUndefined();
+  });
+
+  it('notifies subscribers on every position change', () => {
+    const nav = new SessionNavigation();
+    let calls = 0;
+    const off = nav.subscribe(() => (calls += 1));
+    walk(nav, 'A');
+    nav.back('a');
+    nav.forward('a');
+    expect(calls).toBeGreaterThanOrEqual(3);
+    off();
+    const before = calls;
+    nav.back('a');
+    expect(calls).toBe(before);
+  });
+});
+
+describe('SessionNavigation scans', () => {
+  it('collapses a keyboard scan to its origin and final stop', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    nav.preview('a', feature('A'));
+    nav.preview('a', feature('B'));
+    nav.preview('a', feature('C'));
+    expect(nav.history('a')).toEqual([SUPERVISOR_DESTINATION, feature('C')]);
+    expect(nav.back('a')).toEqual(SUPERVISOR_DESTINATION);
+    expect(nav.forward('a')).toEqual(feature('C'));
+  });
+
+  it('leaves history and Forward intact when a scan returns to its start', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    nav.visit('a', feature('A'));
+    nav.visit('a', feature('B'));
+    nav.back('a');
+    nav.preview('a', feature('X'));
+    nav.preview('a', feature('A'));
+    expect(nav.history('a')).toEqual([SUPERVISOR_DESTINATION, feature('A'), feature('B')]);
+    expect(nav.forwardTarget('a')).toEqual(feature('B'));
+  });
+
+  it('starts a fresh scan after the previous one ends', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    nav.preview('a', feature('A'));
+    nav.endScan('a');
+    nav.preview('a', feature('B'));
+    nav.preview('a', feature('C'));
+    expect(nav.history('a')).toEqual([SUPERVISOR_DESTINATION, feature('A'), feature('C')]);
+  });
+
+  it('ends a scan on Back, so Forward returns to the last preview', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    nav.preview('a', feature('A'));
+    nav.preview('a', feature('B'));
+    nav.back('a');
+    expect(nav.scanning('a')).toBe(false);
+    nav.forward('a');
+    expect(nav.current('a')).toEqual(feature('B'));
+  });
+});
+
+describe('SessionNavigation deletion repair', () => {
+  it('replaces an active deleted stop with Supervisor and keeps both directions', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    ['A', 'B', 'C'].forEach((id) => nav.visit('a', feature(id)));
+    nav.back('a');
+    const result = nav.removeFeature('a', 'B');
+    expect(result).toEqual({ changed: true, wasCurrent: true });
+    expect(nav.current('a')).toEqual(SUPERVISOR_DESTINATION);
+    expect(nav.backTarget('a')).toEqual(feature('A'));
+    expect(nav.forwardTarget('a')).toEqual(feature('C'));
+    nav.visit('a', feature('D'));
+    expect(nav.forwardTarget('a')).toBeNull();
+  });
+
+  it('skips every inactive occurrence and collapses adjacent duplicates', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    ['A', 'B', 'A', 'B', 'C'].forEach((id) => nav.visit('a', feature(id)));
+    expect(nav.removeFeature('a', 'B')).toEqual({ changed: true, wasCurrent: false });
+    expect(nav.history('a')).toEqual([SUPERVISOR_DESTINATION, feature('A'), feature('C')]);
+    expect(nav.current('a')).toEqual(feature('C'));
+    expect(nav.removeFeature('a', 'B')).toEqual({ changed: false, wasCurrent: false });
+  });
+
+  it('never touches another server with the same feature id', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    nav.seed('b', SUPERVISOR_DESTINATION);
+    nav.visit('a', feature('A'));
+    nav.visit('b', feature('A'));
+    nav.rememberView('b', feature('A'), 'changes', 1);
+    nav.removeFeature('a', 'A');
+    expect(nav.current('b')).toEqual(feature('A'));
+    expect(nav.recallView('b', feature('A'), 'changes')).toBe(1);
+  });
+
+  it('drops a deleted feature from an in-progress scan and its remembered views', () => {
+    const nav = new SessionNavigation();
+    nav.seed('a', SUPERVISOR_DESTINATION);
+    nav.visit('a', feature('A'));
+    nav.rememberView('a', feature('A'), 'changes', 1);
+    nav.preview('a', feature('B'));
+    nav.removeFeature('a', 'A');
+    expect(nav.recallView('a', feature('A'), 'changes')).toBeUndefined();
+    expect(nav.history('a')).toEqual([SUPERVISOR_DESTINATION, feature('B')]);
+  });
+});
+
+describe('historyKeyDirection', () => {
+  const key = (overrides: Partial<KeyboardEvent>) =>
+    ({
+      key: '',
+      code: '',
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      isComposing: false,
+      defaultPrevented: false,
+      ...overrides,
+    }) as KeyboardEvent;
+
+  it('reads ⌘[ ⌘] and the shifted aliases on macOS', () => {
+    expect(historyKeyDirection(key({ metaKey: true, key: '[', code: 'BracketLeft' }), true)).toBe(
+      'back',
+    );
+    expect(historyKeyDirection(key({ metaKey: true, shiftKey: true, key: '{' }), true)).toBe(
+      'back',
+    );
+    expect(historyKeyDirection(key({ metaKey: true, key: ']' }), true)).toBe('forward');
+    expect(historyKeyDirection(key({ metaKey: true, shiftKey: true, key: '}' }), true)).toBe(
+      'forward',
+    );
+    expect(historyKeyDirection(key({ altKey: true, key: 'ArrowLeft' }), true)).toBeNull();
+  });
+
+  it('reads Alt+Left and Alt+Right elsewhere and leaves other chords alone', () => {
+    expect(historyKeyDirection(key({ altKey: true, key: 'ArrowLeft' }), false)).toBe('back');
+    expect(historyKeyDirection(key({ altKey: true, key: 'ArrowRight' }), false)).toBe('forward');
+    expect(
+      historyKeyDirection(key({ altKey: true, shiftKey: true, key: 'ArrowLeft' }), false),
+    ).toBeNull();
+    expect(historyKeyDirection(key({ ctrlKey: true, key: 'ArrowLeft' }), false)).toBeNull();
+    expect(historyKeyDirection(key({ metaKey: true, key: '[' }), false)).toBeNull();
+  });
+
+  it('ignores composition and keys a control already consumed', () => {
+    expect(
+      historyKeyDirection(key({ altKey: true, key: 'ArrowLeft', isComposing: true }), false),
+    ).toBeNull();
+    expect(
+      historyKeyDirection(key({ altKey: true, key: 'ArrowLeft', defaultPrevented: true }), false),
+    ).toBeNull();
   });
 });

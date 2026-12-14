@@ -30,6 +30,7 @@ import {
 import {
   COMMAND_CATALOGUE,
   FEATURE_COMMAND_IDS,
+  commandAccelerator,
   commandById,
   featureCommandEnablement,
   type FeatureCommandId,
@@ -122,9 +123,51 @@ describe('application menu structure', () => {
       expect(item, `${command.id} is missing from the menu bar`).not.toBe(undefined);
       // A platform role (Close Window) brings its own native binding.
       if (item?.role === undefined) {
-        expect(item?.accelerator, command.id).toBe(command.accelerator);
+        expect(item?.accelerator, command.id).toBe(commandAccelerator(command, false));
       }
     }
+  });
+
+  it('shows Back and Forward with platform bindings, enabled only with a stop in that direction', () => {
+    const ready = { ...disabledMainWindowUiState(), runtimeReady: true };
+    const mac = buildApplicationMenuTemplate(deps({ ...ready, canGoBack: true }, { isMac: true }));
+    expect(itemById(mac, 'global.back')).toMatchObject({
+      label: 'Back',
+      accelerator: 'Command+[',
+      registerAccelerator: false,
+      enabled: true,
+    });
+    expect(itemById(mac, 'global.forward')).toMatchObject({
+      accelerator: 'Command+]',
+      enabled: false,
+    });
+    const linux = buildApplicationMenuTemplate(
+      deps({ ...ready, canGoForward: true }, { isMac: false }),
+    );
+    expect(itemById(linux, 'global.back')).toMatchObject({
+      accelerator: 'Alt+Left',
+      enabled: false,
+    });
+    expect(itemById(linux, 'global.forward')).toMatchObject({
+      accelerator: 'Alt+Right',
+      enabled: true,
+    });
+    // Not ready: both stay dark whatever the history says.
+    const down = buildApplicationMenuTemplate(
+      deps({ ...disabledMainWindowUiState(), canGoBack: true, canGoForward: true }),
+    );
+    expect(itemById(down, 'global.back')?.enabled).toBe(false);
+    expect(itemById(down, 'global.forward')?.enabled).toBe(false);
+  });
+
+  it('routes Back and Forward clicks as their own targets', () => {
+    const route = vi.fn();
+    const template = buildApplicationMenuTemplate(
+      deps({ ...disabledMainWindowUiState(), runtimeReady: true, canGoBack: true }, { route }),
+    );
+    const click = itemById(template, 'global.back')?.click as (() => void) | undefined;
+    click?.();
+    expect(route).toHaveBeenCalledWith({ target: 'back' });
   });
 
   it('carries New Feature above the standard Close Window role in File', () => {

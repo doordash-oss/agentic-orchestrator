@@ -22,6 +22,7 @@ import { FEATURE_COMMAND_IDS, commandById } from '../../../shared/commands';
 import { registerFeatureCommandExecutor } from '../features/featureCommands';
 import { featureSnapshot, installAgenticoMock } from '../test/agenticoMock';
 import { CommandPalette } from './CommandPalette';
+import { SessionNavigation, SessionNavigationContext } from '../navigation/sessionNavigation';
 
 let unregister: (() => void) | null = null;
 
@@ -377,6 +378,36 @@ describe('CommandPalette global entries', () => {
     expect(within(dialog).queryByText('Close Window')).toBeNull();
     expect(within(dialog).queryByText('Quit Agentico')).toBeNull();
     expect(within(dialog).queryByText('Show Agentico')).toBeNull();
+  });
+
+  it('offers Back only with a stop behind, with a reason otherwise, and moves once on select', async () => {
+    installAgenticoMock({
+      settings: { ...defaultSettings(), shell: { featureByServer: {}, sidebarCollapsed: false } },
+    });
+    const navigation = new SessionNavigation();
+    navigation.visit('default-runtime', { kind: 'supervisor' });
+    navigation.visit('default-runtime', { kind: 'feature', featureId: 'f1' });
+    const onRoute = vi.fn();
+    render(
+      <SessionNavigationContext.Provider value={navigation}>
+        <CommandPalette
+          ready
+          routeRequest={{ id: 1, event: { target: 'palette' } }}
+          onRoute={onRoute}
+        />
+      </SessionNavigationContext.Provider>,
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    const forward = within(dialog).getByRole('option', { name: /^Forward/ });
+    expect(forward).toBeDisabled();
+    expect(forward).toHaveTextContent('Nothing to go forward to.');
+    // jsdom reports a non-Mac platform: Alt+Left.
+    expect(within(dialog).getByRole('option', { name: /^Back/ })).toHaveTextContent('Alt Left');
+    await userEvent.click(within(dialog).getByRole('option', { name: /^Back/ }));
+    expect(onRoute).toHaveBeenCalledTimes(1);
+    expect(onRoute).toHaveBeenCalledWith({ target: 'back' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('routes New Feature and the sidebar toggle to their catalogue targets', async () => {

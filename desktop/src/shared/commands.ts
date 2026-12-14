@@ -24,6 +24,8 @@ type GlobalCommandId =
   | 'global.help'
   | 'global.show'
   | 'global.home'
+  | 'global.back'
+  | 'global.forward'
   | 'global.settings'
   | 'global.attention'
   | 'global.message-supervisor'
@@ -69,6 +71,11 @@ export interface CommandDescriptor {
   label: string;
   group: CommandGroup;
   accelerator?: string;
+  /**
+   * A binding that differs by platform, used instead of `accelerator`: read
+   * it through `commandAccelerator`, never directly.
+   */
+  platformAccelerator?: { mac: string; other: string };
   target?: AppRouteEvent['target'];
   /**
    * Whether the ⌘K palette lists this command. Feature commands are always
@@ -137,6 +144,28 @@ export const COMMAND_CATALOGUE: readonly CommandDescriptor[] = [
     accelerator: 'CommandOrControl+1',
     target: 'home',
     paletteVisible: true,
+  },
+  {
+    // Session history, one stop per distinct Supervisor or feature move. The
+    // renderer owns the keys (so a text field, Monaco's ⌘[ outdent and the
+    // macOS aliases ⌘{ / ⌘} resolve in one place) and the menu shows the
+    // binding without registering it, so one press moves exactly once.
+    id: 'global.back',
+    label: 'Back',
+    group: 'navigation',
+    platformAccelerator: { mac: 'Command+[', other: 'Alt+Left' },
+    target: 'back',
+    paletteVisible: true,
+    rendererAccelerator: true,
+  },
+  {
+    id: 'global.forward',
+    label: 'Forward',
+    group: 'navigation',
+    platformAccelerator: { mac: 'Command+]', other: 'Alt+Right' },
+    target: 'forward',
+    paletteVisible: true,
+    rendererAccelerator: true,
   },
   {
     id: 'global.settings',
@@ -361,8 +390,25 @@ const MAC_MODIFIER_SYMBOLS: ReadonlyArray<[string, string]> = [
  */
 const MAC_MODIFIER_ORDER = ['⌃', '⌥', '⇧', '⌘'];
 
+/** The command's binding on this platform, if it has one. */
+export function commandAccelerator(
+  command: Pick<CommandDescriptor, 'accelerator' | 'platformAccelerator'>,
+  isMac: boolean,
+): string | undefined {
+  if (command.platformAccelerator !== undefined) {
+    return isMac ? command.platformAccelerator.mac : command.platformAccelerator.other;
+  }
+  return command.accelerator;
+}
+
+/** True when `platform` (a `navigator.platform` or `process.platform` value) is macOS. */
+export function isMacPlatform(platform: string): boolean {
+  const lower = platform.toLowerCase();
+  return lower.includes('mac') || lower === 'darwin';
+}
+
 export function displayAccelerator(accelerator: string, platform = navigator.platform): string {
-  const isMac = platform.toLowerCase().includes('mac');
+  const isMac = isMacPlatform(platform);
   if (!isMac) {
     return accelerator.replace('CommandOrControl', 'Ctrl').replaceAll('+', ' ');
   }

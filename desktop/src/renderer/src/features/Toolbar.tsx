@@ -53,7 +53,7 @@ import {
 import type { AttentionItem, UpdateState } from '../../../shared/ipc';
 import { AttentionInbox, type AttentionDrafts } from './AttentionInbox';
 import { UpdatePopover } from '../components/UpdatePopover';
-import { RecoveryIcon } from '../components/icons';
+import { ChevronLeftIcon, ChevronRightIcon, RecoveryIcon } from '../components/icons';
 
 export interface ToolbarAttentionProps {
   items: AttentionItem[];
@@ -81,6 +81,15 @@ interface ToolbarRecoveryProps {
   onOpen(): void;
 }
 
+/** One history direction as the title controls show it. */
+export interface ToolbarHistoryDirection {
+  /** The destination's name for the tooltip, or null when there is no stop. */
+  targetLabel: string | null;
+  /** Why the direction is unavailable when it has a stop but cannot move now. */
+  blockedReason?: string;
+  onMove(): void;
+}
+
 interface ToolbarProps {
   /**
    * The shell-owned leading content. While the sidebar is collapsed the shell
@@ -91,6 +100,8 @@ interface ToolbarProps {
   leading?: ReactNode;
   title: string;
   subline?: string;
+  /** Back and Forward beside the title; omitted where there is no session history. */
+  history?: { back: ToolbarHistoryDirection; forward: ToolbarHistoryDirection };
   /** Gates the cockpit-owned slots, which only exist while a feature is open. */
   showTrailing: boolean;
   attention?: ToolbarAttentionProps;
@@ -121,6 +132,7 @@ export function Toolbar({
   leading,
   title,
   subline,
+  history,
   showTrailing,
   attention,
   recovery,
@@ -137,6 +149,12 @@ export function Toolbar({
   return (
     <header className="toolbar" aria-label="Workspace toolbar">
       <div className="toolbar__leading">{leading}</div>
+      {history !== undefined ? (
+        <div className="toolbar__history" role="group" aria-label="History">
+          <HistoryButton direction="Back" state={history.back} icon={<ChevronLeftIcon />} />
+          <HistoryButton direction="Forward" state={history.forward} icon={<ChevronRightIcon />} />
+        </div>
+      ) : null}
       <div className="toolbar__title">
         <p className="toolbar__title-name">{title}</p>
         {subline !== undefined ? <p className="toolbar__title-subline">{subline}</p> : null}
@@ -195,5 +213,42 @@ export function Toolbar({
         ) : null}
       </div>
     </header>
+  );
+}
+
+/**
+ * One title history control. An unavailable direction stays focusable with
+ * `aria-disabled` (a native `disabled` would drop it from the tab order and
+ * hide its reason), and its tooltip says why.
+ */
+function HistoryButton({
+  direction,
+  state,
+  icon,
+}: {
+  direction: 'Back' | 'Forward';
+  state: ToolbarHistoryDirection;
+  icon: ReactNode;
+}) {
+  const unavailable = state.targetLabel === null || state.blockedReason !== undefined;
+  const tooltip =
+    state.targetLabel === null
+      ? direction === 'Back'
+        ? 'Nothing to go back to'
+        : 'Nothing to go forward to'
+      : (state.blockedReason ?? `${direction} to ${state.targetLabel}`);
+  return (
+    <button
+      type="button"
+      className="toolbar__history-button"
+      aria-label={direction}
+      aria-disabled={unavailable ? 'true' : undefined}
+      title={tooltip}
+      onClick={() => {
+        if (!unavailable) state.onMove();
+      }}
+    >
+      {icon}
+    </button>
   );
 }

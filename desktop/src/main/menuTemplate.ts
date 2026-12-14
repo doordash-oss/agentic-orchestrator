@@ -28,6 +28,7 @@ limitations under the License.
 import type { MenuItemConstructorOptions } from 'electron';
 import {
   FEATURE_COMMANDS,
+  commandAccelerator,
   commandById,
   type CommandId,
   type FeatureCommandId,
@@ -50,6 +51,8 @@ export interface MenuTemplateDeps {
   startLocalRuntime(): void;
   adjustZoom(delta: number): void;
   setZoom(factor: number): void;
+  /** Picks platform bindings; defaults to the running platform. */
+  isMac?: boolean;
 }
 
 /** True when the summary allows any per-feature verb at all. */
@@ -87,10 +90,11 @@ function routedItem(
   if (target === undefined) {
     throw new Error(`Command ${id} has no route target.`);
   }
+  const isMac = deps.isMac ?? process.platform === 'darwin';
   return {
     id,
     label: options.label ?? command.label,
-    ...defined('accelerator', command.accelerator),
+    ...defined('accelerator', commandAccelerator(command, isMac)),
     ...(command.rendererAccelerator === true ? { registerAccelerator: false } : {}),
     ...defined('enabled', options.enabled),
     click: () => deps.route({ target }),
@@ -156,6 +160,11 @@ export function buildApplicationMenuTemplate(deps: MenuTemplateDeps): MenuItemCo
       submenu: [
         routedItem('global.palette', deps),
         routedItem('global.help', deps),
+        { type: 'separator' },
+        routedItem('global.back', deps, { enabled: uiState.runtimeReady && uiState.canGoBack }),
+        routedItem('global.forward', deps, {
+          enabled: uiState.runtimeReady && uiState.canGoForward,
+        }),
         { type: 'separator' },
         routedItem('global.home', deps),
         routedItem('global.settings', deps),

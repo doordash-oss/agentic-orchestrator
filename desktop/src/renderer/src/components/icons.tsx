@@ -87,6 +87,24 @@ export function MinimizeIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+/** Back, shaped after SF Symbols' `chevron.left`. */
+export function ChevronLeftIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="M15 18l-6-6 6-6" />
+    </Icon>
+  );
+}
+
+/** Forward, shaped after SF Symbols' `chevron.right`. */
+export function ChevronRightIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="M9 18l6-6-6-6" />
+    </Icon>
+  );
+}
+
 /** Disclosure chevron for split buttons and menus, shaped after SF Symbols' `chevron.down`. */
 export function ChevronDownIcon(props: SVGProps<SVGSVGElement>) {
   return (

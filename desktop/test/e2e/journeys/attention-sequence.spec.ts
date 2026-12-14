@@ -166,7 +166,7 @@ test('several waiting decisions: pick one, answer once, continue on the same own
       async (error: unknown) => {
         const snapshot = await page.evaluate(() => window.agentico.getAttention());
         throw new Error(
-          `want only solo-1 waiting, have ${JSON.stringify(snapshot.items.map((item) => [item.kind, item.id, item.title]))}: ${String(error)}`,
+          `want only solo-1 waiting, have ${JSON.stringify(snapshot.items.map((item) => [item.kind, item.id]))}: ${String(error)}`,
         );
       },
     );

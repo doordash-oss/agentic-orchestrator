@@ -63,6 +63,12 @@ const (
 	// sseEventSessionOutputActivity is the event kind for a session output
 	// append; it carries no snapshot-worthy resource change.
 	sseEventSessionOutputActivity = "session.output.activity"
+	// sseEventPermissionUpdated is the event kind for a permission request
+	// that arrived or was answered.
+	sseEventPermissionUpdated = "permission.updated"
+	// sseEventPromptUpdated is the event kind for a question or help prompt
+	// that arrived or was answered.
+	sseEventPromptUpdated = "prompt.updated"
 	// sseEventSessionUpdated is the event kind for a session lifecycle change.
 	sseEventSessionUpdated = "session.updated"
 	// sseEventShutdownUpdated is the event kind for a runtime shutdown
@@ -514,9 +520,9 @@ func eventDTOFromRuntime(msg interface{}) SSEEvent {
 	case session.SDKEventMsg:
 		resource := Resource{Type: resourceTypeSession, ID: ev.SessionID, FeatureID: ev.FeatureID, Phase: ev.Phase.String()}
 		if ev.Message.ControlRequest != nil {
-			kind := "permission.updated"
+			kind := sseEventPermissionUpdated
 			if ev.Message.ControlRequest.Request.ToolName == toolNameAskUserQuestion {
-				kind = "prompt.updated"
+				kind = sseEventPromptUpdated
 			}
 			return snapshotRequiredEventDTO(kind, resource)
 		}

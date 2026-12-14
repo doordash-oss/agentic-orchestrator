@@ -1128,7 +1128,22 @@ func (h *apiHandler) handlePermissionMutationRoutes(w http.ResponseWriter, r *ht
 	}
 	serveMutation(w, r, http.StatusOK, func(req *PermissionAnswerRequest) bool {
 		return validatePermissionAnswer(w, *req)
-	}, h.mutations.AnswerPermission)
+	}, publishOnSuccess(h, sseEventPermissionUpdated, h.mutations.AnswerPermission))
+}
+
+// publishOnSuccess wraps an answer mutation so every connected client learns
+// the request changed: an answer from one client (or the CLI) resolves a
+// request another client is showing, and without this invalidation that
+// client would keep offering an answered request until something else
+// refreshed it.
+func publishOnSuccess[Req, Resp any](h *apiHandler, kind string, call func(Req) (Resp, error)) func(Req) (Resp, error) {
+	return func(req Req) (Resp, error) {
+		resp, err := call(req)
+		if err == nil && h.broker != nil {
+			h.broker.publish(snapshotRequiredEventDTO(kind, Resource{Type: resourceTypeRuntime}))
+		}
+		return resp, err
+	}
 }
 
 func validatePermissionAnswer(w http.ResponseWriter, req PermissionAnswerRequest) bool {
@@ -1186,7 +1201,7 @@ func (h *apiHandler) handlePromptMutationRoutes(w http.ResponseWriter, r *http.R
 				return false
 			}
 			return true
-		}, h.mutations.AnswerAskUser)
+		}, publishOnSuccess(h, sseEventPromptUpdated, h.mutations.AnswerAskUser))
 	case "help/send":
 		// Help replies can launch new work for the waiting session: a
 		// closed admission boundary refuses them with the canonical 503.
@@ -1203,7 +1218,7 @@ func (h *apiHandler) handlePromptMutationRoutes(w http.ResponseWriter, r *http.R
 				return false
 			}
 			return true
-		}, h.mutations.SendHelp)
+		}, publishOnSuccess(h, sseEventPromptUpdated, h.mutations.SendHelp))
 	default:
 		writeAPIError(w, http.StatusNotFound, errcat.NotFound, errcat.WithParams(errcat.SubjectParams{Subject: "Endpoint"}))
 	}

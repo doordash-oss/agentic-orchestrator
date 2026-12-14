@@ -129,6 +129,24 @@ it('includes a select in the focus trap so it takes initial focus and wraps', ()
   expect(select).toHaveFocus();
 });
 
+it('starts on the element the modal marks for initial focus', () => {
+  function Modal() {
+    const ref = useRef<HTMLDivElement>(null);
+    useModalDismiss(ref, () => {});
+    return (
+      <div ref={ref} role="dialog" aria-label="Marked dialog" tabIndex={-1}>
+        <button type="button">Conversation</button>
+        <h3 tabIndex={-1} data-initial-focus>
+          Permission: Bash
+        </h3>
+      </div>
+    );
+  }
+  render(<Modal />);
+
+  expect(screen.getByRole('heading', { name: 'Permission: Bash' })).toHaveFocus();
+});
+
 it('leaves focus with an owner that claimed it while the modal closed', async () => {
   render(<AdoptionHarness />);
   const opener = screen.getByRole('button', { name: 'Clone a repository…' });

@@ -50,7 +50,9 @@ export function useModalDismiss(
 
     const focusable = (): HTMLElement[] =>
       node === null ? [] : Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-    (focusable()[0] ?? node)?.focus();
+    // A surface opened to land on something specific (a chosen request's
+    // heading) marks it; otherwise the first control takes focus.
+    (node?.querySelector<HTMLElement>('[data-initial-focus]') ?? focusable()[0] ?? node)?.focus();
 
     const onKey = (event: KeyboardEvent): void => {
       if (node?.querySelector('[role="dialog"][aria-modal="true"]') !== null) return;

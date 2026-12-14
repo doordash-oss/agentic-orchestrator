@@ -467,9 +467,7 @@ describe('AttentionInbox popover presentation', () => {
     await user.click(screen.getByRole('button', { name: /Help request/ }));
     await user.type(screen.getByLabelText('Help reply'), 'carry on');
     await user.click(screen.getByRole('button', { name: 'Send reply' }));
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/Reply sent/),
-    );
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Reply sent/));
 
     // Escape closes the innermost surface first: the expanded request, then the inbox.
     await user.keyboard('{Escape}');

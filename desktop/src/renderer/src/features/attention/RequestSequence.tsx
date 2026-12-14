@@ -77,6 +77,8 @@ export interface RequestSequence {
   readonly active: InlineItem | undefined;
   /** One-based position of the active request. */
   readonly position: number;
+  /** The active request is the one a jump chose: its heading is the initial focus. */
+  readonly initialFocus: boolean;
   readonly outcome: SequenceOutcome | null;
   select(key: string): void;
   dismissOutcome(): void;
@@ -90,6 +92,14 @@ export interface RequestSequence {
   outcomeRef(node: HTMLElement | null): void;
   /** Attach to the region holding the picker and form. */
   regionRef(node: HTMLElement | null): void;
+}
+
+function isTextEntry(node: Element): boolean {
+  return (
+    node instanceof HTMLTextAreaElement ||
+    (node instanceof HTMLInputElement && node.type !== 'radio' && node.type !== 'checkbox') ||
+    (node instanceof HTMLElement && node.isContentEditable)
+  );
 }
 
 /** A modal other than the one holding `node` owns focus. */
@@ -114,19 +124,24 @@ export function useRequestSequence(
   const sequence = useMemo(() => ownerItems.filter(isInlineItem), [ownerItems]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<SequenceOutcome | null>(null);
-  const [focusTarget, setFocusTarget] = useState<{ kind: 'heading' | 'outcome'; n: number } | null>(
-    null,
-  );
+  /** `routed`: the reader chose this request elsewhere, so landing on it may move focus. */
+  const [focusTarget, setFocusTarget] = useState<{
+    kind: 'heading' | 'outcome';
+    n: number;
+    routed: boolean;
+  } | null>(null);
   const heading = useRef<HTMLElement | null>(null);
   const outcomeNode = useRef<HTMLElement | null>(null);
   const region = useRef<HTMLElement | null>(null);
   const handledRoute = useRef<number | null>(null);
+  /** The request a jump landed on: a surface opening around it focuses its heading. */
+  const [routedKey, setRoutedKey] = useState<string | null>(null);
   /** The occurrence the reader just answered: its disappearance is theirs. */
   const answering = useRef<string | null>(null);
   const previous = useRef<readonly InlineItem[]>(sequence);
 
-  const focusSoon = useCallback((kind: 'heading' | 'outcome') => {
-    setFocusTarget((current) => ({ kind, n: (current?.n ?? 0) + 1 }));
+  const focusSoon = useCallback((kind: 'heading' | 'outcome', routed = false) => {
+    setFocusTarget((current) => ({ kind, n: (current?.n ?? 0) + 1, routed }));
   }, []);
 
   // A routed jump selects its exact request once.
@@ -143,12 +158,13 @@ export function useRequestSequence(
     if (target === undefined) {
       setSelectedKey(null);
       setOutcome({ kind: 'missing', label: 'The request you chose is no longer waiting.' });
-      focusSoon('outcome');
+      focusSoon('outcome', true);
       return;
     }
     setOutcome(null);
     setSelectedKey(attentionKey(target));
-    focusSoon('heading');
+    setRoutedKey(attentionKey(target));
+    focusSoon('heading', true);
   }, [focusSoon, ownerItems, ready, routed]);
 
   // A selected request that vanished without the reader's answer.
@@ -188,12 +204,15 @@ export function useRequestSequence(
     if (node === null) return;
     setFocusTarget(null);
     if (blockedByModal(node) || document.hidden) return;
-    // Never take focus from another control: only from this region, or nowhere.
+    // Never take focus from another control: only from this region, or
+    // nowhere — except when landing on the request the reader just chose,
+    // focused once after layout. Text entry elsewhere is never interrupted.
     const current = document.activeElement;
     const free =
       current === null ||
       current === document.body ||
-      (region.current !== null && region.current.contains(current));
+      (region.current !== null && region.current.contains(current)) ||
+      (focusTarget.routed && !isTextEntry(current));
     if (!free) return;
     node.focus({ preventScroll: false });
     node.scrollIntoView?.({ block: 'nearest' });
@@ -203,6 +222,7 @@ export function useRequestSequence(
     (key: string) => {
       setOutcome(null);
       setSelectedKey(key);
+      setRoutedKey(null);
       focusSoon('heading');
     },
     [focusSoon],
@@ -241,6 +261,7 @@ export function useRequestSequence(
     sequence,
     active,
     position,
+    initialFocus: active !== undefined && attentionKey(active) === routedKey,
     outcome,
     select,
     dismissOutcome: () => setOutcome(null),
@@ -319,7 +340,12 @@ export function RequestSequenceHeader({
         </nav>
       ) : null}
       {active === undefined || !showHeading ? null : (
-        <h3 className="request-sequence__heading" tabIndex={-1} ref={state.headingRef}>
+        <h3
+          className="request-sequence__heading"
+          tabIndex={-1}
+          ref={state.headingRef}
+          data-initial-focus={state.initialFocus ? '' : undefined}
+        >
           {describe(active)}
         </h3>
       )}

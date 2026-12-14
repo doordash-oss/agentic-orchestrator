@@ -37,6 +37,7 @@ import {
 import { dispatchMediaChange, matchMediaState } from '../test/setup';
 import { WorkspaceShell } from './WorkspaceShell';
 import { SupervisorDraftsContext, SupervisorDraftsStore } from './supervisor/supervisorDrafts';
+import { SessionNavigation, SessionNavigationContext } from '../navigation/sessionNavigation';
 
 vi.mock('monaco-editor', () => ({
   editor: {
@@ -1599,6 +1600,62 @@ describe('WorkspaceShell focus return', () => {
     expect((document.getElementById('supervisor-composer') as HTMLTextAreaElement).value).toBe(
       'first line\nsecond line',
     );
+  });
+
+  it('resumes the same range when the workspace remounts on a server it already visited', async () => {
+    installWaitingAndDoneMock();
+    const user = userEvent.setup();
+    // The stores App keeps above the readiness gate: a switch away and back
+    // (or a reload that imported the handoff) remounts the shell over them.
+    const navigation = new SessionNavigation();
+    const drafts = new SupervisorDraftsStore();
+    const mount = () =>
+      render(
+        <SessionNavigationContext.Provider value={navigation}>
+          <SupervisorDraftsContext.Provider value={drafts}>
+            <WorkspaceShell />
+          </SupervisorDraftsContext.Provider>
+        </SessionNavigationContext.Provider>,
+      );
+    const first = mount();
+    await composerWithRange(user);
+    first.unmount();
+
+    mount();
+    await waitFor(() => {
+      const composer = document.getElementById('supervisor-composer') as HTMLTextAreaElement;
+      expect(composer).toHaveFocus();
+      expectRange(composer);
+    });
+  });
+
+  it('explains a remembered target that is gone and focuses the list row instead', async () => {
+    installWaitingAndDoneMock();
+    const user = userEvent.setup();
+    const navigation = new SessionNavigation();
+    render(
+      <SessionNavigationContext.Provider value={navigation}>
+        <SupervisorDraftsContext.Provider value={new SupervisorDraftsStore()}>
+          <WorkspaceShell />
+        </SupervisorDraftsContext.Provider>
+      </SessionNavigationContext.Provider>,
+    );
+    await user.click(await screen.findByRole('option', { name: /Needs a decision/ }));
+    await screen.findByRole('region', { name: /Feature Needs a decision/ });
+    navigation.rememberView('default-runtime', { kind: 'supervisor' }, 'paneFocus', {
+      key: 'a-control-that-no-longer-exists',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveFocus(), {
+      timeout: 4000,
+    });
+    expect(
+      screen.getByText(
+        'What you last had focused here is no longer available. Focus is on Supervisor in the list.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('keeps list focus while scanning, and Back from the scan resumes editing', async () => {

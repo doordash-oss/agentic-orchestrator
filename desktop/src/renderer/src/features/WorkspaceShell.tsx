@@ -397,10 +397,14 @@ export function WorkspaceShell({
   const confirmListedAbsencesRef = useRef<
     (serverKey: string, request: number, ids: Set<string>) => void
   >(() => {});
-  /** The one explanation of a history repair, scoped to its server. */
-  const [historyNotice, setHistoryNotice] = useState<{ serverKey: string; name: string } | null>(
-    null,
-  );
+  /**
+   * The one explanation of a history repair or of a remembered place that
+   * is gone, scoped to its server.
+   */
+  const [historyNotice, setHistoryNotice] = useState<{
+    serverKey: string;
+    message: string;
+  } | null>(null);
   // The creation sheet's open flag and retained draft live per server in a
   // store that survives this shell's unmount (a disconnect or a server
   // switch unmounts the whole ready tree; the store lives above it in App).
@@ -770,7 +774,10 @@ export function WorkspaceShell({
       reflectCurrent();
       if (removal.changed) {
         const name = featureNamesRef.current.get(`${serverKey}\u0000${featureId}`) ?? 'A feature';
-        setHistoryNotice({ serverKey, name });
+        setHistoryNotice({
+          serverKey,
+          message: `${name} was deleted. Back and Forward skip it now.`,
+        });
       }
     },
     [navigation, reflectCurrent],
@@ -883,6 +890,8 @@ export function WorkspaceShell({
     },
     [list],
   );
+  const featureLabelRef = useRef(featureLabel);
+  featureLabelRef.current = featureLabel;
 
   useEffect(() => {
     if (attentionJump === null) {
@@ -1118,6 +1127,28 @@ export function WorkspaceShell({
   }, [navigation]);
 
   /**
+   * A remount over a server this session already visited — a switch away
+   * and back, a failed switch or a reload that resumed the handoff — resumes
+   * the current destination's pane focus like a traversal would. A first
+   * visit keeps the Phase 1 first-entry behaviour.
+   */
+  const resumeOnMountRef = useRef<Destination | null | undefined>(undefined);
+  if (resumeOnMountRef.current === undefined) {
+    resumeOnMountRef.current = navigation.current(scopeKey);
+  }
+  useEffect(() => {
+    const destination = resumeOnMountRef.current;
+    if (destination === null || destination === undefined) return;
+    resumeOnMountRef.current = null;
+    restoreTokenRef.current += 1;
+    pendingRestoreRef.current = {
+      serverKey: scopeKey,
+      destination,
+      token: restoreTokenRef.current,
+    };
+  }, [scopeKey]);
+
+  /**
    * After Back or Forward lands, puts the destination's remembered pane
    * focus back once: content and geometry first, then focus without
    * scrolling. It waits a bounded number of frames for lazy content, and
@@ -1157,7 +1188,17 @@ export function WorkspaceShell({
         if (active === null || active === document.body) {
           const rowId =
             shownFeatureId === null ? 'sidebar-supervisor' : `sidebar-row-${shownFeatureId}`;
-          document.getElementById(rowId)?.focus({ preventScroll: true });
+          const row = document.getElementById(rowId);
+          row?.focus({ preventScroll: true });
+          // Say why focus is on the list rather than where the work was.
+          if (snapshot !== undefined && row !== null) {
+            setHistoryNotice({
+              serverKey: pending.serverKey,
+              message: `What you last had focused here is no longer available. Focus is on ${
+                shownFeatureId === null ? 'Supervisor' : featureLabelRef.current(shownFeatureId)
+              } in the list.`,
+            });
+          }
         }
         return finish();
       }
@@ -1494,9 +1535,7 @@ export function WorkspaceShell({
         />
         {historyNotice !== null && historyNotice.serverKey === scopeKey ? (
           <div className="history-notice" role="status">
-            <p className="history-notice__text">
-              {historyNotice.name} was deleted. Back and Forward skip it now.
-            </p>
+            <p className="history-notice__text">{historyNotice.message}</p>
             <button
               type="button"
               className="history-notice__dismiss"

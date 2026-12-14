@@ -140,6 +140,7 @@ import {
   useSessionNavigationVersion,
   type Destination,
 } from '../navigation/sessionNavigation';
+import { HISTORY_BLOCKED_REASON, useBlockingModalOpen } from '../navigation/blockingModal';
 import { isMacPlatform } from '../../../shared/commands';
 import {
   capturePaneFocus,
@@ -310,6 +311,9 @@ export function WorkspaceShell({
   scopeKeyRef.current = scopeKey;
   const navigation = useSessionNavigation();
   const navigationVersion = useSessionNavigationVersion(navigation);
+  // Reactive, so the menu and the title controls show Back and Forward as
+  // unavailable beneath a modal instead of only refusing at dispatch.
+  const modalOpen = useBlockingModalOpen();
   // A named server introduces itself by name; a name-less (older) server
   // keeps the generic ready label. Display-only — the footer row still owns
   // exactly one interactive element.
@@ -960,8 +964,8 @@ export function WorkspaceShell({
       // The Supervisor page has nothing to inspect, so there is no toggle to offer.
       inspectorAvailable: activeFeatureId !== null,
       setupIncomplete,
-      canGoBack: navigation.backTarget(scopeKey) !== null,
-      canGoForward: navigation.forwardTarget(scopeKey) !== null,
+      canGoBack: !modalOpen && navigation.backTarget(scopeKey) !== null,
+      canGoForward: !modalOpen && navigation.forwardTarget(scopeKey) !== null,
       featureCommands: featureCommandEnablement(cockpitMatches ? cockpitUi.actions : null, {
         hasSelection: liveSelectedFeatureId !== null,
       }),
@@ -970,6 +974,7 @@ export function WorkspaceShell({
     cockpitUi,
     effectiveSidebarCollapsed,
     liveSelectedFeatureId,
+    modalOpen,
     navigation,
     navigationVersion,
     runtimeReady,
@@ -1236,10 +1241,12 @@ export function WorkspaceShell({
   const toolbarHistory = {
     back: {
       targetLabel: destinationLabel(navigation.backTarget(scopeKey)),
+      ...defined('blockedReason', modalOpen ? HISTORY_BLOCKED_REASON : undefined),
       onMove: () => traverse('back'),
     },
     forward: {
       targetLabel: destinationLabel(navigation.forwardTarget(scopeKey)),
+      ...defined('blockedReason', modalOpen ? HISTORY_BLOCKED_REASON : undefined),
       onMove: () => traverse('forward'),
     },
   };

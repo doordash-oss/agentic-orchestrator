@@ -36,7 +36,12 @@ import { DEFAULT_RUNTIME_ID } from '../../../shared/ipc';
 import type { AppRouteEvent, FeatureSummaryView, RoutedRequest } from '../../../shared/ipc';
 import { useConnectionState } from '../hooks';
 import { defined } from '../../../shared/defined';
-import { useSessionNavigation, useSessionNavigationVersion } from '../navigation/sessionNavigation';
+import {
+  blockingModalOpen,
+  useSessionNavigation,
+  useSessionNavigationVersion,
+} from '../navigation/sessionNavigation';
+import { HISTORY_BLOCKED_REASON } from '../navigation/blockingModal';
 
 /**
  * The palette lists two kinds of row: the command catalogue, grouped by its own
@@ -89,9 +94,12 @@ export function CommandPalette({
   const historyServerKey = connection.serverKey ?? DEFAULT_RUNTIME_ID;
   const canGoBack = navigation.backTarget(historyServerKey) !== null;
   const canGoForward = navigation.forwardTarget(historyServerKey) !== null;
+  // Whether a modal was already open beneath the palette when it opened:
+  // nothing navigates under that one, so Back and Forward say why.
+  const [modalBeneath, setModalBeneath] = useState(false);
   const history = useMemo(
-    () => ({ back: canGoBack, forward: canGoForward }),
-    [canGoBack, canGoForward],
+    () => ({ back: canGoBack, forward: canGoForward, blocked: modalBeneath }),
+    [canGoBack, canGoForward, modalBeneath],
   );
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -123,6 +131,7 @@ export function CommandPalette({
   const openPalette = useCallback(() => {
     returnFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setModalBeneath(blockingModalOpen());
     setOpen(true);
   }, []);
 
@@ -395,7 +404,7 @@ function buildEntries({
 }: {
   ready: boolean;
   setupIncomplete: boolean;
-  history: { back: boolean; forward: boolean };
+  history: { back: boolean; forward: boolean; blocked: boolean };
   activeActions: readonly FeatureActionLike[] | null;
   activeFeatureId: string | null;
   onRoute(event: AppRouteEvent): void;
@@ -429,7 +438,7 @@ function globalEntry(
   context: {
     ready: boolean;
     activeFeatureId: string | null;
-    history: { back: boolean; forward: boolean };
+    history: { back: boolean; forward: boolean; blocked: boolean };
   },
   onRoute: (event: AppRouteEvent) => void,
   close: () => void,
@@ -448,10 +457,13 @@ function globalEntry(
   const noHistoryStop =
     (target === 'back' && !context.history.back) ||
     (target === 'forward' && !context.history.forward);
+  const historyBlocked =
+    (target === 'back' || target === 'forward') && !noHistoryStop && context.history.blocked;
   const disabled =
     (needsRuntime && !context.ready) ||
     (needsSelection && context.activeFeatureId === null) ||
-    noHistoryStop;
+    noHistoryStop ||
+    historyBlocked;
   const accelerator = commandAccelerator(command, isMacPlatform(navigator.platform));
   return {
     ...command,
@@ -465,7 +477,9 @@ function globalEntry(
           ? target === 'back'
             ? 'Nothing to go back to.'
             : 'Nothing to go forward to.'
-          : NO_ACTIVE_FEATURE_REASON,
+          : historyBlocked
+            ? `${HISTORY_BLOCKED_REASON}.`
+            : NO_ACTIVE_FEATURE_REASON,
     run: () => {
       onRoute({ target });
       close();

@@ -410,6 +410,33 @@ describe('CommandPalette global entries', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('disables Back with a reason when the palette opens over another modal', async () => {
+    installAgenticoMock({
+      settings: { ...defaultSettings(), shell: { featureByServer: {}, sidebarCollapsed: false } },
+    });
+    const navigation = new SessionNavigation();
+    navigation.visit('default-runtime', { kind: 'supervisor' });
+    navigation.visit('default-runtime', { kind: 'feature', featureId: 'f1' });
+    const onRoute = vi.fn();
+    render(
+      <SessionNavigationContext.Provider value={navigation}>
+        <div role="dialog" aria-modal="true" aria-label="Create a feature" />
+        <CommandPalette
+          ready
+          routeRequest={{ id: 1, event: { target: 'palette' } }}
+          onRoute={onRoute}
+        />
+      </SessionNavigationContext.Provider>,
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    const back = within(dialog).getByRole('option', { name: /^Back/ });
+    expect(back).toBeDisabled();
+    expect(back).toHaveTextContent('Close the open dialog first.');
+    await userEvent.click(back);
+    expect(onRoute).not.toHaveBeenCalled();
+  });
+
   it('routes New Feature and the sidebar toggle to their catalogue targets', async () => {
     installAgenticoMock({
       settings: { ...defaultSettings(), shell: { featureByServer: {}, sidebarCollapsed: false } },

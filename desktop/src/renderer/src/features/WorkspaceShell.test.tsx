@@ -591,6 +591,32 @@ describe('WorkspaceShell sidebar', () => {
     );
   });
 
+  it('shows Back as unavailable in the title and the menu while the creation sheet is open', async () => {
+    const mock = installAgenticoMock({
+      settings: settingsWithActive(null),
+      features: [summaryOf(featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }))],
+      feature: featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }),
+    });
+    render(<WorkspaceShell />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('option', { name: /Search revamp/ }));
+    const history = screen.getByRole('group', { name: 'History' });
+    const back = within(history).getByRole('button', { name: 'Back' });
+    await waitFor(() => expect(back).toHaveAttribute('title', 'Back to Supervisor'));
+    const lastState = () => mock.api.publishUiState.mock.calls.at(-1)?.[0];
+    await waitFor(() => expect(lastState()?.canGoBack).toBe(true));
+
+    await user.click(screen.getByRole('button', { name: 'New feature' }));
+    await screen.findByRole('form', { name: /create a feature/i });
+    await waitFor(() => expect(lastState()?.canGoBack).toBe(false));
+    expect(back).toHaveAttribute('aria-disabled', 'true');
+    expect(back).toHaveAttribute('title', 'Close the open dialog first');
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(lastState()?.canGoBack).toBe(true));
+    expect(back).not.toHaveAttribute('aria-disabled');
+  });
+
   it('routes menu navigation beneath an open creation sheet without touching the draft', async () => {
     installAgenticoMock();
     const { rerender } = render(<WorkspaceShell />);

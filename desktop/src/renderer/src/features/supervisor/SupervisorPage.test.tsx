@@ -963,6 +963,9 @@ describe('SupervisorPage restart and launch failure', () => {
     const initial = supervisorState({ settings: CHOSEN, contextUsage: null });
     const mock = await renderPage({ supervisorState: initial });
     expect(screen.getByRole('img', { name: 'Context usage unknown' })).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Context usage unknown' })).toHaveAccessibleDescription(
+      'Usage is reported after the next turn.',
+    );
     const update = (percent: number) =>
       emit(mock, {
         type: 'state',
@@ -972,13 +975,21 @@ describe('SupervisorPage restart and launch failure', () => {
           contextUsage: { percent, usedTokens: percent * 2_000, windowTokens: 200_000 },
         }),
       });
+    update(0);
+    // A measured zero is not unknown.
+    expect(screen.getByRole('img', { name: 'Context usage 0%' })).toBeVisible();
     update(79);
-    expect(screen.getByRole('img', { name: 'Context usage 79%' })).toHaveAttribute(
-      'title',
-      '158,000 of 200,000 context tokens used',
+    const ring = screen.getByRole('img', { name: 'Context usage 79%' });
+    // The counts are reachable by keyboard, not only on hover.
+    expect(ring).toHaveAttribute('tabindex', '0');
+    expect(ring).toHaveAccessibleDescription(
+      '158,000 of 200,000 context tokens used, 42,000 available',
     );
     update(80);
     expect(screen.getByRole('img', { name: 'Context usage 80%, near the limit' })).toBeVisible();
+    // A drop after compaction clears the warning.
+    update(12);
+    expect(screen.getByRole('img', { name: 'Context usage 12%' })).toBeVisible();
     // The chip keeps its own label beside the ring.
     expect(screen.getByRole('button', { name: 'Claude Opus · High' })).toBeVisible();
   });

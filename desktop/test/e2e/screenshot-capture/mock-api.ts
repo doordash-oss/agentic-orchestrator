@@ -966,14 +966,17 @@ const SUPERVISOR_STATE: SupervisorState = {
  * finished conversation with the margin's paired strokes; `waiting` holds a
  * permission request; `sending` never settles a send, so the first-send
  * handoff can be captured in motion; `reject` keeps a send open until the
- * spec calls `window.__rejectSupervisorSend()`.
+ * spec calls `window.__rejectSupervisorSend()`; `running` is the returning
+ * conversation with a turn still working, so follow-ups queue.
  */
-type CaptureSupervisorScene = 'unset' | 'chosen' | 'returning' | 'waiting' | 'sending' | 'reject';
+type CaptureSupervisorScene =
+  'unset' | 'chosen' | 'returning' | 'running' | 'waiting' | 'sending' | 'reject';
 
 function captureSupervisorScene(): CaptureSupervisorScene {
   const value = new URLSearchParams(window.location.search).get('supervisor');
   return value === 'chosen' ||
     value === 'returning' ||
+    value === 'running' ||
     value === 'waiting' ||
     value === 'sending' ||
     value === 'reject'
@@ -1047,6 +1050,16 @@ function captureSupervisorState(): SupervisorState {
       headSeq: RETURNING_RECORDS.length,
     };
   }
+  if (scene === 'running') {
+    return {
+      ...chosen,
+      generation: 1,
+      sessionId: CAPTURE_SESSION_ID,
+      lifecycle: 'running',
+      lastTurnOutcome: 'completed',
+      headSeq: RETURNING_RECORDS.length,
+    };
+  }
   if (scene === 'waiting') {
     return {
       ...chosen,
@@ -1063,7 +1076,7 @@ function captureSupervisorState(): SupervisorState {
 function captureSupervisorTranscript(): SupervisorTranscriptPage {
   const scene = captureSupervisorScene();
   const items =
-    scene === 'returning'
+    scene === 'returning' || scene === 'running'
       ? RETURNING_RECORDS
       : scene === 'waiting'
         ? [

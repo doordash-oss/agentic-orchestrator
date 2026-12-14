@@ -1070,7 +1070,6 @@ export function SupervisorPage({
     setFocusToken((token) => token + 1);
   };
 
-
   const editQueued = (id: string): void => {
     const refusal = drafts.editQueued(serverKey, id);
     setEditRefusal(refusal);
@@ -2010,39 +2009,9 @@ export function SupervisorPage({
             slashCommands={slashCommands}
             submitDisabled={!canSend}
             footer={
-              <div className="supervisor-composer__footer">
-                <SupervisorModelChip
-                  triggerRef={chipTriggerRef}
-                  settings={settings}
-                  catalogue={catalogue}
-                  onCommit={commitSettings}
-                  onSwitch={chooseSwitch}
-                  openSection={openSection}
-                />
-                {state !== null ? <SupervisorContextRing usage={state.contextUsage} /> : null}
-                <p
-                  className="supervisor-status"
-                  role="status"
-                  data-testid="supervisor-status"
-                  data-lifecycle={lifecycle}
-                  data-tone={paused ? 'paused' : undefined}
-                >
-                  <span className="supervisor-status__lamp" aria-hidden="true" />
-                  <span className="supervisor-status__text">
-                    {statusLine}
-                    {/* Announced here; the background chip shows it. */}
-                    {backgroundWorkSummary(state?.backgroundTasks) === '' ? null : (
-                      <span className="sr-only">
-                        {` · ${backgroundWorkSummary(state?.backgroundTasks)}`}
-                      </span>
-                    )}
-                  </span>
-                </p>
-                <SupervisorBackgroundWork
-                  tasks={state?.backgroundTasks}
-                  stopBlockedReason={askToStopBlocked}
-                  onStop={askToStop}
-                />
+              <>
+                {/* Its own line above the controls, so a long reason never
+                    squeezes the model chip or the status. */}
                 {blockedNote !== null ? (
                   <p
                     id="supervisor-submit-blocked"
@@ -2052,43 +2021,79 @@ export function SupervisorPage({
                     {blockedNote}
                   </p>
                 ) : null}
-                {decisionWaiting ? (
+                <div className="supervisor-composer__footer">
+                  <SupervisorModelChip
+                    triggerRef={chipTriggerRef}
+                    settings={settings}
+                    catalogue={catalogue}
+                    onCommit={commitSettings}
+                    onSwitch={chooseSwitch}
+                    openSection={openSection}
+                  />
+                  {state !== null ? <SupervisorContextRing usage={state.contextUsage} /> : null}
+                  <p
+                    className="supervisor-status"
+                    role="status"
+                    data-testid="supervisor-status"
+                    data-lifecycle={lifecycle}
+                    data-tone={paused ? 'paused' : undefined}
+                  >
+                    <span className="supervisor-status__lamp" aria-hidden="true" />
+                    <span className="supervisor-status__text">
+                      {statusLine}
+                      {/* Announced here; the background chip shows it. */}
+                      {backgroundWorkSummary(state?.backgroundTasks) === '' ? null : (
+                        <span className="sr-only">
+                          {` · ${backgroundWorkSummary(state?.backgroundTasks)}`}
+                        </span>
+                      )}
+                    </span>
+                  </p>
+                  <SupervisorBackgroundWork
+                    tasks={state?.backgroundTasks}
+                    stopBlockedReason={askToStopBlocked}
+                    onStop={askToStop}
+                  />
+                  {decisionWaiting ? (
+                    <button
+                      type="button"
+                      className="supervisor-composer__decision"
+                      onClick={jumpToDecision}
+                    >
+                      <HandoffMark kind="waiting" />
+                      {pendingRequests.length > 1
+                        ? `${SUPERVISOR_COPY.goToRequests} (${String(pendingRequests.length)})`
+                        : SUPERVISOR_COPY.goToRequest}
+                    </button>
+                  ) : null}
+                  {turnActive ? (
+                    // Its own control, never Send's slot: an activation that
+                    // spans a state change cannot turn Send or Queue into Stop.
+                    <button
+                      type="button"
+                      className="supervisor-composer__stop"
+                      disabled={stopping}
+                      onClick={() => void stop()}
+                    >
+                      <StopIcon className="supervisor-composer__stop-icon" />
+                      {SUPERVISOR_COPY.stop}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    className="supervisor-composer__decision"
-                    onClick={jumpToDecision}
+                    className="supervisor-composer__send"
+                    data-action={queues ? 'queue' : 'send'}
+                    disabled={!canSend}
+                    aria-describedby={
+                      blockedNote === null ? undefined : 'supervisor-submit-blocked'
+                    }
+                    onClick={() => void send({ fromButton: true })}
                   >
-                    <HandoffMark kind="waiting" />
-                    {pendingRequests.length > 1
-                      ? `${SUPERVISOR_COPY.goToRequests} (${String(pendingRequests.length)})`
-                      : SUPERVISOR_COPY.goToRequest}
+                    {queues ? SUPERVISOR_COPY.queue : SUPERVISOR_COPY.send}
+                    <span aria-hidden="true"> ↵</span>
                   </button>
-                ) : null}
-                {turnActive ? (
-                  // Its own control, never Send's slot: an activation that
-                  // spans a state change cannot turn Send or Queue into Stop.
-                  <button
-                    type="button"
-                    className="supervisor-composer__stop"
-                    disabled={stopping}
-                    onClick={() => void stop()}
-                  >
-                    <StopIcon className="supervisor-composer__stop-icon" />
-                    {SUPERVISOR_COPY.stop}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="supervisor-composer__send"
-                  data-action={queues ? 'queue' : 'send'}
-                  disabled={!canSend}
-                  aria-describedby={blockedNote === null ? undefined : 'supervisor-submit-blocked'}
-                  onClick={() => void send({ fromButton: true })}
-                >
-                  {queues ? SUPERVISOR_COPY.queue : SUPERVISOR_COPY.send}
-                  <span aria-hidden="true"> ↵</span>
-                </button>
-              </div>
+                </div>
+              </>
             }
           />
         </div>

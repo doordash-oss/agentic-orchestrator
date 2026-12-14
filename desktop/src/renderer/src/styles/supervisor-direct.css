@@ -159,6 +159,20 @@ limitations under the License.
   .supervisor-composer__footer .supervisor-composer__decision {
     order: 1;
   }
+
+  /* The total and its toggle keep the first line; the warning wraps under. */
+  .supervisor-queue__hint {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+/* Short windows: the expanded list scrolls inside one slip's height so the
+ * composer and its controls never leave the window. */
+@media (max-height: 560px) {
+  .supervisor-queue__list {
+    max-height: 40px;
+  }
 }
 
 @media (forced-colors: active) {

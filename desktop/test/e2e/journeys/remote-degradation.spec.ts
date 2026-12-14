@@ -472,7 +472,7 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     await expect(completed).toBeVisible({ timeout: 60_000 });
     await completed.getByRole('button', { name: 'View changes', exact: true }).click();
     const changesModal = handle.page.getByRole('dialog', { name: 'Feature changes' });
-    const changes = changesModal.getByRole('region', { name: 'Changes' });
+    const changes = changesModal.getByRole('region', { name: 'Changes', exact: true });
     await expect(changes).toBeVisible({ timeout: 60_000 });
     await changes.getByRole('tab', { name: new RegExp(REPO) }).click();
     await expect(changes.getByText('Inspecting')).toBeVisible();

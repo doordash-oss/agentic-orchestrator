@@ -182,7 +182,7 @@ test('packaged publish partial retry: repository-owned failure card, inspector l
     transcript.section('Inspect repository scope and diffs');
     await cockpit.getByRole('button', { name: 'View changes', exact: true }).click();
     const changesModal = handle.page.getByRole('dialog', { name: 'Feature changes' });
-    const changes = changesModal.getByRole('region', { name: 'Changes' });
+    const changes = changesModal.getByRole('region', { name: 'Changes', exact: true });
     await expect(changes).toBeVisible({ timeout: 15_000 });
     await expect(changes.getByRole('tab', { name: /publish-api/ })).toBeVisible();
     await expect(changes.getByRole('tab', { name: /publish-web/ })).toBeVisible();

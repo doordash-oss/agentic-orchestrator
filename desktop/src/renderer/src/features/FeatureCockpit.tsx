@@ -140,6 +140,11 @@ interface FeatureCockpitProps {
   titleHint: string;
   onClose(): void;
   onDeleted?(featureId: string): void;
+  /**
+   * The server answered this feature's read with not_found: an authoritative
+   * deletion. Without a handler the cockpit shows the not_found card.
+   */
+  onMissing?(featureId: string): void;
   /** Reports the authoritative feature name for the tab title hint. */
   onLoadedName(name: string): void;
   attentionItems: AttentionItem[];
@@ -946,6 +951,7 @@ export function FeatureCockpit({
   titleHint,
   onClose,
   onDeleted,
+  onMissing,
   onLoadedName,
   attentionItems,
   refreshAttention,
@@ -1036,6 +1042,8 @@ export function FeatureCockpit({
   onCloseRef.current = onClose;
   const onDeletedRef = useRef(onDeleted);
   onDeletedRef.current = onDeleted;
+  const onMissingRef = useRef(onMissing);
+  onMissingRef.current = onMissing;
   const onUiStateChangeRef = useRef(onUiStateChange);
   onUiStateChangeRef.current = onUiStateChange;
 
@@ -1097,6 +1105,7 @@ export function FeatureCockpit({
           if (parsed.code === 'not_found') {
             setRefreshFailed(false);
             setState({ phase: 'missing', error: parsed });
+            onMissingRef.current?.(featureId);
           } else if (options.silent === true) {
             setRefreshFailed(true);
           } else {

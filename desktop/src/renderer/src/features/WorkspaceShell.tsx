@@ -146,6 +146,24 @@ import { isMacPlatform } from '../../../shared/commands';
  * or a render between a server change and its reload never shows (or makes
  * actionable) another server's rows — feature ids are only unique per server.
  */
+/**
+ * Every id a complete list vouches for: the parents it lists, plus their
+ * active and closed children (the list carries children only under their
+ * parent, so a child's absence from the top level proves nothing).
+ */
+function listedFeatureIds(features: readonly FeatureSummaryView[]): Set<string> {
+  const ids = new Set<string>();
+  for (const feature of features) {
+    ids.add(feature.id);
+    if (feature.activeChild !== undefined) ids.add(feature.activeChild.id);
+    for (const child of feature.childHistory ?? []) ids.add(child.id);
+  }
+  return ids;
+}
+
+/** The list endpoint's page bound: a full page may be truncated, so it proves no absence. */
+const MAX_LISTED_FEATURES = 500;
+
 type ListState = LoadState<{ phase: 'loaded'; features: FeatureSnapshot[]; serverKey: string }>;
 
 type Selection = Destination;
@@ -341,6 +359,23 @@ export function WorkspaceShell({
   // reopen the popover on the remount.
   const clearSwitcherRoute = useCallback(() => setSwitcherRoute(null), []);
   const listRequestRef = useRef(0);
+  /**
+   * Per server and feature, the latest list request issued when the feature
+   * last became current. Only a list issued after that can prove the feature
+   * is gone: an older read may simply predate its creation.
+   */
+  const knownSinceRef = useRef(new Map<string, number>());
+  // The last listed name of each feature, so a deletion can still be named
+  // once its row is gone.
+  const featureNamesRef = useRef(new Map<string, string>());
+  // Confirms deletions an authoritative list proves; assigned every render.
+  const confirmListedAbsencesRef = useRef<
+    (serverKey: string, request: number, ids: Set<string>) => void
+  >(() => {});
+  /** The one explanation of a history repair, scoped to its server. */
+  const [historyNotice, setHistoryNotice] = useState<{ serverKey: string; name: string } | null>(
+    null,
+  );
   // The creation sheet's open flag and retained draft live per server in a
   // store that survives this shell's unmount (a disconnect or a server
   // switch unmounts the whole ready tree; the store lives above it in App).
@@ -565,6 +600,18 @@ export function WorkspaceShell({
         if (!isCurrent()) return;
         const rows = orderDashboardFeatures(list.features.map(snapshotFromSummary));
         setList({ phase: 'loaded', features: rows, serverKey });
+        // Only a complete list is authoritative: warnings mean a partial read,
+        // a full page may have been truncated, and a truncated child history
+        // hides closed children.
+        if (
+          list.warnings.length === 0 &&
+          list.features.length < MAX_LISTED_FEATURES &&
+          !list.features.some((feature) => feature.childHistoryTruncated === true)
+        ) {
+          confirmListedAbsencesRef.current(serverKey, request, listedFeatureIds(list.features));
+        }
+        for (const row of rows)
+          featureNamesRef.current.set(`${serverKey}\u0000${row.id}`, row.name);
         void refineDetails(rows, isCurrent).catch(() => {
           // Refinement is additive; the summary-derived rows already render.
         });
@@ -619,14 +666,22 @@ export function WorkspaceShell({
    * new entry (a same-destination visit is a no-op), and the shell state and
    * the main process's session map follow it.
    */
+  /** Stamps the current destination as known from now on (see knownSinceRef). */
+  const markCurrentKnown = useCallback(() => {
+    const current = navigation.current(scopeKey);
+    if (current?.kind !== 'feature') return;
+    knownSinceRef.current.set(`${scopeKey}\u0000${current.featureId}`, listRequestRef.current);
+  }, [navigation, scopeKey]);
+
   const visit = useCallback(
     (destination: Destination) => {
-      navigation.visit(scopeKey, destination);
+      if (navigation.visit(scopeKey, destination)) setHistoryNotice(null);
+      markCurrentKnown();
       const featureId = destinationFeatureId(destination);
       if ((shellStateRef.current?.featureByServer[scopeKey] ?? null) === featureId) return;
       persistPatch({ setActiveFeature: { serverKey: scopeKey, featureId } });
     },
-    [navigation, persistPatch, scopeKey],
+    [markCurrentKnown, navigation, persistPatch, scopeKey],
   );
 
   const selectFeature = useCallback(
@@ -652,19 +707,51 @@ export function WorkspaceShell({
       const target =
         direction === 'back' ? navigation.back(scopeKey) : navigation.forward(scopeKey);
       if (target === null) return;
+      setHistoryNotice(null);
+      markCurrentKnown();
       reflectCurrent();
     },
-    [navigation, reflectCurrent, scopeKey],
+    [markCurrentKnown, navigation, reflectCurrent, scopeKey],
   );
 
   /** A keyboard-scan move through the list: one history stop for the whole scan. */
   const previewDestination = useCallback(
     (destination: Destination) => {
       navigation.preview(scopeKey, destination);
+      setHistoryNotice(null);
+      markCurrentKnown();
       reflectCurrent();
     },
-    [navigation, reflectCurrent, scopeKey],
+    [markCurrentKnown, navigation, reflectCurrent, scopeKey],
   );
+
+  /**
+   * Repairs this server's history after a confirmed deletion (a successful
+   * delete, an authoritative list without the feature, or a not_found read)
+   * and explains the change once. Every stop for the feature goes; if it was
+   * current, Supervisor takes its place so both directions survive.
+   */
+  const confirmDeletion = useCallback(
+    (serverKey: string, featureId: string) => {
+      const removal = navigation.removeFeature(serverKey, featureId);
+      knownSinceRef.current.delete(`${serverKey}\u0000${featureId}`);
+      if (serverKey !== scopeKeyRef.current) return;
+      reflectCurrent();
+      if (removal.changed) {
+        const name = featureNamesRef.current.get(`${serverKey}\u0000${featureId}`) ?? 'A feature';
+        setHistoryNotice({ serverKey, name });
+      }
+    },
+    [navigation, reflectCurrent],
+  );
+
+  confirmListedAbsencesRef.current = (serverKey, request, ids) => {
+    for (const entry of navigation.history(serverKey)) {
+      if (entry.kind !== 'feature' || ids.has(entry.featureId)) continue;
+      const knownSince = knownSinceRef.current.get(`${serverKey}\u0000${entry.featureId}`) ?? 0;
+      if (request > knownSince) confirmDeletion(serverKey, entry.featureId);
+    }
+  };
 
   /**
    * The sidebar header's chrome-cluster toggle (the toolbar's leading zone
@@ -700,15 +787,12 @@ export function WorkspaceShell({
             }
           : current,
       );
-      // A confirmed deletion repairs history instead of pushing: every stop
-      // for the feature goes, and if it was current, Supervisor takes its
-      // place so both directions survive.
-      navigation.removeFeature(scopeKey, featureId);
-      reflectCurrent();
+      // A confirmed deletion repairs history instead of pushing.
+      confirmDeletion(scopeKey, featureId);
       // One authoritative refetch; the optimistic filter above already hides the row.
       loadList();
     },
-    [loadList, navigation, reflectCurrent, scopeKey],
+    [confirmDeletion, loadList, scopeKey],
   );
 
   const attentionByFeature = useMemo(() => {
@@ -1241,6 +1325,20 @@ export function WorkspaceShell({
           overflowSlotRef={setOverflowSlot}
           inspectorSlotRef={setInspectorSlot}
         />
+        {historyNotice !== null && historyNotice.serverKey === scopeKey ? (
+          <div className="history-notice" role="status">
+            <p className="history-notice__text">
+              {historyNotice.name} was deleted. Back and Forward skip it now.
+            </p>
+            <button
+              type="button"
+              className="history-notice__dismiss"
+              onClick={() => setHistoryNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
         {setupReadiness !== null ? (
           <section className="setup-banner" aria-label="Setup incomplete">
             {/* The compact canonical surface takes its role from the issue's
@@ -1283,6 +1381,7 @@ export function WorkspaceShell({
               titleHint={featureLabel(selection.featureId)}
               onClose={selectSupervisor}
               onDeleted={handleFeatureDeleted}
+              onMissing={(featureId) => confirmDeletion(scopeKey, featureId)}
               onLoadedName={() => {}}
               attentionItems={attentionItems.filter(
                 (item) =>

@@ -719,10 +719,13 @@ describe('WorkspaceShell sidebar', () => {
   });
 
   it('unmounts and unsubscribes a cockpit when Supervisor is selected', async () => {
+    const feature = featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' });
     const mock = installAgenticoMock({
       settings: settingsWithActive(FEATURE_ID),
-      features: [],
-      feature: featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }),
+      // The list must carry the open feature: a complete list without it is
+      // an authoritative deletion.
+      features: [summaryOf(feature)],
+      feature,
     });
     render(<WorkspaceShell />);
     await screen.findByRole('region', { name: 'Feature Search revamp' });
@@ -1499,6 +1502,135 @@ describe('WorkspaceShell session history', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(lastPush().canGoForward).toBe(true));
     expect(lastPush().canGoBack).toBe(false);
+  });
+});
+
+describe('WorkspaceShell history repair after a deletion', () => {
+  const IDS = { a: 'aaaa1111bbbb2222', b: 'bbbb2222cccc3333', c: 'cccc3333dddd4444' };
+  const NAMES = { a: 'Alpha work', b: 'Bravo work', c: 'Charlie work' };
+
+  function threeFeatures() {
+    const features = (['a', 'b', 'c'] as const).map((key) =>
+      featureSnapshot({ id: IDS[key], name: NAMES[key], status: 'Created' }),
+    );
+    const mock = installAgenticoMock({ features: features.map(summaryOf) });
+    mock.api.getFeature.mockImplementation((featureId: string) =>
+      Promise.resolve(features.find((feature) => feature.id === featureId) ?? features[0]!),
+    );
+    return { mock, features };
+  }
+
+  /** Supervisor → A → B → C, then Back to B. */
+  async function visitThreeAndStepBack(user: ReturnType<typeof userEvent.setup>) {
+    for (const name of [NAMES.a, NAMES.b, NAMES.c]) {
+      await user.click(await screen.findByRole('option', { name: new RegExp(name) }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('option', { name: new RegExp(NAMES.b) })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  }
+
+  it('replaces the active deleted stop with Supervisor, keeping Back to A and Forward to C', async () => {
+    const { mock, features } = threeFeatures();
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await visitThreeAndStepBack(user);
+
+    mock.api.listFeatures.mockResolvedValue({
+      features: [features[0]!, features[2]!].map(summaryOf),
+      warnings: [],
+    });
+    act(() =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'feature.deleted', featureId: IDS.b }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    expect(screen.getByText('Bravo work was deleted. Back and Forward skip it now.')).toBeVisible();
+    const back = screen.getByRole('button', { name: 'Back' });
+    const forward = screen.getByRole('button', { name: 'Forward' });
+    expect(back.getAttribute('title')).toBe(`Back to ${NAMES.a}`);
+    expect(forward.getAttribute('title')).toBe(`Forward to ${NAMES.c}`);
+
+    // The explanation is given once: the next move clears it.
+    await user.click(forward);
+    expect(screen.getByRole('option', { name: new RegExp(NAMES.c) })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.queryByText(/was deleted/)).toBeNull();
+  });
+
+  it('keeps the place when the list is partial, and repairs on a not_found read', async () => {
+    const { mock, features } = threeFeatures();
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await visitThreeAndStepBack(user);
+
+    // A partial list (warnings) proves nothing.
+    mock.api.listFeatures.mockResolvedValue({
+      features: [features[0]!, features[2]!].map(summaryOf),
+      warnings: [canonicalWarning()],
+    });
+    act(() =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: IDS.b }),
+    );
+    await waitFor(() => expect(mock.api.listFeatures).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.queryByText(/was deleted/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Forward' }).getAttribute('title')).toBe(
+      `Forward to ${NAMES.c}`,
+    );
+
+    // The feature's own read answering not_found is authoritative.
+    mock.api.getFeature.mockRejectedValue(
+      ipcError('not_found', 'feature not found', { title: 'Feature not found' }),
+    );
+    act(() => mock.emitAppEvent({ type: 'invalidated', kind: 'resync' }));
+    expect(
+      await screen.findByText('Bravo work was deleted. Back and Forward skip it now.'),
+    ).toBeVisible();
+    expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/was deleted/)).toBeNull();
+  });
+
+  it('ignores a list read issued before the feature was opened', async () => {
+    const { mock, features } = threeFeatures();
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await screen.findByRole('option', { name: new RegExp(NAMES.a) });
+
+    // A read without C is issued, then C is opened, then the read lands.
+    let resolveList: (value: unknown) => void = () => {};
+    mock.api.listFeatures.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveList = resolve)),
+    );
+    act(() =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: IDS.a }),
+    );
+    await user.click(screen.getByRole('option', { name: new RegExp(NAMES.c) }));
+    await act(async () => {
+      resolveList({ features: [features[0]!, features[1]!].map(summaryOf), warnings: [] });
+    });
+    // The stale read drops C's row, but C stays the current stop.
+    expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
+    expect(screen.getByRole('button', { name: 'Back' }).getAttribute('title')).toBe(
+      'Back to Supervisor',
+    );
+    expect(screen.queryByText(/was deleted/)).toBeNull();
   });
 });
 

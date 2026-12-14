@@ -254,6 +254,30 @@ body {
   padding: var(--space-2) var(--space-4) 0;
 }
 
+/* A history repair is explained once, quietly, in the toolbar's own voice:
+ * a single muted line on the canvas with its own dismissal, never a card
+ * competing with the work below it. */
+.history-notice {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) 0;
+}
+
+.history-notice__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.history-notice__dismiss {
+  flex: 0 0 auto;
+}
+
 /* ─── Toolbar popovers ────────────────────────────────────────────────────
  * The transient surfaces the attention bell and the update button open:
  * anchored under their trigger, on the raised material with the hairline ring

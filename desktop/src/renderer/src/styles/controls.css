@@ -63,7 +63,8 @@ limitations under the License.
   .toolbar__inspector-toggle,
   .toolbar__recovery,
   .toolbar__new-feature,
-  .update-trigger
+  .update-trigger,
+  .history-notice__dismiss
 ) {
   display: inline-flex;
   align-items: center;

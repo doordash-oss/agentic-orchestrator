@@ -603,3 +603,55 @@ limitations under the License.
   color: var(--muted);
   font: var(--type-meta);
 }
+
+/* An icon control's tooltip on keyboard focus (`focusTip`). Hover keeps the
+ * native `title`; this draws the same words under a focused control so a
+ * keyboard user reads the name and the target without a pointer. It hangs
+ * below the control, held to the leading edge in the toolbar's leading
+ * zone and to the trailing edge among commands, so it stays in the window. */
+[data-tip] {
+  position: relative;
+}
+
+[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: max-content;
+  max-width: 28ch;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--bench-radius-control);
+  background: var(--raised);
+  box-shadow:
+    0 0 0 var(--bench-hairline-width) var(--material-edge),
+    var(--shadow);
+  color: var(--text);
+  font: var(--type-meta);
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+  pointer-events: none;
+}
+
+:is(.toolbar__leading, .toolbar__history, .sidebar__chrome-controls)
+  [data-tip]:focus-visible::after {
+  left: 0;
+  transform: none;
+}
+
+:is(.toolbar__trailing, .cockpit__status-view) [data-tip]:focus-visible::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+@media (forced-colors: active) {
+  [data-tip]:focus-visible::after {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+}

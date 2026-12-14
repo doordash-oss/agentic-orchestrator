@@ -18,8 +18,8 @@ limitations under the License.
  * Narrow-viewport "Switch Server…" routing (packaged app): below the 700px
  * sidebar auto-collapse the sidebar footer — the switcher's wide-layout home —
  * is display:none. The menu item and the palette command must still land on a
- * visible, usable Servers listbox, served by the narrow dock under the
- * toolbar. Both routes are driven end to end, and each hands over a real
+ * visible, usable Servers listbox, served by the server control in the
+ * toolbar (nothing floats over the pane). Both routes are driven end to end, and each hands over a real
  * server choice:
  *   menu route    → click the other server's row, the workspace switches
  *   palette route → click the other server's row, the workspace switches back
@@ -161,10 +161,13 @@ test('narrow window: the menu and palette "Switch Server…" routes open a usabl
     transcript.section('Shrink to 600×720: the sidebar auto-collapses away');
     await setWindowSize(handle, 600, 720);
     await expect(handle.page.locator('.sidebar')).toBeHidden();
-    // The narrow dock puts the same switcher control where it stays visible.
-    const dockControl = handle.page.getByRole('button', { name: 'alpha — switch server' });
+    // The toolbar takes the same switcher control where it stays visible.
+    const dockControl = handle.page
+      .getByRole('banner', { name: 'Workspace toolbar' })
+      .getByRole('button', { name: 'alpha — switch server' });
     await expect(dockControl).toBeVisible();
-    transcript.step('sidebar hidden; the docked switcher control is the visible home');
+    await expect(handle.page.getByRole('button', { name: 'alpha — switch server' })).toHaveCount(1);
+    transcript.step('sidebar hidden; the toolbar switcher control is the visible home');
 
     transcript.section('Menu route: Navigate ▸ Switch Server… opens the listbox in view');
     await clickMenuItem(handle, 'global.switch-server');

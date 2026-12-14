@@ -105,7 +105,7 @@ interface Audit {
   targets: Array<{ name: string; width: number; height: number; ok: boolean }>;
   icons: Array<{ button: string; width: number; height: number; named: boolean; ok: boolean }>;
   overlaps: Array<{ a: string; b: string; area: number }>;
-  /** The docked pill over pane content: Phase 1's floating dock, recorded only. */
+  /** The docked pill over pane content: Phase 1's floating dock (gone since Phase 3), recorded only. */
   dockOverPane: Array<{ a: string; b: string; area: number }>;
   occluded: Array<{ subject: string; hit: string }>;
   contrast: ContrastSample[];

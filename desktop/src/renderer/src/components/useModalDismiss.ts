@@ -16,6 +16,7 @@ limitations under the License.
 
 import { useEffect, useRef, type RefObject } from 'react';
 import { openDismissLayer, ownsEscape } from './dismissLayers';
+import { closeTransientPopover } from './transientPopover';
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -35,6 +36,8 @@ export function useModalDismiss(
 
   useEffect(() => {
     if (!active) return;
+    // A sheet takes over: no popover stays open beneath it.
+    closeTransientPopover();
     const node = ref.current;
     const focusedNow = document.activeElement;
     if (focusedNow instanceof HTMLElement && node?.contains(focusedNow) !== true) {

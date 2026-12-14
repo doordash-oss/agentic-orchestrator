@@ -21,6 +21,8 @@ limitations under the License.
  * (`closeTransientPopover`). Each owner keeps its own open state and only
  * hands this module the function that closes it.
  */
+import { useEffect, useRef } from 'react';
+
 interface Claim {
   token: symbol;
   close: () => void;
@@ -47,4 +49,18 @@ export function closeTransientPopover(): void {
   const previous = current;
   current = null;
   previous?.close();
+}
+
+/**
+ * Holds the transient slot while `open` is true. `close` runs when another
+ * popover claims the slot or a sheet opens; the slot is given back on close
+ * or unmount without calling it.
+ */
+export function useTransientPopover(open: boolean, close: () => void): void {
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    return claimTransientPopover(() => closeRef.current());
+  }, [open]);
 }

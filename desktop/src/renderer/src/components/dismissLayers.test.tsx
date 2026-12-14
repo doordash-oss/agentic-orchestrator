@@ -70,6 +70,8 @@ describe('dismiss layers', () => {
     const user = userEvent.setup();
     const { rerender } = render(<Stack route={null} />);
     await frame();
+    // Opening a sheet clears the transient popover that was showing.
+    expect(screen.queryByLabelText('Inbox')).toBeNull();
     rerender(<Stack route={{ id: 1, event: { target: 'palette' } }} />);
     await screen.findByRole('dialog', { name: 'Command palette' });
     rerender(<Stack route={{ id: 2, event: { target: 'help' } }} />);
@@ -88,14 +90,37 @@ describe('dismiss layers', () => {
       expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull(),
     );
     expect(screen.getByRole('dialog', { name: 'Sheet' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Inbox')).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sheet' })).toBeNull());
-    expect(screen.getByLabelText('Inbox')).toBeInTheDocument();
+  });
 
+  it('Escape closes a lone popover and hands focus back to its trigger', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const [open, setOpen] = useState(true);
+      const anchor = useRef<HTMLButtonElement>(null);
+      return (
+        <div>
+          <button ref={anchor} type="button">
+            Bell
+          </button>
+          <ToolbarPopover
+            open={open}
+            anchorRef={anchor}
+            label="Inbox"
+            onDismiss={() => setOpen(false)}
+          >
+            inbox
+          </ToolbarPopover>
+        </div>
+      );
+    }
+    render(<Page />);
+    screen.getByRole('button', { name: 'Bell' }).focus();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByLabelText('Inbox')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Bell' })).toHaveFocus();
   });
 
   it('closing help never takes focus back from a control that claimed it', async () => {

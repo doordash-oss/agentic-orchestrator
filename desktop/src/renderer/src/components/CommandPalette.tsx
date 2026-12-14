@@ -43,6 +43,7 @@ import {
 } from '../navigation/sessionNavigation';
 import { HISTORY_BLOCKED_REASON } from '../navigation/blockingModal';
 import { openDismissLayer, ownsEscape } from './dismissLayers';
+import { closeTransientPopover } from './transientPopover';
 
 /**
  * The palette lists two kinds of row: the command catalogue, grouped by its own
@@ -156,6 +157,8 @@ export function CommandPalette({
   useEffect(() => {
     // Opened last, the palette is the innermost layer while it is open.
     const layer = open ? openDismissLayer(() => dialogRef.current) : null;
+    // The palette is modal: the inbox, a switcher or a row's details close.
+    if (open) closeTransientPopover();
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         if (isEditingShortcutTarget(event.target)) {

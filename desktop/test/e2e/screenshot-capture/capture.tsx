@@ -112,7 +112,7 @@ function RunGaugeScene({
         <div className="content-column">
           <header className="toolbar" aria-hidden="true" />
           <div className="cockpit" aria-label="Feature cockpit">
-            <div className="toolbar__cockpit-actions" role="group" aria-label="Feature actions">
+            <div className="cockpit__status-row" role="group" aria-label="Feature actions">
               <p
                 className="cockpit__phase-status"
                 role="status"
@@ -120,15 +120,18 @@ function RunGaugeScene({
               >
                 <code data-status="Implementing">Implementing</code>
               </p>
-              <span style={{ flex: 1 }} />
-              <button type="button" className="cockpit__stop">
-                Stop
-              </button>
-              <details className="cockpit__overflow">
-                <summary className="cockpit__overflow-summary" aria-label="More actions">
-                  <span aria-hidden="true">⋯</span>
-                </summary>
-              </details>
+              <div className="cockpit__status-commands">
+                <button type="button" className="cockpit__stop">
+                  Stop
+                </button>
+              </div>
+              <div className="cockpit__status-view">
+                <details className="cockpit__overflow">
+                  <summary className="cockpit__overflow-summary" aria-label="More actions">
+                    <span aria-hidden="true">⋯</span>
+                  </summary>
+                </details>
+              </div>
             </div>
             <PhaseRail
               segments={railSegments(railSnapshot, railHold)}
@@ -374,7 +377,14 @@ function CockpitRedesignScene() {
               </p>
             </div>
             <div className="toolbar__trailing">
-              <div className="toolbar__cockpit-actions" role="group" aria-label="Feature actions">
+              <button type="button" className="toolbar__new-feature">
+                New feature
+              </button>
+            </div>
+          </header>
+          <div className="content-pane content-pane--flush">
+            <div className="cockpit" aria-label="Feature cockpit">
+              <div className="cockpit__status-row" role="group" aria-label="Feature actions">
                 <p
                   className="cockpit__phase-status"
                   role="status"
@@ -382,71 +392,69 @@ function CockpitRedesignScene() {
                 >
                   <code data-status="Implementing">Implementing</code>
                 </p>
-                <button type="button" className="cockpit__stop">
-                  Stop
-                </button>
-              </div>
-              <div className="toolbar__overflow-slot">
-                <details className="cockpit__overflow">
-                  <summary className="cockpit__overflow-summary" aria-label="More actions">
-                    <span aria-hidden="true">⋯</span>
-                  </summary>
-                  <div className="cockpit__overflow-menu" role="menu">
-                    <div className="cockpit__overflow-item" data-variant="default">
-                      <button type="button" role="menuitem">
-                        Edit configuration…
-                      </button>
+                <div className="cockpit__status-commands">
+                  <button type="button" className="cockpit__stop">
+                    Stop
+                  </button>
+                </div>
+                <div className="cockpit__status-view">
+                  <details className="cockpit__overflow">
+                    <summary className="cockpit__overflow-summary" aria-label="More actions">
+                      <span aria-hidden="true">⋯</span>
+                    </summary>
+                    <div className="cockpit__overflow-menu" role="menu">
+                      <div className="cockpit__overflow-item" data-variant="default">
+                        <button type="button" role="menuitem">
+                          Edit configuration…
+                        </button>
+                      </div>
+                      <div className="cockpit__overflow-item" data-variant="danger">
+                        <button type="button" role="menuitem">
+                          Delete
+                        </button>
+                      </div>
                     </div>
-                    <div className="cockpit__overflow-item" data-variant="danger">
-                      <button type="button" role="menuitem">
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                </details>
-              </div>
-              <div className="toolbar__inspector-slot">
-                <button
-                  type="button"
-                  className="toolbar__inspector-toggle"
-                  aria-label="Toggle inspector"
-                  aria-pressed="false"
-                >
-                  <svg
-                    aria-hidden="true"
-                    width="18"
-                    height="16"
-                    viewBox="0 0 18 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
+                  </details>
+                  <button
+                    type="button"
+                    className="toolbar__inspector-toggle"
+                    aria-label="Toggle inspector"
+                    aria-pressed="false"
                   >
-                    <rect x="1.75" y="2.75" width="14.5" height="10.5" rx="2.75" />
-                    <line x1="11.25" y1="3.25" x2="11.25" y2="12.75" />
-                  </svg>
-                </button>
+                    <svg
+                      aria-hidden="true"
+                      width="18"
+                      height="16"
+                      viewBox="0 0 18 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    >
+                      <rect x="1.75" y="2.75" width="14.5" height="10.5" rx="2.75" />
+                      <line x1="11.25" y1="3.25" x2="11.25" y2="12.75" />
+                    </svg>
+                  </button>
+                </div>
               </div>
-            </div>
-          </header>
-          <div className="cockpit" aria-label="Feature cockpit">
-            <PhaseRail
-              segments={railSegments(railSnapshot, railHold)}
-              trio={railTrio({
-                totalSeconds: 10500,
-                totalUsd: 3.08,
-                contextPercentage: 42,
-                hold: railHold,
-              })}
-              hold={railHold}
-              tone="progress"
-            />
-            <div className="cockpit__content">
-              <main className="cockpit__stage">
-                {stageBar}
-                {cohortStrip}
-                <div className="cockpit__surface cockpit__surface--live">{readingColumn}</div>
-              </main>
+              <PhaseRail
+                segments={railSegments(railSnapshot, railHold)}
+                trio={railTrio({
+                  totalSeconds: 10500,
+                  totalUsd: 3.08,
+                  contextPercentage: 42,
+                  hold: railHold,
+                })}
+                hold={railHold}
+                tone="progress"
+              />
+              <div className="cockpit__content">
+                <main className="cockpit__stage">
+                  {stageBar}
+                  {cohortStrip}
+                  <div className="cockpit__surface cockpit__surface--live">{readingColumn}</div>
+                </main>
+              </div>
             </div>
           </div>
         </div>
@@ -456,15 +464,12 @@ function CockpitRedesignScene() {
 }
 
 /**
- * Aftercare renders under a real toolbar: the trailing zone owns the state
- * chip, the wrap-up verbs, the ⋯ menu, and the inspector toggle, so the scene
- * mounts the same three portal hosts the shell provides.
+ * Aftercare renders under a real toolbar; the cockpit's own status row
+ * carries the state chip, the wrap-up verbs, the ⋯ menu and the inspector
+ * toggle.
  */
 function AftercareScene() {
   const [drafts, setDrafts] = React.useState(emptyAttentionDrafts);
-  const [actionsSlot, setActionsSlot] = React.useState<HTMLDivElement | null>(null);
-  const [overflowSlot, setOverflowSlot] = React.useState<HTMLDivElement | null>(null);
-  const [inspectorSlot, setInspectorSlot] = React.useState<HTMLDivElement | null>(null);
   const [title, setTitle] = React.useState('Configure per-phase effort level');
   return (
     <div className="app-frame">
@@ -490,24 +495,23 @@ function AftercareScene() {
               </p>
             </div>
             <div className="toolbar__trailing">
-              <div className="toolbar__actions-slot" ref={setActionsSlot} />
-              <div className="toolbar__overflow-slot" ref={setOverflowSlot} />
-              <div className="toolbar__inspector-slot" ref={setInspectorSlot} />
+              <button type="button" className="toolbar__new-feature">
+                New feature
+              </button>
             </div>
           </header>
-          <FeatureCockpit
-            featureId="abcd1234ef567890"
-            titleHint="Configure per-phase effort level"
-            onClose={() => undefined}
-            onLoadedName={setTitle}
-            attentionItems={[]}
-            refreshAttention={() => Promise.resolve([])}
-            attentionDrafts={drafts}
-            setAttentionDrafts={setDrafts}
-            actionsHost={actionsSlot}
-            overflowMenuHost={overflowSlot}
-            inspectorToggleHost={inspectorSlot}
-          />
+          <div className="content-pane content-pane--flush">
+            <FeatureCockpit
+              featureId="abcd1234ef567890"
+              titleHint="Configure per-phase effort level"
+              onClose={() => undefined}
+              onLoadedName={setTitle}
+              attentionItems={[]}
+              refreshAttention={() => Promise.resolve([])}
+              attentionDrafts={drafts}
+              setAttentionDrafts={setDrafts}
+            />
+          </div>
         </div>
       </div>
     </div>

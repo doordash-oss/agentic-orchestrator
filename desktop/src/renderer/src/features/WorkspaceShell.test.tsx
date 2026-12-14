@@ -1371,7 +1371,7 @@ describe('WorkspaceShell toolbar', () => {
     expect(await screen.findByText('repo-a · feature/search-revamp +2')).toBeInTheDocument();
   });
 
-  it('still exposes the cockpit ⋯ overflow menu once it is relocated into the toolbar', async () => {
+  it('opens the ⋯ menu from the feature status row, and it closes when the inbox opens', async () => {
     installAgenticoMock({
       settings: settingsWithActive(FEATURE_ID),
       features: [summaryOf(featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }))],
@@ -1379,13 +1379,21 @@ describe('WorkspaceShell toolbar', () => {
     });
     render(<WorkspaceShell />);
 
-    // The menu portals into the toolbar's overflow slot, not the cockpit.
-    const toolbar = await screen.findByRole('banner', { name: 'Workspace toolbar' });
-    await userEvent.setup().click(await within(toolbar).findByLabelText('More actions'));
-    expect(within(toolbar).getByRole('menu')).toBeVisible();
+    const cockpit = await screen.findByRole('region', { name: 'Feature Search revamp' });
+    const row = within(cockpit).getByRole('group', { name: 'Feature actions' });
+    const user = userEvent.setup();
+    await user.click(within(row).getByLabelText('More actions'));
+    const menu = within(row).getByRole('menu');
+    expect(menu).toBeVisible();
+
+    // One transient popover per window: the inbox takes the slot.
+    const toolbar = screen.getByRole('banner', { name: 'Workspace toolbar' });
+    await user.click(within(toolbar).getByRole('button', { name: /^Attention inbox/ }));
+    expect(screen.getByRole('complementary', { name: 'Attention inbox' })).toBeVisible();
+    expect(menu).not.toBeVisible();
   });
 
-  it('portals the cockpit status chip into the toolbar actions slot, not the cockpit content flow', async () => {
+  it('keeps the feature status and run commands in the cockpit, out of the toolbar', async () => {
     installAgenticoMock({
       settings: settingsWithActive(FEATURE_ID),
       features: [summaryOf(featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }))],
@@ -1393,15 +1401,16 @@ describe('WorkspaceShell toolbar', () => {
     });
     render(<WorkspaceShell />);
 
-    // The action row portals into the toolbar's actions slot; it must never
-    // land in the cockpit's own content flow.
-    const toolbar = await screen.findByRole('banner', { name: 'Workspace toolbar' });
-    expect(
-      await within(toolbar).findByRole('status', { name: 'Current feature status' }),
-    ).toBeVisible();
+    // The feature's status row is the cockpit's first line; the toolbar
+    // keeps only window-wide commands.
+    const cockpit = await screen.findByRole('region', { name: 'Feature Search revamp' });
+    expect(within(cockpit).getByRole('status', { name: 'Current feature status' })).toBeVisible();
+    const toolbar = screen.getByRole('banner', { name: 'Workspace toolbar' });
+    expect(within(toolbar).queryByRole('group', { name: 'Feature actions' })).toBeNull();
+    expect(within(toolbar).queryByRole('status', { name: 'Current feature status' })).toBeNull();
   });
 
-  it('wires the toolbar inspector toggle into the wide-layout split-view pane, hides it on Supervisor, and resets it across a feature switch', async () => {
+  it('wires the status-row inspector toggle into the wide-layout split-view pane, hides it on Supervisor, and resets it across a feature switch', async () => {
     const secondFeature = featureSnapshot({ id: SECOND_FEATURE_ID, name: 'Second feature' });
     const mock = installAgenticoMock({
       settings: settingsWithActive(FEATURE_ID),
@@ -1420,11 +1429,9 @@ describe('WorkspaceShell toolbar', () => {
     render(<WorkspaceShell />);
     const user = userEvent.setup();
 
-    await screen.findByRole('region', { name: 'Feature Search revamp' });
-    // The toggle is chrome-owned: it portals into the toolbar's slot, not the
-    // cockpit's own markup.
-    const toolbar = screen.getByRole('banner', { name: 'Workspace toolbar' });
-    const toggle = within(toolbar).getByRole('button', { name: 'Toggle inspector' });
+    const cockpit = await screen.findByRole('region', { name: 'Feature Search revamp' });
+    // The toggle closes the feature's own status row.
+    const toggle = within(cockpit).getByRole('button', { name: 'Toggle inspector' });
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByRole('heading', { name: 'Search revamp' })).not.toBeInTheDocument();
 
@@ -2398,7 +2405,7 @@ describe('WorkspaceShell per-server scoping', () => {
 /**
  * The "Switch Server…" route (menu item and palette command) must always
  * land on a visible switcher: below the ~700px auto-collapse breakpoint the
- * sidebar footer is display:none, so the control moves into the narrow dock.
+ * sidebar footer is display:none, so the control moves into the toolbar.
  */
 describe('WorkspaceShell routed server switcher', () => {
   const READY: ConnectionState = {
@@ -2451,8 +2458,8 @@ describe('WorkspaceShell routed server switcher', () => {
     rerender(<WorkspaceShell routeRequest={{ id: 31, event: { target: 'switch-server' } }} />);
 
     await screen.findByRole('listbox', { name: 'Servers' });
-    // Exactly one switcher surface exists, and it lives in the visible narrow
-    // dock — not the collapsed sidebar footer.
+    // Exactly one switcher surface exists, and it lives in the toolbar
+    // — not the collapsed sidebar footer.
     expect(screen.getAllByRole('listbox', { name: 'Servers' })).toHaveLength(1);
     const sidebar = screen.getByRole('navigation', { name: 'Feature sidebar' });
     expect(within(sidebar).queryByRole('listbox', { name: 'Servers' })).toBeNull();
@@ -2501,14 +2508,16 @@ describe('WorkspaceShell routed server switcher', () => {
       expect(screen.queryByRole('listbox', { name: 'Servers' })).not.toBeInTheDocument(),
     );
 
-    // Crossing into the narrow layout remounts the control in the dock; the
-    // consumed route must not replay there.
+    // Crossing into the narrow layout remounts the control in the toolbar;
+    // the consumed route must not replay there.
     matchMediaState.narrowShell = true;
     dispatchMediaChange('(max-width: 700px)', true);
     await waitFor(() => expectSidebarCollapsed(true));
     const sidebar = screen.getByRole('navigation', { name: 'Feature sidebar' });
     expect(within(sidebar).queryByRole('button', { name: 'alpha — switch server' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'alpha — switch server' })).toBeVisible();
+    const toolbar = screen.getByRole('banner', { name: 'Workspace toolbar' });
+    expect(within(toolbar).getByRole('button', { name: 'alpha — switch server' })).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'alpha — switch server' })).toHaveLength(1);
     expect(screen.queryByRole('listbox', { name: 'Servers' })).not.toBeInTheDocument();
   });
 });

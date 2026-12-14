@@ -20,6 +20,7 @@ import { canInstallInApp, hasActiveWork, installWhenIdleLabel } from '../../../s
 import { SupervisorUpdateCopy } from '../features/supervisor/SupervisorUpdateCopy';
 import { UpdateIcon } from './icons';
 import { ToolbarPopover, ToolbarPopoverAnchor } from './ToolbarPopover';
+import { focusTip } from './focusTip';
 
 /**
  * Whether an update is worth telling the user about right now: a target version
@@ -82,6 +83,7 @@ export function UpdatePopover({
         type="button"
         className="update-trigger"
         aria-label="Show available update"
+        {...focusTip('Update available')}
         aria-expanded={open}
         aria-controls="update-popover"
         onClick={() => {

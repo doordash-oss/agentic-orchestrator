@@ -15,33 +15,33 @@ limitations under the License.
 */
 
 /**
- * The 52px translucent toolbar spanning the content side of the shell (never
- * the sidebar): a leading slot (empty while the sidebar is visible — the
- * sidebar header owns the window-chrome control cluster then — and hosting
- * that cluster once the sidebar collapses), a center-leading title
- * block (feature name or "Supervisor", plus a `repo · branch` mono sub-line),
- * and a trailing group carrying the always-visible Recovery button and
- * attention bell, the
- * transient update button, the cockpit's ⋯ overflow-menu slot and an
- * inspector-toggle slot (only while a feature is selected, per the mock), and
- * the "New feature" button that closes the group on every page. A shell-owned
- * page-action slot sits where the cockpit's actions slot would: the shell
- * fills it for a non-feature page (the Supervisor's "New conversation").
- * Both cockpit slots are chrome-owned mount points the cockpit portals its own controls
- * into: at wide widths the cockpit mounts a toggle button here for its
- * trailing split-view pane, and mounts nothing at narrow widths, where the
- * cockpit's own in-content "Inspector" button opens its drawer instead — so
- * exactly one inspector control ever shows at a time.
+ * The quiet 52px band spanning the content side of the shell (never the
+ * sidebar), read left to right: a leading slot (empty while the sidebar is
+ * visible — the sidebar header owns the window-chrome control cluster then —
+ * and hosting that cluster once the sidebar is hidden), Back and Forward,
+ * the title block (feature name or "Supervisor", plus a `repo · branch` mono
+ * sub-line; the full text shows on hover), then the window-wide commands:
+ * the server control while the list is hidden, the page's own action (the
+ * Supervisor's "New conversation"), Recovery, the attention inbox, the
+ * transient update button and "New feature" closing the group on every page.
+ *
+ * A feature's run commands are not here: they sit in the feature's own status
+ * row at the top of the cockpit, so the toolbar stays the same on every page.
  *
  * The bell is a permanent fixture on every selection (Supervisor or a
  * feature) so its popover always has an anchor and ⌘⇧A, the tray, and
- * attention deep links work from anywhere. The toolbar owns which of the two
- * popovers is open, which is what makes them mutually exclusive: opening one
- * closes the other, so at most one transient surface hangs off the toolbar.
+ * attention deep links work from anywhere. The toolbar owns which of its two
+ * popovers is open; across the window `transientPopover` keeps any other
+ * transient surface (server switcher, row details, menus) from staying open
+ * beside them.
  *
- * On macOS this bar is the traffic-light-clearing drag region, same pattern
- * as the header it replaces: the bar itself is draggable, every interactive
- * child opts out via `-webkit-app-region: no-drag` (app.css).
+ * At the minimum window (400 × 480) the band takes two compact lines: the
+ * navigation and title on the first, the commands on the second, keeping
+ * "New feature" in words, the inbox count and the short server identity.
+ *
+ * On macOS this bar is the traffic-light-clearing drag region: the bar itself
+ * is draggable, every interactive child opts out via
+ * `-webkit-app-region: no-drag` (app.css).
  */
 import {
   useState,
@@ -54,6 +54,7 @@ import type { AttentionItem, UpdateState } from '../../../shared/ipc';
 import { AttentionInbox, type AttentionDrafts } from './AttentionInbox';
 import { UpdatePopover } from '../components/UpdatePopover';
 import { ChevronLeftIcon, ChevronRightIcon, RecoveryIcon } from '../components/icons';
+import { focusTip } from '../components/focusTip';
 
 export interface ToolbarAttentionProps {
   items: AttentionItem[];
@@ -102,23 +103,18 @@ interface ToolbarProps {
   subline?: string;
   /** Back and Forward beside the title; omitted where there is no session history. */
   history?: { back: ToolbarHistoryDirection; forward: ToolbarHistoryDirection };
-  /** Gates the cockpit-owned slots, which only exist while a feature is open. */
-  showTrailing: boolean;
+  /**
+   * The server control, rendered first among the commands. The shell passes
+   * it only while the list (and with it the sidebar footer) is hidden, so
+   * exactly one server control is visible at a time.
+   */
+  server?: ReactNode;
   attention?: ToolbarAttentionProps;
   /** The Recovery sheet's entry point, rendered just before the bell on every page. */
   recovery?: ToolbarRecoveryProps;
   update?: ToolbarUpdateProps;
-  /**
-   * Shell-owned actions for the selected non-feature page (the Supervisor's
-   * "New conversation"), rendered where the cockpit's actions slot sits.
-   */
+  /** Shell-owned actions for the selected non-feature page (the Supervisor's "New conversation"). */
   pageActions?: ReactNode;
-  /** The cockpit-owned status chip, primary verbs, and completion controls portal into this node once mounted. */
-  actionsSlotRef?(node: HTMLDivElement | null): void;
-  /** The cockpit-owned overflow menu portals into this node once mounted. */
-  overflowSlotRef?(node: HTMLDivElement | null): void;
-  /** The cockpit-owned inspector-toggle button portals into this node once mounted. */
-  inspectorSlotRef?(node: HTMLDivElement | null): void;
   /**
    * The toolbar's "New feature" entry point, rendered on every page whenever
    * the shell hands it a handler; it stays mounted beneath the creation sheet
@@ -133,14 +129,11 @@ export function Toolbar({
   title,
   subline,
   history,
-  showTrailing,
+  server,
   attention,
   recovery,
   update,
   pageActions,
-  actionsSlotRef,
-  overflowSlotRef,
-  inspectorSlotRef,
   onNewFeature,
   newFeatureButtonRef,
 }: ToolbarProps) {
@@ -155,18 +148,25 @@ export function Toolbar({
           <HistoryButton direction="Forward" state={history.forward} icon={<ChevronRightIcon />} />
         </div>
       ) : null}
-      <div className="toolbar__title">
+      <div
+        className="toolbar__title"
+        title={subline === undefined ? title : `${title}\n${subline}`}
+      >
         <p className="toolbar__title-name">{title}</p>
         {subline !== undefined ? <p className="toolbar__title-subline">{subline}</p> : null}
       </div>
       <div className="toolbar__trailing">
+        {server !== undefined ? <div className="toolbar__server">{server}</div> : null}
+        {pageActions !== undefined ? (
+          <div className="toolbar__page-actions">{pageActions}</div>
+        ) : null}
         {recovery !== undefined ? (
           <button
             type="button"
             className="toolbar__recovery"
             aria-label="Recovery"
             aria-haspopup="dialog"
-            title="Recovery"
+            {...focusTip('Recovery')}
             data-attention={recovery.attention}
             onClick={() => {
               // The sheet is modal: no toolbar popover stays open beneath it.
@@ -190,16 +190,6 @@ export function Toolbar({
             open={openPopover === 'update'}
             onOpenChange={(next) => setOpenPopover(next ? 'update' : null)}
           />
-        ) : null}
-        {pageActions !== undefined ? (
-          <div className="toolbar__page-actions">{pageActions}</div>
-        ) : null}
-        {showTrailing ? (
-          <>
-            <div className="toolbar__actions-slot" ref={actionsSlotRef} />
-            <div className="toolbar__overflow-slot" ref={overflowSlotRef} />
-            <div className="toolbar__inspector-slot" ref={inspectorSlotRef} />
-          </>
         ) : null}
         {onNewFeature !== undefined ? (
           <button
@@ -243,7 +233,7 @@ function HistoryButton({
       className="toolbar__history-button"
       aria-label={direction}
       aria-disabled={unavailable ? 'true' : undefined}
-      title={tooltip}
+      {...focusTip(tooltip)}
       onClick={() => {
         if (!unavailable) state.onMove();
       }}

@@ -23,6 +23,7 @@ import {
 } from '../../../shared/commands';
 import type { RoutedRequest } from '../../../shared/ipc';
 import { openDismissLayer, ownsEscape } from './dismissLayers';
+import { closeTransientPopover } from './transientPopover';
 
 export function HelpOverlay({ routeRequest }: { routeRequest: RoutedRequest | null }) {
   const [open, setOpen] = useState(false);
@@ -53,6 +54,7 @@ export function HelpOverlay({ routeRequest }: { routeRequest: RoutedRequest | nu
   }, [routeRequest]);
   useEffect(() => {
     if (!open) return;
+    closeTransientPopover();
     closeRef.current?.focus();
     const layer = openDismissLayer(() => dialogRef.current);
     const onKey = (event: KeyboardEvent) => {

@@ -33,7 +33,6 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import { createPortal } from 'react-dom';
 import {
   attentionOwnerFeatureId,
   isPendingReviewStatus,
@@ -49,6 +48,8 @@ import {
 import { ErrorSurface, type ErrorSurfaceAction } from '../components/ErrorSurface';
 import { buildCanonicalError } from '../../../shared/errors';
 import { useDetailsDismiss } from '../components/useDetailsDismiss';
+import { useTransientPopover } from '../components/transientPopover';
+import { focusTip } from '../components/focusTip';
 import { useModalDismiss } from '../components/useModalDismiss';
 import { retryAction as retryLoadAction, useMediaQuery, type LoadState } from '../hooks';
 import { parseIpcError } from '../wizard/ipcError';
@@ -171,27 +172,6 @@ interface FeatureCockpitProps {
   /** Persist a new selected run number (or null to return to current). */
   onSelectRun?(runNumber: number | null): void;
   /**
-   * Toolbar-owned DOM node the cockpit's status chip, contextual primary
-   * verbs, and completion controls portal into. When absent (e.g. this
-   * cockpit rendered standalone in a test), they render inline exactly as
-   * before.
-   */
-  actionsHost?: HTMLElement | null;
-  /**
-   * Toolbar-owned DOM node the cockpit's ⋯ overflow menu portals into. When
-   * absent (e.g. this cockpit rendered standalone in a test), the menu
-   * renders inline exactly as before.
-   */
-  overflowMenuHost?: HTMLElement | null;
-  /**
-   * Toolbar-owned DOM node the cockpit's wide-layout inspector-toggle button
-   * portals into. Only mounted while `!isNarrow`; at narrow widths
-   * nothing portals here and the cockpit's own in-content "Inspector" button
-   * opens the drawer instead. When absent (e.g. standalone in a test), the
-   * toggle renders inline exactly like the overflow menu does.
-   */
-  inspectorToggleHost?: HTMLElement | null;
-  /**
    * Reports the cockpit-owned half of the shell's UI-state summary — the live
    * action catalogue behind every feature command's enablement, and the
    * deliberately-unpersisted inspector state behind the View menu's Show/Hide
@@ -305,14 +285,12 @@ interface CockpitMenuAction {
 }
 
 /**
- * The cockpit control bar. It dissolves entirely into the shell toolbar's
- * trailing zone: the status chip and the verbs the current state actually
- * invites portal into `actionsHost`, the overflow menu (every other action,
- * including verbs that exist but are unavailable, which carry their reason
- * inline) portals into `overflowMenuHost`, and the inspector toggle into
- * `inspectorToggleHost`. Nothing renders in the cockpit's own content flow —
- * the stage starts at the rail. Absent a host (e.g. standalone in a test),
- * each piece renders inline exactly as before.
+ * The feature's status row: the first line of the cockpit, under the shell
+ * toolbar. It reads left to right by purpose — where the feature stands (the
+ * status chip), what it invites now (the primary verbs and completion
+ * controls), then the view controls (the ⋯ menu with every other action,
+ * including unavailable verbs with their reason inline, and the inspector
+ * toggle). The toolbar keeps only window-wide commands.
  */
 function CockpitActionBar({
   status,
@@ -326,9 +304,6 @@ function CockpitActionBar({
   onOpenInspector,
   inspectorOpen,
   onToggleInspector,
-  actionsHost,
-  inspectorToggleHost,
-  overflowMenuHost,
 }: {
   status: FeatureSnapshot['status'];
   /** Replaces the raw status label (e.g. an owned-error chip while one is present). */
@@ -351,14 +326,15 @@ function CockpitActionBar({
   inspectorOpen: boolean;
   /** Wide-only: flips the trailing split-view pane open/close. */
   onToggleInspector(): void;
-  actionsHost?: HTMLElement | null;
-  inspectorToggleHost?: HTMLElement | null;
-  overflowMenuHost?: HTMLElement | null;
 }) {
   const menuRef = useRef<HTMLDetailsElement>(null);
   const closeMenu = () => {
     if (menuRef.current !== null) menuRef.current.open = false;
   };
+  const [menuOpen, setMenuOpen] = useState(false);
+  // The ⋯ menu is one of the window's transient popovers: opening it closes
+  // the inbox, a switcher or row details, and opening any of those closes it.
+  useTransientPopover(menuOpen, closeMenu);
 
   useDetailsDismiss(menuRef, '.cockpit__overflow-summary');
 
@@ -388,35 +364,38 @@ function CockpitActionBar({
     </p>
   );
 
-  const actionsInner = (
-    <>
-      {statusChip}
-      {primaryActions.map((action) => (
-        <button
-          key={action.key}
-          ref={action.buttonRef}
-          type="button"
-          className={PRIMARY_CLASS[action.variant]}
-          disabled={action.disabled === true}
-          onClick={action.onClick}
-          {...defined('aria-label', action.ariaLabel)}
-        >
-          {action.busy === true ? `${action.busyLabel ?? action.label}…` : action.label}
-        </button>
-      ))}
-      {extraControls}
-    </>
-  );
-  // The toolbar owns a slot this row portals into once mounted; a cockpit
-  // rendered without that host (e.g. standalone in a test) keeps it inline,
-  // nested in the same "Feature actions" group as the overflow menu and
-  // inspector toggle below, matching pre-portal behavior exactly.
-  const actionsNode = actionsHost != null ? createPortal(actionsInner, actionsHost) : actionsInner;
+  const commands =
+    primaryActions.length > 0 || extraControls != null ? (
+      <div className="cockpit__status-commands">
+        {primaryActions.map((action) => (
+          <button
+            key={action.key}
+            ref={action.buttonRef}
+            type="button"
+            className={PRIMARY_CLASS[action.variant]}
+            disabled={action.disabled === true}
+            onClick={action.onClick}
+            {...defined('aria-label', action.ariaLabel)}
+          >
+            {action.busy === true ? `${action.busyLabel ?? action.label}…` : action.label}
+          </button>
+        ))}
+        {extraControls}
+      </div>
+    ) : null;
 
   const overflow =
     menuActions.length > 0 ? (
-      <details ref={menuRef} className="cockpit__overflow">
-        <summary className="cockpit__overflow-summary" aria-label="More actions">
+      <details
+        ref={menuRef}
+        className="cockpit__overflow"
+        onToggle={(event) => setMenuOpen(event.currentTarget.open)}
+      >
+        <summary
+          className="cockpit__overflow-summary"
+          aria-label="More actions"
+          {...focusTip('More actions')}
+        >
           <span aria-hidden="true">⋯</span>
         </summary>
         <div className="cockpit__overflow-menu" role="menu">
@@ -450,16 +429,6 @@ function CockpitActionBar({
         </div>
       </details>
     ) : null;
-  // The toolbar owns a slot the ⋯ menu portals into once mounted; a cockpit
-  // rendered without that host (e.g. standalone in a test) keeps the menu
-  // inline exactly as before.
-  const overflowNode =
-    overflow === null
-      ? null
-      : overflowMenuHost != null
-        ? createPortal(overflow, overflowMenuHost)
-        : overflow;
-
   const inspectorToggle = isNarrow ? (
     <button
       ref={inspectorButtonRef}
@@ -472,10 +441,8 @@ function CockpitActionBar({
     </button>
   ) : (
     (() => {
-      // The trailing split-view pane's toggle lives in the toolbar
-      // chrome, not the cockpit's own action bar — it portals into the
-      // toolbar-owned slot the same way the ⋯ overflow menu does, and
-      // renders inline when no host is mounted (e.g. a standalone test).
+      // The trailing split-view pane's toggle closes the row, after the ⋯
+      // menu: both change what this pane shows rather than the feature.
       const toggle = (
         <button
           ref={inspectorButtonRef}
@@ -483,6 +450,7 @@ function CockpitActionBar({
           className="toolbar__inspector-toggle"
           aria-label="Toggle inspector"
           aria-pressed={inspectorOpen}
+          {...focusTip(inspectorOpen ? 'Hide inspector' : 'Show inspector')}
           onClick={onToggleInspector}
         >
           <svg
@@ -500,15 +468,18 @@ function CockpitActionBar({
           </svg>
         </button>
       );
-      return inspectorToggleHost != null ? createPortal(toggle, inspectorToggleHost) : toggle;
+      return toggle;
     })()
   );
 
   return (
-    <div className="toolbar__cockpit-actions" role="group" aria-label="Feature actions">
-      {actionsNode}
-      {overflowNode}
-      {inspectorToggle}
+    <div className="cockpit__status-row" role="group" aria-label="Feature actions">
+      {statusChip}
+      {commands}
+      <div className="cockpit__status-view">
+        {overflow}
+        {inspectorToggle}
+      </div>
     </div>
   );
 }
@@ -976,9 +947,6 @@ export function FeatureCockpit({
   selectedRunNumber,
   onSelectRun,
   active = true,
-  actionsHost = null,
-  overflowMenuHost = null,
-  inspectorToggleHost = null,
   onUiStateChange,
 }: FeatureCockpitProps) {
   const [state, setState] = useState<CockpitState>({ phase: 'loading' });
@@ -2427,9 +2395,6 @@ export function FeatureCockpit({
                 onOpenInspector={() => setInspectorOpen(true)}
                 inspectorOpen={inspectorOpen}
                 onToggleInspector={toggleInspector}
-                inspectorToggleHost={inspectorToggleHost}
-                overflowMenuHost={overflowMenuHost}
-                actionsHost={actionsHost}
               />
               {standaloneAttention}
               <RefactorPassWorkspace
@@ -2465,9 +2430,6 @@ export function FeatureCockpit({
                 onOpenInspector={() => setInspectorOpen(true)}
                 inspectorOpen={inspectorOpen}
                 onToggleInspector={toggleInspector}
-                inspectorToggleHost={inspectorToggleHost}
-                overflowMenuHost={overflowMenuHost}
-                actionsHost={actionsHost}
               />
               {runSwitcher === null ? null : (
                 <div className="cockpit__stage-bar cockpit__stage-bar--aftercare">
@@ -2795,9 +2757,6 @@ export function FeatureCockpit({
             onOpenInspector={() => setInspectorOpen(true)}
             inspectorOpen={inspectorOpen}
             onToggleInspector={toggleInspector}
-            inspectorToggleHost={inspectorToggleHost}
-            overflowMenuHost={overflowMenuHost}
-            actionsHost={actionsHost}
           />
 
           <PhaseRail

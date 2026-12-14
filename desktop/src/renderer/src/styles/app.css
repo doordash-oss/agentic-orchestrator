@@ -95,8 +95,7 @@ body {
 }
 :root[data-platform='darwin'] .toolbar button,
 :root[data-platform='darwin'] .toolbar input,
-:root[data-platform='darwin'] .toolbar summary,
-:root[data-platform='darwin'] .toolbar .cockpit__overflow-menu {
+:root[data-platform='darwin'] .toolbar summary {
   -webkit-app-region: no-drag;
 }
 
@@ -190,11 +189,45 @@ body {
   gap: var(--space-2);
 }
 
-.toolbar__page-actions,
-.toolbar__actions-slot,
-.toolbar__overflow-slot,
-.toolbar__inspector-slot {
+.toolbar__page-actions {
   display: contents;
+}
+
+/* The server control while the list is hidden: the footer's name-and-dot
+ * trigger, given the quiet chrome-button metrics of its neighbours. A long
+ * server name ellipsizes; the full name stays in the accessible name. */
+.toolbar__server {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
+.toolbar__server .sidebar__server {
+  min-width: 0;
+}
+
+.toolbar__server .sidebar__server-control {
+  min-height: var(--hit-target);
+  max-width: 18ch;
+  padding: 0 var(--space-2);
+  font: var(--type-control);
+}
+
+.toolbar__server .sidebar__server-control:hover:not(:disabled) {
+  background: var(--control-hover-fill);
+}
+
+.toolbar__server .sidebar__server-control[aria-expanded='true'] {
+  background: var(--control-selected-fill);
+  color: var(--control-selected-ink);
+}
+
+/* Here the switcher opens downward, flush with its trigger's right edge. */
+.toolbar__server .server-switcher {
+  top: calc(100% + var(--space-2));
+  bottom: auto;
+  left: auto;
+  right: 0;
 }
 
 /* The page action's glyph only shows once the label collapses (below; the
@@ -205,19 +238,31 @@ body {
 }
 
 /*
- * The minimum window (400 CSS px, collapsed sidebar, macOS traffic-light
- * clearance): the toolbar tightens its gaps and the page's secondary text
- * action collapses to an icon button — its label stays in the accessibility
- * tree (and as the tooltip), so its name is unchanged — keeping "New
- * feature" fully inside the window.
+ * The minimum window (400 CSS px, hidden list, macOS traffic-light
+ * clearance): two compact lines. Navigation and the title keep the first
+ * line, so the title shortens only to the window, not to the commands; the
+ * commands take the second, keeping "New feature" in words, the inbox count
+ * and a short server name. The page's secondary text action collapses to an
+ * icon button — its label stays in the accessibility tree (and as the
+ * tooltip), so its name is unchanged.
  */
 @media (max-width: 520px) {
   .toolbar {
     column-gap: var(--space-2);
+    row-gap: 0;
   }
 
   .toolbar__trailing {
+    flex-basis: 100%;
     gap: var(--space-1);
+  }
+
+  .toolbar__server .sidebar__server-control {
+    max-width: 12ch;
+  }
+
+  .toolbar__server {
+    margin-inline-end: auto;
   }
 
   .toolbar__page-action-icon {
@@ -235,15 +280,6 @@ body {
   }
 }
 
-/* The cockpit portals its status chip, contextual primary verbs, and
- * completion controls into .toolbar__actions-slot; this class styles that
- * row wherever it renders, portaled or inline. */
-.toolbar__cockpit-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
 /* The content column: the toolbar and the scrollable content pane, stacked —
  * everything to the right of the sidebar. Both ambient notices hang off the
  * toolbar as popovers, so no notice shifts the content down when it appears;
@@ -255,7 +291,6 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  /* Anchor for .server-switcher-dock (out-of-flow children only). */
   position: relative;
 }
 
@@ -4441,58 +4476,6 @@ body {
   margin-top: var(--space-2);
 }
 
-/* While the sidebar is collapsed (below the ~700px auto-collapse breakpoint
- * or by the user's explicit choice) its footer — the switcher's wide-layout
- * home — is display:none, so the shell re-homes the same control into this
- * out-of-flow dock pinned just under the toolbar's trailing edge. Only
- * mounted in that state; the popover opens downward from here, mirroring
- * the toolbar popovers' presentation. The docked control gets a restrained
- * pill treatment so it reads as an actionable button rather than a passive
- * status dot. */
-.server-switcher-dock {
-  position: relative;
-  flex: none;
-  height: 0;
-  z-index: 30;
-}
-
-.server-switcher-dock__anchor {
-  position: absolute;
-  top: var(--space-2);
-  right: var(--space-3);
-}
-
-/* The dock floats over the pane's top edge: a restored focus target or a
- * keyboard-scrolled control lands below it rather than beneath it. */
-.workspace[data-sidebar-collapsed='true'] .content-pane {
-  scroll-padding-top: calc(var(--space-2) * 2 + 28px);
-}
-
-.server-switcher-dock .sidebar__server-control {
-  padding: 3px 10px;
-  border: 1px solid var(--hairline);
-  border-radius: 999px;
-  background: var(--raised);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
-}
-
-.server-switcher-dock .sidebar__server-control:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.server-switcher-dock .sidebar__server-control:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.server-switcher-dock .server-switcher {
-  top: calc(100% + var(--space-2));
-  bottom: auto;
-  left: auto;
-  right: 0;
-}
-
 .server-switcher__empty {
   margin: 0;
   padding: var(--space-2);
@@ -5276,6 +5259,34 @@ body {
   gap: var(--space-3);
   min-height: 0;
   height: 100%;
+}
+
+/* The feature's status row, the cockpit's first line: where it stands (the
+ * status chip), what it invites now (the verbs), then the view controls (⋯
+ * and the inspector toggle) held to the trailing edge. It wraps rather than
+ * clipping a verb; nothing floats over it. */
+.cockpit__status-row {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-height: var(--hit-target);
+}
+
+.cockpit__status-commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.cockpit__status-view {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-start: auto;
 }
 
 /* Closed by default: a single content column until the wide-layout

@@ -51,6 +51,7 @@ import { ToolbarPopover, ToolbarPopoverAnchor } from '../components/ToolbarPopov
 import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { formatWaitingDuration } from './phaseRail';
 import { defined } from '../../../shared/defined';
+import { focusTip } from '../components/focusTip';
 
 interface QuestionAnswerDraft {
   selected: number[];
@@ -293,6 +294,9 @@ export function AttentionInbox({
         className="attention-bell"
         data-empty={actionableCount === 0}
         aria-label={`Attention inbox, ${actionableCount} pending`}
+        {...focusTip(
+          actionableCount === 0 ? 'Attention inbox' : `Attention inbox, ${actionableCount} pending`,
+        )}
         aria-expanded={open}
         aria-controls="attention-popover"
         onClick={() => {

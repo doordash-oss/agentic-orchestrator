@@ -28,6 +28,7 @@ limitations under the License.
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { defined } from '../../../shared/defined';
 import { openDismissLayer, ownsEscape } from './dismissLayers';
+import { useTransientPopover } from './transientPopover';
 
 interface ToolbarPopoverProps {
   open: boolean;
@@ -59,6 +60,9 @@ export function ToolbarPopover({
   children,
 }: ToolbarPopoverProps) {
   const surface = useRef<HTMLElement>(null);
+  // One transient surface per window: opening this closes the inbox, update
+  // notice, server switcher, row details or menu that was showing.
+  useTransientPopover(open, onDismiss);
 
   // The layer follows the open state alone: a re-render handing a new
   // onDismiss must not re-stack this popover above a sheet opened later.

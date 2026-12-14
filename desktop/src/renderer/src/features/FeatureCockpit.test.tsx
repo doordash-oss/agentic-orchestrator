@@ -100,8 +100,7 @@ function renderCockpit(
  * Wide layout: the inspector's trailing split-view pane starts closed (Task
  * 5). Tests that assert on its content (identity facts, pipeline ladder,
  * durable setup, repository PR link, run totals) open it explicitly via the
- * same toggle the toolbar's slot portals in real usage — rendered inline here
- * since `renderCockpit` supplies no `inspectorToggleHost`.
+ * toggle in the cockpit's own status row.
  */
 async function openInspector() {
   const user = userEvent.setup();
@@ -1174,10 +1173,8 @@ describe('FeatureCockpit wide-layout inspector', () => {
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('portals the toggle into a toolbar-owned host when one is supplied', async () => {
+  it('keeps the toggle in the feature status row, after the ⋯ menu', async () => {
     installAgenticoMock();
-    const host = document.createElement('div');
-    document.body.appendChild(host);
     render(
       <FeatureCockpit
         featureId={FEATURE_ID}
@@ -1188,14 +1185,16 @@ describe('FeatureCockpit wide-layout inspector', () => {
         refreshAttention={() => Promise.resolve([])}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
-        inspectorToggleHost={host}
       />,
     );
-    await screen.findByRole('region', { name: 'Feature Search revamp' });
-
-    const toggle = await screen.findByRole('button', { name: 'Toggle inspector' });
-    expect(host.contains(toggle)).toBe(true);
-    host.remove();
+    const cockpit = await screen.findByRole('region', { name: 'Feature Search revamp' });
+    const row = within(cockpit).getByRole('group', { name: 'Feature actions' });
+    const toggle = within(row).getByRole('button', { name: 'Toggle inspector' });
+    expect(toggle).toHaveAttribute('data-tip', 'Show inspector');
+    const status = within(row).getByRole('status', { name: 'Current feature status' });
+    expect(status.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The status row is the cockpit's first line, ahead of the phase rail.
+    expect(cockpit.firstElementChild).toBe(row);
   });
 });
 
@@ -2876,6 +2875,91 @@ describe('FeatureCockpit Stop', () => {
     resolveStop();
     const statusBadge = screen.getByRole('status', { name: 'Current feature status' });
     expect(await within(statusBadge).findByText('Interrupted')).toBeInTheDocument();
+  });
+
+  it('dispatches each status-row command once, and none while it is unavailable or sealed', async () => {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({
+        status: 'Implementing',
+        currentPhase: 'Implement',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [
+          { id: 'pause-stop', enabled: true, disabledReasons: [] },
+          {
+            id: 'delete',
+            enabled: false,
+            disabledReasons: [
+              { code: 'running', message: 'delete is disabled while work is running' },
+            ],
+          },
+        ],
+      }),
+    });
+    mock.api.dispatchFeatureAction.mockResolvedValue({
+      featureId: FEATURE_ID,
+      action: 'pause-stop',
+      result: 'stopped',
+    });
+    const view = render(
+      <FeatureCockpit
+        featureId={FEATURE_ID}
+        titleHint="Search revamp"
+        onClose={vi.fn()}
+        onLoadedName={vi.fn()}
+        attentionItems={[]}
+        refreshAttention={() => Promise.resolve([])}
+        attentionDrafts={emptyAttentionDrafts()}
+        setAttentionDrafts={vi.fn()}
+        selectedRunNumber={null}
+        onSelectRun={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    const row = await screen.findByRole('group', { name: 'Feature actions' });
+
+    // The unavailable verb keeps its reason and never dispatches.
+    await user.click(within(row).getByLabelText('More actions'));
+    const remove = within(row).getByRole('menuitem', { name: 'Delete feature' });
+    expect(remove).toBeDisabled();
+    await user.click(remove);
+    expect(within(row).getByText('delete is disabled while work is running')).toBeVisible();
+    expect(mock.api.deleteFeatureCascade).not.toHaveBeenCalled();
+
+    // The consequential verb keeps its confirmation and dispatches once.
+    await user.click(within(row).getByRole('button', { name: 'Stop' }));
+    const confirm = screen.getByRole('button', { name: 'Confirm stop' });
+    await user.click(confirm);
+    await user.click(confirm);
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
+
+    // A sealed run is read-only: no status row, so nothing to dispatch.
+    mock.api.getRun.mockResolvedValue({
+      runNumber: 7,
+      startedAt: '2026-08-03T10:00:00.000Z',
+      sealedAt: '2026-08-03T11:00:00.000Z',
+      sealReason: 'Completed',
+      currentPhase: 'Implement',
+      artifactCount: 0,
+    });
+    view.rerender(
+      <FeatureCockpit
+        featureId={FEATURE_ID}
+        titleHint="Search revamp"
+        onClose={vi.fn()}
+        onLoadedName={vi.fn()}
+        attentionItems={[]}
+        refreshAttention={() => Promise.resolve([])}
+        attentionDrafts={emptyAttentionDrafts()}
+        setAttentionDrafts={vi.fn()}
+        selectedRunNumber={7}
+        onSelectRun={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'Feature actions' })).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
   });
 
   it('refreshes a rejected Stop and presents the structured safe error', async () => {

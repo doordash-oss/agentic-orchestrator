@@ -112,6 +112,7 @@ import { SetupWizard } from '../components/wizard/SetupWizard';
 import { setupBannerIssue } from '../wizard/deriveWizardState';
 import { useConnectionState, useMediaQuery, type LoadState } from '../hooks';
 import { defined } from '../../../shared/defined';
+import { focusTip } from '../components/focusTip';
 import {
   blockingModalOpen,
   destinationFeatureId,
@@ -323,13 +324,6 @@ export function WorkspaceShell({
   // The footer dot and the toolbar update button share one predicate, so they
   // appear and disappear together.
   const updatePending = updateNoticePending(updateState, updateDismissedVersion);
-  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
-  const [overflowSlot, setOverflowSlot] = useState<HTMLDivElement | null>(null);
-  // The cockpit owns its inspector's open/closed state itself, so it resets
-  // for free on every feature switch via the `key={featureId}` remount
-  // below; this slot is only the chrome-owned mount point its wide-layout
-  // toggle button portals into.
-  const [inspectorSlot, setInspectorSlot] = useState<HTMLDivElement | null>(null);
   const shellStateRef = useRef<ShellPrefs | null>(null);
   const shellPersistenceRef = useRef<Promise<void>>(Promise.resolve());
   const [list, setList] = useState<ListState>({ phase: 'loading' });
@@ -1310,7 +1304,6 @@ export function WorkspaceShell({
     selection.kind === 'feature'
       ? features.find((feature) => feature.id === selection.featureId)
       : undefined;
-  const showTrailingToolbar = selection.kind === 'feature';
   const toolbarTitle =
     selection.kind === 'feature' ? featureLabel(selection.featureId) : 'Supervisor';
   const toolbarSubline =
@@ -1360,10 +1353,11 @@ export function WorkspaceShell({
 
   /**
    * One ServerSwitcher instance, homed where it stays visible: the sidebar
-   * footer while the sidebar shows, a dock under the toolbar once the
-   * sidebar is collapsed (a narrow window's auto-collapse or the user's
-   * explicit choice hides the whole footer — and with it the only landing
-   * spot for the routed "Switch Server…" command — otherwise).
+   * footer while the sidebar shows, the toolbar's commands once the sidebar
+   * is hidden (a narrow window or the user's explicit choice hides the whole
+   * footer — and with it the only landing spot for the routed "Switch
+   * Server…" command — otherwise). The toolbar home keeps the pane's first
+   * line clear: nothing floats over the content.
    */
   const serverSwitcher = runtimeReady ? (
     <ServerSwitcher
@@ -1456,7 +1450,10 @@ export function WorkspaceShell({
           title={toolbarTitle}
           subline={toolbarSubline}
           history={toolbarHistory}
-          showTrailing={showTrailingToolbar}
+          {...defined(
+            'server',
+            effectiveSidebarCollapsed && serverSwitcher !== null ? serverSwitcher : undefined,
+          )}
           onNewFeature={() => openCreation()}
           newFeatureButtonRef={newFeatureButtonRef}
           recovery={{
@@ -1490,7 +1487,7 @@ export function WorkspaceShell({
               <button
                 type="button"
                 className="toolbar__page-action"
-                title="New conversation"
+                {...focusTip('New conversation')}
                 onClick={requestNewConversation}
               >
                 <NewConversationIcon className="toolbar__page-action-icon" />
@@ -1498,9 +1495,6 @@ export function WorkspaceShell({
               </button>
             ) : undefined
           }
-          actionsSlotRef={setActionsSlot}
-          overflowSlotRef={setOverflowSlot}
-          inspectorSlotRef={setInspectorSlot}
         />
         {historyNotice !== null && historyNotice.serverKey === scopeKey ? (
           <div className="history-notice" role="status">
@@ -1527,15 +1521,6 @@ export function WorkspaceShell({
               localAction={{ label: 'Open setup', onAction: openSetupSheet }}
             />
           </section>
-        ) : null}
-        {/* The collapsed-sidebar home of the switcher above: a zero-height
-         * anchor on the content pane's top edge, below the toolbar (one or two
-         * lines) and any notice line, so the pill never covers a control and
-         * the content pane never shifts. */}
-        {effectiveSidebarCollapsed && serverSwitcher !== null ? (
-          <div className="server-switcher-dock">
-            <div className="server-switcher-dock__anchor">{serverSwitcher}</div>
-          </div>
         ) : null}
         <div
           ref={contentPaneRef}
@@ -1590,9 +1575,6 @@ export function WorkspaceShell({
                 const runKey = `${scopeKey}\u0000${selection.featureId}`;
                 setSelectedRuns((current) => ({ ...current, [runKey]: runNumber }));
               }}
-              actionsHost={actionsSlot}
-              overflowMenuHost={overflowSlot}
-              inspectorToggleHost={inspectorSlot}
               onUiStateChange={(state) => setCockpitUi({ ...state, serverKey: scopeKey })}
             />
           )}

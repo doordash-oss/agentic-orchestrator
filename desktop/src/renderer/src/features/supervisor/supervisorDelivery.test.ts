@@ -363,4 +363,171 @@ describe('SupervisorDeliveryController', () => {
     expect(sent).toHaveLength(0);
     expect(drafts.entry(SERVER).queue[0]).toMatchObject({ hold: { reason: 'task-review' } });
   });
+
+  it('holds rows for the old harness when a switch is first seen on return', async () => {
+    const { controller, drafts, sent, stream } = setup();
+    stream(RUNNING);
+    drafts.enqueue(SERVER, message('for claude', { destination: 'claude' }));
+    // The window leaves; the switch commits elsewhere and a turn completes there.
+    controller.attach(null);
+    controller.attach(SERVER);
+    const codex = { ...IDLE, settings: { harness: 'codex', model: 'gpt', effort: '' } };
+    controller.observeSnapshot(SERVER, codex);
+    await flush();
+    expect(sent).toHaveLength(0);
+    // A fresh message's success on the new harness leaves the held row alone.
+    stream({ ...codex, lifecycle: 'running' });
+    stream(codex);
+    await flush();
+    expect(sent).toHaveLength(0);
+    expect(drafts.entry(SERVER).queue.map((item) => item.text)).toEqual(['for claude']);
+  });
+
+  it('Send now on one provider-held row leaves the others held', async () => {
+    const { controller, drafts, sent, stream } = setup();
+    const codex = { ...IDLE, settings: { harness: 'codex', model: 'gpt', effort: '' } };
+    stream(codex);
+    drafts.enqueue(SERVER, message('first', { destination: 'claude' }));
+    drafts.enqueue(SERVER, message('chosen', { destination: 'claude' }));
+    drafts.enqueue(SERVER, message('third', { destination: 'claude' }));
+    const chosen = drafts.entry(SERVER).queue[1]!.id;
+    expect(await controller.sendNow(SERVER, chosen, 'codex')).toBeNull();
+    await flush();
+    expect(sent.map((request) => request.text)).toEqual(['chosen']);
+    stream({ ...codex, lifecycle: 'running' });
+    stream(codex);
+    await flush();
+    expect(sent).toHaveLength(1);
+    expect(drafts.entry(SERVER).queue.map((item) => [item.text, item.destination])).toEqual([
+      ['first', 'claude'],
+      ['third', 'claude'],
+    ]);
+  });
+
+  it('makes no fallback delivery after a failed or rolled-back switch', async () => {
+    const { sent, stream, queue } = setup();
+    stream(RUNNING);
+    queue('waits');
+    const failure = {
+      code: 'supervisor_launch_failed',
+      class: 'blocking',
+      title: 'Launch failed',
+      summary: 'Codex could not start.',
+      attemptedSettings: { harness: 'codex', model: 'gpt', effort: '' },
+    };
+    // Rolled back: still on Claude, the failure names the attempted harness.
+    stream({ ...IDLE, lifecycle: 'failed', lastTurnOutcome: 'failed', failure } as never);
+    await flush();
+    stream({ ...IDLE, failure } as never);
+    await flush();
+    expect(sent).toHaveLength(0);
+  });
+
+  it('delivers with the new settings after a confirmed same-harness change', async () => {
+    const { sent, stream, queue } = setup();
+    stream({
+      ...RUNNING,
+      pendingChange: {
+        kind: 'model',
+        requestId: 'model-1',
+        target: { harness: 'claude', model: 'claude-sonnet', effort: 'high' },
+      },
+    } as SupervisorState);
+    queue('next');
+    // The turn ends but the change has not been confirmed yet.
+    stream({
+      ...IDLE,
+      pendingChange: {
+        kind: 'model',
+        requestId: 'model-1',
+        target: { harness: 'claude', model: 'claude-sonnet', effort: 'high' },
+      },
+    } as SupervisorState);
+    await flush();
+    expect(sent).toHaveLength(0);
+    // A later state confirms the change: the head goes once, under it.
+    stream({ ...IDLE, settings: { ...CHOSEN, model: 'claude-sonnet' } });
+    await flush();
+    expect(sent.map((request) => request.text)).toEqual(['next']);
+  });
+
+  it('holds ordinary work after Stop turn & apply interrupts the turn', async () => {
+    const { bridge, sent, stream, queue } = setup();
+    stream({
+      ...RUNNING,
+      pendingChange: {
+        kind: 'model',
+        requestId: 'model-1',
+        target: { harness: 'claude', model: 'claude-sonnet', effort: 'high' },
+      },
+    } as SupervisorState);
+    queue('held');
+    await bridge.interruptSupervisor();
+    stream({
+      ...IDLE,
+      lastTurnOutcome: 'interrupted',
+      settings: { ...CHOSEN, model: 'claude-sonnet' },
+    });
+    await flush();
+    expect(sent).toHaveLength(0);
+  });
+
+  it('restores mixed holds after a reload and never replays a Send now mark', async () => {
+    const { drafts } = setup();
+    drafts.adoptConversation(SERVER, IDLE.conversationId);
+    drafts.enqueue(SERVER, message('provider', { destination: 'claude' }));
+    drafts.enqueue(SERVER, message('stop failed'));
+    drafts.enqueue(SERVER, message('marked'));
+    const [, stopFailed, marked] = drafts.entry(SERVER).queue;
+    drafts.holdQueued(SERVER, stopFailed!.id, { reason: 'stop-failed', detail: 'Could not stop.' });
+    drafts.markNext(SERVER, marked!.id);
+
+    const reloaded = new SupervisorDraftsStore();
+    reloaded.importHandoff(drafts.exportHandoff());
+    const queue = reloaded.entry(SERVER).queue;
+    // A stop-failed hold returns its row to the head; Send now then marked another.
+    expect(queue.map((item) => item.text)).toEqual(['marked', 'stop failed', 'provider']);
+    expect(queue.find((item) => item.text === 'marked')?.next).not.toBe(true);
+    expect(queue.find((item) => item.text === 'provider')?.destination).toBe('claude');
+    expect(queue.find((item) => item.text === 'stop failed')?.hold).toEqual({
+      reason: 'stop-failed',
+      detail: 'Could not stop.',
+    });
+
+    // On the new window nothing goes until a watched completion, and then
+    // only an eligible row: the provider and stop-failed holds stay.
+    const sent: string[] = [];
+    const controller = new SupervisorDeliveryController(reloaded, () => ({
+      sendSupervisorMessage: async (request) => {
+        sent.push(request.text);
+        return {
+          state: { ...IDLE, settings: { harness: 'codex', model: 'gpt', effort: '' } },
+        } as never;
+      },
+      interruptSupervisor: async () => ({ state: IDLE }),
+    }));
+    controller.attach(SERVER);
+    const codex = { ...IDLE, settings: { harness: 'codex', model: 'gpt', effort: '' } };
+    controller.observeSnapshot(SERVER, codex);
+    await flush();
+    expect(sent).toEqual([]);
+    controller.observeEvent(SERVER, {
+      type: 'state',
+      state: { ...codex, lifecycle: 'running' },
+    } as never);
+    controller.observeEvent(SERVER, { type: 'state', state: codex } as never);
+    await flush();
+    expect(sent).toEqual(['marked']);
+    controller.observeEvent(SERVER, {
+      type: 'state',
+      state: { ...codex, lifecycle: 'running' },
+    } as never);
+    controller.observeEvent(SERVER, { type: 'state', state: codex } as never);
+    await flush();
+    expect(sent).toEqual(['marked']);
+    expect(reloaded.entry(SERVER).queue.map((item) => item.text)).toEqual([
+      'stop failed',
+      'provider',
+    ]);
+  });
 });

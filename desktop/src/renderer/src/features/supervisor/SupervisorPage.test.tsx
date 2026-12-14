@@ -242,6 +242,44 @@ describe('SupervisorPage settings', () => {
     expect(mock.api.cancelSupervisorPendingChange).toHaveBeenCalledWith({ requestId: 'req-next' });
   });
 
+  it('Stop turn & apply interrupts once and holds the queue instead of delivering', async () => {
+    const pending = {
+      requestId: 'req-next',
+      kind: 'model' as const,
+      target: { ...CHOSEN, model: 'claude-sonnet' },
+      requestedAt: '2026-10-06T10:00:00Z',
+    };
+    const running = supervisorState({
+      lifecycle: 'running',
+      settings: CHOSEN,
+      sessionId: SESSION_ID,
+      pendingChange: pending,
+    });
+    const mock = await renderPage({ supervisorState: running });
+    const user = userEvent.setup();
+    await user.type(composer(), 'Wait for me{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Stop turn & apply' }));
+    expect(mock.api.interruptSupervisor).toHaveBeenCalledTimes(1);
+    emit(mock, {
+      type: 'state',
+      conversationId: running.conversationId,
+      generation: running.generation,
+      streamEpoch: 'supervisor-epoch-1',
+      state: {
+        ...running,
+        lifecycle: 'idle',
+        lastTurnOutcome: 'interrupted',
+        settings: { ...CHOSEN, model: 'claude-sonnet' },
+        pendingChange: undefined,
+      },
+    } as SupervisorEvent);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+    expect(within(queueStrip()).getByText('Wait for me')).toBeVisible();
+  });
+
   it('handles model and effort slash commands without sending messages', async () => {
     const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
     const user = userEvent.setup();
@@ -1349,6 +1387,58 @@ describe('SupervisorPage harness switch', () => {
     expect(screen.getByText('Codex · gpt-a')).toBeVisible();
     expect(screen.getByTestId('supervisor-model-chip')).toHaveAccessibleName('Claude Opus · High');
     expect(within(transcript()).getByText('Switched to Codex · gpt-a')).toBeVisible();
+  });
+
+  it('cancels a pending switch by its id before a newer choice replaces it', async () => {
+    const pendingSwitch = supervisorState({
+      settings: CHOSEN,
+      lifecycle: 'running',
+      headSeq: 2,
+      pendingChange: {
+        requestId: 'switch-1',
+        kind: 'harness',
+        target: { harness: 'codex', model: 'gpt-a', effort: '' },
+        requestedAt: '2026-10-06T10:00:00Z',
+      },
+    });
+    const mock = await renderPage({ supervisorState: pendingSwitch }, switchCatalogue);
+    mock.api.cancelSupervisorPendingChange.mockResolvedValue({
+      ...pendingSwitch,
+      pendingChange: undefined,
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('supervisor-model-chip'));
+    await user.click(screen.getByRole('radio', { name: 'Sonnet' }));
+    await waitFor(() => expect(mock.api.updateSupervisorSettings).toHaveBeenCalledTimes(1));
+    expect(mock.api.cancelSupervisorPendingChange).toHaveBeenCalledWith({ requestId: 'switch-1' });
+    expect(mock.api.cancelSupervisorPendingChange.mock.invocationCallOrder[0]!).toBeLessThan(
+      mock.api.updateSupervisorSettings.mock.invocationCallOrder[0]!,
+    );
+    expect(mock.api.updateSupervisorSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ harness: 'claude', model: 'claude-sonnet', expectedGeneration: 0 }),
+    );
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+  });
+
+  it('refreshes a stale switch answer instead of claiming the change', async () => {
+    const mock = await renderPage(
+      { supervisorState: supervisorState({ settings: CHOSEN, headSeq: 2, lifecycle: 'idle' }) },
+      switchCatalogue,
+    );
+    mock.api.updateSupervisorSettings.mockRejectedValueOnce(
+      ipcError('stale_generation', 'The supervisor changed before this request arrived.'),
+    );
+    const refreshes = mock.api.getSupervisorState.mock.calls.length;
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('supervisor-model-chip'));
+    await user.click(screen.getByRole('button', { name: 'Switch to Codex…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Switch to Codex' });
+    await user.click(within(dialog).getByRole('button', { name: 'Switch' }));
+    expect(
+      await screen.findByText('The supervisor changed before this request arrived.'),
+    ).toBeVisible();
+    expect(mock.api.getSupervisorState.mock.calls.length).toBeGreaterThan(refreshes);
+    expect(screen.getByTestId('supervisor-model-chip')).toHaveAccessibleName('Claude Opus · High');
   });
 });
 
@@ -2459,7 +2549,7 @@ describe('SupervisorPage new conversation', () => {
     const user = userEvent.setup();
     await user.type(composer(), 'Counted{Enter}');
     let finish: (() => void) | undefined;
-    const original = mock.api.resetSupervisor.getMockImplementation()!;
+    const original = mock.api.resetSupervisor.getMockImplementation() as () => Promise<unknown>;
     mock.api.resetSupervisor.mockImplementationOnce(
       () =>
         new Promise((resolve) => {

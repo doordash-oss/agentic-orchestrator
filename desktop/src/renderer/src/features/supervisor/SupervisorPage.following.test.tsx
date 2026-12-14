@@ -254,6 +254,50 @@ describe('SupervisorPage following and pausing', () => {
     expect(jump()).toBeNull();
   });
 
+  it('a delayed stop and delivery after Send now never override a later scroll choice', async () => {
+    const mock = await mount(undefined, { lifecycle: 'running' });
+    const user = userEvent.setup();
+    let acknowledge: (() => void) | undefined;
+    mock.api.interruptSupervisor.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          acknowledge = () =>
+            resolve({
+              result: 'interrupted',
+              state: supervisorState({ settings: CHOSEN, headSeq: 100, generation: 1 }),
+            });
+        }),
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: 'Message the supervisor' }),
+      'Priority{Enter}',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Send now' }));
+    await waitFor(() => expect(distance()).toBeLessThanOrEqual(0));
+
+    // The reader scrolls away while the stop is still on its way.
+    scrollToDistance(300);
+    const top = transcript().scrollTop;
+    await act(async () => acknowledge!());
+    act(() =>
+      mock.emitSupervisorEvent({
+        type: 'state',
+        ...ENVELOPE,
+        state: supervisorState({
+          settings: CHOSEN,
+          headSeq: 100,
+          generation: 1,
+          lifecycle: 'idle',
+          lastTurnOutcome: 'interrupted',
+        }),
+      }),
+    );
+    await waitFor(() => expect(mock.api.sendSupervisorMessage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(transcript()).getByText('Priority')).toBeInTheDocument());
+    expect(transcript().scrollTop).toBe(top);
+    expect(jump()).toBeVisible();
+  });
+
   it('a send that queues behind a running turn keeps the reader paused', async () => {
     await mount(undefined, { lifecycle: 'running' });
     const user = userEvent.setup();

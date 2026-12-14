@@ -238,15 +238,15 @@ body {
 }
 
 /*
- * The minimum window (400 CSS px, hidden list, macOS traffic-light
- * clearance): two compact lines. Navigation and the title keep the first
+ * A narrow work column (the 400 CSS px minimum window, or a docked list
+ * leaving 400 px of work beside it): two compact lines. Navigation and the title keep the first
  * line, so the title shortens only to the window, not to the commands; the
  * commands take the second, keeping "New feature" in words, the inbox count
  * and a short server name. The page's secondary text action collapses to an
  * icon button — its label stays in the accessibility tree (and as the
  * tooltip), so its name is unchanged.
  */
-@media (max-width: 520px) {
+@container workspace-content (max-width: 520px) {
   .toolbar {
     column-gap: var(--space-2);
     row-gap: 0;
@@ -292,6 +292,9 @@ body {
   display: flex;
   flex-direction: column;
   position: relative;
+  /* The toolbar fits its own width, not the window's: a docked list can
+   * leave it as narrow as the minimum window. */
+  container: workspace-content / inline-size;
 }
 
 /* Partial readiness: one compact surface between the toolbar and the pane,

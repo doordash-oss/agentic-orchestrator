@@ -315,9 +315,9 @@ limitations under the License.
   flex: 0 0 auto;
 }
 
-/* The minimum window: the page action collapses to its icon (app.css hides
- * the label), so it takes the icon buttons' square target. */
-@media (max-width: 520px) {
+/* A narrow work column: the page action collapses to its icon (app.css
+ * hides the label), so it takes the icon buttons' square target. */
+@container workspace-content (max-width: 520px) {
   .toolbar__page-action {
     width: var(--hit-target);
     height: var(--hit-target);

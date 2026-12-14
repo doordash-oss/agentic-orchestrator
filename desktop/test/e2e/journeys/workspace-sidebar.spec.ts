@@ -28,6 +28,7 @@ import {
   assertNoLeakedProcesses,
   closeApp,
   createFeatureViaForm,
+  evidenceShot,
   launchApp,
   persistAppLogs,
   setWindowSize,
@@ -102,7 +103,7 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     transcript.section('Create three features — they land together in Ready & past');
     const names = ['Sidebar Alpha', 'Sidebar Beta', 'Sidebar Gamma'];
     for (const name of names) {
-      // Wait for setup so every feature settles into the stable CodeReady
+      // Wait for setup so every feature settles into the stable resting
       // ("At rest") status before the next one is created — otherwise a
       // feature still mid-setup would transiently classify as Running.
       await createFeatureViaForm(handle, {
@@ -121,15 +122,15 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
       await expect(atRestGroup.getByRole('option', { name, exact: true })).toBeVisible();
       await expect(
         atRestGroup.getByRole('option', { name, exact: true }).locator('.sidebar__row-state'),
-      ).toHaveText('Code ready');
+      ).toHaveText('Created');
     }
-    transcript.step('three features created, all grouped under Ready & past as Code ready');
+    transcript.step('three features created, all grouped under Ready & past as Created');
 
     transcript.section('Pointer selection switches the mounted content');
     // The pinned Supervisor row + the three created features — no Overview.
     await expect(rows).toHaveCount(4);
     // The row's bare name only — at-rest rows also carry a status sub-line
-    // ("Code ready") in the same option, which a full textContent read
+    // ("Created") in the same option, which a full textContent read
     // would otherwise glue onto the name.
     const rowNames = await listbox.locator('.sidebar__row-name').allTextContents();
     // Visual/DOM order: the pinned Supervisor row, then the three features in
@@ -253,19 +254,78 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     await expect(handle.page.locator('nav.sidebar')).toBeVisible();
 
     transcript.section(
-      'Below ~700px the sidebar auto-collapses without touching the persisted setting',
+      'Below 700px the list becomes a drawer without touching the persisted setting',
     );
     await setWindowSize(handle, 640, 900);
     await expect(handle.page.locator('nav.sidebar')).toBeHidden();
     const narrowSettings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(narrowSettings.shell.sidebarCollapsed).toBe(false);
+    // The server control moves into the toolbar; nothing floats over the pane.
+    const toolbar = handle.page.locator('header.toolbar');
+    await expect(toolbar.getByRole('button', { name: /switch server$/ })).toBeVisible();
+
+    transcript.section('The drawer browses without opening, and Escape returns to the work');
+    const pageBefore = await handle.page
+      .locator('.content-pane > [aria-label]')
+      .first()
+      .getAttribute('aria-label');
+    const showList = handle.page.getByRole('button', { name: 'Show sidebar' });
+    await showList.click();
+    const drawer = handle.page.getByRole('dialog', { name: 'Feature list' });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('button', { name: 'Close feature list' })).toBeVisible();
+    await handle.page.keyboard.press('Home');
+    await expect(drawer.getByRole('option', { name: 'Supervisor' })).toBeFocused();
+    await handle.page.keyboard.press('ArrowDown');
+    await expect(drawer.getByRole('option', { name: firstName, exact: true })).toBeFocused();
+    await expect(handle.page.locator('.content-pane > [aria-label]').first()).toHaveAttribute(
+      'aria-label',
+      pageBefore ?? '',
+    );
+    await evidenceShot(handle, 'workspace-sidebar-drawer-640');
+    // Innermost first: the highlighted row's details, then the drawer.
+    for (let attempt = 0; attempt < 2 && (await drawer.isVisible()); attempt += 1) {
+      await handle.page.keyboard.press('Escape');
+    }
+    await expect(drawer).toBeHidden();
+    await expect(showList).toBeFocused();
+    expect((await handle.page.evaluate(() => window.agentico.getSettings())).shell).toMatchObject({
+      sidebarCollapsed: false,
+      sidebarWidth: 270,
+    });
+    transcript.step('drawer highlight moved without opening; Escape restored the toggle focus');
+
+    transcript.section('Enter in the drawer opens the row once and closes the drawer');
+    await showList.click();
+    await expect(drawer).toBeVisible();
+    await handle.page.keyboard.press('Home');
+    await handle.page.keyboard.press('ArrowDown');
+    await handle.page.keyboard.press('Enter');
+    await expect(drawer).toBeHidden();
+    await expect(handle.page.getByLabel(`Feature ${firstName}`)).toBeVisible({ timeout: 15_000 });
+    transcript.step(`Enter opened "${firstName}" and put the drawer away`);
 
     await setWindowSize(handle, 1440, 900);
     await expect(handle.page.locator('nav.sidebar')).toBeVisible();
     await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '270px');
-    transcript.step(
-      'narrow-viewport auto-collapse was purely visual and re-expanded above the breakpoint',
-    );
+    transcript.step('widening restored the docked list at the saved width');
+
+    transcript.section('At 700px a 350px preference docks at 300px and comes back on widening');
+    const dockDivider = handle.page.getByRole('separator', { name: 'Resize sidebar' });
+    await dockDivider.focus();
+    await dockDivider.press('Home');
+    for (let step = 0; step < 15; step += 1) await dockDivider.press('ArrowRight');
+    await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '350px');
+    await setWindowSize(handle, 700, 900);
+    await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '300px');
+    await expect(dockDivider).toHaveAttribute('aria-valuemax', '300');
+    await evidenceShot(handle, 'workspace-sidebar-dock-700');
+    await setWindowSize(handle, 1440, 900);
+    await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '350px');
+    expect(
+      (await handle.page.evaluate(() => window.agentico.getSettings())).shell.sidebarWidth,
+    ).toBe(350);
+    transcript.step('the 700px window fitted the list to 300px; widening restored 350px');
 
     persistAppLogs(handle, RUN_NAME);
     transcript.write(testInfo);

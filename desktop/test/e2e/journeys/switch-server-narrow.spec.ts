@@ -163,7 +163,7 @@ test('narrow window: the menu and palette "Switch Server…" routes open a usabl
     await expect(handle.page.locator('.sidebar')).toBeHidden();
     // The toolbar takes the same switcher control where it stays visible.
     const dockControl = handle.page
-      .getByRole('banner', { name: 'Workspace toolbar' })
+      .locator('header.toolbar')
       .getByRole('button', { name: 'alpha — switch server' });
     await expect(dockControl).toBeVisible();
     await expect(handle.page.getByRole('button', { name: 'alpha — switch server' })).toHaveCount(1);

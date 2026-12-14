@@ -36,6 +36,7 @@ import {
 } from '../test/agenticoMock';
 import { dispatchMediaChange, matchMediaState } from '../test/setup';
 import { WorkspaceShell } from './WorkspaceShell';
+import { SupervisorDraftsContext, SupervisorDraftsStore } from './supervisor/supervisorDrafts';
 
 vi.mock('monaco-editor', () => ({
   editor: {
@@ -1519,6 +1520,84 @@ describe('WorkspaceShell session history', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(lastPush().canGoForward).toBe(true));
     expect(lastPush().canGoBack).toBe(false);
+  });
+});
+
+describe('WorkspaceShell focus return', () => {
+  // The app keeps drafts above the shell, so they survive the pane's unmount.
+  function renderWithDrafts() {
+    return render(
+      <SupervisorDraftsContext.Provider value={new SupervisorDraftsStore()}>
+        <WorkspaceShell />
+      </SupervisorDraftsContext.Provider>,
+    );
+  }
+
+  async function composerWithRange(user: ReturnType<typeof userEvent.setup>) {
+    const composer = await waitFor(() => {
+      const element = document.getElementById('supervisor-composer') as HTMLTextAreaElement | null;
+      expect(element).not.toBeNull();
+      expect(element).toBeEnabled();
+      return element!;
+    });
+    await user.click(composer);
+    await user.type(composer, 'first line{Shift>}{Enter}{/Shift}second line');
+    composer.setSelectionRange(3, 15, 'backward');
+    fireEvent.keyUp(composer, { key: 'Shift' });
+    return composer;
+  }
+
+  function expectRange(composer: HTMLTextAreaElement) {
+    expect([composer.selectionStart, composer.selectionEnd, composer.selectionDirection]).toEqual([
+      3,
+      15,
+      'backward',
+    ]);
+  }
+
+  it('one Back after a pointer detour resumes editing at the same range', async () => {
+    installWaitingAndDoneMock();
+    const user = userEvent.setup();
+    renderWithDrafts();
+    await composerWithRange(user);
+
+    await user.click(screen.getByRole('option', { name: /Needs a decision/ }));
+    await screen.findByRole('region', { name: /Feature Needs a decision/ });
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+
+    await waitFor(() => {
+      const composer = document.getElementById('supervisor-composer') as HTMLTextAreaElement;
+      expect(composer).toHaveFocus();
+      expectRange(composer);
+    });
+    expect((document.getElementById('supervisor-composer') as HTMLTextAreaElement).value).toBe(
+      'first line\nsecond line',
+    );
+  });
+
+  it('keeps list focus while scanning, and Back from the scan resumes editing', async () => {
+    installWaitingAndDoneMock();
+    const user = userEvent.setup();
+    renderWithDrafts();
+    await composerWithRange(user);
+
+    // Tab out to the list and scan: the list keeps focus through the previews.
+    const supervisorRow = screen.getByRole('option', { name: 'Supervisor' });
+    supervisorRow.focus();
+    await user.keyboard('{ArrowDown}');
+    const waitingRow = screen.getByRole('option', { name: /Needs a decision/ });
+    expect(waitingRow).toHaveFocus();
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(waitingRow).toHaveFocus();
+
+    fireEvent.keyDown(waitingRow, { key: 'ArrowLeft', altKey: true });
+    await waitFor(() => {
+      const composer = document.getElementById('supervisor-composer') as HTMLTextAreaElement;
+      expect(composer).toHaveFocus();
+      expectRange(composer);
+    });
   });
 });
 

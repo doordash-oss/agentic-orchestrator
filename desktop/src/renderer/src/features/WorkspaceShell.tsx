@@ -140,6 +140,16 @@ import {
   type Destination,
 } from '../navigation/sessionNavigation';
 import { isMacPlatform } from '../../../shared/commands';
+import {
+  capturePaneFocus,
+  restorePaneFocus,
+  type PaneFocusSnapshot,
+} from '../navigation/paneFocus';
+
+/** The remembered-view slot holding a destination's last pane focus. */
+const PANE_FOCUS_SLOT = 'pane-focus';
+/** How long a restore waits for lazily loaded content before giving up (frames). */
+const PANE_FOCUS_RESTORE_FRAMES = 60;
 
 /**
  * The loaded list remembers which server it was read from, so a late result
@@ -359,6 +369,18 @@ export function WorkspaceShell({
   // reopen the popover on the remount.
   const clearSwitcherRoute = useCallback(() => setSwitcherRoute(null), []);
   const listRequestRef = useRef(0);
+  const contentPaneRef = useRef<HTMLDivElement | null>(null);
+  /** The server and destination the content pane shows, updated after each commit. */
+  const shownRef = useRef<{ serverKey: string; destination: Destination } | null>(null);
+  /** A Back/Forward step whose pane focus is still to be put back. */
+  const pendingRestoreRef = useRef<{
+    serverKey: string;
+    destination: Destination;
+    token: number;
+  } | null>(null);
+  // Bumped by every traversal: a newer step cancels an older step's restore.
+  const restoreTokenRef = useRef(0);
+  const cancelRestoreRef = useRef<() => void>(() => {});
   /**
    * Per server and feature, the latest list request issued when the feature
    * last became current. Only a list issued after that can prove the feature
@@ -709,6 +731,12 @@ export function WorkspaceShell({
       if (target === null) return;
       setHistoryNotice(null);
       markCurrentKnown();
+      restoreTokenRef.current += 1;
+      pendingRestoreRef.current = {
+        serverKey: scopeKey,
+        destination: target,
+        token: restoreTokenRef.current,
+      };
       reflectCurrent();
     },
     [markCurrentKnown, navigation, reflectCurrent, scopeKey],
@@ -1038,6 +1066,107 @@ export function WorkspaceShell({
 
   // The supervisor status store decides read-ness from the selected page:
   // the Supervisor page is "no feature selected" once the shell restored.
+  const shownDestination = destinationFromFeatureId(shell?.featureByServer[scopeKey] ?? null);
+  const shownFeatureId = destinationFeatureId(shownDestination);
+  useEffect(() => {
+    shownRef.current = {
+      serverKey: scopeKey,
+      destination: destinationFromFeatureId(shownFeatureId),
+    };
+  }, [scopeKey, shownFeatureId]);
+
+  /**
+   * Remembers the last meaningful focus in the content pane — element,
+   * selection endpoints and direction, internal scroll — as it happens, so a
+   * pointer, shortcut, overlay or unmount that takes focus away later can no
+   * longer replace it. Focus outside the pane (the list, the toolbar, an
+   * overlay) is never recorded.
+   */
+  useEffect(() => {
+    const record = (element: Element | null): void => {
+      const pane = contentPaneRef.current;
+      const shown = shownRef.current;
+      if (pane === null || shown === null) return;
+      const snapshot = capturePaneFocus(pane, element);
+      if (snapshot === null) return;
+      navigation.rememberView(shown.serverKey, shown.destination, PANE_FOCUS_SLOT, snapshot);
+    };
+    const onActive = (): void => record(document.activeElement);
+    const onFocusOut = (event: FocusEvent): void =>
+      record(event.target instanceof Element ? event.target : null);
+    const onScroll = (event: Event): void => {
+      if (event.target === document.activeElement) onActive();
+    };
+    document.addEventListener('focusin', onActive);
+    document.addEventListener('focusout', onFocusOut, true);
+    document.addEventListener('selectionchange', onActive);
+    document.addEventListener('keyup', onActive, true);
+    document.addEventListener('pointerup', onActive, true);
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('focusin', onActive);
+      document.removeEventListener('focusout', onFocusOut, true);
+      document.removeEventListener('selectionchange', onActive);
+      document.removeEventListener('keyup', onActive, true);
+      document.removeEventListener('pointerup', onActive, true);
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [navigation]);
+
+  /**
+   * After Back or Forward lands, puts the destination's remembered pane
+   * focus back once: content and geometry first, then focus without
+   * scrolling. It waits a bounded number of frames for lazy content, and
+   * gives up on user movement (a pointer or key), a newer step, a modal or
+   * unmount — it never steals focus afterwards. If the remembered element is
+   * gone and focus fell to nothing, the selected list row is the survivor.
+   */
+  useEffect(() => {
+    const pending = pendingRestoreRef.current;
+    if (pending === null) return;
+    if (pending.serverKey !== scopeKey) return;
+    if (destinationFeatureId(pending.destination) !== shownFeatureId) return;
+    pendingRestoreRef.current = null;
+    const snapshot = navigation.recallView(
+      pending.serverKey,
+      pending.destination,
+      PANE_FOCUS_SLOT,
+    ) as PaneFocusSnapshot | undefined;
+    cancelRestoreRef.current();
+    let frames = 0;
+    let handle = 0;
+    const finish = (): void => {
+      cancelAnimationFrame(handle);
+      window.removeEventListener('pointerdown', finish, true);
+      window.removeEventListener('keydown', finish, true);
+      cancelRestoreRef.current = () => {};
+    };
+    const attempt = (): void => {
+      if (pending.token !== restoreTokenRef.current || blockingModalOpen()) return finish();
+      const pane = contentPaneRef.current;
+      if (pane !== null && snapshot !== undefined) {
+        if (restorePaneFocus(pane, snapshot, { focus: true }) === 'restored') return finish();
+      }
+      frames += 1;
+      if (snapshot === undefined || frames > PANE_FOCUS_RESTORE_FRAMES) {
+        const active = document.activeElement;
+        if (active === null || active === document.body) {
+          const rowId =
+            shownFeatureId === null ? 'sidebar-supervisor' : `sidebar-row-${shownFeatureId}`;
+          document.getElementById(rowId)?.focus({ preventScroll: true });
+        }
+        return finish();
+      }
+      handle = requestAnimationFrame(attempt);
+    };
+    window.addEventListener('pointerdown', finish, true);
+    window.addEventListener('keydown', finish, true);
+    cancelRestoreRef.current = finish;
+    handle = requestAnimationFrame(attempt);
+  }, [navigation, navigationVersion, scopeKey, shownFeatureId]);
+
+  useEffect(() => () => cancelRestoreRef.current(), []);
+
   useReportSupervisorPageSelected(
     shell !== null && (shell.featureByServer[scopeKey] ?? null) === null,
   );
@@ -1383,6 +1512,7 @@ export function WorkspaceShell({
           </section>
         ) : null}
         <div
+          ref={contentPaneRef}
           className={
             selection.kind === 'feature'
               ? 'content-pane content-pane--flush'

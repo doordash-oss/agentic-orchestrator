@@ -50,6 +50,10 @@ import type {
   ThemeInfo,
   UpdateState,
   DiagnosticsSnapshot,
+  ModelCatalogue,
+  SessionHandoff,
+  SessionSupervisorDraft,
+  SettingsPaneId,
   SupervisorRecord,
   SupervisorState,
   SupervisorTranscriptPage,
@@ -968,20 +972,63 @@ const SUPERVISOR_STATE: SupervisorState = {
  * handoff can be captured in motion; `reject` keeps a send open until the
  * spec calls `window.__rejectSupervisorSend()`; `running` is the returning
  * conversation with a turn still working, so follow-ups queue.
+ *
+ * Directing-a-turn scenes (queue rows are seeded through the session
+ * handoff, see `captureSessionHandoff`): `holds` is a running turn whose
+ * queue carries a stop-failed, a task-review, a provider-held and a failed
+ * delivery row; `held-stopped` and `held-paused` are an idle conversation
+ * whose queue waits behind a stopped or restart-cut turn; `stress` is a
+ * running turn with twelve long queued rows; `pending-model` and
+ * `pending-harness` are running turns with a change waiting for the turn to
+ * end; `switch-failed` is a rolled-back harness switch; `background` is a
+ * running turn with background work; `context-high` is an idle conversation
+ * at 82 % context with a compaction notice.
  */
 type CaptureSupervisorScene =
-  'unset' | 'chosen' | 'returning' | 'running' | 'waiting' | 'sending' | 'reject';
+  | 'unset'
+  | 'chosen'
+  | 'returning'
+  | 'running'
+  | 'waiting'
+  | 'sending'
+  | 'reject'
+  | 'holds'
+  | 'held-stopped'
+  | 'held-paused'
+  | 'stress'
+  | 'pending-model'
+  | 'pending-harness'
+  | 'switch-failed'
+  | 'background'
+  | 'context-high';
+
+const CAPTURE_SUPERVISOR_SCENES: readonly CaptureSupervisorScene[] = [
+  'chosen',
+  'returning',
+  'running',
+  'waiting',
+  'sending',
+  'reject',
+  'holds',
+  'held-stopped',
+  'held-paused',
+  'stress',
+  'pending-model',
+  'pending-harness',
+  'switch-failed',
+  'background',
+  'context-high',
+];
 
 function captureSupervisorScene(): CaptureSupervisorScene {
   const value = new URLSearchParams(window.location.search).get('supervisor');
-  return value === 'chosen' ||
-    value === 'returning' ||
-    value === 'running' ||
-    value === 'waiting' ||
-    value === 'sending' ||
-    value === 'reject'
-    ? value
-    : 'unset';
+  return CAPTURE_SUPERVISOR_SCENES.find((scene) => scene === value) ?? 'unset';
+}
+
+/** `?catalogue=multi` adds a second and third harness so the chip offers "Switch to …". */
+function captureCatalogueVariant(): 'single' | 'multi' | 'long' {
+  const value = new URLSearchParams(window.location.search).get('catalogue');
+  return value === 'multi' || value === 'long' ? value : 'single';
 }
 
 const CAPTURE_SESSION_ID = '__supervisor__.supervisor-conversation-1.1';
@@ -1070,40 +1117,257 @@ function captureSupervisorState(): SupervisorState {
       headSeq: 2,
     };
   }
+  const active: SupervisorState = {
+    ...chosen,
+    generation: 1,
+    sessionId: CAPTURE_SESSION_ID,
+    lifecycle: 'running',
+    lastTurnOutcome: 'completed',
+    headSeq: RETURNING_RECORDS.length,
+  };
+  if (scene === 'holds' || scene === 'stress') return active;
+  if (scene === 'held-stopped' || scene === 'held-paused') {
+    return {
+      ...active,
+      lifecycle: 'idle',
+      lastTurnOutcome: 'interrupted',
+      interruptedBy: scene === 'held-paused' ? 'shutdown' : 'user',
+    };
+  }
+  if (scene === 'pending-model') {
+    return {
+      ...active,
+      pendingChange: {
+        requestId: 'capture-change-1',
+        kind: 'model',
+        target: { harness: 'demo', model: 'demo:planner', effort: 'medium' },
+        requestedAt: '2026-10-08T13:59:00Z',
+      },
+    };
+  }
+  if (scene === 'pending-harness') {
+    return {
+      ...active,
+      pendingChange: {
+        requestId: 'capture-change-2',
+        kind: 'harness',
+        target: { harness: 'codex', model: 'gpt-5-codex', effort: '' },
+        requestedAt: '2026-10-08T13:59:00Z',
+      },
+    };
+  }
+  if (scene === 'switch-failed') {
+    return {
+      ...active,
+      lifecycle: 'failed',
+      lastTurnOutcome: 'failed',
+      effectiveModel: '',
+      failure: {
+        ...CAPTURE_SEND_REJECTION,
+        attemptedSettings: { harness: 'codex', model: 'gpt-5-codex', effort: '' },
+      },
+    };
+  }
+  if (scene === 'background') {
+    return {
+      ...active,
+      backgroundTasks: [
+        captureBackgroundTask('task-1', 'Watch CI on Sidebar density', 'running', 'task'),
+        captureBackgroundTask('task-2', 'Nightly release-notes digest', 'watching', 'scheduled'),
+      ],
+    };
+  }
+  if (scene === 'context-high') {
+    return {
+      ...active,
+      lifecycle: 'idle',
+      contextUsage: { percent: 82, usedTokens: 164_000, windowTokens: 200_000 },
+      headSeq: RETURNING_RECORDS.length + 1,
+    };
+  }
   return chosen;
+}
+
+function captureBackgroundTask(
+  id: string,
+  title: string,
+  state: 'running' | 'watching',
+  kind: 'task' | 'scheduled',
+): NonNullable<SupervisorState['backgroundTasks']>[number] {
+  return {
+    id,
+    providerId: `provider-${id}`,
+    generation: 1,
+    kind,
+    title,
+    state,
+    schedule: kind === 'scheduled' ? 'Every day at 02:00' : '',
+    detail: state === 'running' ? 'Polling the lint job' : 'Next run tonight',
+    startedAt: '2026-10-08T13:40:00Z',
+    updatedAt: '2026-10-08T13:59:00Z',
+    expiresAt: '',
+  };
+}
+
+const EMPTY_CAPTURE_ITEMS = {
+  images: [],
+  attachments: [],
+  imageUploads: [],
+  attachmentUploads: [],
+};
+
+function captureQueued(
+  id: string,
+  text: string,
+  extra: Partial<SessionSupervisorDraft['queue'][number]> = {},
+): SessionSupervisorDraft['queue'][number] {
+  return { id, text, items: EMPTY_CAPTURE_ITEMS, errorReference: null, ...extra };
+}
+
+const CAPTURE_DELIVERY_FAILURE = {
+  code: 'supervisor_send_failed',
+  class: 'blocking',
+  title: 'Message not delivered',
+  summary: 'The supervisor refused this message. Edit it or send it again.',
+} as const;
+
+function captureQueue(scene: CaptureSupervisorScene): SessionSupervisorDraft['queue'] {
+  if (scene === 'holds') {
+    return [
+      captureQueued('q-stop', 'Stop and summarize what you have so far', {
+        hold: {
+          reason: 'stop-failed',
+          detail: 'The supervisor did not answer the stop request in time.',
+        },
+      }),
+      captureQueued('q-task', 'Ask to stop: Watch CI on Sidebar density', {
+        hold: { reason: 'task-review' },
+      }),
+      captureQueued('q-provider', 'Re-run the release notes draft with the new tone', {
+        destination: 'claude',
+      }),
+      captureQueued('q-failed', 'Open a follow-up for the lint fix', {
+        failure: CAPTURE_DELIVERY_FAILURE,
+      }),
+    ];
+  }
+  if (scene === 'held-stopped' || scene === 'held-paused') {
+    return [
+      captureQueued('q-1', 'Then rerun the lint step on Sidebar density'),
+      captureQueued('q-2', 'Summarize what changed for the release notes'),
+    ];
+  }
+  if (scene === 'stress') {
+    return Array.from({ length: 12 }, (_unused, index) =>
+      captureQueued(
+        `q-${String(index + 1)}`,
+        index % 3 === 0
+          ? `Follow-up ${String(index + 1)}: compare the release-notes-delivery-plan-for-the-sidebar-density-and-supervisor-direct-redesign-branches and list every unresolved reviewer comment with its file\nSecond line of the message`
+          : `Follow-up ${String(index + 1)}: rerun the lint step and report back`,
+      ),
+    );
+  }
+  return [];
+}
+
+/**
+ * The session handoff a reload would restore: the Supervisor queue the
+ * directing-a-turn scenes start with. Null for every other scene.
+ */
+export function captureSessionHandoff(): SessionHandoff | null {
+  const queue = captureQueue(captureSupervisorScene());
+  // `?draft=images` restores a five-line draft with four images;
+  // `?draft=long` a long multi-line draft.
+  const draft = new URLSearchParams(window.location.search).get('draft');
+  const text =
+    draft === 'images'
+      ? 'Before the next turn:\n- rerun lint on Sidebar density\n- attach the failing screenshots\n- compare with the release notes plan\n- then summarize in three bullets'
+      : draft === 'long'
+        ? Array.from(
+            { length: 9 },
+            (_unused, index) =>
+              `Line ${String(index + 1)}: compare the release-notes-delivery-plan-for-the-sidebar-density-and-supervisor-direct-redesign-branches before answering`,
+          ).join('\n')
+        : '';
+  const items =
+    draft === 'images'
+      ? {
+          ...EMPTY_CAPTURE_ITEMS,
+          images: [1, 2, 3, 4].map((n) => `/tmp/capture/lint-failure-${String(n)}.png`),
+        }
+      : EMPTY_CAPTURE_ITEMS;
+  if (queue.length === 0 && text === '') return null;
+  return {
+    generation: 1,
+    servers: [],
+    drafts: {
+      supervisor: [
+        {
+          serverKey: SERVER_KEY,
+          conversationId: SUPERVISOR_STATE.conversationId,
+          text,
+          errorReference: null,
+          items,
+          queue,
+          inFlight: null,
+          orphaned: [],
+          failure: null,
+          alternate: null,
+          handoffConversation: SUPERVISOR_STATE.conversationId,
+        },
+      ],
+      attention: [],
+      creation: [],
+    },
+  };
 }
 
 function captureSupervisorTranscript(): SupervisorTranscriptPage {
   const scene = captureSupervisorScene();
   const items =
-    scene === 'returning' || scene === 'running'
-      ? RETURNING_RECORDS
-      : scene === 'waiting'
-        ? [
-            captureRecord(1, 'user', 'Run the fast suite before I hand this off.'),
-            captureRecord(2, 'assistant', '', {
-              kind: 'permission',
-              visibility: 'display_only',
-              messages: [
-                {
-                  index: 2,
-                  role: 'system',
-                  type: 'control_request',
-                  tool: 'Bash',
-                  status: 'pending',
-                  redacted: true,
+    scene === 'context-high'
+      ? [
+          ...RETURNING_RECORDS,
+          captureRecord(RETURNING_RECORDS.length + 1, 'assistant', '', {
+            kind: 'marker',
+            visibility: 'display_only',
+            messages: [],
+            marker: {
+              marker: 'compacted',
+              text: '',
+              summary:
+                'Earlier turns covered the review queue and the Sidebar density lint failure.',
+            },
+          }),
+        ]
+      : !['unset', 'chosen', 'waiting', 'sending', 'reject'].includes(scene)
+        ? RETURNING_RECORDS
+        : scene === 'waiting'
+          ? [
+              captureRecord(1, 'user', 'Run the fast suite before I hand this off.'),
+              captureRecord(2, 'assistant', '', {
+                kind: 'permission',
+                visibility: 'display_only',
+                messages: [
+                  {
+                    index: 2,
+                    role: 'system',
+                    type: 'control_request',
+                    tool: 'Bash',
+                    status: 'pending',
+                    redacted: true,
+                  },
+                ],
+                request: {
+                  requestId: CAPTURE_PERMISSION.id,
+                  toolName: 'Bash',
+                  stage: 'requested',
+                  outcome: 'pending',
+                  summary: 'make test-fast',
                 },
-              ],
-              request: {
-                requestId: CAPTURE_PERMISSION.id,
-                toolName: 'Bash',
-                stage: 'requested',
-                outcome: 'pending',
-                summary: 'make test-fast',
-              },
-            }),
-          ]
-        : [];
+              }),
+            ]
+          : [];
   const lastSeq = items.at(-1)?.seq ?? 0;
   return {
     conversationId: SUPERVISOR_STATE.conversationId,
@@ -1136,6 +1400,64 @@ function captureSendSupervisorMessage(): Promise<never> {
   return Promise.reject(new Error('unavailable in screenshot capture'));
 }
 
+/** `?pane=` opens the Settings scene on that pane. */
+function captureSettingsPane(): { pane?: SettingsPaneId } {
+  const pane = new URLSearchParams(window.location.search).get('pane');
+  return pane === null ? {} : { pane: pane as SettingsPaneId };
+}
+
+/**
+ * The model catalogue: the demo harness alone, or (`?catalogue=multi`) with
+ * Claude and Codex beside it, or (`?catalogue=long`) with long display names.
+ */
+function captureModelCatalogue(): ModelCatalogue {
+  const variant = captureCatalogueVariant();
+  const long = variant === 'long';
+  const demo = [
+    {
+      id: 'demo:planner',
+      displayName: long ? 'Demo Planner Extended Context Preview 2026-10' : 'Demo Planner',
+      effortCapabilities: ['low', 'medium', 'high'] as const,
+    },
+    {
+      id: 'demo:builder',
+      displayName: long
+        ? 'Demo Builder Extended Context Experimental Preview 2026-10'
+        : 'Demo Builder',
+      effortCapabilities: ['low', 'medium', 'high', 'max'] as const,
+    },
+  ];
+  if (variant === 'single' || variant === 'long') {
+    return {
+      providerOrder: ['demo'],
+      providerModels: {
+        demo: demo.map((model) => ({
+          ...model,
+          effortCapabilities: [...model.effortCapabilities],
+        })),
+      },
+      phaseDefaults: { planning: 'demo:planner' },
+      phaseProviderModels: { chat: { demo: ['demo:planner', 'demo:builder'] } },
+    };
+  }
+  return {
+    providerOrder: ['demo', 'claude', 'codex'],
+    providerModels: {
+      demo: demo.map((model) => ({ ...model, effortCapabilities: [...model.effortCapabilities] })),
+      claude: [{ id: 'claude-sonnet', displayName: 'Claude Sonnet' }],
+      codex: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex' }],
+    },
+    phaseDefaults: { planning: 'demo:planner' },
+    phaseProviderModels: {
+      chat: {
+        demo: ['demo:planner', 'demo:builder'],
+        claude: ['claude-sonnet'],
+        codex: ['gpt-5-codex'],
+      },
+    },
+  };
+}
+
 function makeMockApi(
   scene: string,
   listeners: Set<(event: AppEvent) => void>,
@@ -1149,7 +1471,7 @@ function makeMockApi(
   let currentSettings: Settings = {
     ...defaultSettings(),
     theme: requestedTheme,
-    settingsWindow: defaultSettingsWindowPrefs(),
+    settingsWindow: { ...defaultSettingsWindowPrefs(), ...captureSettingsPane() },
     shell: {
       // Overview lanes open on Overview; every other scene restores the demo
       // feature, as the app does for the last-selected feature.
@@ -1425,26 +1747,7 @@ function makeMockApi(
         automaticReviewEnabled: true,
       }),
     updateWorkspaceDefaults: () => Promise.reject(new Error('unused')),
-    getModelCatalogue: () =>
-      Promise.resolve({
-        providerOrder: ['demo'],
-        providerModels: {
-          demo: [
-            {
-              id: 'demo:planner',
-              displayName: 'Demo Planner',
-              effortCapabilities: ['low', 'medium', 'high'],
-            },
-            {
-              id: 'demo:builder',
-              displayName: 'Demo Builder',
-              effortCapabilities: ['low', 'medium', 'high', 'max'],
-            },
-          ],
-        },
-        phaseDefaults: { planning: 'demo:planner' },
-        phaseProviderModels: { chat: { demo: ['demo:planner', 'demo:builder'] } },
-      }),
+    getModelCatalogue: () => Promise.resolve(captureModelCatalogue()),
     refreshProviderModels: () =>
       Promise.resolve({
         readiness: READY_SNAPSHOT,
@@ -1747,7 +2050,7 @@ function makeMockApi(
         },
       }),
     publishUiState: () => Promise.resolve({ accepted: true }),
-    getSessionHandoff: () => Promise.resolve({ handoff: null }),
+    getSessionHandoff: () => Promise.resolve({ handoff: captureSessionHandoff() }),
     replaceSessionHandoff: () => Promise.resolve({ accepted: true }),
     preflightCompletion: () => {
       if (scene === 'aftercare-unpublished') {

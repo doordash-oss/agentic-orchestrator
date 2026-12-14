@@ -27,7 +27,17 @@ import '../../../src/renderer/src/styles/conversation-reading.css';
 import '../../../src/renderer/src/styles/phase-handoff.css';
 import '../../../src/renderer/src/styles/supervisor-direct.css';
 
-import { installMockApi, CYCLES_FEATURE_SNAPSHOT, FEATURE_QUESTION_ITEM } from './mock-api';
+import {
+  installMockApi,
+  captureSessionHandoff,
+  CYCLES_FEATURE_SNAPSHOT,
+  FEATURE_QUESTION_ITEM,
+} from './mock-api';
+import SettingsWindow from '../../../src/renderer/src/SettingsWindow';
+import {
+  SupervisorDraftsContext,
+  SupervisorDraftsStore,
+} from '../../../src/renderer/src/features/supervisor/supervisorDrafts';
 import { CurrentRunInspection } from '../../../src/renderer/src/features/CurrentRunInspection';
 import { WorkspaceShell } from '../../../src/renderer/src/features/WorkspaceShell';
 import { SidebarChromeControls } from '../../../src/renderer/src/features/SidebarChromeControls';
@@ -545,7 +555,22 @@ function FeatureQuestionScene(): React.ReactElement {
   );
 }
 
+/**
+ * The app-session Supervisor drafts store, seeded from the mock's session
+ * handoff as App seeds it after a reload, so queue scenes start with rows.
+ */
+function useCaptureSupervisorDrafts(): SupervisorDraftsStore {
+  const store = React.useRef<SupervisorDraftsStore | null>(null);
+  if (store.current === null) {
+    store.current = new SupervisorDraftsStore();
+    const handoff = captureSessionHandoff();
+    if (handoff?.drafts !== undefined) store.current.importHandoff(handoff.drafts.supervisor);
+  }
+  return store.current;
+}
+
 function OverviewLanesScene(): React.ReactElement {
+  const supervisorDrafts = useCaptureSupervisorDrafts();
   const attentionItems: AttentionItem[] = [
     {
       kind: 'permission',
@@ -560,17 +585,19 @@ function OverviewLanesScene(): React.ReactElement {
     },
   ];
   return (
-    <div className="app-frame" style={{ height: '100vh' }}>
-      <header className="toolbar">
-        <div className="toolbar__title">
-          <p className="toolbar__title-name">Agentico</p>
-        </div>
-      </header>
-      <WorkspaceShell
-        attentionItems={attentionItems}
-        refreshAttention={async () => attentionItems}
-      />
-    </div>
+    <SupervisorDraftsContext.Provider value={supervisorDrafts}>
+      <div className="app-frame" style={{ height: '100vh' }}>
+        <header className="toolbar">
+          <div className="toolbar__title">
+            <p className="toolbar__title-name">Agentico</p>
+          </div>
+        </header>
+        <WorkspaceShell
+          attentionItems={attentionItems}
+          refreshAttention={async () => attentionItems}
+        />
+      </div>
+    </SupervisorDraftsContext.Provider>
   );
 }
 
@@ -604,6 +631,9 @@ function CaptureApp() {
   }
   if (scene === 'feature-question') {
     return <FeatureQuestionScene />;
+  }
+  if (scene === 'settings') {
+    return <SettingsWindow />;
   }
   return <div>Unknown scene: {scene}</div>;
 }

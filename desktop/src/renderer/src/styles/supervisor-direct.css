@@ -22,6 +22,53 @@ limitations under the License.
  * appears only where Supervisor waits on the person, always with words.
  */
 
+/* --- the dock in a short window ------------------------------------------ */
+
+/* The composer never leaves the window: when the dock outgrows it, the
+ * transcript gives up its room first and then the queue's list scrolls
+ * inside a smaller bound (one slip at least) instead of pushing the draft
+ * and its controls below the edge. */
+.supervisor-page__dock {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.supervisor-page__dock > * {
+  flex: none;
+  min-width: 0;
+}
+
+.supervisor-page__dock > .supervisor-queue {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.supervisor-queue > :not(.supervisor-queue__list) {
+  flex: none;
+}
+
+.supervisor-queue > .supervisor-queue__list {
+  flex: 0 1 auto;
+  min-height: 40px;
+}
+
+/* --- the pending change tray --------------------------------------------- */
+
+/* Stop turn & apply and Cancel are real targets, not inline links. */
+.supervisor-pending-tray button {
+  min-height: var(--hit-target-min);
+  border-radius: var(--bench-radius-control);
+  padding: 0 var(--space-2);
+}
+
+.supervisor-pending-tray button:hover {
+  background: var(--control-hover-fill);
+}
+
 /* --- the queue's header -------------------------------------------------- */
 
 /* Total first, then the Send now warning, then the release and the toggle,
@@ -98,7 +145,7 @@ limitations under the License.
   gap: 6px;
   min-height: var(--hit-target);
   border: var(--bench-hairline-width) solid
-    color-mix(in srgb, var(--attention) 55%, var(--hairline));
+    color-mix(in srgb, var(--attention) 70%, var(--hairline));
   border-radius: 999px;
   background: transparent;
   padding: 0 var(--space-3);
@@ -155,11 +202,13 @@ limitations under the License.
   font: var(--type-meta);
 }
 
-@media (max-width: 520px) {
+@container workspace-content (max-width: 520px) {
   .supervisor-composer__footer .supervisor-composer__decision {
     order: 1;
   }
+}
 
+@media (max-width: 520px) {
   /* The total and its toggle keep the first line; the warning wraps under. */
   .supervisor-queue__hint {
     order: 1;
@@ -172,6 +221,54 @@ limitations under the License.
 @media (max-height: 560px) {
   .supervisor-queue__list {
     max-height: 40px;
+  }
+
+  /* The transcript's breathing room goes before the composer's rows do. */
+  .supervisor-page__transcript {
+    padding-block: var(--space-2);
+  }
+
+  /* A long draft scrolls inside four lines rather than pushing its
+   * controls out of a short window. */
+  .supervisor-composer .form-field__input--multiline {
+    max-height: 96px;
+  }
+}
+
+/* Very short windows (a 1080 × 720 window at 200 % zoom): the dock's top
+ * padding and the header's Send now sentence give way so the total and the
+ * toggle stay on one line. The sentence stays the Send now description for
+ * assistive technology. The queue clips rather than painting over the
+ * composer when even that does not fit. */
+@media (max-height: 420px) {
+  .supervisor-page__dock {
+    padding-top: var(--space-2);
+  }
+
+  .supervisor-page__transcript {
+    padding-block: var(--space-1);
+  }
+
+  .supervisor-page__dock > .supervisor-queue {
+    overflow: hidden;
+  }
+
+  .supervisor-queue > .supervisor-queue__list {
+    min-height: 24px;
+  }
+
+  /* An empty draft starts at one line here; it still grows as it fills. */
+  .supervisor-composer .form-field__input--multiline {
+    min-height: 32px;
+  }
+
+  .supervisor-queue__hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 

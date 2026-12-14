@@ -13286,11 +13286,12 @@ body {
 }
 
 /*
- * Narrow windows: the chip, context ring and Send/Stop keep the first row,
- * and the live status (with any staged-uploads notice) wraps onto its own
- * row beneath, so a long status never competes with Stop for width.
+ * Narrow content (a narrow window, or a docked sidebar beside a medium one):
+ * the chip, context ring and Send/Stop keep the first row, and the live
+ * status (with any staged-uploads notice) wraps onto its own row beneath, so
+ * a long status never competes with Stop for width.
  */
-@media (max-width: 520px) {
+@container workspace-content (max-width: 520px) {
   .supervisor-composer__footer {
     flex-wrap: wrap;
     row-gap: var(--space-1);

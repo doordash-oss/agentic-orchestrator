@@ -66,6 +66,10 @@ export const SUPERVISOR_COPY = {
   retryNeedsText: 'Type a message to retry.',
   dismiss: 'Dismiss',
   loadingEarlier: 'Loading earlier messages…',
+  loadingHistory: 'Loading the conversation…',
+  historyStale: 'Showing the last loaded messages. Newer ones could not be loaded.',
+  historyBlocksSend:
+    "Sending is paused until this conversation's history loads. Retry above to continue.",
   earlierFailed: "Couldn't load earlier messages",
   interruptedFooter: 'Interrupted',
   interruptedMarker: 'Interrupted before restart',

@@ -32,7 +32,7 @@ import { describe, expect, it } from 'vitest';
  * are exempt, since they degrade to a real value.
  */
 
-const STYLESHEETS = ['./tokens.css', './app.css'] as const;
+const STYLESHEETS = ['./tokens.css', './app.css', './supervisor-welcome.css'] as const;
 
 function read(relative: string): string {
   return readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8');

@@ -94,15 +94,31 @@ describe('useConnectionState', () => {
 describe('useSystemAccentMirror', () => {
   afterEach(() => {
     document.documentElement.style.removeProperty('--accent');
+    document.documentElement.style.removeProperty('--accent-ink');
   });
 
-  it('mirrors a published accent event onto the root custom property', () => {
+  it('mirrors a readable accent with its readable foreground', () => {
     const mock = installAgenticoMock();
-    renderHook(() => useSystemAccentMirror());
+    renderHook(() => useSystemAccentMirror('light'));
 
-    mock.emitAppEvent({ type: 'accent', color: '#3d7dff' });
+    act(() => mock.emitAppEvent({ type: 'accent', color: '#0a5ad6' }));
 
-    expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#3d7dff');
+    const root = document.documentElement.style;
+    expect(root.getPropertyValue('--accent')).toBe('#0a5ad6');
+    expect(root.getPropertyValue('--accent-ink')).toBe('#ffffff');
+  });
+
+  it('falls back to the theme action color when the accent fails contrast', () => {
+    const mock = installAgenticoMock();
+    const { rerender } = renderHook(({ theme }) => useSystemAccentMirror(theme), {
+      initialProps: { theme: 'light' as 'light' | 'dark' },
+    });
+    act(() => mock.emitAppEvent({ type: 'accent', color: '#0a5ad6' }));
+    // The same blue is too dark to separate from the ink canvas.
+    rerender({ theme: 'dark' });
+    const root = document.documentElement.style;
+    expect(root.getPropertyValue('--accent')).toBe('');
+    expect(root.getPropertyValue('--accent-ink')).toBe('');
   });
 });
 

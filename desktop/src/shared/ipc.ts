@@ -3663,7 +3663,9 @@ export function defaultNotificationPrefs(): NotificationPrefs {
  * Shell presentation preferences ONLY: which feature is active per server and
  * whether the sidebar is collapsed. `featureByServer` maps the connected
  * server's identity key (the known-servers key) to the active feature id, so
- * switching servers restores each server's own selection. The map is ordered
+ * switching servers restores each server's own selection. It is session
+ * state: the main process holds it for the life of the app process and never
+ * writes it to disk, so a fresh launch opens on Supervisor. The map is ordered
  * most-recent-first and bounded to MAX_KNOWN_SERVERS entries — the same LRU
  * discipline as the known-servers list — via applyShellPatch. The active id
  * is strictly identity — feature state, setup progress, and any other

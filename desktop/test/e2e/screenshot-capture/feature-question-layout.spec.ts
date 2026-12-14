@@ -73,8 +73,9 @@ for (const theme of ['light', 'dark'] as const) {
     );
     expect(selectedGround).not.toBe(unselectedGround);
     expect(selectedGround).not.toBe('rgba(0, 0, 0, 0)');
+    // The readable ink for the theme's cobalt: white on paper, dark ink on ink.
     expect(await selectedCard.evaluate((card) => getComputedStyle(card).color)).toBe(
-      'rgb(255, 255, 255)',
+      theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(17, 23, 34)',
     );
 
     // The choice previews as your drafted reply and arms Send.

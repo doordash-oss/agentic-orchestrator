@@ -26,6 +26,7 @@ limitations under the License.
   --space-4: 16px;
   --space-5: 24px;
   --space-6: 32px;
+  --space-7: 48px;
 
   --radius: 6px;
   /* Focus rides the Bench accent — the system accent on macOS — so the ring
@@ -52,46 +53,63 @@ limitations under the License.
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --material: rgb(38 41 48 / 72%);
-  --material-edge: rgb(255 255 255 / 8%);
-  --content: #1c1e22;
-  --raised: #22252a;
-  --hairline: #32363c;
-  --text: #e9ebef;
-  --muted: #8e949e;
-  --faint: #62676f;
-  --accent: #3d7dff; /* static fallback; overridden dynamically on macOS */
-  --attention: #e8a33d;
-  --ok: #4fb477;
-  --bad: #e5665c;
+  /* Ink canvas. The named roles follow the design palette: --content is the
+   * canvas, --material the sidebar and subdued fields, --raised inputs,
+   * sheets and menus, --selected the selected row, --boundary an essential
+   * control edge (3:1) and --hairline a decorative rule only. */
+  --material: rgb(25 31 45 / 78%);
+  --material-edge: rgb(242 245 252 / 8%);
+  --content: #111722;
+  --raised: #20293b;
+  --selected: #233353;
+  --hairline: #2a3449;
+  --boundary: #7487a6;
+  --text: #f2f5fc;
+  --muted: #adbbd2;
+  --faint: #7d8ba3;
+  /* Cobalt: the brand path and the default action, independent of the
+   * system interaction accent below. Dark ink reads on dark-theme cobalt. */
+  --brand: #91b4ff;
+  --brand-ink: #111722;
+  --accent: #91b4ff; /* static fallback; overridden dynamically on macOS */
+  --accent-ink: #111722;
+  --attention: #f5bc64;
+  --ok: #66d7ac;
+  --bad: #ff909b;
   --shadow: 0 22px 70px rgb(0 0 0 / 55%), 0 0 0 0.5px rgb(255 255 255 / 9%);
   --sheet-shadow: 0 30px 80px rgb(0 0 0 / 62%);
 }
 :root[data-platform='linux'][data-theme='dark'] {
-  --material: rgb(38 41 48);
-  --material-edge: rgb(46 48 52);
+  --material: #191f2d;
+  --material-edge: #232b3c;
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --material: rgb(246 246 248 / 76%);
-  --material-edge: rgb(0 0 0 / 7%);
-  --content: #ffffff;
-  --raised: #f6f6f8;
-  --hairline: #dedfe3;
-  --text: #1b1d21;
-  --muted: #6b7078;
-  --faint: #9aa0a8;
-  --accent: #0a63ec;
-  --attention: #8a5200;
-  --ok: #1e7a4a;
-  --bad: #c0392f;
+  /* Paper canvas; the same roles as the ink set above. */
+  --material: rgb(236 240 246 / 80%);
+  --material-edge: rgb(22 32 56 / 8%);
+  --content: #f9fafc;
+  --raised: #ffffff;
+  --selected: #e1eaff;
+  --hairline: #dce2ec;
+  --boundary: #738198;
+  --text: #162038;
+  --muted: #4c5b73;
+  --faint: #6f7c91;
+  --brand: #234fc7;
+  --brand-ink: #ffffff;
+  --accent: #234fc7;
+  --accent-ink: #ffffff;
+  --attention: #875000;
+  --ok: #136549;
+  --bad: #a22d43;
   --shadow: 0 22px 70px rgb(20 26 40 / 28%), 0 0 0 0.5px rgb(0 0 0 / 10%);
   --sheet-shadow: 0 30px 80px rgb(20 26 40 / 34%);
 }
 :root[data-platform='linux'][data-theme='light'] {
-  --material: rgb(246 246 248);
-  --material-edge: rgb(237 237 237);
+  --material: #ecf0f6;
+  --material-edge: #dfe5ee;
 }
 
 :root {
@@ -99,8 +117,8 @@ limitations under the License.
    * concentric so a control nested in a card nested in a sheet reads as one
    * continuous corner. */
   --bench-radius-control: 6px;
-  --bench-radius-card: 8px;
-  --bench-radius-window: 11px;
+  --bench-radius-card: 10px;
+  --bench-radius-window: 14px;
 
   /* Hairline width: 0.5px is the true retina hairline, but it can vanish on
    * some HiDPI configurations when unqualified — gate it on a min-resolution
@@ -111,7 +129,18 @@ limitations under the License.
    * carry the intent and Georgia/Menlo are the accepted non-Apple fallback. */
   --bench-font-text: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   --bench-font-serif: ui-serif, 'New York', Georgia, serif;
-  --bench-font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --bench-font-mono: ui-monospace, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
+  /* The greeting's restrained humanist face: Avenir Next Demi Bold on macOS,
+   * Cantarell Bold where installed on Linux, the system sans otherwise. All
+   * local — no network fonts. */
+  --font-greeting:
+    'Avenir Next', Cantarell, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-greeting-weight: 600;
+}
+
+:root[data-platform='linux'] {
+  /* Cantarell has no Demi Bold; its Bold carries the same presence. */
+  --font-greeting-weight: 700;
 }
 
 @media (min-resolution: 2dppx) {

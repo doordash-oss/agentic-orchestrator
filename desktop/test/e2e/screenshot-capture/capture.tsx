@@ -19,6 +19,7 @@ import { createRoot } from 'react-dom/client';
 
 import '../../../src/renderer/src/styles/tokens.css';
 import '../../../src/renderer/src/styles/app.css';
+import '../../../src/renderer/src/styles/supervisor-welcome.css';
 
 import { installMockApi, CYCLES_FEATURE_SNAPSHOT, FEATURE_QUESTION_ITEM } from './mock-api';
 import { CurrentRunInspection } from '../../../src/renderer/src/features/CurrentRunInspection';

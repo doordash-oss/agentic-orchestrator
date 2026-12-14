@@ -34,10 +34,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Keyboard focus is always visible: signal ring with offset. */
+/* Keyboard focus is always visible: a 2px ring held 2px off the control,
+ * the gap backed with the canvas so the ring reads on any fill beneath. */
 :focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--content);
 }
 
 #root,
@@ -293,7 +295,7 @@ body {
   border: none;
   border-radius: var(--bench-radius-control);
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font: 600 12px var(--bench-font-text);
   cursor: pointer;
 }
@@ -464,7 +466,7 @@ body {
 .update-popover__action--primary {
   background: var(--accent);
   box-shadow: none;
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .update-popover__action--primary:hover:not(:disabled) {
@@ -2450,7 +2452,7 @@ body {
   border-radius: var(--bench-radius-control);
   padding: 5px var(--space-3);
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font: 600 12px var(--bench-font-text);
   cursor: pointer;
 }
@@ -3818,7 +3820,7 @@ body {
   border-color: transparent;
   box-shadow: none;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .question-turn .attention-option__label {
@@ -3851,7 +3853,7 @@ body {
 .question-turn .attention-question .attention-option[data-selected] .attention-option__number {
   border-color: transparent;
   background: rgb(255 255 255 / 24%);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .question-turn .attention-option__recommended {
@@ -3867,7 +3869,7 @@ body {
 
 .question-turn .attention-option[data-selected] .attention-option__recommended {
   background: rgb(255 255 255 / 24%);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .question-turn .attention-question .attention-option--other {
@@ -3960,7 +3962,7 @@ body {
   border-radius: var(--bench-radius-control);
   padding: 6px var(--space-3);
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font: 600 12px var(--bench-font-text);
 }
 
@@ -4903,7 +4905,7 @@ body {
 }
 
 .sidebar__row[aria-selected='true'] .sidebar__row-name {
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .sidebar__row[aria-selected='true'] .sidebar__row-subline {
@@ -8306,7 +8308,7 @@ body {
  * selected row keeps its contrast against every accent the OS can hand us. */
 .settings-window__pane-row[data-selected='true'] {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .settings-window__pane-glyph {
@@ -9780,7 +9782,7 @@ body {
 
 .repo-instrument__open-publish:hover {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 /* The row card sits below the repository's own meta row. */
@@ -13790,43 +13792,16 @@ body {
   scroll-behavior: auto;
 }
 
-/* The welcome before the first message: the monogram beside a serif
- * greeting with one short line underneath, centred in the empty column. */
-.supervisor-page__welcome {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  margin: auto 0;
-  padding: var(--space-5) 0;
-  text-align: center;
-}
-
-.supervisor-page__welcome-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.supervisor-page__welcome-mark {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  color: var(--text);
-}
-
-.supervisor-page__welcome-greeting {
-  margin: 0;
-  color: var(--text);
-  font: 500 34px/1.1 var(--bench-font-serif);
-  letter-spacing: -0.015em;
-}
-
-.supervisor-page__welcome-line {
-  max-width: 44ch;
-  margin: 0;
+/* Loading or stale-history notes above the transcript rows. */
+.supervisor-page__history-status {
+  margin: 0 0 var(--space-3);
   color: var(--muted);
-  font: 15px/1.5 var(--bench-font-text);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.supervisor-page__history-status[data-tone='stale'] {
+  color: var(--attention);
 }
 
 .supervisor-page__failure {
@@ -14187,7 +14162,7 @@ body {
 
 .supervisor-composer__send {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .supervisor-composer__send:hover:not(:disabled) {
@@ -14533,7 +14508,7 @@ body {
 .supervisor-chip__segment[data-current] {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .supervisor-chip__group:disabled .supervisor-chip__option,

@@ -274,7 +274,7 @@ protocol.registerSchemesAsPrivileged([
 // Bench `--content` token (src/renderer/src/styles/tokens.css), mirrored here
 // so first paint never flashes: the window must show the right background
 // before the renderer's own CSS has a chance to load.
-const BENCH_CONTENT_BACKGROUND = { dark: '#1c1e22', light: '#ffffff' } as const;
+const BENCH_CONTENT_BACKGROUND = { dark: '#111722', light: '#f9fafc' } as const;
 
 function firstPaintBackground(): string {
   return nativeTheme.shouldUseDarkColors

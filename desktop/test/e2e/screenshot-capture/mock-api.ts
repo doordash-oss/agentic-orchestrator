@@ -958,6 +958,20 @@ const SUPERVISOR_STATE: SupervisorState = {
   streamEpoch: 'supervisor-epoch-1',
 };
 
+/**
+ * `?supervisor=chosen` gives the empty conversation a chosen harness and
+ * model, so the welcome asks its question instead of naming the setup step.
+ */
+function captureSupervisorState(): SupervisorState {
+  const chosen = new URLSearchParams(window.location.search).get('supervisor') === 'chosen';
+  return chosen
+    ? {
+        ...SUPERVISOR_STATE,
+        settings: { harness: 'demo', model: 'demo:builder', effort: 'medium' },
+      }
+    : SUPERVISOR_STATE;
+}
+
 function makeMockApi(
   scene: string,
   listeners: Set<(event: AppEvent) => void>,
@@ -1127,7 +1141,7 @@ function makeMockApi(
       sessionOutputListeners.add(listener);
       return () => sessionOutputListeners.delete(listener);
     },
-    getSupervisorState: () => Promise.resolve(SUPERVISOR_STATE),
+    getSupervisorState: () => Promise.resolve(captureSupervisorState()),
     updateSupervisorSettings: (request) =>
       Promise.resolve({
         ...SUPERVISOR_STATE,

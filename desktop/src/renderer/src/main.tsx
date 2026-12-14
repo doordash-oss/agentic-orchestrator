@@ -21,6 +21,7 @@ import SettingsWindow from './SettingsWindow';
 
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/supervisor-welcome.css';
 
 // Set before first paint so platform-conditional CSS (Bench material,
 // traffic-light drag region) never flashes the wrong variant.

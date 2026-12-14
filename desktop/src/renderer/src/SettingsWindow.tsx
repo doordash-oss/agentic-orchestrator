@@ -48,8 +48,8 @@ export default function SettingsWindow() {
   // Mirrors the resolved theme onto <html data-theme> in this window too, and
   // follows the main process's cross-window theme broadcast — the pane's own
   // Appearance radiogroup owns a second instance of the same hook.
-  useTheme();
-  useSystemAccentMirror();
+  const theme = useTheme();
+  useSystemAccentMirror(theme.resolved);
   // The update panes word their copy from the supervisor lifecycle, so this
   // window keeps its own status store fed for the ready server.
   const connection = useConnectionState();

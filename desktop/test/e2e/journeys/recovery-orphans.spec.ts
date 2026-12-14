@@ -119,7 +119,7 @@ test('recovery orphans: priority attention, live/dead context, batch actions, an
 
     handle = await launchApp(world, testInfo, { traceName: 'recovery-orphans-seeded' });
     // Recovery lives in its own sheet, opened from the toolbar on any page —
-    // the relaunch restores the feature selection, and that is fine.
+    // including the Supervisor page a relaunch opens on.
     const recoveryButton = handle.page
       .locator('header.toolbar')
       .getByRole('button', { name: 'Recovery', exact: true });

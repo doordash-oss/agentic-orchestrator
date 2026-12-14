@@ -2178,3 +2178,131 @@ it('asks to stop a confirmed monitor without discarding the composer draft', asy
   );
   expect(composer).toHaveValue('Keep my draft');
 });
+
+describe('SupervisorPage welcome', () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function greeting(): HTMLElement | null {
+    return screen.queryByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ });
+  }
+
+  it('welcomes a confirmed empty conversation with the question once a model is chosen', async () => {
+    await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    expect(greeting()).toBeVisible();
+    expect(screen.getByText('What would you like to work on?')).toBeVisible();
+  });
+
+  it('names the missing setup instead of asking while no model is chosen', async () => {
+    await renderPage();
+    expect(greeting()).toBeVisible();
+    expect(within(transcript()).getByText('Choose a harness and model to start')).toBeVisible();
+    expect(screen.queryByText('What would you like to work on?')).toBeNull();
+  });
+
+  it('goes straight to a returning conversation without a welcome', async () => {
+    await renderPage({
+      supervisorState: supervisorState({ settings: CHOSEN }),
+      supervisorTranscript: supervisorTranscriptPage({
+        items: [supervisorRecord({ seq: 1 })],
+        firstSeq: 1,
+        lastSeq: 1,
+        headSeq: 1,
+      }),
+    });
+    expect(within(transcript()).getByText('Hello supervisor')).toBeVisible();
+    expect(greeting()).toBeNull();
+  });
+
+  it('withholds the welcome over earlier history the page has not loaded', async () => {
+    await renderPage({
+      supervisorState: supervisorState({ settings: CHOSEN }),
+      supervisorTranscript: supervisorTranscriptPage({ hasMoreBefore: true }),
+    });
+    expect(greeting()).toBeNull();
+  });
+
+  it('shows loading in place while history is unresolved, then welcomes', async () => {
+    const mock = installAgenticoMock({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
+    const page = deferred<SupervisorTranscriptPage>();
+    mock.api.getSupervisorTranscript.mockReturnValueOnce(page.promise);
+    render(<Harness />);
+    expect(await screen.findByText(/^Loading the (supervisor|conversation)…$/)).toBeVisible();
+    expect(greeting()).toBeNull();
+    await act(async () => page.resolve(supervisorTranscriptPage()));
+    expect(greeting()).toBeVisible();
+    expect(screen.queryByText(/^Loading the (supervisor|conversation)…$/)).toBeNull();
+  });
+
+  it('keeps drafting during an initial history failure and sends only after Retry succeeds', async () => {
+    const mock = installAgenticoMock({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
+    mock.api.getSupervisorTranscript.mockRejectedValueOnce(
+      ipcError('E_INTERNAL', 'Transcript unavailable'),
+    );
+    render(<Harness />);
+    const user = userEvent.setup();
+    await screen.findByText(/history loads/);
+    expect(greeting()).toBeNull();
+
+    await user.type(composer(), 'Draft while offline');
+    expect(composer()).toHaveValue('Draft while offline');
+    expect(screen.getByRole('button', { name: /^Send/ })).toBeDisabled();
+
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled());
+    expect(screen.queryByText(/history loads/)).toBeNull();
+    // The draft survived; with text in the composer the conversation is not
+    // outgoing yet, so the confirmed-empty history welcomes again.
+    expect(composer()).toHaveValue('Draft while offline');
+    expect(greeting()).toBeVisible();
+  });
+
+  it('keeps loaded messages with a stale note when a refresh fails', async () => {
+    const mock = await renderPage({
+      supervisorState: supervisorState({ settings: CHOSEN }),
+      supervisorTranscript: supervisorTranscriptPage({
+        items: [supervisorRecord({ seq: 1 })],
+        firstSeq: 1,
+        lastSeq: 1,
+        headSeq: 1,
+      }),
+    });
+    mock.api.getSupervisorTranscript.mockRejectedValueOnce(
+      ipcError('E_INTERNAL', 'Transcript unavailable'),
+    );
+    emit(mock, { type: 'reset' });
+    expect(
+      await screen.findByText('Showing the last loaded messages. Newer ones could not be loaded.'),
+    ).toBeVisible();
+    expect(within(transcript()).getByText('Hello supervisor')).toBeVisible();
+    expect(greeting()).toBeNull();
+  });
+
+  it('never lets a late empty snapshot erase a streamed record or flash the welcome', async () => {
+    const mock = installAgenticoMock({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
+    const page = deferred<SupervisorTranscriptPage>();
+    mock.api.getSupervisorTranscript.mockReturnValueOnce(page.promise);
+    render(<Harness />);
+    await screen.findByText(/^Loading the (supervisor|conversation)…$/);
+    emit(mock, {
+      type: 'record',
+      ...envelope(),
+      record: supervisorRecord({ seq: 1 }),
+    } as SupervisorEvent);
+    await act(async () => page.resolve(supervisorTranscriptPage()));
+    expect(within(transcript()).getByText('Hello supervisor')).toBeVisible();
+    expect(greeting()).toBeNull();
+  });
+});

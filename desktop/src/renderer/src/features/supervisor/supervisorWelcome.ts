@@ -15,42 +15,77 @@ limitations under the License.
 */
 
 /**
- * Copy for the Supervisor welcome screen: what the page shows before the
- * first message of a conversation. Both helpers are pure functions of a Date
- * so the screen is stable within a session and deterministic under test.
+ * The Supervisor welcome: when an empty conversation may greet the person,
+ * and what the greeting and its landscape say. Every helper is a pure
+ * function of its input so the screen is stable within a mount and
+ * deterministic under test.
  */
 
-/** Short lines about building with agents. One is shown per day. */
-export const SUPERVISOR_INSPIRATIONS: readonly string[] = [
-  'Describe the outcome. Let the agents work out the path.',
-  'Every great feature starts as a clear sentence.',
-  'Ask the question you would ask a colleague who has read everything.',
-  'The best plan is the one you can explain in a paragraph.',
-  'Small, well-named phases ship faster than one heroic push.',
-  'Curiosity is the only prerequisite. Everything else is in the repo.',
-  'Say what done looks like, and the rest becomes a pipeline.',
-  'A good review is a conversation, not a verdict.',
-  'Momentum comes from the next small step, taken now.',
-  'You bring the judgment. Agentico brings the hands.',
-];
+/** The panorama's lighting, chosen with the greeting from the local clock. */
+export type WelcomeDaypart = 'morning' | 'afternoon' | 'evening';
+
+/** Morning from 05:00, afternoon from noon, evening from 18:00 through 04:59. */
+export function daypartFor(now: Date): WelcomeDaypart {
+  const hour = now.getHours();
+  if (hour >= 5 && hour < 12) return 'morning';
+  if (hour >= 12 && hour < 18) return 'afternoon';
+  return 'evening';
+}
+
+const GREETINGS: Readonly<Record<WelcomeDaypart, string>> = {
+  morning: 'Good morning.',
+  afternoon: 'Good afternoon.',
+  evening: 'Good evening.',
+};
 
 /** Time-of-day greeting, matching the local clock of the given moment. */
 export function greetingFor(now: Date): string {
-  const hour = now.getHours();
-  if (hour < 5) return 'Good evening.';
-  if (hour < 12) return 'Good morning.';
-  if (hour < 18) return 'Good afternoon.';
-  return 'Good evening.';
+  return GREETINGS[daypartFor(now)];
 }
 
-/** Day-of-year index so the line rotates once a day, not once a render. */
-export function inspirationFor(now: Date): string {
-  const startOfYear = Date.UTC(now.getFullYear(), 0, 1);
-  const dayOfYear = Math.floor(
-    (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - startOfYear) / 86_400_000,
+/** The one direct question under the greeting once the composer can send. */
+export const WELCOME_QUESTION = 'What would you like to work on?';
+
+/** What the page knows about the conversation when deciding to welcome. */
+export interface WelcomeEligibilityInput {
+  /** The current conversation, or null before the read model loads. */
+  conversationId: string | null;
+  /** The conversation whose newest transcript page last loaded successfully. */
+  historyConversation: string | null;
+  /** A snapshot read (first load, reset or reconnect) is still in flight. */
+  historyReading: boolean;
+  /** The latest transcript read failed, so what is shown may be stale. */
+  historyFailed: boolean;
+  /** Committed records, including any the transcript does not display. */
+  records: number;
+  /** The server holds history older than the loaded page. */
+  hasMoreBefore: boolean;
+  /** An outgoing message is showing, in flight or queued. */
+  outgoing: boolean;
+  /** Streamed reply text is showing. */
+  liveText: boolean;
+  /** A turn is starting, running or waiting. */
+  turnActive: boolean;
+  /** The supervisor is waiting on the person's answer. */
+  awaitingAnswer: boolean;
+}
+
+/**
+ * Only a confirmed empty history for the current conversation welcomes: never
+ * while it loads, resets or failed, and never over earlier history, records
+ * the transcript filters out, outgoing work, live text or an open question.
+ */
+export function welcomeEligible(input: WelcomeEligibilityInput): boolean {
+  return (
+    input.conversationId !== null &&
+    input.historyConversation === input.conversationId &&
+    !input.historyReading &&
+    !input.historyFailed &&
+    input.records === 0 &&
+    !input.hasMoreBefore &&
+    !input.outgoing &&
+    !input.liveText &&
+    !input.turnActive &&
+    !input.awaitingAnswer
   );
-  const index =
-    ((dayOfYear % SUPERVISOR_INSPIRATIONS.length) + SUPERVISOR_INSPIRATIONS.length) %
-    SUPERVISOR_INSPIRATIONS.length;
-  return SUPERVISOR_INSPIRATIONS[index] ?? SUPERVISOR_INSPIRATIONS[0] ?? '';
 }

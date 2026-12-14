@@ -48,8 +48,8 @@ export default function App() {
   // <html data-theme>, following OS changes); the switcher itself now lives
   // in the Settings window's Appearance pane, whose own useTheme() instance
   // reaches this one through the main process's theme broadcast.
-  useTheme();
-  useSystemAccentMirror();
+  const theme = useTheme();
+  useSystemAccentMirror(theme.resolved);
   const connection = useConnectionState();
   const runtimeReady = connection.status === 'ready';
   const serverKey = connection.serverKey ?? null;

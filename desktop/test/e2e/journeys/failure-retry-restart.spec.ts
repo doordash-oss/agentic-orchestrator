@@ -179,8 +179,14 @@ test('partial setup failure, retry on the same feature, restart persistence', as
 
     transcript.section('Journey 2 — relaunch against the same state dir');
     handle = await launchApp(world, testInfo, { traceName: 'failure-retry-restart-relaunch' });
-    // The persisted shell selection (identity only) restores; the feature
-    // itself is reloaded from the server, not from any local cache.
+    // A fresh app process opens on Supervisor: the selection was session
+    // state. Reopening the feature reloads it from the server, not from any
+    // local cache.
+    await expect(
+      handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
+    ).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
+    await expect(handle.page.getByLabel('Feature Two Repo Feature')).toHaveCount(0);
+    await handle.page.getByRole('option', { name: /Two Repo Feature/ }).click();
     const restoredCockpit = handle.page.getByLabel('Feature Two Repo Feature');
     await expect(restoredCockpit).toBeVisible({ timeout: 60_000 });
     await expect(restoredCockpit.getByText('Ready to start')).toBeVisible({ timeout: 60_000 });
@@ -198,12 +204,13 @@ test('partial setup failure, retry on the same feature, restart persistence', as
       Promise.all([window.agentico.getSettings(), window.agentico.getConnectionStatus()]),
     );
     const restoredKey = restoredState.serverKey ?? null;
+    // Selecting it again makes it this session's destination for the server.
     expect(
       restoredKey === null ? null : (settings.shell.featureByServer[restoredKey] ?? null),
     ).toBe(featureId);
-    transcript.json('restored shell prefs (identity only)', settings.shell);
+    transcript.json('shell prefs after reopening (identity only)', settings.shell);
     transcript.step(
-      'relaunch restored the selected feature and reloaded the authoritative Ready-to-start state from the server',
+      'relaunch opened Supervisor; reopening the feature reloaded the authoritative Ready-to-start state from the server',
     );
 
     // Still nothing started after failure, retry, and restart.

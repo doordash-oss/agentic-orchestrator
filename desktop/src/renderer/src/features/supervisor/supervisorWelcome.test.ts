@@ -15,30 +15,66 @@ limitations under the License.
 */
 
 import { describe, expect, it } from 'vitest';
-import { SUPERVISOR_INSPIRATIONS, greetingFor, inspirationFor } from './supervisorWelcome';
+import {
+  daypartFor,
+  greetingFor,
+  welcomeEligible,
+  type WelcomeEligibilityInput,
+} from './supervisorWelcome';
 
-describe('greetingFor', () => {
-  it('follows the local clock', () => {
-    expect(greetingFor(new Date(2026, 9, 8, 8, 0))).toBe('Good morning.');
-    expect(greetingFor(new Date(2026, 9, 8, 13, 0))).toBe('Good afternoon.');
-    expect(greetingFor(new Date(2026, 9, 8, 20, 0))).toBe('Good evening.');
-    expect(greetingFor(new Date(2026, 9, 8, 2, 0))).toBe('Good evening.');
+const at = (hour: number, minute = 0) => new Date(2026, 9, 8, hour, minute);
+
+describe('daypartFor and greetingFor', () => {
+  it('turns morning at 05:00, afternoon at noon and evening at 18:00', () => {
+    expect(daypartFor(at(4, 59))).toBe('evening');
+    expect(daypartFor(at(5, 0))).toBe('morning');
+    expect(daypartFor(at(11, 59))).toBe('morning');
+    expect(daypartFor(at(12, 0))).toBe('afternoon');
+    expect(daypartFor(at(17, 59))).toBe('afternoon');
+    expect(daypartFor(at(18, 0))).toBe('evening');
+    expect(daypartFor(at(23, 59))).toBe('evening');
+    expect(daypartFor(at(0, 0))).toBe('evening');
+  });
+
+  it('pairs each greeting with its lighting', () => {
+    expect(greetingFor(at(8))).toBe('Good morning.');
+    expect(greetingFor(at(13))).toBe('Good afternoon.');
+    expect(greetingFor(at(20))).toBe('Good evening.');
+    expect(greetingFor(at(2))).toBe('Good evening.');
   });
 });
 
-describe('inspirationFor', () => {
-  it('is stable within a day and rotates across days', () => {
-    const morning = new Date(2026, 9, 8, 8, 0);
-    const night = new Date(2026, 9, 8, 23, 0);
-    const tomorrow = new Date(2026, 9, 9, 8, 0);
-    expect(inspirationFor(morning)).toBe(inspirationFor(night));
-    expect(inspirationFor(tomorrow)).not.toBe(inspirationFor(morning));
+describe('welcomeEligible', () => {
+  const empty: WelcomeEligibilityInput = {
+    conversationId: 'c1',
+    historyConversation: 'c1',
+    historyReading: false,
+    historyFailed: false,
+    records: 0,
+    hasMoreBefore: false,
+    outgoing: false,
+    liveText: false,
+    turnActive: false,
+    awaitingAnswer: false,
+  };
+
+  it('welcomes a confirmed empty current conversation', () => {
+    expect(welcomeEligible(empty)).toBe(true);
   });
 
-  it('always returns a line from the catalogue', () => {
-    for (let day = 0; day < 400; day += 1) {
-      const date = new Date(2026, 0, 1 + day, 12, 0);
-      expect(SUPERVISOR_INSPIRATIONS).toContain(inspirationFor(date));
-    }
+  it.each<[string, Partial<WelcomeEligibilityInput>]>([
+    ['the read model is loading', { conversationId: null }],
+    ['history has not loaded yet', { historyConversation: null }],
+    ['history loaded for another conversation', { historyConversation: 'c0' }],
+    ['a read is in flight', { historyReading: true }],
+    ['the last read failed', { historyFailed: true }],
+    ['records exist, even filtered ones', { records: 1 }],
+    ['earlier history exists', { hasMoreBefore: true }],
+    ['a message is outgoing', { outgoing: true }],
+    ['reply text is streaming', { liveText: true }],
+    ['a turn is active', { turnActive: true }],
+    ['an answer is awaited', { awaitingAnswer: true }],
+  ])('withholds the welcome while %s', (_reason, change) => {
+    expect(welcomeEligible({ ...empty, ...change })).toBe(false);
   });
 });

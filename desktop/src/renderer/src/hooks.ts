@@ -19,6 +19,7 @@ import type { ConnectionState, ThemeInfo, ThemePreference } from '../../shared/i
 import type { CanonicalError } from '../../shared/ipc';
 import type { ErrorSurfaceLocalAction } from './components/ErrorSurface';
 import { parseIpcError } from './wizard/ipcError';
+import { readableAccent } from './styles/accentContrast';
 
 /** Shared asynchronous load phases; callers choose the successful payload shape. */
 export type LoadState<T> = { phase: 'loading' } | { phase: 'error'; error: CanonicalError } | T;
@@ -232,14 +233,27 @@ export function useTheme(): ThemeState {
  * event is ever published, so the static per-appearance blue holds —
  * there is nothing to unset here.
  */
-export function useSystemAccentMirror(): void {
+export function useSystemAccentMirror(theme: 'light' | 'dark'): void {
+  const [color, setColor] = useState<string | null>(null);
   useEffect(
     () =>
       window.agentico.onAppEvent((event) => {
-        if (event.type === 'accent') {
-          document.documentElement.style.setProperty('--accent', event.color);
-        }
+        if (event.type === 'accent') setColor(event.color);
       }),
     [],
   );
+  // Re-judged per theme: an accent readable on paper can vanish on ink, and
+  // then the theme's own cobalt and ink stay in effect.
+  useEffect(() => {
+    if (color === null) return;
+    const root = document.documentElement.style;
+    const readable = readableAccent(color, theme);
+    if (readable === null) {
+      root.removeProperty('--accent');
+      root.removeProperty('--accent-ink');
+      return;
+    }
+    root.setProperty('--accent', readable.accent);
+    root.setProperty('--accent-ink', readable.ink);
+  }, [color, theme]);
 }

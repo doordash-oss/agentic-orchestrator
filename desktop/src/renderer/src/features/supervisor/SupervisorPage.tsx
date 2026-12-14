@@ -69,7 +69,7 @@ import type {
   SupervisorState,
 } from '../../../../shared/ipc';
 import { ErrorSurface } from '../../components/ErrorSurface';
-import { AgenticoMonogram, StopIcon } from '../../components/icons';
+import { StopIcon } from '../../components/icons';
 import { retryAction, useConnectionState } from '../../hooks';
 import { parseIpcError } from '../../wizard/ipcError';
 import {
@@ -94,7 +94,8 @@ import {
 } from '../QuestionTurn';
 import { ConversationTranscript } from '../transcript/ConversationTranscript';
 import type { ConversationAttachment } from '../transcript/conversation';
-import { greetingFor, inspirationFor } from './supervisorWelcome';
+import { daypartFor, greetingFor, welcomeEligible, WELCOME_QUESTION } from './supervisorWelcome';
+import { SupervisorWelcome } from './SupervisorWelcome';
 import {
   isBlockingStagedItem,
   STAGED_ITEMS_BLOCK_SUBMIT,
@@ -235,6 +236,11 @@ export function SupervisorPage({
   const [stateError, setStateError] = useState<CanonicalError | null>(null);
   const [records, setRecords] = useState<SupervisorRecord[]>([]);
   const [transcriptError, setTranscriptError] = useState<CanonicalError | null>(null);
+  // The conversation whose newest transcript page last loaded successfully,
+  // and whether a snapshot read is in flight. Together they tell an empty
+  // conversation apart from history that is still loading or unavailable.
+  const [historyConversation, setHistoryConversation] = useState<string | null>(null);
+  const [historyReading, setHistoryReading] = useState(true);
   const [provisional, setProvisional] = useState<ReadonlyMap<string, ProvisionalReply>>(
     () => new Map(),
   );
@@ -348,6 +354,7 @@ export function SupervisorPage({
       const request = ++loadRequest.current;
       const tick = streamStateTick.current;
       const previousConversation = conversationIdRef.current;
+      setHistoryReading(true);
       if (replace) {
         resetEpoch.current += 1;
         earlierRequest.current = null;
@@ -359,6 +366,7 @@ export function SupervisorPage({
         window.agentico.getSupervisorTranscript({}),
       ]);
       if (request !== loadRequest.current) return;
+      setHistoryReading(false);
       const streamed = reloadStreamed.current ?? [];
       reloadStreamed.current = null;
       const fetchedConversation =
@@ -401,6 +409,7 @@ export function SupervisorPage({
         }
         setHasMoreBefore(fetched.hasMoreBefore);
         setTranscriptError(null);
+        setHistoryConversation(fetchedConversation);
       } else {
         setTranscriptError(parseIpcError(pageResult.reason));
       }
@@ -595,12 +604,12 @@ export function SupervisorPage({
     () => supervisorConversationBuilder.committed(records),
     [records],
   );
-  // Welcome copy is fixed when the page mounts so the greeting never flips
-  // while the empty conversation is on screen; it is recomputed on the next
-  // mount.
+  // The greeting and the panorama's lighting are frozen together when the
+  // page mounts, so neither flips while the empty conversation is on screen;
+  // the next mount reads the clock again.
   const [welcome] = useState(() => {
     const now = new Date();
-    return { greeting: greetingFor(now), inspiration: inspirationFor(now) };
+    return { greeting: greetingFor(now), daypart: daypartFor(now) };
   });
 
   const conversation = useMemo(
@@ -639,7 +648,17 @@ export function SupervisorPage({
   const composerFilled = draft.trim() !== '' || !draftItemsEmpty(draftItems);
   // Submitting during a turn (or while a send is in flight) queues instead.
   const queues = turnActive || sending;
-  const canSend = state !== null && chosen && !requestPending && !uploadsBlocking && composerFilled;
+  // Sending waits for a successful read of the current conversation's history,
+  // so a message never lands on a conversation the page cannot show.
+  const historyReady = state !== null && historyConversation === state.conversationId;
+  const historyBlocked = state !== null && !historyReady && transcriptError !== null;
+  const canSend =
+    state !== null &&
+    historyReady &&
+    chosen &&
+    !requestPending &&
+    !uploadsBlocking &&
+    composerFilled;
   const placeholderOverride = requestPending
     ? SUPERVISOR_COPY.pendingPlaceholder
     : state !== null && !chosen
@@ -649,6 +668,18 @@ export function SupervisorPage({
   const transcriptWaiting =
     sending || (turnActive && !waitingOnRequest && !requestPending && provisional.size === 0);
   const latestUserRecord = records.findLast((record) => record.kind === 'user');
+  const showWelcome = welcomeEligible({
+    conversationId: state?.conversationId ?? null,
+    historyConversation,
+    historyReading,
+    historyFailed: transcriptError !== null,
+    records: records.length,
+    hasMoreBefore,
+    outgoing: sending || optimistic !== null || queue.length > 0,
+    liveText: provisional.size > 0,
+    turnActive,
+    awaitingAnswer: requestPending || waitingOnRequest,
+  });
   const activityState =
     sending || (turnActive && !waitingOnRequest && !requestPending)
       ? 'working'
@@ -1126,7 +1157,11 @@ export function SupervisorPage({
   return (
     <section className="supervisor-page" aria-label={SUPERVISOR_COPY.title} ref={pageRef}>
       <ConversationTranscript
-        className="supervisor-page__transcript"
+        className={
+          showWelcome
+            ? 'supervisor-page__transcript supervisor-page__transcript--welcome'
+            : 'supervisor-page__transcript'
+        }
         ariaLabel="Supervisor conversation"
         assistantName={SUPERVISOR_COPY.title}
         items={conversation}
@@ -1142,6 +1177,16 @@ export function SupervisorPage({
         trailing={trailing}
         anchorPrepend
         onNearTop={hasMoreBefore ? () => void loadEarlier(false) : undefined}
+        emptyState={
+          showWelcome ? (
+            <SupervisorWelcome
+              greeting={welcome.greeting}
+              daypart={welcome.daypart}
+              prompt={chosen ? WELCOME_QUESTION : SUPERVISOR_COPY.unsetPlaceholder}
+              setupCue={!chosen}
+            />
+          ) : null
+        }
         top={
           earlierStatus === 'loading' ? (
             <p
@@ -1179,6 +1224,16 @@ export function SupervisorPage({
         status={
           <>
             {state === null ? <p role="status">Loading the supervisor…</p> : null}
+            {state !== null && !historyReady && transcriptError === null ? (
+              <p role="status" className="supervisor-page__history-status">
+                {SUPERVISOR_COPY.loadingHistory}
+              </p>
+            ) : null}
+            {historyReady && transcriptError !== null ? (
+              <p className="supervisor-page__history-status" data-tone="stale">
+                {SUPERVISOR_COPY.historyStale}
+              </p>
+            ) : null}
             {transcriptError !== null ? (
               <ErrorSurface
                 error={transcriptError}
@@ -1187,17 +1242,6 @@ export function SupervisorPage({
               />
             ) : null}
           </>
-        }
-        emptyState={
-          state === null ? null : (
-            <div className="supervisor-page__welcome">
-              <div className="supervisor-page__welcome-heading">
-                <AgenticoMonogram className="supervisor-page__welcome-mark" />
-                <h2 className="supervisor-page__welcome-greeting">{welcome.greeting}</h2>
-              </div>
-              <p className="supervisor-page__welcome-line">{welcome.inspiration}</p>
-            </div>
-          )
         }
       />
       <div className="supervisor-page__dock">
@@ -1387,6 +1431,11 @@ export function SupervisorPage({
                 {uploadsBlocking ? (
                   <p className="supervisor-composer__blocked" role="status">
                     {STAGED_ITEMS_BLOCK_SUBMIT}
+                  </p>
+                ) : null}
+                {historyBlocked ? (
+                  <p className="supervisor-composer__blocked" role="status">
+                    {SUPERVISOR_COPY.historyBlocksSend}
                   </p>
                 ) : null}
                 {turnActive ? (

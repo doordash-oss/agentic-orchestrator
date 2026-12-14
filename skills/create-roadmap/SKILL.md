@@ -46,7 +46,7 @@ Decide the phase that delivers each requirement the design captures, applying th
 - Each phase is demoable or verifiable on its own.
 - Each phase has a clear "this phase proves X" statement.
 - Test the biggest uncertainty about success as early as dependencies allow. It may involve product fit, visual quality, performance, behavior or integration. State what evidence would reveal a miss.
-- For a constraint shared across phases, identify where it is established, how later slices preserve it and how to verify it. Use existing scope and test sections.
+- For a shared constraint, identify where it is established, how later slices preserve it, and which checks apply to each slice versus the assembled feature. Use existing scope and test sections.
 - Phase 2 onward expands behavior progressively, smallest independent concern first when the dependency graph allows.
 - For multi-repo features, a roadmap phase may describe a cross-repo vertical slice. The per-phase plan will split that slice into repo-local tasks with `**Repo:** <name>` tags; do not put repo-task routing or `execution-order.yaml` in the roadmap.
 

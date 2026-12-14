@@ -27,6 +27,7 @@ limitations under the License.
  */
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { defined } from '../../../shared/defined';
+import { openDismissLayer, ownsEscape } from './dismissLayers';
 
 interface ToolbarPopoverProps {
   open: boolean;
@@ -59,6 +60,19 @@ export function ToolbarPopover({
 }: ToolbarPopoverProps) {
   const surface = useRef<HTMLElement>(null);
 
+  // The layer follows the open state alone: a re-render handing a new
+  // onDismiss must not re-stack this popover above a sheet opened later.
+  const layerRef = useRef<ReturnType<typeof openDismissLayer> | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const layer = openDismissLayer(() => surface.current);
+    layerRef.current = layer;
+    return () => {
+      layer.close();
+      layerRef.current = null;
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -72,6 +86,8 @@ export function ToolbarPopover({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      const layer = layerRef.current;
+      if (layer === null || !ownsEscape(layer.token, event)) return;
       // Claimed here, so a page's own Escape (the Supervisor's Stop) stays out.
       event.preventDefault();
       onDismiss();

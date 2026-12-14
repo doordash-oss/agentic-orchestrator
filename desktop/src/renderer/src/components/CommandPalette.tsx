@@ -42,6 +42,7 @@ import {
   useSessionNavigationVersion,
 } from '../navigation/sessionNavigation';
 import { HISTORY_BLOCKED_REASON } from '../navigation/blockingModal';
+import { openDismissLayer, ownsEscape } from './dismissLayers';
 
 /**
  * The palette lists two kinds of row: the command catalogue, grouped by its own
@@ -136,6 +137,8 @@ export function CommandPalette({
   }, []);
 
   useEffect(() => {
+    // Opened last, the palette is the innermost layer while it is open.
+    const layer = open ? openDismissLayer(() => dialogRef.current) : null;
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         if (isEditingShortcutTarget(event.target)) {
@@ -144,13 +147,16 @@ export function CommandPalette({
         event.preventDefault();
         openPalette();
       }
-      if (event.key === 'Escape' && open) {
+      if (event.key === 'Escape' && layer !== null && ownsEscape(layer.token, event)) {
         event.preventDefault();
         close();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      layer?.close();
+    };
   }, [close, open, openPalette]);
 
   useEffect(() => {

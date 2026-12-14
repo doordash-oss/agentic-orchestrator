@@ -22,11 +22,28 @@ import {
   isMacPlatform,
 } from '../../../shared/commands';
 import type { RoutedRequest } from '../../../shared/ipc';
+import { openDismissLayer, ownsEscape } from './dismissLayers';
 
 export function HelpOverlay({ routeRequest }: { routeRequest: RoutedRequest | null }) {
   const [open, setOpen] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  // Back to the invoker, unless something else claimed focus meanwhile.
+  const restoreFocus = (): void => {
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const unclaimed =
+        active === null ||
+        active === document.body ||
+        (dialogRef.current?.contains(active) ?? false) ||
+        !(active instanceof HTMLElement) ||
+        !active.isConnected;
+      if (unclaimed) returnFocus.current?.focus();
+    });
+  };
+  const restoreFocusRef = useRef(restoreFocus);
+  restoreFocusRef.current = restoreFocus;
 
   useEffect(() => {
     if (routeRequest?.event.target !== 'help') return;
@@ -37,24 +54,29 @@ export function HelpOverlay({ routeRequest }: { routeRequest: RoutedRequest | nu
   useEffect(() => {
     if (!open) return;
     closeRef.current?.focus();
+    const layer = openDismissLayer(() => dialogRef.current);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && ownsEscape(layer.token, event)) {
         event.preventDefault();
         setOpen(false);
-        requestAnimationFrame(() => returnFocus.current?.focus());
+        restoreFocusRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      layer.close();
+    };
   }, [open]);
   if (!open) return null;
   const close = () => {
     setOpen(false);
-    requestAnimationFrame(() => returnFocus.current?.focus());
+    restoreFocus();
   };
   return (
     <div className="help-overlay__backdrop" onMouseDown={close}>
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Keyboard shortcuts"

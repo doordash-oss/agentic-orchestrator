@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import { useEffect, useRef, type RefObject } from 'react';
+import { openDismissLayer, ownsEscape } from './dismissLayers';
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -42,6 +43,7 @@ export function useModalDismiss(
     const previouslyFocused = openerRef.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const layer = openDismissLayer(() => node);
 
     const focusable = (): HTMLElement[] =>
       node === null ? [] : Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
@@ -50,6 +52,9 @@ export function useModalDismiss(
     const onKey = (event: KeyboardEvent): void => {
       if (node?.querySelector('[role="dialog"][aria-modal="true"]') !== null) return;
       if (event.key === 'Escape') {
+        // Innermost first: a palette, help or nested sheet above this one
+        // takes the keystroke.
+        if (!ownsEscape(layer.token, event)) return;
         event.preventDefault();
         onCloseRef.current();
         return;
@@ -75,6 +80,7 @@ export function useModalDismiss(
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
+      layer.close();
       document.body.style.overflow = previousOverflow;
       // Restore the opener only when nothing else has claimed focus. A flow that
       // closes the modal and focuses its own target in the same commit (adoption

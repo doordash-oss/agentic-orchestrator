@@ -53,7 +53,9 @@ describe('attention model', () => {
       id: 'req-1',
       featureId: 'feature-1',
       waitingSince: '2026-01-01T00:00:00Z',
-      questions: [{ index: 1, question: 'Which?', header: 'Branch', multiSelect: false }],
+      questions: [
+        { index: 1, question: 'Which?', header: 'Branch', multiSelect: false, options: [] },
+      ],
     };
     expect(attentionKey(permission('req-1', '2026-01-01T00:00:00Z'))).not.toBe(
       attentionKey(question),

@@ -103,6 +103,7 @@ import {
   OwnerAwareAttention,
   attentionErrorMessage,
   runAttentionSubmit,
+  unsentAttentionText,
   type AttentionDrafts,
 } from './AttentionInbox';
 import { QuestionComposer, QuestionConversationTurn, questionAnswersRequest } from './QuestionTurn';
@@ -133,6 +134,7 @@ import {
   type ReadingSnapshot,
 } from './featureRunView';
 import { type RefreshAttention } from './attention/attentionRead';
+import { RequestSequenceHeader, useRequestSequence } from './attention/RequestSequence';
 
 type CockpitState = LoadState<
   { phase: 'missing'; error: CanonicalError } | { phase: 'loaded'; snapshot: FeatureSnapshot }
@@ -166,7 +168,7 @@ interface FeatureCockpitProps {
   refreshAttention: RefreshAttention;
   attentionDrafts: AttentionDrafts;
   setAttentionDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
-  attentionPreviewRequest?: { requestId: number; attentionId?: string } | null;
+  attentionPreviewRequest?: { requestId: number; attentionId?: string; reviewId?: string } | null;
   onAttentionPreviewClose?(): void;
   /** Selected sealed run number for archive mode; null/0 means current run. */
   selectedRunNumber?: number | null;
@@ -1120,12 +1122,20 @@ export function FeatureCockpit({
     });
   }, [featureId, inspectorOpen, showingSealedRun, state]);
 
+  // A review row lands on the review; an expired checkpoint is explained
+  // rather than opening whatever review is there now.
+  const [reviewJumpNotice, setReviewJumpNotice] = useState<string | null>(null);
   useEffect(() => {
     if (attentionPreviewRequest === null || attentionPreviewRequest.attentionId !== undefined) {
       return;
     }
-    setActiveSurface('document');
+    const reviewId = attentionPreviewRequest.reviewId;
+    const stillWaiting =
+      reviewId === undefined || attentionItems.some((item) => item.id === reviewId);
+    setReviewJumpNotice(stillWaiting ? null : 'The review you chose is no longer waiting.');
+    if (stillWaiting) setActiveSurface('document');
     onAttentionPreviewClose?.();
+    // Only a new jump decides; later refreshes never repeat it.
   }, [attentionPreviewRequest, onAttentionPreviewClose]);
 
   const runFeatureRefresh = useCallback(
@@ -1656,11 +1666,25 @@ export function FeatureCockpit({
   const featureAttentionItems = visibleAttentionItems.filter(
     (item) => item.kind !== 'recovery' && item.featureId === featureId,
   );
-  const routedAttentionItem =
+  // One active inline form with a picker; a routed jump selects its exact
+  // request and a missing one is explained, never replaced by the first.
+  const requestSequence = useRequestSequence(
+    featureAttentionItems,
+    attentionPreviewRequest,
+    (item) => unsentAttentionText(item, attentionDrafts),
+  );
+  const routedErrorItem =
     attentionPreviewRequest === null || attentionPreviewRequest.attentionId === undefined
       ? undefined
-      : featureAttentionItems.find((item) => item.id === attentionPreviewRequest.attentionId);
-  const activeAttentionItem = routedAttentionItem ?? featureAttentionItems[0];
+      : featureAttentionItems.find(
+          (item) => item.kind === 'error' && item.id === attentionPreviewRequest.attentionId,
+        );
+  const activeAttentionItem: AttentionItem | undefined =
+    requestSequence.active ??
+    routedErrorItem ??
+    (requestSequence.outcome === null
+      ? featureAttentionItems.find((item) => item.kind === 'error')
+      : undefined);
   const activeAttentionOwnerIsVisible = useRegisteredErrorCard(
     activeAttentionItem?.kind === 'error' ? activeAttentionItem.ref : undefined,
   );
@@ -1839,13 +1863,15 @@ export function FeatureCockpit({
 
   const submitAttention = async (
     item: AttentionItem,
-    action: Parameters<typeof runAttentionSubmit>[0],
-    options?: Parameters<typeof runAttentionSubmit>[2],
+    action: Parameters<typeof runAttentionSubmit>[1],
+    options?: Parameters<typeof runAttentionSubmit>[3],
   ) => {
     if (attentionBusy !== null) return;
     setAttentionBusy(item.id);
+    requestSequence.beginAnswer(item);
     try {
-      const { notice } = await runAttentionSubmit(
+      const { notice, latest } = await runAttentionSubmit(
+        `${item.kind}:${item.id}`,
         action,
         async () => {
           const latest = await refreshAttention();
@@ -1855,6 +1881,7 @@ export function FeatureCockpit({
         options,
       );
       setAnnouncement(notice);
+      requestSequence.afterAnswer(item, latest);
     } catch (error) {
       setAnnouncement(attentionErrorMessage(error));
     } finally {
@@ -2308,9 +2335,18 @@ export function FeatureCockpit({
     </>
   );
   const standaloneAttention =
-    activeAttentionItem === undefined ? null : (
+    activeAttentionItem === undefined ? (
+      requestSequence.outcome === null ? null : (
+        <section className="live-preview__attention" aria-label="Agent request">
+          <RequestSequenceHeader state={requestSequence} />
+        </section>
+      )
+    ) : (
       <OwnerAwareAttention item={activeAttentionItem}>
         <section className="live-preview__attention" aria-label="Agent request">
+          {activeAttentionItem.kind === 'error' ? null : (
+            <RequestSequenceHeader state={requestSequence} />
+          )}
           <AttentionDetail
             key={`${activeAttentionItem.kind}:${activeAttentionItem.id}`}
             item={activeAttentionItem}
@@ -2334,6 +2370,17 @@ export function FeatureCockpit({
           type="button"
           className="history-notice__dismiss"
           onClick={() => setRestoreNotice(null)}
+        >
+          Dismiss
+        </button>
+      </div>
+    ) : reviewJumpNotice !== null ? (
+      <div className="history-notice" role="status">
+        <p className="history-notice__text">{reviewJumpNotice}</p>
+        <button
+          type="button"
+          className="history-notice__dismiss"
+          onClick={() => setReviewJumpNotice(null)}
         >
           Dismiss
         </button>
@@ -2858,18 +2905,26 @@ export function FeatureCockpit({
                         )
                       }
                       attentionFooter={
-                        activeAttentionItem === undefined ||
-                        activeAttentionOwnerIsVisible ? undefined : questionsAttention !==
+                        activeAttentionItem === undefined ? (
+                          requestSequence.outcome === null ? undefined : (
+                            <RequestSequenceHeader state={requestSequence} />
+                          )
+                        ) : activeAttentionOwnerIsVisible ? undefined : questionsAttention !==
                           undefined ? (
-                          <QuestionComposer
-                            item={questionsAttention}
-                            busy={attentionBusy === questionsAttention.id}
-                            drafts={attentionDrafts}
-                            setDrafts={setAttentionDrafts}
-                            onSubmit={submitQuestionAnswers}
-                          />
+                          <RequestSequenceHeader state={requestSequence}>
+                            <QuestionComposer
+                              item={questionsAttention}
+                              busy={attentionBusy === questionsAttention.id}
+                              drafts={attentionDrafts}
+                              setDrafts={setAttentionDrafts}
+                              onSubmit={submitQuestionAnswers}
+                            />
+                          </RequestSequenceHeader>
                         ) : (
                           <OwnerAwareAttention item={activeAttentionItem}>
+                            {activeAttentionItem.kind === 'error' ? null : (
+                              <RequestSequenceHeader state={requestSequence} />
+                            )}
                             <AttentionDetail
                               key={`${activeAttentionItem.kind}:${activeAttentionItem.id}`}
                               item={activeAttentionItem}

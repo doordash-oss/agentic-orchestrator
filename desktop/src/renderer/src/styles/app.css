@@ -3210,6 +3210,157 @@ body {
   font-size: 12px;
 }
 
+/* An unacknowledged send: the request is held against a second answer. */
+.attention-held {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 var(--space-3);
+  border-radius: var(--bench-radius-control);
+  padding: var(--space-2) var(--space-3);
+  background: var(--content);
+  box-shadow: inset 2px 0 0 var(--attention);
+  font-size: 12px;
+}
+
+.attention-held p {
+  margin: 0;
+}
+
+.attention-held__title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.attention-held__body,
+.attention-held__status {
+  color: var(--muted);
+}
+
+.attention-held__status:empty {
+  display: none;
+}
+
+.attention-held__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* One owner's waiting decisions: a compact picker with the position, one
+ * heading for the active request, and the result once nothing is left. The
+ * amber notch marks the waiting request in the live margin. */
+.request-sequence {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) 0;
+}
+
+.request-sequence__picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.request-sequence__position {
+  color: var(--muted);
+  font: 11px var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.request-sequence__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request-sequence__entry {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  padding: 0 var(--space-2);
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--bench-hairline-width) var(--hairline);
+  color: var(--muted);
+  font: 12px var(--bench-font-text);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.request-sequence__entry:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.request-sequence__entry[aria-current='step'] {
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--attention);
+}
+
+.request-sequence__heading {
+  position: relative;
+  margin: 0;
+  padding-left: var(--space-2);
+  color: var(--text);
+  font: 600 13px var(--bench-font-text);
+  overflow-wrap: anywhere;
+}
+
+.request-sequence__heading::before {
+  content: '';
+  position: absolute;
+  inset: 2px auto 2px 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--attention);
+}
+
+.request-sequence__heading:focus-visible,
+.request-sequence__outcome:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.request-sequence__outcome {
+  margin: 0;
+  border-radius: var(--bench-radius-control);
+  padding: var(--space-2) var(--space-3);
+  background: var(--content);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.request-sequence__outcome[data-kind='resolved-elsewhere'],
+.request-sequence__outcome[data-kind='missing'] {
+  box-shadow: inset 2px 0 0 var(--muted);
+}
+
+.request-sequence__displaced {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (forced-colors: active) {
+  .request-sequence__heading::before {
+    background: CanvasText;
+  }
+  .request-sequence__entry[aria-current='step'] {
+    outline: 2px solid CanvasText;
+  }
+}
+
 /* Narrow windows: the inbox takes the full usable width. */
 @media (max-width: 699px) {
   .attention-popover {

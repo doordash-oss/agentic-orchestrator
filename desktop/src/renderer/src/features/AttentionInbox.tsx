@@ -16,6 +16,7 @@ limitations under the License.
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -50,7 +51,9 @@ import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { formatWaitingDuration } from './phaseRail';
 import { defined } from '../../../shared/defined';
 import { focusTip } from '../components/focusTip';
+import { attentionSubmissionGate, busyReason, useSubmissionGate } from './attention/submissionGate';
 import {
+  AttentionReadContext,
   type AttentionRefreshResult,
   type AttentionView,
   type RefreshAttention,
@@ -130,13 +133,22 @@ export interface AttentionSubmitOptions {
 
 export type AttentionAction = () => Promise<AttentionActionResult>;
 
+/**
+ * Sends one answer through the shared submission gate (one send at a time;
+ * an unacknowledged occurrence is held against replay), then refreshes.
+ * `occurrence` is the request's `attentionKey`.
+ */
 export async function runAttentionSubmit(
+  occurrence: string,
   action: AttentionAction,
   refresh: RefreshAttention,
   options: AttentionSubmitOptions = {},
 ): Promise<{ latest: AttentionRefreshResult; notice: string; result: AttentionActionResult }> {
-  const result = await action();
+  const result = await attentionSubmissionGate.run(occurrence, action);
   const latest = await refresh();
+  if (latest.state === 'current') {
+    attentionSubmissionGate.prune(new Set(latest.items.map(attentionKey)));
+  }
   return {
     latest,
     notice: attentionActionNotice(result, options),
@@ -335,16 +347,22 @@ export function AttentionInbox({
   }, [dismiss, open, setOpen]);
 
   const submit = async (
-    id: string,
+    item: InboxItem,
     action: AttentionAction,
     options: AttentionSubmitOptions = {},
   ) => {
+    const id = item.id;
     if (busy !== null) return;
     setBusy(id);
     setNotice('');
     setNoticeError(null);
     try {
-      const { latest, notice: nextNotice } = await runAttentionSubmit(action, refresh, options);
+      const { latest, notice: nextNotice } = await runAttentionSubmit(
+        attentionKey(item),
+        action,
+        refresh,
+        options,
+      );
       setNoticeError(null);
       setNotice(nextNotice);
       // Only a current read may say the request resolved; a failed refresh
@@ -388,21 +406,59 @@ export function AttentionInbox({
     itemButtons.current.get(id)?.focus();
   };
 
-  const choose = (item: InboxItem) => {
+  /**
+   * Bumped whenever a pending jump must not complete: the inbox closed, or
+   * the reader chose again. A jump compares its token after revalidating.
+   */
+  const jumpToken = useRef(0);
+  const [checking, setChecking] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) {
+      jumpToken.current += 1;
+      setChecking(null);
+    }
+  }, [open]);
+
+  const depart = (item: InboxItem) => {
+    // Focus goes back to the reader's own control before the jump, so the
+    // place they leave is remembered as they left it, not as an inbox row.
+    setOpen(false);
+    restorePriorFocus();
+    if (attentionOwner(item).kind === 'supervisor') {
+      onJump(SUPERVISOR_ATTENTION_ROUTE, item.id);
+      return;
+    }
+    // Reviews carry their id too: the owner matches the exact checkpoint.
+    onJump(attentionOwnerFeatureId(item)!, item.id);
+  };
+
+  const choose = async (item: InboxItem) => {
     const owner = attentionOwner(item);
     if (owner.kind === 'ownerless') {
       setExpanded(expanded === item.id ? null : item.id);
       return;
     }
-    // Focus goes back to the reader's own control before the jump, so the
-    // place they leave is remembered as they left it, not as an inbox row.
-    setOpen(false);
-    restorePriorFocus();
-    if (owner.kind === 'supervisor') {
-      onJump(SUPERVISOR_ATTENTION_ROUTE, item.id);
+    jumpToken.current += 1;
+    const token = jumpToken.current;
+    setChecking(attentionKey(item));
+    setNotice('');
+    setNoticeError(null);
+    // Revalidate before leaving: a request that resolved meanwhile keeps
+    // the reader here, on the next row, without adding history.
+    const latest = await refresh();
+    if (token !== jumpToken.current) return;
+    setChecking(null);
+    if (latest.state === 'obsolete') return;
+    if (hasActiveModalDialog()) return;
+    const key = attentionKey(item);
+    if (latest.state === 'current' && !latest.items.some((other) => attentionKey(other) === key)) {
+      setNotice(`${attentionKindLabel(item)} no longer waiting: ${attentionIdentifyingLine(item)}.`);
+      const remaining = inboxItems(latest.items).map((other) => other.id);
+      setPendingFocus(nextRowAfterRemoval(rowOrder.current, remaining, item.id) ?? EMPTY_RESULT);
       return;
     }
-    onJump(attentionOwnerFeatureId(item)!, item.kind === 'review' ? undefined : item.id);
+    // A stale read cannot confirm the request; the owner explains on arrival.
+    depart(item);
   };
 
   const count = actionableAttentionCount(allItems);
@@ -523,7 +579,8 @@ export function AttentionInbox({
                     onFocus={() => {
                       focusedRow.current = item.id;
                     }}
-                    onClick={() => choose(item)}
+                    aria-busy={checking === attentionKey(item) ? true : undefined}
+                    onClick={() => void choose(item)}
                     onKeyDown={(event) => onRowKeyDown(event, item.id)}
                   >
                     <span className="attention-popover__item-main">
@@ -552,7 +609,7 @@ export function AttentionInbox({
                         item={item}
                         busy={busy === item.id}
                         {...(stale ? { blockedReason: 'Refresh the inbox before answering.' } : {})}
-                        submit={(action, options) => submit(item.id, action, options)}
+                        submit={(action, options) => submit(item, action, options)}
                         onJump={(featureId, attentionId) => {
                           setExpanded(null);
                           setOpen(false);
@@ -690,14 +747,109 @@ interface AttentionDetailProps {
 }
 
 export function AttentionDetail({ blockedReason, busy, ...props }: AttentionDetailProps) {
-  if (blockedReason === undefined) return <AttentionDetailBody busy={busy} {...props} />;
+  const occurrence = attentionKey(props.item);
+  const gate = useSubmissionGate();
+  const held = gate.held.has(occurrence);
+  // Another surface's send in flight: this one waits, and says why.
+  const otherBusy = gate.busy !== null && gate.busy !== occurrence;
+  const reason =
+    blockedReason ?? (otherBusy && !busy ? (busyReason(gate, occurrence) ?? undefined) : undefined);
   return (
     <>
-      <p className="attention-detail__blocked" role="note">
-        {blockedReason}
-      </p>
-      <AttentionDetailBody busy {...props} />
+      {held ? <HeldAnswerNotice item={props.item} drafts={props.drafts} /> : null}
+      {reason === undefined ? null : (
+        <p className="attention-detail__blocked" role="note">
+          {reason}
+        </p>
+      )}
+      <AttentionDetailBody busy={busy || held || reason !== undefined} {...props} />
     </>
+  );
+}
+
+/** The reader's unsent text for a request, for Copy: never command input. */
+export function unsentAttentionText(item: AttentionItem, drafts: AttentionDrafts): string {
+  const key = attentionKey(item);
+  if (item.kind === 'help') return drafts.help[key] ?? '';
+  if (item.kind === 'questions') {
+    const draft = drafts.questions[key] ?? {};
+    return item.questions
+      .map((question) => draft[question.index]?.freeText.trim() ?? '')
+      .filter((text) => text !== '')
+      .join('\n\n');
+  }
+  return '';
+}
+
+/**
+ * An earlier send of this exact request ended without an acknowledgment. It
+ * may have arrived, so the controls stay locked until a deliberate status
+ * check shows the request is still waiting; Copy keeps unsent text.
+ */
+function HeldAnswerNotice({ item, drafts }: { item: AttentionItem; drafts: AttentionDrafts }) {
+  const store = useContext(AttentionReadContext);
+  const [checking, setChecking] = useState(false);
+  const [status, setStatus] = useState('');
+  const occurrence = attentionKey(item);
+  const unsent = unsentAttentionText(item, drafts);
+  const checkStatus = async () => {
+    if (store === null || checking) return;
+    setChecking(true);
+    setStatus('');
+    try {
+      const latest = await store.refresh();
+      if (latest.state !== 'current') {
+        setStatus('Status could not be checked. Try again.');
+        return;
+      }
+      if (latest.items.some((candidate) => attentionKey(candidate) === occurrence)) {
+        attentionSubmissionGate.release(occurrence);
+        setStatus('');
+        return;
+      }
+      // Gone from a current read: the request is no longer waiting. Whose
+      // answer resolved it is not known, so none is claimed.
+      setStatus('This request is no longer waiting.');
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="attention-held" role="group" aria-label="Answer may have arrived">
+      <p className="attention-held__title">An earlier answer may have arrived.</p>
+      <p className="attention-held__body">
+        The last send ended without a reply. Check status before answering again.
+      </p>
+      <div className="attention-held__actions">
+        {store === null ? null : (
+          <button
+            type="button"
+            className="attention-button"
+            disabled={checking}
+            onClick={() => void checkStatus()}
+          >
+            {checking ? 'Checking…' : 'Check status'}
+          </button>
+        )}
+        {unsent === '' ? null : (
+          <button
+            type="button"
+            className="attention-button"
+            onClick={() => {
+              void window.agentico.writeClipboardText(unsent).then(
+                (result) => setStatus(result.ok ? 'Copied.' : 'Could not copy.'),
+                () => setStatus('Could not copy.'),
+              );
+            }}
+          >
+            Copy
+          </button>
+        )}
+      </div>
+      <p className="attention-held__status" role="status">
+        {status}
+      </p>
+    </div>
   );
 }
 

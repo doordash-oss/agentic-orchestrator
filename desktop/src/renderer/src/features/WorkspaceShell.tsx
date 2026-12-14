@@ -144,6 +144,7 @@ import {
 } from '../navigation/paneFocus';
 import { ReviewDraftNotices } from './reviewDraft/ReviewDraftNotices';
 import { useReviewEdits } from './reviewDraft/reviewEditSession';
+import { isReviewAttentionId } from './attention/attentionModel';
 import {
   AttentionReadContext,
   currentRefresh,
@@ -371,6 +372,13 @@ export function WorkspaceShell({
   const [attentionPreviewRequest, setAttentionPreviewRequest] = useState<{
     requestId: number;
     featureId: string;
+    attentionId?: string;
+    /** A review row's exact checkpoint: opens the review, never the live form. */
+    reviewId?: string;
+  } | null>(null);
+  /** The inbox's exact Supervisor request choice, for the Supervisor page. */
+  const [supervisorAttentionRequest, setSupervisorAttentionRequest] = useState<{
+    requestId: number;
     attentionId?: string;
   } | null>(null);
   const handledRouteRequest = useRef<number | null>(null);
@@ -1012,12 +1020,20 @@ export function WorkspaceShell({
       openRecoverySheet(null);
     } else if (attentionJump.featureId === SUPERVISOR_ATTENTION_ROUTE) {
       selectSupervisor();
+      setSupervisorAttentionRequest({
+        requestId: attentionJump.requestId,
+        ...defined('attentionId', attentionJump.attentionId),
+      });
     } else {
       selectFeature(attentionJump.featureId);
+      const reviewId = isReviewAttentionId(attentionJump.attentionId)
+        ? attentionJump.attentionId
+        : undefined;
       setAttentionPreviewRequest({
         requestId: attentionJump.requestId,
         featureId: attentionJump.featureId,
-        ...defined('attentionId', attentionJump.attentionId),
+        ...defined('attentionId', reviewId === undefined ? attentionJump.attentionId : undefined),
+        ...defined('reviewId', reviewId),
       });
     }
     onAttentionJumpHandled();
@@ -1722,6 +1738,7 @@ export function WorkspaceShell({
               refreshAttention={refreshAttention}
               composeRequest={supervisorCompose}
               onComposeRequestHandled={clearSupervisorCompose}
+              attentionRequest={supervisorAttentionRequest}
               newConversationRequest={supervisorNewConversation}
               onNewConversationRequestHandled={clearSupervisorNewConversation}
             />

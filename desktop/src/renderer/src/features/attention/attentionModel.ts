@@ -34,6 +34,11 @@ export type InboxItem = Exclude<AttentionItem, { kind: 'recovery' }>;
 /** The kinds answered in place: everything else is a jump to its own view. */
 export type InlineItem = Extract<AttentionItem, { kind: 'permission' | 'questions' | 'help' }>;
 
+/** Review items carry a `review:` id (main/attention.ts builds them). */
+export function isReviewAttentionId(id: string | undefined): id is string {
+  return id !== undefined && id.startsWith('review:');
+}
+
 /** One occurrence's identity: kind and id together, never id alone. */
 export function attentionKey(item: Pick<AttentionItem, 'kind' | 'id'>): string {
   return `${item.kind}:${item.id}`;

@@ -160,6 +160,25 @@ export const ERROR_CATALOG = {
     remediationHint: () =>
       'Wait for the feature to refresh — retrying could repeat work that already succeeded.',
   }),
+  /** One answer at a time: another answer on this server is still being sent. */
+  E_ATTENTION_ANSWER_BUSY: entry({
+    class: 'warning',
+    title: 'Another answer is being sent',
+    summary: () => 'Answers are sent one at a time, and another answer is still on its way.',
+    remediationHint: () => 'Wait for it to finish, then send this one.',
+  }),
+  /**
+   * An earlier send for this exact request ended without an acknowledgment:
+   * it may have arrived, so sending again could answer twice.
+   */
+  E_ATTENTION_ANSWER_HELD: entry({
+    class: 'needs_action',
+    title: 'An earlier answer may have arrived',
+    summary: () =>
+      'The last send for this request ended without a reply, so the answer may already have been delivered.',
+    remediationHint: () =>
+      'Check status before answering again. Copy keeps your text if you need it.',
+  }),
   /**
    * The distinct locality refusal: local-filesystem work (pickers, clipboard
    * capture, repository file walks, local path submission) is meaningless

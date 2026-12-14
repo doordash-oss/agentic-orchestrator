@@ -58,7 +58,6 @@ import {
   type SetStateAction,
 } from 'react';
 import type {
-  AttentionItem,
   CanonicalError,
   ConnectionState,
   ErrorReference,
@@ -77,6 +76,7 @@ import {
   AttentionDetail,
   attentionError,
   runAttentionSubmit,
+  unsentAttentionText,
   type AttentionAction,
   type AttentionDrafts,
   type AttentionSubmitOptions,
@@ -163,6 +163,8 @@ import type { SupervisorReadingView } from '../../../../shared/ipc';
 import { SESSION_DRAFT_QUEUE_LIMIT, SUPERVISOR_MESSAGE_MAX_CHARS } from '../../../../shared/ipc';
 import { defined } from '../../../../shared/defined';
 import { type RefreshAttention } from '../attention/attentionRead';
+import { RequestSequenceHeader, useRequestSequence } from '../attention/RequestSequence';
+import { attentionKey, nextInSequence, ownerSequenceKey } from '../attention/attentionModel';
 
 const NO_REPOSITORIES: readonly never[] = [];
 const NO_FILES: readonly never[] = [];
@@ -195,6 +197,8 @@ interface SupervisorPageProps {
   /** Owned by the shell: the newest routed compose request, until handled. */
   composeRequest?: SupervisorComposeRequest | null;
   onComposeRequestHandled?(): void;
+  /** Owned by the shell: the inbox's exact choice among the pending requests. */
+  attentionRequest?: { requestId: number; attentionId?: string } | null;
   /**
    * Owned by the shell: the newest "New conversation" intent (toolbar button,
    * palette, Navigate menu), until handled. Each request has a fresh id.
@@ -294,6 +298,7 @@ export function SupervisorPage({
   refreshAttention,
   composeRequest = null,
   onComposeRequestHandled,
+  attentionRequest = null,
   newConversationRequest = null,
   onNewConversationRequestHandled,
   entryFocus = false,
@@ -797,8 +802,18 @@ export function SupervisorPage({
   const lifecycle = state?.lifecycle ?? 'stopped';
   const settings = state?.settings ?? { harness: '', model: '', effort: '' };
   const chosen = settingsChosen(settings);
-  const pendingRequests: SupervisorPendingRequest[] = (state?.pendingRequests ?? []).filter(
-    (item) => !answered.has(item.id),
+  const statePendingRequests = state?.pendingRequests;
+  const pendingRequests: SupervisorPendingRequest[] = useMemo(
+    () => (statePendingRequests ?? []).filter((item) => !answered.has(item.id)),
+    [answered, statePendingRequests],
+  );
+  // Root and delegated requests in one sequence, one form at a time; the
+  // inbox's direct choice takes precedence over the oldest.
+  const requestSequence = useRequestSequence(
+    pendingRequests,
+    attentionRequest,
+    (item) => unsentAttentionText(item, attentionDrafts),
+    state !== null,
   );
   const requestPending = pendingRequests.length > 0;
   const turnActive = isTurnActive(lifecycle);
@@ -1486,9 +1501,16 @@ export function SupervisorPage({
     if (attentionBusy !== null) return;
     setAttentionBusy(item.id);
     setInlineError(null);
+    requestSequence.beginAnswer(item);
     try {
-      await runAttentionSubmit(action, refreshAttention, { collapseOnSuccess: false, ...options });
+      await runAttentionSubmit(`${item.kind}:${item.id}`, action, refreshAttention, {
+        collapseOnSuccess: false,
+        ...options,
+      });
       focusAfterAnswer.current = true;
+      // Continue down the order from the answered request, wrapping.
+      const next = nextInSequence(pendingRequests, item, ownerSequenceKey(item));
+      if (next !== null) requestSequence.select(attentionKey(next));
       delivery.resolveRequest(serverKey, item.id);
       setAnswered((current) => new Set(current).add(item.id));
       void refreshState();
@@ -1672,12 +1694,14 @@ export function SupervisorPage({
     );
   }
 
+  const activeRequest = requestSequence.active as SupervisorPendingRequest | undefined;
   const trailing = requestPending ? (
     <div className="supervisor-page__requests">
-      {pendingRequests.map((item) =>
+      <RequestSequenceHeader state={requestSequence} showHeading={false} />
+      {(activeRequest === undefined ? [] : [activeRequest]).map((item) =>
         item.kind === 'permission' ? (
           <div key={`${item.kind}:${item.id}`} className="supervisor-request">
-            <RequestHeading kind={item.kind} />
+            <RequestHeading kind={item.kind} headingRef={requestSequence.headingRef} />
             <AttentionDetail
               item={item}
               busy={attentionBusy === item.id}
@@ -1691,7 +1715,7 @@ export function SupervisorPage({
             key={`${item.kind}:${item.id}`}
             className="supervisor-request supervisor-request--question"
           >
-            <RequestHeading kind={item.kind} />
+            <RequestHeading kind={item.kind} headingRef={requestSequence.headingRef} />
             <QuestionConversationTurn
               item={item}
               busy={attentionBusy === item.id}
@@ -2194,9 +2218,15 @@ export function SupervisorPage({
 }
 
 /** A pending request's heading: the amber notch and who has the next move. */
-function RequestHeading({ kind }: { kind: SupervisorPendingRequest['kind'] }) {
+function RequestHeading({
+  kind,
+  headingRef,
+}: {
+  kind: SupervisorPendingRequest['kind'];
+  headingRef?: (node: HTMLElement | null) => void;
+}) {
   return (
-    <h3 className="supervisor-request__heading" tabIndex={-1}>
+    <h3 className="supervisor-request__heading" tabIndex={-1} ref={headingRef}>
       <HandoffMark kind="waiting" />
       {kind === 'permission' ? SUPERVISOR_COPY.waitingPermission : SUPERVISOR_COPY.waitingAnswer}
     </h3>

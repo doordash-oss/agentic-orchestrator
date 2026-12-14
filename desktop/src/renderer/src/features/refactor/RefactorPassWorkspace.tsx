@@ -353,13 +353,14 @@ export function RefactorPassWorkspace({
 
   const submitAttention = async (
     item: AttentionItem,
-    action: Parameters<typeof runAttentionSubmit>[0],
-    options?: Parameters<typeof runAttentionSubmit>[2],
+    action: Parameters<typeof runAttentionSubmit>[1],
+    options?: Parameters<typeof runAttentionSubmit>[3],
   ) => {
     if (attentionBusy !== null) return;
     setAttentionBusy(item.id);
     try {
       const { notice: submitted } = await runAttentionSubmit(
+        `${item.kind}:${item.id}`,
         action,
         async () => {
           const latest = await refreshAttention();

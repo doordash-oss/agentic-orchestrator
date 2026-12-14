@@ -2511,11 +2511,11 @@ describe('FeatureCockpit convergence', () => {
       sessionId: 'help-session',
       message: 'Continue with the cockpit evidence path.',
     });
-    await waitFor(() =>
-      expect(
-        within(preview).queryByRole('region', { name: 'Agent request' }),
-      ).not.toBeInTheDocument(),
-    );
+    // The answered form gives way to one focused result on the same owner.
+    await waitFor(() => expect(within(preview).queryByLabelText('Help reply')).toBeNull());
+    const result = within(preview).getByText(/Nothing else is waiting here/);
+    expect(result).toHaveAttribute('role', 'status');
+    await waitFor(() => expect(result).toHaveFocus());
   });
 
   it('answers a pending feature request from the embedded live preview', async () => {
@@ -2571,11 +2571,11 @@ describe('FeatureCockpit convergence', () => {
       sessionId: 'help-session',
       message: 'Continue with the embedded evidence path.',
     });
-    await waitFor(() =>
-      expect(
-        within(inspection).queryByRole('region', { name: 'Agent request' }),
-      ).not.toBeInTheDocument(),
-    );
+    // The answered form gives way to one focused result on the same owner.
+    await waitFor(() => expect(within(inspection).queryByLabelText('Help reply')).toBeNull());
+    const result = within(inspection).getByText(/Nothing else is waiting here/);
+    expect(result).toHaveAttribute('role', 'status');
+    await waitFor(() => expect(result).toHaveFocus());
   });
 
   it('skips review items when selecting an embedded feature response', async () => {

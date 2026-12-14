@@ -19,7 +19,6 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
-  AttentionItem,
   ConnectionState,
   ModelCatalogue,
   SupervisorEvent,
@@ -1178,12 +1177,17 @@ describe('SupervisorPage sub-agent requests', () => {
       }),
     });
 
+    // One form at a time; the picker attributes each request.
     const cards = await within(transcript()).findAllByText(/^Permission request/);
-    expect(cards).toHaveLength(2);
+    expect(cards).toHaveLength(1);
     expect(cards[0]).toHaveTextContent('Permission requestSub-agent');
     expect(within(cards[0]!).getByText('Sub-agent')).toBeVisible();
-    expect(within(cards[1]!).queryByText('Sub-agent')).toBeNull();
-    expect(cards[1]).toHaveTextContent(/^Permission request$/);
+    const picker = within(transcript()).getByRole('navigation', { name: 'Waiting requests' });
+    expect(within(picker).getByRole('button', { name: /^1\. .*Sub-agent/ })).toBeVisible();
+    await userEvent.click(within(picker).getByRole('button', { name: /^2\. Permission/ }));
+    const root = await within(transcript()).findByText(/^Permission request/);
+    expect(within(root).queryByText('Sub-agent')).toBeNull();
+    expect(root).toHaveTextContent(/^Permission request$/);
   });
 
   it('tags a sub-agent question turn', async () => {

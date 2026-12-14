@@ -541,7 +541,8 @@ describe('AttentionInbox navigation', () => {
     await user.click(screen.getByRole('button', { name: /Attention inbox, 1 pending/ }));
     await user.click(screen.getByRole('button', { name: /Review/ }));
 
-    expect(onJump).toHaveBeenCalledWith('feature-1', undefined);
+    // The exact checkpoint rides along so the owner can reject a replaced one.
+    await waitFor(() => expect(onJump).toHaveBeenCalledWith('feature-1', reviewItem.id));
     expect(
       screen.queryByRole('complementary', { name: 'Attention inbox' }),
     ).not.toBeInTheDocument();

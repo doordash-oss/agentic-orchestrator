@@ -36,6 +36,7 @@ import {
   useAttentionView,
   type AttentionRefreshResult,
 } from './features/attention/attentionRead';
+import { attentionSubmissionGate } from './features/attention/submissionGate';
 import { useConnectionState, useSystemAccentMirror, useTheme } from './hooks';
 import { ExplainChatProvider } from './explainChat';
 import { CreationDraftsContext, CreationDraftsStore } from './features/creationDrafts';
@@ -85,6 +86,8 @@ export default function App() {
   // refresh can read under the previous server.
   useLayoutEffect(() => {
     attentionRead.current!.setServer(attentionServerKey);
+    // Answer holds follow the server; a reconnect blip keeps them.
+    if (attentionServerKey !== null) attentionSubmissionGate.setServer(attentionServerKey);
   }, [attentionServerKey]);
   const attentionView = useAttentionView(attentionRead.current);
   /**

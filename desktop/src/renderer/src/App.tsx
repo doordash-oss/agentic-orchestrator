@@ -43,6 +43,8 @@ import {
 } from './features/supervisor/supervisorStatus';
 import { defined } from '../../shared/defined';
 import { SessionNavigation, SessionNavigationContext } from './navigation/sessionNavigation';
+import { exportSessionDrafts, importSessionDrafts } from './sessionDrafts';
+import { subscribeReviewEditsHandoff } from './features/reviewDraft/reviewEditSession';
 
 export default function App() {
   // Called purely for its side effect (mirroring the resolved theme onto
@@ -59,11 +61,14 @@ export default function App() {
    * Attention drafts are scoped to the connected server's identity: this
    * component deliberately does NOT unmount during a connection flip, so the
    * map keeps each server's in-progress drafts and nothing bleeds across.
-   * Entries live for the app session only; nothing is persisted.
+   * Entries live for the app session only (a reload hands them to the main
+   * process's memory and back); nothing is persisted.
    */
   const [draftsByServer, setDraftsByServer] = useState<ReadonlyMap<string, AttentionDrafts>>(
     () => new Map(),
   );
+  const draftsByServerRef = useRef(draftsByServer);
+  draftsByServerRef.current = draftsByServer;
   const attentionDrafts: AttentionDrafts =
     (serverKey !== null ? draftsByServer.get(serverKey) : undefined) ?? emptyAttentionDrafts();
   const setAttentionDrafts = useCallback<Dispatch<SetStateAction<AttentionDrafts>>>(
@@ -143,6 +148,7 @@ export default function App() {
    */
   const [sessionRestored, setSessionRestored] = useState(false);
   const handoffGeneration = useRef(0);
+  const scheduleHandoff = useRef<(() => void) | null>(null);
   useEffect(() => {
     let alive = true;
     const navigation = sessionNavigation.current!;
@@ -151,7 +157,18 @@ export default function App() {
       .then(({ handoff }) => {
         if (!alive) return;
         handoffGeneration.current = (handoff?.generation ?? 0) + 1;
-        if (handoff !== null) navigation.importHandoff(handoff.servers);
+        if (handoff === null) return;
+        navigation.importHandoff(handoff.servers);
+        // Drafts land in their owners before any surface mounts, so no
+        // default can overwrite them; each stays with its own server.
+        if (handoff.drafts !== undefined) {
+          setDraftsByServer(
+            importSessionDrafts(handoff.drafts, {
+              supervisor: supervisorDraftsStore.current!,
+              creation: creationDraftsStore.current!,
+            }),
+          );
+        }
       })
       .catch(() => {
         handoffGeneration.current = 1;
@@ -169,10 +186,16 @@ export default function App() {
     let scheduled = false;
     const push = (): void => {
       scheduled = false;
+      const drafts = exportSessionDrafts({
+        supervisor: supervisorDraftsStore.current!,
+        creation: creationDraftsStore.current!,
+        attention: draftsByServerRef.current,
+      });
       void window.agentico
         .replaceSessionHandoff({
           generation: handoffGeneration.current,
           servers: navigation.exportHandoff(),
+          ...defined('drafts', drafts),
         })
         .catch(() => {
           // Losing the handoff only costs resuming position after a reload.
@@ -186,14 +209,26 @@ export default function App() {
     };
     const unsubscribe = navigation.subscribe(schedule);
     const unsubscribeViews = navigation.subscribeViews(schedule);
+    const unsubscribeSupervisor = supervisorDraftsStore.current!.subscribe(schedule);
+    const unsubscribeCreation = creationDraftsStore.current!.subscribeHandoff(schedule);
+    const unsubscribeReviewEdits = subscribeReviewEditsHandoff(schedule);
+    scheduleHandoff.current = schedule;
     // A reload tears the page down without another task: hand off now.
     window.addEventListener('pagehide', push);
     return () => {
       unsubscribe();
       unsubscribeViews();
+      unsubscribeSupervisor();
+      unsubscribeCreation();
+      unsubscribeReviewEdits();
+      scheduleHandoff.current = null;
       window.removeEventListener('pagehide', push);
     };
   }, [sessionRestored]);
+  // Attention drafts live in state here rather than a store.
+  useEffect(() => {
+    scheduleHandoff.current?.();
+  }, [draftsByServer]);
 
   /**
    * Settings lives in its own window, so a settings route is an ask to the

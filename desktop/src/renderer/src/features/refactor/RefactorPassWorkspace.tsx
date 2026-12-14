@@ -54,6 +54,7 @@ import {
 } from '../QuestionTurn';
 import { CurrentRunInspection, type RunMetrics } from '../CurrentRunInspection';
 import { ReviewSurface } from '../ReviewSurface';
+import { ReviewClosedMarker } from '../reviewDraft/ReviewDraftNotices';
 import { ImpactPreviewList } from '../ImpactPreviewList';
 import { InspectorContent } from '../CockpitInspector';
 import { InspectorDrawer } from '../InspectorDrawer';
@@ -647,10 +648,14 @@ export function RefactorPassWorkspace({
             </div>
           ) : null}
 
+          {child !== null && !isPendingReviewStatus(child.status) ? (
+            <ReviewClosedMarker featureId={child.id} />
+          ) : null}
           {child !== null && isPendingReviewStatus(child.status) ? (
             <div className="cockpit__surface cockpit__surface--document">
               <ReviewSurface
                 featureId={child.id}
+                destinationFeatureId={parent.id}
                 onResolved={async () => {
                   pass.reload();
                 }}

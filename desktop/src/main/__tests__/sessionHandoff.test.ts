@@ -70,4 +70,26 @@ describe('SessionHandoffStore', () => {
     expect(handoffs.replace(11, handoff(4, 'ffff0000ffff0000'))).toEqual({ accepted: true });
     expect(handoffs.read(11).handoff?.generation).toBe(4);
   });
+
+  it('keeps the newest drafts: a stale window cannot clear or replace them', () => {
+    const handoffs = store();
+    const withDrafts = (generation: number, help: string): SessionHandoff => ({
+      ...handoff(generation),
+      drafts: {
+        supervisor: [],
+        creation: [],
+        attention: [
+          {
+            serverKey: 'default-runtime',
+            questions: [],
+            help: [{ requestKey: 'help:1', text: help }],
+          },
+        ],
+      },
+    });
+    handoffs.replace(MAIN, withDrafts(5, 'newer'));
+    expect(handoffs.replace(MAIN, withDrafts(4, 'older'))).toEqual({ accepted: false });
+    expect(handoffs.replace(MAIN, handoff(4))).toEqual({ accepted: false });
+    expect(handoffs.read(MAIN).handoff?.drafts?.attention[0]?.help[0]?.text).toBe('newer');
+  });
 });

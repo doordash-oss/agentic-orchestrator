@@ -82,6 +82,35 @@ test('packaged review recovers unsaved drafts and keeps hostile markdown inert',
       'owner-local review draft persisted before relaunch',
       10_000,
     );
+
+    // Leave on the final keystroke: one real key, then Supervisor in the same
+    // interaction, before the 350 ms recovery debounce could fire.
+    await handle.page.keyboard.press('Control+End');
+    await handle.page.keyboard.type('Z');
+    await handle.page.getByRole('option', { name: 'Supervisor', exact: true }).click();
+    await waitFor(
+      () =>
+        handle!.page
+          .evaluate(
+            async ({ id, review }) =>
+              window.agentico.loadLocalReviewDraft({
+                runtimeId:
+                  (await window.agentico.getConnectionStatus()).serverKey ?? 'default-runtime',
+                featureId: id,
+                reviewId: review.reviewId,
+              }),
+            { id: featureId, review: session },
+          )
+          .then((draft) => draft?.text.trimEnd().endsWith('Z') === true),
+      'the final keystroke reached the owner-local copy after leaving the review',
+      10_000,
+    );
+    await openReview(handle, 'Packaged recovery review');
+    await expect(handle.page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+    await expect(handle.page.getByText('Unsaved changes restored.', { exact: true })).toBeVisible();
+    transcript.step(
+      'the last keystroke survived leaving the review at once and came back in place',
+    );
     await closeApp(handle);
     handle = null;
 

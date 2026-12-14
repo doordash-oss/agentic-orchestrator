@@ -19,6 +19,7 @@ import { E_REQUEST_TIMEOUT } from '../../../../shared/errors';
 import { parseIpcError } from '../../wizard/ipcError';
 import { ErrorSurface } from '../../components/ErrorSurface';
 import type { CanonicalError } from '../../../../shared/ipc';
+import { parseHunkHeader } from './changesView';
 
 export type DiffLayout = 'side-by-side' | 'unified';
 export type CompletionAction = 'publish' | 'merge' | 'mark-done' | 'cleanup' | 'delete';
@@ -61,11 +62,19 @@ export const FILE_OP_GLYPH: Record<string, string> = {
 interface DiffLine {
   type: 'add' | 'delete' | 'context' | 'hunk';
   text: string;
+  /** A hunk header's ordinal and start lines: the identity a return scrolls back to. */
+  hunk?: { ordinal: number; oldStart: number; newStart: number };
 }
 
 function parseDiffLines(diffText: string): DiffLine[] {
+  let ordinal = 0;
   return diffText.split('\n').map((line) => {
-    if (line.startsWith('@@')) return { type: 'hunk', text: line };
+    if (line.startsWith('@@')) {
+      const starts = parseHunkHeader(line);
+      return starts === null
+        ? { type: 'hunk', text: line }
+        : { type: 'hunk', text: line, hunk: { ordinal: ordinal++, ...starts } };
+    }
     if (line.startsWith('+') && !line.startsWith('+++'))
       return { type: 'add', text: line.slice(1) };
     if (line.startsWith('-') && !line.startsWith('---'))
@@ -73,6 +82,16 @@ function parseDiffLines(diffText: string): DiffLine[] {
     if (line.startsWith(' ')) return { type: 'context', text: line.slice(1) };
     return { type: 'context', text: line };
   });
+}
+
+function hunkAttributes(line: DiffLine): Record<string, number> {
+  return line.hunk === undefined
+    ? {}
+    : {
+        'data-hunk': line.hunk.ordinal,
+        'data-old-start': line.hunk.oldStart,
+        'data-new-start': line.hunk.newStart,
+      };
 }
 
 export function DiffViewer({
@@ -104,7 +123,11 @@ export function DiffViewer({
           <span className="completion-workspace__diff-pane-label">Original</span>
           <pre className="completion-workspace__diff-content">
             {leftLines.map((line, i) => (
-              <span key={i} className={`completion-workspace__diff-line--${line.type}`}>
+              <span
+                key={i}
+                className={`completion-workspace__diff-line--${line.type}`}
+                {...hunkAttributes(line)}
+              >
                 {line.text || '\n'}
               </span>
             ))}
@@ -114,7 +137,11 @@ export function DiffViewer({
           <span className="completion-workspace__diff-pane-label">Modified</span>
           <pre className="completion-workspace__diff-content">
             {rightLines.map((line, i) => (
-              <span key={i} className={`completion-workspace__diff-line--${line.type}`}>
+              <span
+                key={i}
+                className={`completion-workspace__diff-line--${line.type}`}
+                {...hunkAttributes(line)}
+              >
                 {line.text || '\n'}
               </span>
             ))}
@@ -126,7 +153,11 @@ export function DiffViewer({
   return (
     <pre className="completion-workspace__diff-content">
       {lines.map((line, i) => (
-        <span key={i} className={`completion-workspace__diff-line--${line.type}`}>
+        <span
+          key={i}
+          className={`completion-workspace__diff-line--${line.type}`}
+          {...hunkAttributes(line)}
+        >
           {line.type === 'add' ? '+ ' : line.type === 'delete' ? '- ' : ''}
           {line.text || '\n'}
         </span>

@@ -921,7 +921,7 @@ export function installAgenticoMock(
             seq,
             conversationId: supervisorCurrent.conversationId,
             generation,
-            clientMessageId: `supervisor-client-message-${String(seq)}`,
+            clientMessageId: request.clientMessageId ?? `supervisor-client-message-${String(seq)}`,
             // Only the visible text is committed; the reference rides hidden.
             messages: [{ index: seq, role: 'user', type: 'text', text: request.text }],
             ...supervisorMockAttachments(request),

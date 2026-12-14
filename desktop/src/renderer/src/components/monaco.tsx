@@ -47,6 +47,72 @@ export function useResolvedTheme(): ThemeMode {
   return theme;
 }
 
+/** The editor's selection as anchor and caret, so its direction survives. */
+export interface MonacoBufferSelection {
+  anchorLine: number;
+  anchorColumn: number;
+  headLine: number;
+  headColumn: number;
+}
+
+/** Where the editor is being read and edited: selection, first visible line, scroll. */
+export interface MonacoBufferView {
+  selection: MonacoBufferSelection;
+  /** The selection as text offsets (start is the anchor). */
+  offsets: { start: number; end: number };
+  topLine: number;
+  scrollTop: number;
+}
+
+/** A remembered view to put back once the lazy editor exists. */
+export interface MonacoBufferInitialView {
+  selection?: MonacoBufferSelection;
+  topLine?: number;
+  scrollTop?: number;
+}
+
+function readView(editor: Monaco.editor.IStandaloneCodeEditor): MonacoBufferView | null {
+  const selection = editor.getSelection();
+  const model = editor.getModel();
+  if (selection === null || model === null) return null;
+  return {
+    selection: {
+      anchorLine: selection.selectionStartLineNumber,
+      anchorColumn: selection.selectionStartColumn,
+      headLine: selection.positionLineNumber,
+      headColumn: selection.positionColumn,
+    },
+    offsets: {
+      start: model.getOffsetAt({
+        lineNumber: selection.selectionStartLineNumber,
+        column: selection.selectionStartColumn,
+      }),
+      end: model.getOffsetAt({
+        lineNumber: selection.positionLineNumber,
+        column: selection.positionColumn,
+      }),
+    },
+    topLine: editor.getVisibleRanges()[0]?.startLineNumber ?? 1,
+    scrollTop: editor.getScrollTop(),
+  };
+}
+
+function applyView(
+  editor: Monaco.editor.IStandaloneCodeEditor,
+  view: MonacoBufferInitialView,
+): void {
+  if (view.selection !== undefined) {
+    editor.setSelection({
+      selectionStartLineNumber: view.selection.anchorLine,
+      selectionStartColumn: view.selection.anchorColumn,
+      positionLineNumber: view.selection.headLine,
+      positionColumn: view.selection.headColumn,
+    });
+  }
+  if (view.topLine !== undefined) editor.setScrollTop(editor.getTopForLineNumber(view.topLine));
+  else if (view.scrollTop !== undefined) editor.setScrollTop(view.scrollTop);
+}
+
 /**
  * Monaco editor wrapper.
  *
@@ -59,6 +125,11 @@ export function useResolvedTheme(): ThemeMode {
  * element as `__monacoEditor` so e2e tests can call `setValue` and bypass
  * Monaco's auto-indent, which corrupts multi-line YAML inserted via the
  * textarea.
+ *
+ * `initialView` is put back once the lazy editor exists (and again after its
+ * first layout frame), and `onViewChange` reports selection and scroll moves.
+ * With an `id`, the host is a focus target for pane restoration: focusing it
+ * forwards to the editor, even before the editor has loaded.
  */
 export function MonacoBuffer({
   defaultValue,
@@ -68,6 +139,9 @@ export function MonacoBuffer({
   ariaLabel,
   className,
   exposeForE2E = false,
+  id,
+  initialView,
+  onViewChange,
   onChange,
 }: {
   defaultValue: string;
@@ -77,6 +151,9 @@ export function MonacoBuffer({
   ariaLabel: string;
   className: string;
   exposeForE2E?: boolean;
+  id?: string;
+  initialView?: MonacoBufferInitialView;
+  onViewChange?(view: MonacoBufferView): void;
   onChange(value: string): void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -85,9 +162,38 @@ export function MonacoBuffer({
   onChangeRef.current = onChange;
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  const initialViewRef = useRef(initialView);
 
   useEffect(() => {
     let disposed = false;
+    const bindView = (instance: Monaco.editor.IStandaloneCodeEditor): void => {
+      const report = (): void => {
+        const view = readView(instance);
+        if (view !== null) onViewChangeRef.current?.(view);
+      };
+      const remembered = initialViewRef.current;
+      if (remembered !== undefined) {
+        applyView(instance, remembered);
+        // Lazy layout can clamp the first scroll; put it back once laid out,
+        // unless the reader has already moved.
+        let moved = false;
+        requestAnimationFrame(() => {
+          if (!moved && !disposed) applyView(instance, remembered);
+        });
+        instance.onKeyDown(() => {
+          moved = true;
+        });
+        instance.onMouseDown(() => {
+          moved = true;
+        });
+      }
+      instance.onDidChangeCursorSelection(report);
+      instance.onDidScrollChange((event) => {
+        if (event.scrollTopChanged) report();
+      });
+    };
     void import('monaco-editor').then((monaco) => {
       if (disposed || host.current === null) return;
       editor.current = monaco.editor.create(host.current, {
@@ -111,6 +217,9 @@ export function MonacoBuffer({
       editor.current.onDidChangeModelContent(() =>
         onChangeRef.current(editor.current?.getValue() ?? ''),
       );
+      if (onViewChangeRef.current !== undefined) bindView(editor.current);
+      // Focus that reached the host while the editor was loading moves in.
+      if (document.activeElement === host.current) editor.current.focus();
     });
     return () => {
       disposed = true;
@@ -133,7 +242,20 @@ export function MonacoBuffer({
     });
   }, [theme]);
 
-  return <div className={className} ref={host} />;
+  return id === undefined ? (
+    <div className={className} ref={host} />
+  ) : (
+    <div
+      id={id}
+      className={className}
+      ref={host}
+      tabIndex={-1}
+      data-focus-host=""
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) editor.current?.focus();
+      }}
+    />
+  );
 }
 
 /**

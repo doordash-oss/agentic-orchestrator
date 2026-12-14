@@ -16,31 +16,47 @@ limitations under the License.
 
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewSession } from '../../../shared/ipc';
 import { installAgenticoMock, ipcError } from '../test/agenticoMock';
+import { editors } from '../test/mockMonacoEditor';
 import { ReviewSurface } from './ReviewSurface';
+import { SessionNavigation, SessionNavigationContext } from '../navigation/sessionNavigation';
+import { ReviewEditsContext } from './reviewDraft/reviewEditSession';
+import { ReviewEditStore } from './reviewDraft/reviewEditStore';
 
-const mockEditor = {
-  dispose: vi.fn(),
-  onDidChangeModelContent: vi.fn(),
-  getValue: vi.fn(() => ''),
-  setValue: vi.fn(),
-};
+vi.mock('monaco-editor', async () => (await import('../test/mockMonacoEditor')).monacoModule);
 
-vi.mock('monaco-editor', () => ({
-  editor: {
-    create: vi.fn(() => mockEditor),
-    createModel: vi.fn(() => ({ dispose: vi.fn() })),
-    createDiffEditor: vi.fn(() => ({ dispose: vi.fn(), setModel: vi.fn() })),
-    setTheme: vi.fn(),
-  },
-}));
+let edits: ReviewEditStore;
+
+beforeEach(() => {
+  editors.length = 0;
+  edits = new ReviewEditStore({
+    save: (request) => window.agentico.saveLocalReviewDraft(request),
+    discard: (key) => window.agentico.discardLocalReviewDraft(key),
+  });
+});
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+
+function renderSurface(
+  props: { featureId?: string; navigation?: SessionNavigation; store?: ReviewEditStore } = {},
+) {
+  const navigation = props.navigation ?? new SessionNavigation();
+  const store = props.store ?? edits;
+  const tree = (featureId: string) => (
+    <SessionNavigationContext.Provider value={navigation}>
+      <ReviewEditsContext.Provider value={store}>
+        <ReviewSurface featureId={featureId} onResolved={() => Promise.resolve()} />
+      </ReviewEditsContext.Provider>
+    </SessionNavigationContext.Provider>
+  );
+  const result = render(tree(props.featureId ?? FEATURE_ID));
+  return { ...result, navigation, store, tree };
+}
 
 const FEATURE_ID = 'abcd1234ef567890';
 const session: ReviewSession = {
@@ -96,7 +112,7 @@ describe('ReviewSurface recovery and containment', () => {
     api.validateReview.mockRejectedValueOnce(
       ipcError('E_PAYLOAD_TOO_LARGE', 'The request body is too large.'),
     );
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
 
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('Draft validation failed')).toBeVisible();
@@ -122,7 +138,7 @@ describe('ReviewSurface recovery and containment', () => {
         savedAt: '2026-07-16T00:00:00.000Z',
       },
     });
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
     expect(await screen.findByText('Recovered unsaved draft')).toBeVisible();
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Discard recovered draft' }));
@@ -147,7 +163,7 @@ describe('ReviewSurface recovery and containment', () => {
         savedAt: '2026-07-16T00:00:00.000Z',
       },
     });
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
     expect(await screen.findByText('Recovered unsaved draft')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Compare to server' })).toBeVisible();
   });
@@ -163,7 +179,7 @@ describe('ReviewSurface recovery and containment', () => {
         savedAt: '2026-07-16T00:00:00.000Z',
       },
     });
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
     await screen.findByText('Recovered unsaved draft');
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Preview' }));
@@ -194,7 +210,7 @@ describe('ReviewSurface recovery and containment', () => {
         savedAt: '2026-07-16T00:00:00.000Z',
       },
     });
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
 
     expect(
       await screen.findByRole('region', { name: 'Reconcile stale review draft' }),
@@ -218,7 +234,7 @@ describe('ReviewSurface recovery and containment', () => {
       },
     });
     api.discardLocalReviewDraft.mockResolvedValue(true);
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
 
     await screen.findByRole('region', { name: 'Reconcile stale review draft' });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Take server draft' }));
@@ -244,7 +260,7 @@ describe('ReviewSurface recovery and containment', () => {
         ],
       },
     });
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
     await screen.findByLabelText('Review editor');
     expect(await screen.findByText('Fix validation findings before approving.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
@@ -275,7 +291,7 @@ describe('ReviewSurface recovery and containment', () => {
     // delivers it.
     api.discardLocalReviewDraft.mockRejectedValue(ipcError('E_INTERNAL', 'The disk is full.'));
 
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
     await screen.findByText('Recovered unsaved draft');
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Save draft' }));
@@ -314,7 +330,7 @@ describe('ReviewSurface recovery and containment', () => {
           rejectSave = reject;
         }),
     );
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
     await screen.findByText('Recovered unsaved draft');
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Save draft' }));
@@ -341,7 +357,7 @@ describe('ReviewSurface recovery and containment', () => {
         savedAt: '2026-07-16T00:00:00.000Z',
       },
     });
-    render(<ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />);
+    renderSurface();
     await screen.findByText('Recovered unsaved draft');
     expect(screen.getByText('Save the draft before iterating.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Iterate' })).toBeDisabled();

@@ -36,7 +36,12 @@ export function HistoricalTimeline({ messages }: { messages: readonly Transcript
   return (
     <div className="run-timeline__layout" data-history="true">
       <div className="run-timeline__reader">
-        <div className="run-timeline__viewport" tabIndex={0} aria-label="Semantic timeline">
+        <div
+          className="run-timeline__viewport"
+          tabIndex={0}
+          aria-label="Semantic timeline"
+          data-scroll-region="timeline"
+        >
           {entries.length === 0 ? (
             <p className="setup-step__empty">This session has no transcript records yet.</p>
           ) : (
@@ -84,7 +89,7 @@ function TimelineEntry({
 }) {
   if (entry.kind === 'routine-group') {
     return (
-      <li className="signal-trace__entry" data-kind={entry.kind}>
+      <li className="signal-trace__entry" data-kind={entry.kind} data-anchor-key={entry.id}>
         <details>
           <summary>{entry.text}</summary>
           <ul>
@@ -105,7 +110,7 @@ function TimelineEntry({
   }
   const record = entry.records[0]!;
   return (
-    <li className="signal-trace__entry" data-kind={entry.kind}>
+    <li className="signal-trace__entry" data-kind={entry.kind} data-anchor-key={entry.id}>
       <span className="signal-trace__label">{entry.label}</span>
       <p>{stripUnsafeAnsi(entry.text)}</p>
       <button

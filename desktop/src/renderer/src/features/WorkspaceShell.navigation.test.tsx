@@ -33,19 +33,7 @@ import { featureSnapshot, installAgenticoMock } from '../test/agenticoMock';
 import { SessionNavigation, SessionNavigationContext } from '../navigation/sessionNavigation';
 import { WorkspaceShell } from './WorkspaceShell';
 
-vi.mock('monaco-editor', () => ({
-  editor: {
-    create: vi.fn(() => ({
-      dispose: vi.fn(),
-      onDidChangeModelContent: vi.fn(),
-      getValue: vi.fn(() => ''),
-      setValue: vi.fn(),
-    })),
-    createModel: vi.fn(() => ({ dispose: vi.fn() })),
-    createDiffEditor: vi.fn(() => ({ dispose: vi.fn(), setModel: vi.fn() })),
-    setTheme: vi.fn(),
-  },
-}));
+vi.mock('monaco-editor', async () => (await import('../test/mockMonacoEditor')).monacoModule);
 
 afterEach(cleanup);
 

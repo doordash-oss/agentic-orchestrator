@@ -114,16 +114,16 @@ import {
 import { SupervisorModelChip } from './SupervisorModelChip';
 import { SupervisorContextRing } from './SupervisorContextRing';
 import { SupervisorSwitchDialog, type SupervisorSwitchChoice } from './SupervisorSwitchDialog';
-import { SupervisorQueueStrip } from './SupervisorQueueStrip';
+import { SupervisorOrphanedStrip, SupervisorQueueStrip } from './SupervisorQueueStrip';
 import { SupervisorBackgroundWork, backgroundWorkSummary } from './SupervisorBackgroundWork';
 import { SupervisorResetDialog } from './SupervisorResetDialog';
 import {
   draftItemCount,
   draftItemsEmpty,
-  isUncertainSendError,
   useSupervisorDraftEntry,
   useSupervisorDrafts,
   type SupervisorDraftItems,
+  type SupervisorInFlight,
   type SupervisorQueuedMessage,
 } from './supervisorDrafts';
 import {
@@ -143,6 +143,7 @@ import {
   supervisorStatusLine,
   type ProvisionalReply,
 } from './supervisorModel';
+import { READING_COPY, useSupervisorReading } from './supervisorReading';
 import { SUPERVISOR_MESSAGE_MAX_CHARS } from '../../../../shared/ipc';
 import { defined } from '../../../../shared/defined';
 
@@ -306,15 +307,12 @@ export function SupervisorPage({
     text: string;
     attachments: ConversationAttachment[];
   } | null>(null);
-  // Delivery failures of queued items, by id; Edit or Remove resolves one.
-  const [queueFailures, setQueueFailures] = useState<ReadonlyMap<string, CanonicalError>>(
-    () => new Map(),
-  );
   // The stream state event a queued delivery last went out on: the next
-  // automatic delivery waits for a newer idle-and-completed state.
+  // automatic delivery waits for a newer idle-and-completed state. It starts
+  // at the mount's tick, so a remount alone never sends the queue's head;
+  // only a turn this page sees complete does.
   const [stateTick, setStateTick] = useState(0);
-  const flushedAtTick = useRef(-1);
-  const flushing = useRef(false);
+  const flushedAtTick = useRef(0);
   const [resetConfirm, setResetConfirm] = useState<{ draft?: string } | null>(null);
   const pageRef = useRef<HTMLElement | null>(null);
   const [sending, setSending] = useState(false);
@@ -470,6 +468,9 @@ export function SupervisorPage({
   const loadEarlier = useCallback(
     async (retry: boolean) => {
       if (earlierRequest.current !== null || oldestSeq === undefined || !hasMoreBefore) return;
+      // A snapshot reload in flight is about to replace the oldest record:
+      // a page before the old one would leave a gap.
+      if (reloadStreamed.current !== null) return;
       if (earlierStatus === 'failed' && !retry) return;
       const stamp: PageStamp = {
         resetEpoch: resetEpoch.current,
@@ -542,6 +543,15 @@ export function SupervisorPage({
           conversationId: event.conversationId,
           record: event.record,
         });
+        // A late commit confirms its own delivery, even one now kept apart
+        // because its conversation was replaced.
+        if (event.record.kind === 'user' && event.record.clientMessageId !== undefined) {
+          drafts.confirmDelivered(
+            serverKeyRef.current,
+            event.conversationId,
+            event.record.clientMessageId,
+          );
+        }
       }
       const conversationId = conversationIdRef.current;
       if (conversationId !== null && event.conversationId !== conversationId) return;
@@ -563,7 +573,12 @@ export function SupervisorPage({
           setOptimistic((current) => (current?.text === text ? null : current));
           // A send that failed uncertainly but committed after all: its held
           // draft goes, once, so it is never sent twice.
-          drafts.reconcileCommitted(serverKeyRef.current, event.conversationId, text);
+          drafts.reconcileCommitted(
+            serverKeyRef.current,
+            event.conversationId,
+            text,
+            record.clientMessageId,
+          );
         }
       } else if (event.type === 'delta') {
         const { delta } = event;
@@ -629,13 +644,26 @@ export function SupervisorPage({
   }, [composeRequest, drafts, onComposeRequestHandled, serverKey]);
 
   // The draft belongs to one conversation: when the server's current one
-  // differs (a reset here or elsewhere), the text and attachments carry over
-  // and the queue is discarded.
+  // differs (a reset elsewhere), the text and attachments carry over and the
+  // old queue is kept apart, never sent into the replacement.
   const loadedConversation = state?.conversationId ?? null;
   useEffect(() => {
     if (loadedConversation === null) return;
     drafts.adoptConversation(serverKey, loadedConversation);
   }, [drafts, loadedConversation, serverKey]);
+
+  // On return (a remount or a reload), an unresolved delivery reconciles
+  // against the history the page loaded: only a committed record carrying
+  // its own key confirms it.
+  const awaitingConfirmation =
+    entry.inFlight !== null || entry.queue.some((item) => item.clientMessageId !== undefined);
+  useEffect(() => {
+    if (!awaitingConfirmation) return;
+    for (const record of records) {
+      if (record.kind !== 'user' || record.clientMessageId === undefined) continue;
+      drafts.confirmDelivered(serverKey, record.conversationId, record.clientMessageId);
+    }
+  }, [awaitingConfirmation, drafts, records, serverKey]);
 
   // Focus lands after the drafted text commits, so the caret sits at its end.
   useEffect(() => {
@@ -698,12 +726,28 @@ export function SupervisorPage({
     (item) => isBlockingStagedItem(item, connectionServerKey),
   );
   const composerFilled = draft.trim() !== '' || !draftItemsEmpty(draftItems);
-  // Submitting during a turn (or while a send is in flight) queues instead.
-  const queues = turnActive || sending;
+  // Submitting during a turn, while a send is in flight, or while an earlier
+  // delivery is unconfirmed queues instead: later sends hold behind it.
+  const queues = turnActive || sending || entry.inFlight !== null;
   // Sending waits for a successful read of the current conversation's history,
   // so a message never lands on a conversation the page cannot show.
   const historyReady = state !== null && historyConversation === state.conversationId;
   const historyBlocked = state !== null && !historyReady && transcriptError !== null;
+  const conversationKeys = useMemo(() => conversation.map((item) => item.key), [conversation]);
+  const reading = useSupervisorReading({
+    serverKey,
+    conversationId: state?.conversationId ?? null,
+    generation: state?.generation ?? 0,
+    historyReady,
+    keys: conversationKeys,
+    itemSeqs: committedConversation.itemSeqs ?? [],
+    lastSeq: records.at(-1)?.seq ?? 0,
+    oldestSeq,
+    hasMoreBefore,
+    earlierStatus,
+    loadEarlier: () => void loadEarlier(false),
+    pinToBottom,
+  });
   const canSend =
     state !== null &&
     historyReady &&
@@ -732,7 +776,7 @@ export function SupervisorPage({
       historyFailed: transcriptError !== null,
       records: records.length,
       hasMoreBefore,
-      outgoing: sending || optimistic !== null || queue.length > 0,
+      outgoing: sending || optimistic !== null || queue.length > 0 || entry.inFlight !== null,
       liveText: provisional.size > 0,
       turnActive,
       awaitingAnswer: requestPending || waitingOnRequest,
@@ -802,9 +846,10 @@ export function SupervisorPage({
    * Sends one message through the ordinary path: local paths as paths and
    * staged items as references scoped to the connected server. Throws what
    * the send threw; a result from a conversation retired meanwhile is not
-   * merged.
+   * merged. `clientMessageId` is the delivery's idempotency key: a retry
+   * reuses it so the server deduplicates a copy that already landed.
    */
-  const deliver = async (message: OutgoingMessage): Promise<void> => {
+  const deliver = async (message: OutgoingMessage, clientMessageId: string): Promise<void> => {
     const { items } = message;
     const imageUploads = submittableReferences(items.imageUploads, 'image', connectionServerKey);
     const attachmentUploads = submittableReferences(
@@ -820,6 +865,7 @@ export function SupervisorPage({
     try {
       const result = await window.agentico.sendSupervisorMessage({
         text: message.text,
+        clientMessageId,
         ...(message.errorReference === null ? {} : { errorReference: message.errorReference }),
         ...(items.images.length === 0 ? {} : { images: [...items.images] }),
         ...(items.attachments.length === 0 ? {} : { attachments: [...items.attachments] }),
@@ -877,23 +923,34 @@ export function SupervisorPage({
     // A manual send goes ahead of held items; the queue resumes after the
     // turn it starts completes, not on the idle state already showing.
     flushedAtTick.current = streamStateTick.current;
+    await deliverHeld({ id: crypto.randomUUID(), ...message }, 'composer');
+  };
+
+  /**
+   * Delivers one message as the server's single delivery in flight, held in
+   * the drafts store so leaving the page or reloading the window cannot lose
+   * it. Each reply settles only its own attempt: a stale reply never clears a
+   * newer draft or releases a later message. A busy server takes it back to
+   * the queue's head; a refusal returns it to the composer or holds it in
+   * the queue with its error; an uncertain failure leaves it unconfirmed.
+   */
+  const deliverHeld = async (
+    message: SupervisorQueuedMessage,
+    origin: SupervisorInFlight['origin'],
+  ): Promise<void> => {
+    const attempt = drafts.beginDelivery(serverKey, { message, origin });
+    if (attempt === null) {
+      if (origin === 'composer') drafts.requeueFront(serverKey, message);
+      return;
+    }
+    const held = drafts.entry(serverKey).inFlight!.message;
     try {
-      await deliver(message);
+      await deliver(held, held.clientMessageId);
+      drafts.settleDelivered(serverKey, attempt);
     } catch (error) {
       const parsed = parseIpcError(error);
-      if (parsed.code === TURN_ACTIVE) {
-        // The view was stale: the server is mid-turn, so the message waits
-        // at the head of the queue instead of failing.
-        drafts.requeueFront(serverKey, { id: crypto.randomUUID(), ...message });
-        return;
-      }
-      // The message comes back intact: into an empty composer, or beside
-      // new typing, which keeps its text and caret. An uncertain failure
-      // may still commit; its record then reconciles the held draft.
-      drafts.recordSendFailure(serverKey, message, parsed, {
-        conversationId: sentIn,
-        uncertain: isUncertainSendError(parsed),
-      });
+      if (parsed.code === TURN_ACTIVE) drafts.settleBusy(serverKey, attempt);
+      else drafts.settleFailed(serverKey, attempt, parsed);
     }
   };
 
@@ -904,36 +961,25 @@ export function SupervisorPage({
 
   /** Sends one queued item, removing it on success and marking it failed otherwise. */
   const flushQueued = async (item: SupervisorQueuedMessage): Promise<void> => {
-    if (flushing.current) return;
-    flushing.current = true;
     flushedAtTick.current = streamStateTick.current;
-    drafts.removeQueued(serverKey, item.id);
-    try {
-      await deliver({ text: item.text, items: item.items, errorReference: item.errorReference });
-    } catch (error) {
-      const parsed = parseIpcError(error);
-      drafts.requeueFront(serverKey, { ...item, next: false });
-      if (parsed.code !== TURN_ACTIVE) {
-        setQueueFailures((current) => new Map(current).set(item.id, parsed));
-      }
-    } finally {
-      flushing.current = false;
-    }
+    await deliverHeld(item, 'queue');
   };
 
   const lastTurnOutcome = state?.lastTurnOutcome ?? 'none';
   const queueHead = queue[0];
   const markedNext = queue.find((item) => item.next === true);
+  const deliveryUnresolved = entry.inFlight !== null;
   // The flush controller: a marked item goes at the first moment no turn is
   // working, whatever the last outcome; otherwise the head goes only after a
   // turn completed naturally, once per state event, and holds while failed.
+  // Nothing goes while an earlier delivery is unresolved.
   useEffect(() => {
-    if (state === null || sending || flushing.current || requestPending || !chosen) return;
+    if (state === null || sending || deliveryUnresolved || requestPending || !chosen) return;
     if (markedNext !== undefined) {
       if (!turnActive) void flushQueued(markedNext);
       return;
     }
-    if (queueHead === undefined || queueFailures.has(queueHead.id)) return;
+    if (queueHead === undefined || queueHead.failure !== undefined) return;
     if (lifecycle !== 'idle' || lastTurnOutcome !== 'completed') return;
     if (flushedAtTick.current === stateTick) return;
     void flushQueued(queueHead);
@@ -942,36 +988,31 @@ export function SupervisorPage({
   }, [
     state,
     sending,
+    deliveryUnresolved,
     requestPending,
     chosen,
     markedNext,
     turnActive,
     queueHead,
-    queueFailures,
     lifecycle,
     lastTurnOutcome,
     stateTick,
   ]);
 
-  const clearQueueFailure = (id: string): void => {
-    setQueueFailures((current) => {
-      if (!current.has(id)) return current;
-      const next = new Map(current);
-      next.delete(id);
-      return next;
-    });
-  };
-
   const editQueued = (id: string): void => {
-    clearQueueFailure(id);
     drafts.editQueued(serverKey, id);
     setFocusToken((token) => token + 1);
   };
 
   const removeQueued = (id: string): void => {
-    clearQueueFailure(id);
     // Staged references the item held are left to the server's sweep.
     drafts.removeQueued(serverKey, id);
+  };
+
+  const copyOrphaned = (text: string): void => {
+    void window.agentico.writeClipboardText(text).catch(() => {
+      // The message stays listed; the person can copy it again.
+    });
   };
 
   const stop = async (): Promise<void> => {
@@ -1020,15 +1061,14 @@ export function SupervisorPage({
   const performReset = async (nextDraft?: string): Promise<void> => {
     try {
       const result = await window.agentico.resetSupervisor();
-      drafts.update(serverKey, (current) => ({
-        ...current,
+      // The person confirmed discarding this conversation's queue.
+      drafts.applyLocalReset(serverKey, {
+        previousConversationId: result.previousConversationId,
         conversationId: result.state.conversationId,
-        queue: [],
-        ...defined('text', nextDraft),
-      }));
+      });
+      if (nextDraft !== undefined) drafts.setText(serverKey, nextDraft);
       // Both unsent drafts stay; the old send errors no longer apply.
       drafts.clearSendErrors(serverKey);
-      setQueueFailures(new Map());
       setResetConfirm(null);
       if (result.result === 'noop') {
         setState(result.state);
@@ -1053,7 +1093,7 @@ export function SupervisorPage({
 
   /** The one "New conversation" handler: confirms only when work would be lost. */
   const requestReset = (nextDraft?: string): void => {
-    if (turnActive || queue.length > 0) {
+    if (turnActive || queue.length > 0 || entry.inFlight !== null) {
       setResetConfirm(defined('draft', nextDraft));
       return;
     }
@@ -1072,7 +1112,6 @@ export function SupervisorPage({
   }, [newConversationRequest, onNewConversationRequestHandled, state === null]);
 
   const sendQueuedNow = (id: string): void => {
-    clearQueueFailure(id);
     drafts.markNext(serverKey, id);
     if (turnActive) void stop();
   };
@@ -1352,6 +1391,11 @@ export function SupervisorPage({
         pinToBottomToken={pinToBottom}
         trailing={trailing}
         anchorPrepend
+        restore={reading.restore}
+        onPositionChange={reading.onPositionChange}
+        onReaderMove={reading.onReaderMove}
+        disclosures={reading.disclosures}
+        onDisclosureChange={reading.onDisclosureChange}
         onNearTop={hasMoreBefore ? () => void loadEarlier(false) : undefined}
         emptyState={
           showWelcome ? (
@@ -1386,7 +1430,9 @@ export function SupervisorPage({
               <span className="conversation__notice-mark" aria-hidden="true">
                 ✕
               </span>
-              <span className="conversation__notice-text">{SUPERVISOR_COPY.earlierFailed}</span>
+              <span className="conversation__notice-text">
+                {reading.restoreFailed ? READING_COPY.earlierFailed : SUPERVISOR_COPY.earlierFailed}
+              </span>
               <button
                 type="button"
                 className="conversation__notice-toggle"
@@ -1421,6 +1467,21 @@ export function SupervisorPage({
         }
       />
       <div className="supervisor-page__dock">
+        {reading.landing !== null ? (
+          <p className="conversation__notice" data-tone="neutral" role="status">
+            <span className="conversation__notice-mark" aria-hidden="true">
+              •
+            </span>
+            <span className="conversation__notice-text">{READING_COPY[reading.landing]}</span>
+            <button
+              type="button"
+              className="conversation__notice-toggle"
+              onClick={reading.dismissLanding}
+            >
+              {SUPERVISOR_COPY.dismiss}
+            </button>
+          </p>
+        ) : null}
         {state?.pendingChange !== undefined ? (
           <div className="supervisor-pending-tray" role="status">
             <span>
@@ -1457,10 +1518,22 @@ export function SupervisorPage({
         ) : null}
         <SupervisorQueueStrip
           queue={queue}
-          failures={queueFailures}
+          unconfirmed={
+            entry.inFlight?.status === 'unconfirmed' &&
+            entry.inFlight.conversationId === entry.conversationId
+              ? entry.inFlight.message
+              : null
+          }
           onEdit={editQueued}
           onSendNow={sendQueuedNow}
           onRemove={removeQueued}
+          onRetryUnconfirmed={() => drafts.retryUnconfirmed(serverKey)}
+          onRemoveUnconfirmed={() => drafts.removeUnconfirmed(serverKey)}
+        />
+        <SupervisorOrphanedStrip
+          messages={entry.orphaned}
+          onCopy={copyOrphaned}
+          onRemove={(id) => drafts.removeOrphaned(serverKey, id)}
         />
         {failure !== null ? (
           <ErrorSurface
@@ -1624,11 +1697,11 @@ export function SupervisorPage({
                       },
                       errorReference: null,
                     };
-                    if (turnActive || requestPending) {
+                    if (turnActive || requestPending || entry.inFlight !== null) {
                       queueMessage(message);
                       return;
                     }
-                    void deliver(message).catch((error) => {
+                    void deliver(message, crypto.randomUUID()).catch((error) => {
                       const parsed = parseIpcError(error);
                       if (parsed.code === TURN_ACTIVE) {
                         queueMessage(message);

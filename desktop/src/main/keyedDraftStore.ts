@@ -113,17 +113,16 @@ export class KeyedDraftStore<
     const index = this.drafts.findIndex((candidate) =>
       this.config.keysMatch(candidate, draft as unknown as Key),
     );
-    if (index === -1) {
-      if (this.drafts.length >= this.config.maxDrafts) {
-        throw new CanonicalErrorException(buildCanonicalError('E_LOCAL_DRAFT_LIMIT'));
-      }
-      this.drafts = [...this.drafts, draft];
-    } else {
-      this.drafts = this.drafts.map((candidate, candidateIndex) =>
-        candidateIndex === index ? draft : candidate,
-      );
+    if (index === -1 && this.drafts.length >= this.config.maxDrafts) {
+      throw new CanonicalErrorException(buildCanonicalError('E_LOCAL_DRAFT_LIMIT'));
     }
-    this.persist();
+    this.commit(
+      index === -1
+        ? [...this.drafts, draft]
+        : this.drafts.map((candidate, candidateIndex) =>
+            candidateIndex === index ? draft : candidate,
+          ),
+    );
     return { ...draft };
   }
 
@@ -132,8 +131,7 @@ export class KeyedDraftStore<
     if (next.length === this.drafts.length) {
       return false;
     }
-    this.drafts = next;
-    this.persist();
+    this.commit(next);
     return true;
   }
 
@@ -144,7 +142,7 @@ export class KeyedDraftStore<
    */
   rekey(match: (draft: Draft) => boolean, transform: (draft: Draft) => Draft): number {
     let changed = 0;
-    this.drafts = this.drafts.map((draft) => {
+    const next = this.drafts.map((draft) => {
       if (!match(draft)) {
         return draft;
       }
@@ -152,7 +150,7 @@ export class KeyedDraftStore<
       return transform(draft);
     });
     if (changed > 0) {
-      this.persist();
+      this.commit(next);
     }
     return changed;
   }
@@ -209,9 +207,18 @@ export class KeyedDraftStore<
     }
   }
 
+  /**
+   * Adopts `next` only once it is on disk, so a failed write leaves memory
+   * matching the file and a retried save or removal persists again.
+   */
+  private commit(next: Draft[]): void {
+    this.persist(next);
+    this.drafts = next;
+  }
+
   /** Atomic replace: temp file in the same directory, 0600, fsync, rename. */
-  private persist(): void {
-    const store = this.config.storeSchema.parse({ schemaVersion: 1, drafts: this.drafts });
+  private persist(drafts: Draft[]): void {
+    const store = this.config.storeSchema.parse({ schemaVersion: 1, drafts });
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     fs.chmodSync(this.dir, 0o700);
     const temp = `${this.file}.tmp-${process.pid}`;

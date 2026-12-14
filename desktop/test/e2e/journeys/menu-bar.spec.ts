@@ -442,6 +442,38 @@ test(
       expect(trayState!.trayInstalled || trayState!.trayFallbackActive).toBe(true);
       transcript.step('Navigate ▸ Supervisor (⌘1) went home and the tray is still installed');
 
+      transcript.section('Navigate ▸ Back / Forward: a native click and a keypress each move once');
+      // History ends … → feature → Supervisor. One step Back lands on the
+      // feature; a doubled delivery (native accelerator plus renderer) would
+      // overshoot past it.
+      const history = handle.page.getByRole('group', { name: 'History' });
+      const titleForward = history.getByRole('button', { name: 'Forward' });
+      await waitFor(
+        async () =>
+          (await menuState(handle!)).navigate.find((item) => item.id === 'global.back')?.enabled ===
+          true,
+        'Navigate ▸ Back to enable with a stop behind',
+        15_000,
+      );
+      await clickMenuItem(handle, 'global.back');
+      await expect(cockpit).toBeVisible({ timeout: 30_000 });
+      await expect(titleForward).toHaveAttribute('title', 'Forward to Supervisor');
+      await clickMenuItem(handle, 'global.forward');
+      await expect(supervisorRow).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
+      await expect(cockpit).toHaveCount(0);
+
+      await supervisorRow.focus();
+      await handle.page.keyboard.press(
+        process.platform === 'darwin' ? 'Meta+BracketLeft' : 'Alt+ArrowLeft',
+      );
+      await expect(cockpit).toBeVisible({ timeout: 30_000 });
+      await expect(titleForward).toHaveAttribute('title', 'Forward to Supervisor');
+      await handle.page.keyboard.press(
+        process.platform === 'darwin' ? 'Meta+BracketRight' : 'Alt+ArrowRight',
+      );
+      await expect(supervisorRow).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
+      transcript.step('menu Back/Forward and the platform keys each moved exactly one stop');
+
       transcript.step('journey complete');
       failed = false;
     } finally {

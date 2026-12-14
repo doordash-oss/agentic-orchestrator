@@ -21,16 +21,33 @@ limitations under the License.
  * "Explain in chat", the attachment items (local paths and staged uploads)
  * and the local message queue. The page reads and writes the entry instead
  * of component state, so a draft survives opening a feature and coming
- * back, and switching servers and back. In memory only: a relaunch starts
- * fresh, and nothing is copied between servers.
+ * back, and switching servers and back. In memory only: a window reload
+ * hands the entries to the main process and back (`exportHandoff` /
+ * `importHandoff`), a relaunch starts fresh, and nothing is copied between
+ * servers.
  *
  * Carry-over: when the server's current conversation differs from the
- * entry's (a reset or a server-side change), the text, attachments and error
- * reference move to the new conversation and the queue is discarded.
+ * entry's (a reset elsewhere), the text, attachments and error reference
+ * move to the new conversation and the old queue is kept apart, for Copy or
+ * Remove only. A confirmed local reset discards that conversation's queue.
+ *
+ * Delivery: one message at a time leaves the composer or the queue as the
+ * entry's `inFlight`, until its reply or a committed record carrying its
+ * idempotency key settles it. See `SupervisorInFlight`.
  */
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react';
-import type { CanonicalError, ErrorReference } from '../../../../shared/ipc';
-import type { ComposerUploadItem } from '../stagedItems';
+import {
+  SESSION_DRAFT_QUEUE_LIMIT,
+  SessionSupervisorDraftSchema,
+  type CanonicalError,
+  type ErrorReference,
+  type SessionSupervisorDraft,
+} from '../../../../shared/ipc';
+import {
+  interruptUploads,
+  UPLOAD_INTERRUPTED_BY_RELOAD,
+  type ComposerUploadItem,
+} from '../stagedItems';
 import { defined } from '../../../../shared/defined';
 
 /** The composer's attachment items: local paths and staged uploads. */
@@ -49,6 +66,36 @@ export interface SupervisorQueuedMessage {
   errorReference: ErrorReference | null;
   /** Set by "Send now": delivered at the next idle whatever the turn's outcome. */
   next?: boolean;
+  /**
+   * The idempotency key an earlier attempt already sent. A retry reuses it,
+   * so the server deduplicates a delivery that did land, and a committed
+   * record carrying it confirms this message and no other.
+   */
+  clientMessageId?: string;
+  /** A refused delivery held on the item until Edit, Send now or Remove. */
+  failure?: CanonicalError;
+}
+
+/** A queued message whose conversation was replaced elsewhere: Copy or Remove only. */
+export interface SupervisorOrphanedMessage extends SupervisorQueuedMessage {
+  /** The replaced conversation it was queued for. */
+  conversationId: string;
+}
+
+/**
+ * The one message that has left the composer or the queue and whose
+ * delivery is unresolved. `sending` while this window awaits the reply;
+ * `unconfirmed` once the reply was uncertain or the window that sent it is
+ * gone. An unconfirmed delivery holds every later send until a committed
+ * record carrying its key confirms it, or the person retries or removes it.
+ */
+export interface SupervisorInFlight {
+  message: SupervisorQueuedMessage & { clientMessageId: string };
+  conversationId: string | null;
+  origin: 'composer' | 'queue';
+  status: 'sending' | 'unconfirmed';
+  /** Fences replies: only the attempt that is in flight may settle it. */
+  attempt: number;
 }
 
 /** Why a draft is back with the person instead of in the conversation. */
@@ -63,6 +110,8 @@ export interface SupervisorSendFailure {
   conversationId: string | null;
   /** The text that went out, to recognise a late commit. */
   sentText: string;
+  /** The send's idempotency key; when known, only a record carrying it reconciles. */
+  clientMessageId?: string;
 }
 
 /** A message the person can bring back into the composer. */
@@ -78,13 +127,16 @@ export interface SupervisorAlternateDraft extends SupervisorDraftContent {
 }
 
 /** One server's composer draft. */
-interface SupervisorDraftEntry {
+export interface SupervisorDraftEntry {
   /** The conversation the draft and queue belong to; null until a state loads. */
   conversationId: string | null;
   text: string;
   errorReference: ErrorReference | null;
   items: SupervisorDraftItems;
   queue: readonly SupervisorQueuedMessage[];
+  inFlight: SupervisorInFlight | null;
+  /** Queues of conversations another client replaced, kept for Copy or Remove. */
+  orphaned: readonly SupervisorOrphanedMessage[];
   /** Set while the composer holds a message whose send failed. */
   failure: SupervisorSendFailure | null;
   /** The other unsent draft after a rejection that found new typing. */
@@ -128,6 +180,8 @@ const EMPTY_SUPERVISOR_DRAFT: SupervisorDraftEntry = Object.freeze({
   errorReference: null,
   items: EMPTY_SUPERVISOR_DRAFT_ITEMS,
   queue: Object.freeze([]) as readonly SupervisorQueuedMessage[],
+  inFlight: null,
+  orphaned: Object.freeze([]) as readonly SupervisorOrphanedMessage[],
   failure: null,
   alternate: null,
   handoffConversation: null,
@@ -183,12 +237,66 @@ function appendDraftText(current: string, draft: string): string {
 }
 
 /**
+ * Gives a message whose send failed back to the person: an empty composer
+ * takes it with its error; new typing stays and the message waits beside it.
+ */
+function withSendFailure(
+  entry: SupervisorDraftEntry,
+  message: SupervisorDraftContent,
+  error: CanonicalError,
+  context: { conversationId: string | null; uncertain: boolean; clientMessageId?: string },
+): SupervisorDraftEntry {
+  const failure: SupervisorSendFailure = {
+    error,
+    uncertain: context.uncertain,
+    conversationId: context.conversationId,
+    sentText: message.text,
+    ...defined('clientMessageId', context.clientMessageId),
+  };
+  const content = {
+    text: message.text,
+    items: message.items,
+    errorReference: message.errorReference,
+  };
+  if (entry.text === '' && draftItemsEmpty(entry.items)) {
+    return {
+      ...entry,
+      text: content.text,
+      items: content.items,
+      errorReference: entry.errorReference ?? content.errorReference,
+      failure,
+    };
+  }
+  return { ...entry, alternate: { ...content, failure } };
+}
+
+/** A queued message without its per-attempt marks (Next, a held failure). */
+function plainQueued(message: SupervisorQueuedMessage): SupervisorQueuedMessage {
+  return {
+    id: message.id,
+    text: message.text,
+    items: message.items,
+    errorReference: message.errorReference,
+    ...defined('clientMessageId', message.clientMessageId),
+  };
+}
+
+/** Tags messages with the replaced conversation they were queued for. */
+function orphansOf(
+  conversationId: string,
+  messages: readonly SupervisorQueuedMessage[],
+): SupervisorOrphanedMessage[] {
+  return messages.map((message) => ({ ...plainQueued(message), conversationId }));
+}
+
+/**
  * In-memory, per-server Supervisor drafts. Every write goes through
  * `update`, which notifies subscribers only when the entry changed.
  */
 export class SupervisorDraftsStore {
   private readonly entries = new Map<string, SupervisorDraftEntry>();
   private readonly listeners = new Set<() => void>();
+  private attempts = 0;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -277,26 +385,9 @@ export class SupervisorDraftsStore {
     serverKey: string,
     message: SupervisorDraftContent,
     error: CanonicalError,
-    context: { conversationId: string | null; uncertain: boolean },
+    context: { conversationId: string | null; uncertain: boolean; clientMessageId?: string },
   ): void {
-    const failure: SupervisorSendFailure = {
-      error,
-      uncertain: context.uncertain,
-      conversationId: context.conversationId,
-      sentText: message.text,
-    };
-    this.update(serverKey, (entry) => {
-      if (entry.text === '' && draftItemsEmpty(entry.items)) {
-        return {
-          ...entry,
-          text: message.text,
-          items: message.items,
-          errorReference: entry.errorReference ?? message.errorReference,
-          failure,
-        };
-      }
-      return { ...entry, alternate: { ...message, failure } };
-    });
+    this.update(serverKey, (entry) => withSendFailure(entry, message, error, context));
   }
 
   /**
@@ -351,12 +442,22 @@ export class SupervisorDraftsStore {
    * A user record committed in `conversationId` with `text`: a failed send
    * of that text to that conversation reached it after all. Its error
    * clears, and a draft still holding exactly the sent message goes, so it
-   * is never sent twice. True when something was reconciled.
+   * is never sent twice. A failure that knows its send's idempotency key
+   * reconciles only with a record carrying that key, never with an
+   * unrelated identical message. True when something was reconciled.
    */
-  reconcileCommitted(serverKey: string, conversationId: string, text: string): boolean {
+  reconcileCommitted(
+    serverKey: string,
+    conversationId: string,
+    text: string,
+    clientMessageId?: string,
+  ): boolean {
     let reconciled = false;
     const matches = (failure: SupervisorSendFailure | null): boolean =>
-      failure !== null && failure.conversationId === conversationId && failure.sentText === text;
+      failure !== null &&
+      failure.conversationId === conversationId &&
+      failure.sentText === text &&
+      (failure.clientMessageId === undefined || failure.clientMessageId === clientMessageId);
     this.update(serverKey, (entry) => {
       let next = entry;
       if (matches(entry.failure)) {
@@ -422,7 +523,7 @@ export class SupervisorDraftsStore {
             ...entry,
             queue: entry.queue.map((item) =>
               item.id === id
-                ? { ...item, next: true }
+                ? { ...plainQueued(item), next: true }
                 : item.next === true
                   ? { ...item, next: false }
                   : item,
@@ -460,14 +561,239 @@ export class SupervisorDraftsStore {
 
   /**
    * Binds the entry to the server's current conversation. A different
-   * conversation keeps the text, attachments and error reference and drops
-   * the queue; the same one changes nothing.
+   * conversation keeps the text, attachments and error reference; the old
+   * conversation's queue and any unconfirmed delivery move to the orphaned
+   * list, labelled for Copy or Remove and never sent into the replacement.
+   * The same conversation changes nothing.
    */
   adoptConversation(serverKey: string, conversationId: string): void {
+    this.update(serverKey, (entry) => {
+      if (entry.conversationId === conversationId) return entry;
+      const previous = entry.conversationId;
+      if (previous === null) {
+        return { ...entry, conversationId, queue: EMPTY_SUPERVISOR_DRAFT.queue };
+      }
+      const unconfirmed = entry.inFlight?.status === 'unconfirmed' ? entry.inFlight : null;
+      return {
+        ...entry,
+        conversationId,
+        queue: EMPTY_SUPERVISOR_DRAFT.queue,
+        inFlight: unconfirmed === null ? entry.inFlight : null,
+        orphaned: [
+          ...entry.orphaned,
+          ...(unconfirmed === null
+            ? []
+            : orphansOf(unconfirmed.conversationId ?? previous, [unconfirmed.message])),
+          ...orphansOf(previous, entry.queue),
+        ],
+      };
+    });
+  }
+
+  /**
+   * An explicitly confirmed "New conversation" here: the reset
+   * conversation's queue and unconfirmed delivery are discarded, including
+   * any its replacement's state already orphaned; orphans of conversations
+   * replaced elsewhere stay.
+   */
+  applyLocalReset(
+    serverKey: string,
+    reset: { previousConversationId: string; conversationId: string },
+  ): void {
+    this.update(serverKey, (entry) => ({
+      ...entry,
+      conversationId: reset.conversationId,
+      queue: EMPTY_SUPERVISOR_DRAFT.queue,
+      inFlight:
+        entry.inFlight?.status === 'unconfirmed' &&
+        entry.inFlight.conversationId === reset.previousConversationId
+          ? null
+          : entry.inFlight,
+      orphaned: entry.orphaned.filter(
+        (item) => item.conversationId !== reset.previousConversationId,
+      ),
+    }));
+  }
+
+  /** Drops one orphaned message; unknown ids change nothing. */
+  removeOrphaned(serverKey: string, id: string): void {
     this.update(serverKey, (entry) =>
-      entry.conversationId === conversationId
+      entry.orphaned.some((item) => item.id === id)
+        ? { ...entry, orphaned: entry.orphaned.filter((item) => item.id !== id) }
+        : entry,
+    );
+  }
+
+  /**
+   * Starts delivering one message: a queued item leaves the visible queue
+   * and the message is held as in flight under a fresh attempt. Null while
+   * another delivery is unresolved: one message at a time, in order.
+   */
+  beginDelivery(
+    serverKey: string,
+    request: { message: SupervisorQueuedMessage; origin: SupervisorInFlight['origin'] },
+  ): number | null {
+    if (this.entry(serverKey).inFlight !== null) return null;
+    this.attempts += 1;
+    const attempt = this.attempts;
+    const { message, origin } = request;
+    this.update(serverKey, (entry) => ({
+      ...entry,
+      queue:
+        origin === 'queue' ? entry.queue.filter((item) => item.id !== message.id) : entry.queue,
+      inFlight: {
+        message: {
+          ...plainQueued(message),
+          clientMessageId: message.clientMessageId ?? crypto.randomUUID(),
+        },
+        conversationId: entry.conversationId,
+        origin,
+        status: 'sending',
+        attempt,
+      },
+    }));
+    return attempt;
+  }
+
+  /** Applies `fn` to the entry only while `attempt` is the delivery in flight. */
+  private settle(
+    serverKey: string,
+    attempt: number,
+    fn: (entry: SupervisorDraftEntry, inFlight: SupervisorInFlight) => SupervisorDraftEntry,
+  ): void {
+    this.update(serverKey, (entry) =>
+      entry.inFlight === null || entry.inFlight.attempt !== attempt
         ? entry
-        : { ...entry, conversationId, queue: EMPTY_SUPERVISOR_DRAFT.queue },
+        : fn(entry, entry.inFlight),
+    );
+  }
+
+  /** The send's reply confirmed it. */
+  settleDelivered(serverKey: string, attempt: number): void {
+    this.settle(serverKey, attempt, (entry) => ({ ...entry, inFlight: null }));
+  }
+
+  /**
+   * The message goes back where it waits: the queue's head, or the orphaned
+   * list when its conversation was replaced meanwhile.
+   */
+  private returnToQueue(
+    entry: SupervisorDraftEntry,
+    inFlight: SupervisorInFlight,
+    failure?: CanonicalError,
+  ): SupervisorDraftEntry {
+    const message: SupervisorQueuedMessage = {
+      ...plainQueued(inFlight.message),
+      ...defined('failure', failure),
+    };
+    if (inFlight.conversationId !== null && inFlight.conversationId !== entry.conversationId) {
+      return {
+        ...entry,
+        inFlight: null,
+        orphaned: [...entry.orphaned, ...orphansOf(inFlight.conversationId, [message])],
+      };
+    }
+    return {
+      ...entry,
+      inFlight: null,
+      queue: [message, ...entry.queue.filter((item) => item.id !== message.id)],
+    };
+  }
+
+  /** The server was mid-turn and took nothing: the message waits at the head, without an error. */
+  settleBusy(serverKey: string, attempt: number): void {
+    this.settle(serverKey, attempt, (entry, inFlight) => this.returnToQueue(entry, inFlight));
+  }
+
+  /**
+   * The send failed. A composer message comes back to the composer (or
+   * beside new typing). A queued one is held at the head with its error
+   * when the failure is certain, and stays unconfirmed when it may have
+   * landed, holding every later send.
+   */
+  settleFailed(serverKey: string, attempt: number, error: CanonicalError): void {
+    const uncertain = isUncertainSendError(error);
+    this.settle(serverKey, attempt, (entry, inFlight) => {
+      if (inFlight.origin === 'composer') {
+        return withSendFailure({ ...entry, inFlight: null }, inFlight.message, error, {
+          conversationId: inFlight.conversationId,
+          uncertain,
+          clientMessageId: inFlight.message.clientMessageId,
+        });
+      }
+      if (!uncertain) return this.returnToQueue(entry, inFlight, error);
+      if (inFlight.conversationId !== null && inFlight.conversationId !== entry.conversationId) {
+        return this.returnToQueue(entry, inFlight);
+      }
+      return { ...entry, inFlight: { ...inFlight, status: 'unconfirmed' } };
+    });
+  }
+
+  /**
+   * A committed user record carrying `clientMessageId` in `conversationId`:
+   * that message was delivered. Only its own key in its own conversation
+   * confirms it — identical words never do. True when something was settled.
+   */
+  confirmDelivered(serverKey: string, conversationId: string, clientMessageId: string): boolean {
+    let confirmed = false;
+    this.update(serverKey, (entry) => {
+      const inFlight = entry.inFlight;
+      const inFlightMatches =
+        inFlight !== null &&
+        inFlight.conversationId === conversationId &&
+        inFlight.message.clientMessageId === clientMessageId;
+      const queueMatches =
+        entry.conversationId === conversationId &&
+        entry.queue.some((item) => item.clientMessageId === clientMessageId);
+      const orphanMatches = entry.orphaned.some(
+        (item) =>
+          item.conversationId === conversationId && item.clientMessageId === clientMessageId,
+      );
+      if (!inFlightMatches && !queueMatches && !orphanMatches) return entry;
+      confirmed = true;
+      return {
+        ...entry,
+        inFlight: inFlightMatches ? null : inFlight,
+        queue: queueMatches
+          ? entry.queue.filter((item) => item.clientMessageId !== clientMessageId)
+          : entry.queue,
+        orphaned: orphanMatches
+          ? entry.orphaned.filter(
+              (item) =>
+                item.conversationId !== conversationId || item.clientMessageId !== clientMessageId,
+            )
+          : entry.orphaned,
+      };
+    });
+    return confirmed;
+  }
+
+  /**
+   * Retry of an unconfirmed delivery: it goes back to the queue's head as
+   * Next with the same idempotency key, so a copy that did land is
+   * deduplicated by the server rather than repeated.
+   */
+  retryUnconfirmed(serverKey: string): void {
+    this.update(serverKey, (entry) => {
+      const inFlight = entry.inFlight;
+      if (inFlight?.status !== 'unconfirmed' || inFlight.conversationId !== entry.conversationId) {
+        return entry;
+      }
+      return {
+        ...entry,
+        inFlight: null,
+        queue: [
+          { ...plainQueued(inFlight.message), next: true },
+          ...entry.queue.map((item) => (item.next === true ? { ...item, next: false } : item)),
+        ],
+      };
+    });
+  }
+
+  /** Remove of an unconfirmed delivery: the person accepts it may or may not have landed. */
+  removeUnconfirmed(serverKey: string): void {
+    this.update(serverKey, (entry) =>
+      entry.inFlight?.status === 'unconfirmed' ? { ...entry, inFlight: null } : entry,
     );
   }
 
@@ -475,6 +801,86 @@ export class SupervisorDraftsStore {
   discard(serverKey: string): void {
     if (this.entries.delete(serverKey)) this.notify();
   }
+
+  /**
+   * Every server's drafts in their handoff form, for a reload to restore:
+   * an upload in flight is handed off failed and retryable, a delivery in
+   * flight as one whose outcome the next window must confirm. An entry that
+   * does not fit the bounded schema stays behind rather than costing the
+   * others their handoff.
+   */
+  exportHandoff(): SessionSupervisorDraft[] {
+    const drafts: SessionSupervisorDraft[] = [];
+    for (const [serverKey, entry] of this.entries) {
+      if (entryEmpty(entry)) continue;
+      const items = (value: SupervisorDraftItems): SupervisorDraftItems => ({
+        ...value,
+        imageUploads: interruptUploads(value.imageUploads, UPLOAD_INTERRUPTED_BY_RELOAD),
+        attachmentUploads: interruptUploads(value.attachmentUploads, UPLOAD_INTERRUPTED_BY_RELOAD),
+      });
+      const message = <T extends SupervisorQueuedMessage>(value: T): T => ({
+        ...value,
+        items: items(value.items),
+      });
+      const parsed = SessionSupervisorDraftSchema.safeParse({
+        serverKey,
+        conversationId: entry.conversationId,
+        text: entry.text,
+        errorReference: entry.errorReference,
+        items: items(entry.items),
+        queue: entry.queue.slice(0, SESSION_DRAFT_QUEUE_LIMIT).map(message),
+        inFlight:
+          entry.inFlight === null
+            ? null
+            : {
+                message: message(entry.inFlight.message),
+                conversationId: entry.inFlight.conversationId,
+                origin: entry.inFlight.origin,
+              },
+        orphaned: entry.orphaned.slice(-SESSION_DRAFT_QUEUE_LIMIT).map(message),
+        failure: entry.failure,
+        alternate:
+          entry.alternate === null
+            ? null
+            : { ...entry.alternate, items: items(entry.alternate.items) },
+        handoffConversation: entry.handoffConversation,
+      });
+      if (parsed.success) drafts.push(parsed.data);
+    }
+    return drafts;
+  }
+
+  /**
+   * Restores handed-off drafts before any page reads them. A delivery that
+   * was in flight comes back unconfirmed, never resent by itself, and a
+   * "Send now" mark does not outlive the window that set it.
+   */
+  importHandoff(drafts: readonly SessionSupervisorDraft[]): void {
+    for (const draft of drafts) {
+      const { serverKey, inFlight, queue, ...rest } = draft;
+      this.entries.set(serverKey, {
+        ...rest,
+        queue: queue.map((item) => (item.next === true ? { ...item, next: false } : item)),
+        inFlight: inFlight === null ? null : { ...inFlight, status: 'unconfirmed', attempt: 0 },
+      });
+    }
+    if (drafts.length > 0) this.notify();
+  }
+}
+
+/** True when the entry holds nothing a reload would need to restore. */
+function entryEmpty(entry: SupervisorDraftEntry): boolean {
+  return (
+    entry.text === '' &&
+    entry.errorReference === null &&
+    draftItemsEmpty(entry.items) &&
+    entry.queue.length === 0 &&
+    entry.inFlight === null &&
+    entry.orphaned.length === 0 &&
+    entry.failure === null &&
+    entry.alternate === null &&
+    entry.handoffConversation === null
+  );
 }
 
 export const SupervisorDraftsContext = createContext<SupervisorDraftsStore | null>(null);

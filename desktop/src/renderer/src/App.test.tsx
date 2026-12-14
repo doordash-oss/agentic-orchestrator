@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -23,6 +23,8 @@ import {
   type AttentionItem,
   type ConnectionState,
   type MainWindowUiState,
+  type SessionHandoff,
+  type SessionSupervisorDraft,
 } from '../../shared/ipc';
 import App from './App';
 import {
@@ -31,6 +33,7 @@ import {
   installAgenticoMock,
   ipcError,
   readySnapshot,
+  supervisorState,
 } from './test/agenticoMock';
 import { dispatchMediaChange, matchMediaState } from './test/setup';
 
@@ -541,6 +544,46 @@ describe('App per-server attention drafts', () => {
     await screen.findByRole('option', { name: 'Supervisor' });
     expect(await draftOnCurrentServer('')).toHaveValue('beta says hi');
   });
+
+  it('keeps an unsent answer through a window reload on its own server only', async () => {
+    const user = userEvent.setup();
+    const install = (serverKey: string) =>
+      installAgenticoMock({
+        connection: readyAt(serverKey, serverKey),
+        readiness: readySnapshot(),
+        attention: { items: [helpItem] },
+      });
+    const openReply = async () => {
+      await user.click(await screen.findByRole('button', { name: /Attention inbox, 1 pending/ }));
+      await user.click(screen.getByRole('button', { name: /Help request/ }));
+      return screen.findByLabelText('Help reply');
+    };
+    const mock = install('key-alpha');
+    render(<App />);
+    await screen.findByRole('option', { name: 'Supervisor' });
+    await user.type(await openReply(), 'half an answer');
+    await waitFor(() => {
+      const calls = mock.api.replaceSessionHandoff.mock.calls;
+      const latest = calls[calls.length - 1]?.[0] as SessionHandoff | undefined;
+      expect(latest?.drafts?.attention[0]?.help[0]?.text).toBe('half an answer');
+    });
+    const calls = mock.api.replaceSessionHandoff.mock.calls;
+    const handoff = calls[calls.length - 1]![0] as SessionHandoff;
+    cleanup();
+
+    const reloaded = install('key-alpha');
+    reloaded.api.getSessionHandoff.mockResolvedValue({ handoff });
+    render(<App />);
+    expect(await openReply()).toHaveValue('half an answer');
+    // Restoring never answers anything by itself.
+    expect(reloaded.api.sendHelp).not.toHaveBeenCalled();
+    cleanup();
+
+    const elsewhere = install('key-beta');
+    elsewhere.api.getSessionHandoff.mockResolvedValue({ handoff });
+    render(<App />);
+    expect(await openReply()).toHaveValue('');
+  });
 });
 
 describe('App session navigation above readiness', () => {
@@ -688,5 +731,134 @@ describe('App session navigation above readiness', () => {
     await screen.findByRole('region', { name: 'Supervisor' });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(mock.api.resetSupervisor).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('App Supervisor drafts across a window reload', () => {
+  const NO_ITEMS = { images: [], attachments: [], imageUploads: [], attachmentUploads: [] };
+
+  function readyAt(serverKey: string): ConnectionState {
+    return connection({
+      status: 'ready',
+      stage: 'ready',
+      ownership: 'external',
+      serverKey,
+      serverName: serverKey,
+    });
+  }
+
+  function install(serverKey: string) {
+    const mock = installAgenticoMock({
+      connection: readyAt(serverKey),
+      readiness: readySnapshot(),
+      supervisorState: supervisorState({
+        settings: { harness: 'claude', model: 'claude-opus', effort: 'high' },
+      }),
+    });
+    return mock;
+  }
+
+  /** A remounted ready tree re-reads the connection, so the initial reply follows too. */
+  function switchTo(mock: ReturnType<typeof installAgenticoMock>, serverKey: string): void {
+    mock.api.getConnectionStatus.mockResolvedValue(readyAt(serverKey));
+    act(() => mock.emitConnection(readyAt(serverKey)));
+  }
+
+  function composer(): HTMLElement {
+    return screen.getByRole('textbox', { name: 'Message the supervisor' });
+  }
+
+  function latestHandoff(mock: ReturnType<typeof installAgenticoMock>): SessionHandoff | undefined {
+    const calls = mock.api.replaceSessionHandoff.mock.calls;
+    return calls[calls.length - 1]?.[0] as SessionHandoff | undefined;
+  }
+
+  function draft(serverKey: string, text: string, queued: string): SessionSupervisorDraft {
+    return {
+      serverKey,
+      conversationId: 'supervisor-conversation-1',
+      text,
+      errorReference: null,
+      items: NO_ITEMS,
+      // The same queue id on both servers: each keeps its own.
+      queue: [{ id: 'q1', text: queued, items: NO_ITEMS, errorReference: null }],
+      inFlight: null,
+      orphaned: [],
+      failure: null,
+      alternate: null,
+      handoffConversation: null,
+    };
+  }
+
+  it('hands the composer and queue to main and restores them after a reload, sending nothing', async () => {
+    const user = userEvent.setup();
+    const mock = install('key-alpha');
+    render(<App />);
+    await screen.findByRole('region', { name: 'Supervisor' });
+    await user.type(composer(), 'Unsent thought');
+    await waitFor(() =>
+      expect(latestHandoff(mock)?.drafts?.supervisor[0]).toMatchObject({
+        serverKey: 'key-alpha',
+        text: 'Unsent thought',
+      }),
+    );
+    const handoff = latestHandoff(mock)!;
+    cleanup();
+
+    const reloaded = install('key-alpha');
+    reloaded.api.getSessionHandoff.mockResolvedValue({ handoff });
+    render(<App />);
+    await screen.findByRole('region', { name: 'Supervisor' });
+    expect(composer()).toHaveValue('Unsent thought');
+    expect(reloaded.api.sendSupervisorMessage).not.toHaveBeenCalled();
+    // The next write outranks the handoff it restored from.
+    await user.type(composer(), '!');
+    await waitFor(() => expect(latestHandoff(reloaded)?.generation).toBe(handoff.generation + 1));
+  });
+
+  it('keeps colliding drafts with their own servers through A–B–A after a reload', async () => {
+    const mock = install('key-alpha');
+    mock.api.getSessionHandoff.mockResolvedValue({
+      handoff: {
+        generation: 3,
+        servers: [],
+        drafts: {
+          supervisor: [
+            draft('key-alpha', 'Alpha draft', 'Alpha queued'),
+            draft('key-beta', 'Beta draft', 'Beta queued'),
+          ],
+          attention: [],
+          creation: [],
+        },
+      },
+    });
+    render(<App />);
+    await screen.findByRole('region', { name: 'Supervisor' });
+    expect(composer()).toHaveValue('Alpha draft');
+    const strip = () => screen.getByRole('region', { name: 'Queued messages' });
+    expect(within(strip()).getByText('Alpha queued')).toBeVisible();
+
+    act(() => mock.emitConnection(connection({ status: 'attaching', stage: 'connect' })));
+    switchTo(mock, 'key-beta');
+    await screen.findByRole('region', { name: 'Supervisor' });
+    await waitFor(() => expect(composer()).toHaveValue('Beta draft'));
+    expect(within(strip()).getByText('Beta queued')).toBeVisible();
+    expect(screen.queryByText('Alpha queued')).toBeNull();
+
+    act(() => mock.emitConnection(connection({ status: 'attaching', stage: 'connect' })));
+    switchTo(mock, 'key-alpha');
+    await screen.findByRole('region', { name: 'Supervisor' });
+    await waitFor(() => expect(composer()).toHaveValue('Alpha draft'));
+    expect(within(strip()).getByText('Alpha queued')).toBeVisible();
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+  });
+
+  it('starts with empty drafts when the handoff read fails', async () => {
+    const mock = install('key-alpha');
+    mock.api.getSessionHandoff.mockRejectedValue(new Error('gone'));
+    render(<App />);
+    await screen.findByRole('region', { name: 'Supervisor' });
+    expect(composer()).toHaveValue('');
+    expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
   });
 });

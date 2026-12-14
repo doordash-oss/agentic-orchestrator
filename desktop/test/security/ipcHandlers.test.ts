@@ -609,6 +609,119 @@ describe('registerIpcHandlers', () => {
     expect(vi.mocked(services.replaceSessionHandoff).mock.calls.length).toBe(calls);
   });
 
+  it('session handoff drafts: accepts bounded references and text, rejects anything else before the service', async () => {
+    const { handlers, services } = register();
+    const items = { images: [], attachments: [], imageUploads: [], attachmentUploads: [] };
+    const supervisor = {
+      serverKey: 'default-runtime',
+      conversationId: 'supervisor-conversation-1',
+      text: 'unsent words',
+      errorReference: null,
+      items: {
+        ...items,
+        attachmentUploads: [
+          {
+            id: 'chip-1',
+            kind: 'attachment',
+            name: 'plan.md',
+            sourcePath: '/tmp/plan.md',
+            state: 'failed',
+            message: 'Upload was interrupted when the window reloaded. Retry.',
+          },
+        ],
+      },
+      queue: [{ id: 'q1', text: 'queued', items, errorReference: null, clientMessageId: 'k-1' }],
+      inFlight: {
+        message: {
+          id: 'q0',
+          text: 'maybe sent',
+          items,
+          errorReference: null,
+          clientMessageId: 'k-0',
+        },
+        conversationId: 'supervisor-conversation-1',
+        origin: 'queue',
+      },
+      orphaned: [],
+      failure: null,
+      alternate: null,
+      handoffConversation: null,
+    };
+    const handoff = {
+      generation: 3,
+      servers: [],
+      drafts: {
+        supervisor: [supervisor],
+        attention: [
+          {
+            serverKey: 'default-runtime',
+            questions: [
+              { requestKey: 'question:q-1', answers: [{ index: 1, selected: [2], freeText: '' }] },
+            ],
+            help: [{ requestKey: 'help:h-1', text: 'half an answer' }],
+          },
+        ],
+        creation: [],
+      },
+    };
+    const accepted = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+      goodEvent,
+      handoff,
+    )) as { ok: boolean };
+    expect(accepted.ok).toBe(true);
+    expect(services.replaceSessionHandoff).toHaveBeenCalledWith(goodEvent.sender.id, handoff);
+
+    const calls = vi.mocked(services.replaceSessionHandoff).mock.calls.length;
+    const withSupervisor = (patch: Record<string, unknown>) => ({
+      ...handoff,
+      drafts: { ...handoff.drafts, supervisor: [{ ...supervisor, ...patch }] },
+    });
+    const rejected = [
+      // File bytes never travel, only references.
+      withSupervisor({
+        items: {
+          ...items,
+          imageUploads: [{ ...supervisor.items.attachmentUploads[0], bytes: 'AAAA' }],
+        },
+      }),
+      // A delivery can only be handed off as one the next window must confirm.
+      withSupervisor({ inFlight: { ...supervisor.inFlight, status: 'sending' } }),
+      // Idempotency keys keep the server's syntax.
+      withSupervisor({ queue: [{ ...supervisor.queue[0], clientMessageId: 'a b' }] }),
+      // Bounded text, queue and per-entry size.
+      withSupervisor({ text: 'x'.repeat(200_001) }),
+      withSupervisor({ queue: Array(51).fill(supervisor.queue[0]) }),
+      // One entry per server.
+      { ...handoff, drafts: { ...handoff.drafts, supervisor: [supervisor, supervisor] } },
+      // A transcript page is not a draft.
+      withSupervisor({ records: [] }),
+      // An in-flight creation is never handed off.
+      {
+        ...handoff,
+        drafts: {
+          ...handoff.drafts,
+          creation: [
+            { serverKey: 'default-runtime', state: { creationKey: 'k', submitting: true } },
+          ],
+        },
+      },
+    ];
+    for (const payload of rejected) {
+      const result = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+        goodEvent,
+        payload,
+      )) as { ok: boolean; error?: { code: string } };
+      expect(result.ok).toBe(false);
+      expect(result.error?.code).toBe('E_SCHEMA_MISMATCH');
+    }
+    const untrusted = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+      foreignEvent,
+      handoff,
+    )) as { ok: boolean; error?: { code: string } };
+    expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
+    expect(vi.mocked(services.replaceSessionHandoff).mock.calls.length).toBe(calls);
+  });
+
   it('remoteServerAdd: rejects extra request fields and token-shaped response fields', async () => {
     const services = makeServices();
     const { handlers } = register(services);

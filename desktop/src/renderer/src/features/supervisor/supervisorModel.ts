@@ -406,6 +406,8 @@ interface CommittedConversation {
   items: readonly ConversationItem[];
   itemTurns?: readonly string[];
   itemGenerations?: readonly number[];
+  /** The seq of the first record each item was built from, index-aligned with `items`. */
+  itemSeqs?: readonly number[];
   /** `streamKey(generation, streamMessageId)` of every committed assistant record. */
   committedStreams: ReadonlySet<string>;
 }
@@ -434,11 +436,17 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
   // The turn each item belongs to, index-aligned with `items`.
   const itemTurns: string[] = [];
   const itemGenerations: number[] = [];
+  const itemSeqs: number[] = [];
   let segmentGeneration = 0;
+  let segmentSeq = 0;
   // Permission verdicts split transcript segments. Keep one task group across
   // those seams, updating its original row when the task reports again.
   const tasks = new Map<string, Extract<ConversationItem, { kind: 'tasks' }>['tasks'][number]>();
-  const push = (turnId: string, produced: readonly ConversationItem[]): void => {
+  const push = (
+    turnId: string,
+    produced: readonly ConversationItem[],
+    seq: number = segmentSeq,
+  ): void => {
     for (const item of produced) {
       if (item.kind === 'tasks') {
         item.tasks = item.tasks.filter((task) => {
@@ -456,6 +464,7 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
       items.push(item);
       itemTurns.push(turnId);
       itemGenerations.push(segmentGeneration);
+      itemSeqs.push(seq);
     }
   };
   let segment: TranscriptMessage[] = [];
@@ -493,17 +502,23 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
       if (marker.marker === 'interrupted') footInterrupted(record.turnId);
       const text = markerNoticeText(marker);
       if (text === '') continue;
-      push(record.turnId, [
-        {
-          kind: 'notice',
-          key: `notice-${record.seq}`,
-          tone: marker.code === 'checkpoint_unavailable' ? 'caveat' : NOTICE_TONES[marker.marker],
-          text,
-          ...(marker.marker === 'compacted' && marker.summary !== undefined && marker.summary !== ''
-            ? { summary: marker.summary, summaryTruncated: marker.truncated }
-            : {}),
-        },
-      ]);
+      push(
+        record.turnId,
+        [
+          {
+            kind: 'notice',
+            key: `notice-${record.seq}`,
+            tone: marker.code === 'checkpoint_unavailable' ? 'caveat' : NOTICE_TONES[marker.marker],
+            text,
+            ...(marker.marker === 'compacted' &&
+            marker.summary !== undefined &&
+            marker.summary !== ''
+              ? { summary: marker.summary, summaryTruncated: marker.truncated }
+              : {}),
+          },
+        ],
+        record.seq,
+      );
       continue;
     }
     if (!isRequestRecord(record)) {
@@ -516,20 +531,25 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
         if (visible === undefined) {
           // An attachments-only message: its row is the chips alone.
           flush();
-          push(record.turnId, [
-            {
-              kind: 'message',
-              key: `message-attachments-${String(record.seq)}`,
-              role: 'user',
-              text: '',
-              attachments: chips,
-            },
-          ]);
+          push(
+            record.turnId,
+            [
+              {
+                kind: 'message',
+                key: `message-attachments-${String(record.seq)}`,
+                role: 'user',
+                text: '',
+                attachments: chips,
+              },
+            ],
+            record.seq,
+          );
           continue;
         }
         attachmentsByKey.set(`message-${messageKey(visible)}`, chips);
       }
       if (record.turnId !== segmentTurn || record.generation !== segmentGeneration) flush();
+      if (segment.length === 0) segmentSeq = record.seq;
       segmentGeneration = record.generation;
       segmentTurn = record.turnId;
       segment.push(...record.messages);
@@ -538,14 +558,18 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
     const request = record.request;
     if (request === undefined || request.stage !== 'resolved') continue;
     flush();
-    push(record.turnId, [
-      {
-        kind: 'verdict',
-        key: `verdict-${record.seq}`,
-        outcome: verdictOutcome(record),
-        text: verdictText(record, requestedSummaries.get(request.requestId)),
-      },
-    ]);
+    push(
+      record.turnId,
+      [
+        {
+          kind: 'verdict',
+          key: `verdict-${record.seq}`,
+          outcome: verdictOutcome(record),
+          text: verdictText(record, requestedSummaries.get(request.requestId)),
+        },
+      ],
+      record.seq,
+    );
   }
   flush();
 
@@ -556,7 +580,7 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
         : [streamKey(record.generation, record.streamMessageId)],
     ),
   );
-  return { items, itemTurns, itemGenerations, committedStreams };
+  return { items, itemTurns, itemGenerations, itemSeqs, committedStreams };
 }
 
 /**

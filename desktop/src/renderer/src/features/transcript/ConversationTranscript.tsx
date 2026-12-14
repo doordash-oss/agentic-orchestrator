@@ -22,7 +22,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type RefObject,
 } from 'react';
 import type { TranscriptMessage } from '../../../../shared/ipc';
 import { CopyIcon } from '../../components/icons';
@@ -61,11 +60,36 @@ const NOTICE_MARKS: Readonly<Record<ConversationNoticeTone, string>> = {
   neutral: '•',
 };
 
-function Notice({ item }: { item: Extract<ConversationItem, { kind: 'notice' }> }) {
-  const [expanded, setExpanded] = useState(false);
+/**
+ * A row's disclosure held by the transcript's owner: `open` is the reader's
+ * explicit choice (undefined until they make one).
+ */
+interface Disclosure {
+  open: boolean | undefined;
+  onOpenChange(open: boolean): void;
+}
+
+/** The disclosure's state: the owner's choice when controlled, else local state. */
+function useDisclosure(
+  disclosure: Disclosure | undefined,
+  initial: boolean,
+): [boolean, (open: boolean) => void] {
+  const [local, setLocal] = useState(initial);
+  if (disclosure === undefined) return [local, setLocal];
+  return [disclosure.open ?? initial, disclosure.onOpenChange];
+}
+
+function Notice({
+  item,
+  disclosure,
+}: {
+  item: Extract<ConversationItem, { kind: 'notice' }>;
+  disclosure?: Disclosure;
+}) {
+  const [expanded, setExpanded] = useDisclosure(disclosure, false);
   const summaryId = `${item.key}-summary`;
   return (
-    <div className="conversation__notice-container">
+    <div className="conversation__notice-container" data-item-key={item.key}>
       <p className="conversation__notice" data-tone={item.tone}>
         <span className="conversation__notice-mark" aria-hidden="true">
           {NOTICE_MARKS[item.tone]}
@@ -159,6 +183,8 @@ export function ActivityIndicator({
   startedAt,
   lastActivityAt,
   mark,
+  itemKey,
+  disclosure,
 }: {
   labels: string[];
   active: boolean;
@@ -166,10 +192,12 @@ export function ActivityIndicator({
   startedAt?: string;
   lastActivityAt?: string;
   mark?: ReactNode;
+  itemKey?: string;
+  disclosure?: Disclosure;
 }) {
   const latest = labels.at(-1) ?? idleLabel;
   return (
-    <div className="conversation__activity" data-active={active}>
+    <div className="conversation__activity" data-active={active} data-item-key={itemKey}>
       <div className="conversation__activity-line" role={active ? 'status' : undefined}>
         {mark ??
           (active ? (
@@ -190,7 +218,18 @@ export function ActivityIndicator({
       </div>
       {active ? <ActivityClock startedAt={startedAt} lastActivityAt={lastActivityAt} /> : null}
       {labels.length > 0 && (!active || labels.length > 1) ? (
-        <details className="conversation__activity-history">
+        <details
+          className="conversation__activity-history"
+          {...(disclosure === undefined
+            ? {}
+            : {
+                open: disclosure.open ?? false,
+                onToggle: (event: React.SyntheticEvent<HTMLDetailsElement>) => {
+                  const open = event.currentTarget.open;
+                  if (open !== (disclosure.open ?? false)) disclosure.onOpenChange(open);
+                },
+              })}
+        >
           <summary>
             {labels.length} activity {labels.length === 1 ? 'step' : 'steps'}
           </summary>
@@ -376,10 +415,20 @@ function TaskLine({ task, lead }: { task: DelegatedTask; lead?: string }) {
  * Delegated work as a compact tree: one line per task, folded to a single
  * summary line once every task has settled.
  */
-function TaskGroup({ tasks }: { tasks: DelegatedTask[] }) {
+function TaskGroup({
+  tasks,
+  itemKey,
+  disclosure,
+}: {
+  tasks: DelegatedTask[];
+  itemKey: string;
+  disclosure?: Disclosure;
+}) {
   const listId = useId();
   const live = tasks.some((task) => task.state === 'running');
-  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const [localExpanded, setLocalExpanded] = useState<boolean | null>(null);
+  const expanded = disclosure === undefined ? localExpanded : (disclosure.open ?? null);
+  const setExpanded = disclosure?.onOpenChange ?? setLocalExpanded;
   const open = expanded ?? live;
   const suffix = groupSuffix(tasks);
   const [only] = tasks;
@@ -388,6 +437,7 @@ function TaskGroup({ tasks }: { tasks: DelegatedTask[] }) {
       className="conversation__tasks"
       aria-label="Delegated tasks"
       role={live ? 'status' : undefined}
+      data-item-key={itemKey}
     >
       {tasks.length === 1 && only !== undefined ? (
         <TaskLine task={only} lead={TASK_KIND_TITLES[only.kind]} />
@@ -442,8 +492,24 @@ interface ConversationTranscriptProps {
    * the rows do not fill the viewport; the caller decides whether more exists.
    */
   onNearTop?(): void;
-  /** Holds the first visible row in place when rows are prepended above it. */
+  /**
+   * Holds the first visible row in place when rows are prepended above it,
+   * or when rows above it change while the reader is not following. Also
+   * enables `restore`, `onPositionChange` and `onReaderMove`.
+   */
   anchorPrepend?: boolean;
+  /** A remembered reading position to put back (see TranscriptRestore). */
+  restore?: TranscriptRestore | null;
+  /** The reader's position after a scroll, a restore, a resize or a pin to the bottom. */
+  onPositionChange?(position: TranscriptReadingPosition): void;
+  /** The reader moved the view themselves: wheel, touch, scroll keys or the scrollbar. */
+  onReaderMove?(): void;
+  /**
+   * The reader's explicit disclosure choices by item key. Given together with
+   * `onDisclosureChange`, every row's disclosure is controlled by the owner.
+   */
+  disclosures?: ReadonlyMap<string, boolean>;
+  onDisclosureChange?(key: string, open: boolean): void;
   activityStartedAt?: string;
   lastActivityAt?: string;
   /** A stable per-turn mark; only an explicit successful outcome becomes a check. */
@@ -462,64 +528,77 @@ interface ConversationTranscriptProps {
   busy?: boolean;
 }
 
-interface PrependAnchor {
-  row: Element;
-  offset: number;
+/**
+ * Where the reader is: following the newest row (within 40 px of the
+ * bottom), or reading with `anchor` — the first visible row's item key and
+ * its offset from the viewport top — at the top of the viewport.
+ */
+export interface TranscriptReadingPosition {
+  follow: boolean;
+  anchor: { key: string; offset: number } | null;
 }
 
 /**
- * Prepend anchoring: after every commit it remembers the first row visible
- * in the viewport and that row's offset from the viewport top (refreshed on
- * scroll as well). When a commit changes the first item's key and the
- * remembered row is still mounted, rows were added above it, so the scroll
- * position moves by exactly the distance the row was pushed down. Rows are
- * the siblings after the `rowsStart` marker, so status and top-slot rows
- * that come and go are never chosen as the anchor. Returns the capture
- * function for the scroll handler.
+ * A position the owner asks the transcript to take, once per token:
+ * `hold` keeps it off the bottom until a position is chosen, `top` holds it
+ * at the top (beside the earlier-page row) on every commit, `follow` pins it
+ * to the newest row, and `anchor` puts the row with `key` at `offset` from
+ * the viewport top. Pinning to the bottom (a send) releases the request.
  */
-function usePrependAnchor(
-  scrollRef: RefObject<HTMLElement | null>,
-  rowsStartRef: RefObject<HTMLElement | null>,
-  firstKey: string | undefined,
-  enabled: boolean,
-): () => void {
-  const anchor = useRef<PrependAnchor | null>(null);
-  const previousFirstKey = useRef(firstKey);
+export type TranscriptRestore =
+  | { token: number; mode: 'hold' | 'top' | 'follow' }
+  | { token: number; mode: 'anchor'; key: string; offset: number };
 
-  const capture = useCallback(() => {
-    anchor.current = null;
-    const container = scrollRef.current;
-    const start = rowsStartRef.current;
-    if (!enabled || container === null || start === null) return;
-    const viewportTop = container.getBoundingClientRect().top;
-    for (let row = start.nextElementSibling; row !== null; row = row.nextElementSibling) {
-      const bounds = row.getBoundingClientRect();
-      if (bounds.bottom > viewportTop) {
-        anchor.current = { row, offset: bounds.top - viewportTop };
-        return;
-      }
-    }
-  }, [enabled, rowsStartRef, scrollRef]);
-
-  useLayoutEffect(() => {
-    const container = scrollRef.current;
-    const held = anchor.current;
-    if (
-      enabled &&
-      container !== null &&
-      held !== null &&
-      firstKey !== previousFirstKey.current &&
-      held.row.isConnected
-    ) {
-      const offset = held.row.getBoundingClientRect().top - container.getBoundingClientRect().top;
-      container.scrollTop += offset - held.offset;
-    }
-    previousFirstKey.current = firstKey;
-    capture();
-  });
-
-  return capture;
+interface ReadingAnchor {
+  row: Element;
+  key: string | null;
+  offset: number;
+  /** The container's scrollTop when captured; a change since means the view was scrolled. */
+  scrollTop: number;
 }
+
+function rowKey(row: Element): string | null {
+  return row.getAttribute('data-item-key');
+}
+
+function findRow(start: Element, key: string): Element | null {
+  for (let row = start.nextElementSibling; row !== null; row = row.nextElementSibling) {
+    if (rowKey(row) === key) return row;
+  }
+  return null;
+}
+
+function rowOffset(container: Element, row: Element): number {
+  return row.getBoundingClientRect().top - container.getBoundingClientRect().top;
+}
+
+/**
+ * The first visible row after the `start` marker and its offset from the
+ * viewport top. An unkeyed row (the live activity line, trailing cards)
+ * defers to the keyed row before it, so a remembered anchor is a content
+ * identity whenever one exists.
+ */
+function captureReadingAnchor(container: HTMLElement, start: Element): ReadingAnchor | null {
+  const viewportTop = container.getBoundingClientRect().top;
+  let keyed: Element | null = null;
+  for (let row = start.nextElementSibling; row !== null; row = row.nextElementSibling) {
+    if (row instanceof HTMLElement && row.hidden) continue;
+    if (row.getBoundingClientRect().bottom > viewportTop) {
+      const chosen = rowKey(row) === null && keyed !== null ? keyed : row;
+      return {
+        row: chosen,
+        key: rowKey(chosen),
+        offset: chosen.getBoundingClientRect().top - viewportTop,
+        scrollTop: container.scrollTop,
+      };
+    }
+    if (rowKey(row) !== null) keyed = row;
+  }
+  return null;
+}
+
+/** Keys that scroll the focused transcript itself. */
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 type FileChange = NonNullable<TranscriptMessage['fileChange']>;
 type DiffLineKind = 'added' | 'removed' | 'context' | 'meta';
@@ -599,8 +678,16 @@ function visibleDiff(change: FileChange): string[] {
   return looksLikeDiff ? lines : [];
 }
 
-export function FileChangeCard({ change }: { change: FileChange }): React.ReactElement {
-  const [expanded, setExpanded] = useState(false);
+export function FileChangeCard({
+  change,
+  itemKey,
+  disclosure,
+}: {
+  change: FileChange;
+  itemKey?: string;
+  disclosure?: Disclosure;
+}): React.ReactElement {
+  const [expanded, setExpanded] = useDisclosure(disclosure, false);
   const allLines = visibleDiff(change);
   const inferredAdded = allLines.filter((line) => diffLineKind(line) === 'added').length;
   const inferredRemoved = allLines.filter((line) => diffLineKind(line) === 'removed').length;
@@ -611,7 +698,11 @@ export function FileChangeCard({ change }: { change: FileChange }): React.ReactE
   const shortPath = (path: string | undefined) => path?.split(/[\\/]/).slice(-2).join('/') ?? '';
 
   return (
-    <article className="conversation__file-change" aria-label={`${label} ${change.path}`}>
+    <article
+      className="conversation__file-change"
+      aria-label={`${label} ${change.path}`}
+      data-item-key={itemKey}
+    >
       <header className="conversation__file-change-header">
         <span className="conversation__file-change-path" title={change.path}>
           {change.oldPath ? `${shortPath(change.oldPath)} → ` : null}
@@ -691,16 +782,92 @@ export function ConversationTranscript({
   margin,
   marginEcho = null,
   busy = false,
+  restore = null,
+  onPositionChange,
+  onReaderMove,
+  disclosures,
+  onDisclosureChange,
 }: ConversationTranscriptProps) {
   const scrollRef = useRef<HTMLElement>(null);
   const rowsStartRef = useRef<HTMLSpanElement>(null);
-  const stickToBottom = useRef(true);
+  const stickToBottom = useRef(!anchorPrepend || restore === null || restore.mode === 'follow');
   const lastItem = items.at(-1);
   const runningTasks = items.flatMap((item) =>
     item.kind === 'tasks' ? item.tasks.filter((task) => task.state === 'running') : [],
   );
   const hasTrailing = trailing !== undefined && trailing !== null;
-  const captureAnchor = usePrependAnchor(scrollRef, rowsStartRef, items[0]?.key, anchorPrepend);
+  const anchor = useRef<ReadingAnchor | null>(null);
+  const previousFirstKey = useRef(items[0]?.key);
+  const appliedRestore = useRef<number | null>(null);
+  // A pin to the bottom (a send) outranks the restore request it interrupts.
+  const releasedRestore = useRef<number | null>(null);
+  const restoreRef = useRef(restore);
+  restoreRef.current = restore;
+  const positionListener = useRef(onPositionChange);
+  positionListener.current = onPositionChange;
+  const pinnedToken = useRef(pinToBottomToken);
+
+  const captureAnchor = useCallback(() => {
+    anchor.current = null;
+    const container = scrollRef.current;
+    const start = rowsStartRef.current;
+    if (!anchorPrepend || container === null || start === null) return;
+    anchor.current = captureReadingAnchor(container, start);
+  }, [anchorPrepend]);
+
+  const reportPosition = useCallback(() => {
+    const held = anchor.current;
+    positionListener.current?.({
+      follow: stickToBottom.current,
+      anchor: held === null || held.key === null ? null : { key: held.key, offset: held.offset },
+    });
+  }, []);
+
+  /** Moves the held anchor row back to its captured offset. */
+  const realign = useCallback((container: HTMLElement, start: Element) => {
+    const held = anchor.current;
+    if (held === null) return;
+    const row =
+      (held.key === null ? null : findRow(start, held.key)) ??
+      (held.row.isConnected ? held.row : null);
+    if (row !== null) container.scrollTop += rowOffset(container, row) - held.offset;
+  }, []);
+
+  // After every commit: apply a pending restore request, otherwise keep the
+  // reader's first visible row where it was when rows were prepended above
+  // it, or when rows above it changed without the view being scrolled.
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    const start = rowsStartRef.current;
+    const firstKey = items[0]?.key;
+    const prepended = firstKey !== previousFirstKey.current;
+    previousFirstKey.current = firstKey;
+    if (!anchorPrepend || container === null || start === null) return;
+    const request = restore !== null && restore.token !== releasedRestore.current ? restore : null;
+    if (request?.mode === 'top') {
+      stickToBottom.current = false;
+      container.scrollTop = 0;
+      captureAnchor();
+      return;
+    }
+    if (request !== null && appliedRestore.current !== request.token) {
+      appliedRestore.current = request.token;
+      stickToBottom.current = request.mode === 'follow';
+      if (request.mode === 'follow') container.scrollTop = container.scrollHeight;
+      if (request.mode === 'anchor') {
+        const row = findRow(start, request.key);
+        if (row !== null) container.scrollTop += rowOffset(container, row) - request.offset;
+      }
+      captureAnchor();
+      if (request.mode !== 'hold') reportPosition();
+      return;
+    }
+    const held = anchor.current;
+    if (!stickToBottom.current && held !== null) {
+      if (prepended || container.scrollTop === held.scrollTop) realign(container, start);
+    }
+    captureAnchor();
+  });
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -708,11 +875,39 @@ export function ConversationTranscript({
   }, [items, waiting, hasTrailing]);
 
   useEffect(() => {
-    if (pinToBottomToken === undefined) return;
+    if (pinToBottomToken === undefined || pinToBottomToken === pinnedToken.current) return;
+    pinnedToken.current = pinToBottomToken;
     stickToBottom.current = true;
+    releasedRestore.current = restoreRef.current?.token ?? null;
     const element = scrollRef.current;
     if (element !== null) element.scrollTop = element.scrollHeight;
-  }, [pinToBottomToken]);
+    captureAnchor();
+    reportPosition();
+  }, [captureAnchor, pinToBottomToken, reportPosition]);
+
+  // A resized viewport keeps a follower at the bottom and a reader on their row.
+  useEffect(() => {
+    if (!anchorPrepend) return;
+    const onResize = (): void => {
+      const container = scrollRef.current;
+      const start = rowsStartRef.current;
+      if (container === null || start === null) return;
+      if (stickToBottom.current) container.scrollTop = container.scrollHeight;
+      else realign(container, start);
+      captureAnchor();
+      reportPosition();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [anchorPrepend, captureAnchor, realign, reportPosition]);
+
+  const readerMoved = (): void => {
+    if (anchorPrepend) onReaderMove?.();
+  };
+  const disclosureFor = (key: string): Disclosure | undefined =>
+    onDisclosureChange === undefined
+      ? undefined
+      : { open: disclosures?.get(key), onOpenChange: (open) => onDisclosureChange(key, open) };
 
   // Rows too few to scroll can never be scrolled near the top: ask at once.
   useEffect(() => {
@@ -745,7 +940,17 @@ export function ConversationTranscript({
         stickToBottom.current =
           element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX;
         captureAnchor();
+        if (anchorPrepend) reportPosition();
         if (onNearTop !== undefined && element.scrollTop <= NEAR_TOP_PX) onNearTop();
+      }}
+      onWheel={readerMoved}
+      onTouchMove={readerMoved}
+      onPointerDown={(event) => {
+        // The scrollbar belongs to the container itself; a row's controls do not count.
+        if (event.target === event.currentTarget) readerMoved();
+      }}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && SCROLL_KEYS.has(event.key)) readerMoved();
       }}
     >
       {status}
@@ -758,6 +963,7 @@ export function ConversationTranscript({
             key={item.key}
             className="conversation__message"
             data-role={item.role}
+            data-item-key={item.key}
             aria-label={item.role === 'user' ? 'You' : assistantName}
           >
             <MarginSlot
@@ -798,32 +1004,55 @@ export function ConversationTranscript({
             key={item.key}
             className="conversation__auto-pick"
             aria-label="Auto-picked response"
+            data-item-key={item.key}
           >
             <p>{item.text}</p>
           </article>
         ) : item.kind === 'status' ? (
-          <article key={item.key} className="conversation__status" role="status">
+          <article
+            key={item.key}
+            className="conversation__status"
+            role="status"
+            data-item-key={item.key}
+          >
             <span aria-hidden="true">✓</span>
             <p>{item.text}</p>
           </article>
         ) : item.kind === 'file-change' ? (
-          <FileChangeCard key={item.key} change={item.change} />
+          <FileChangeCard
+            key={item.key}
+            change={item.change}
+            itemKey={item.key}
+            disclosure={disclosureFor(item.key)}
+          />
         ) : item.kind === 'tasks' ? (
-          <TaskGroup key={item.key} tasks={item.tasks} />
+          <TaskGroup
+            key={item.key}
+            tasks={item.tasks}
+            itemKey={item.key}
+            disclosure={disclosureFor(item.key)}
+          />
         ) : item.kind === 'verdict' ? (
-          <p key={item.key} className="conversation__verdict" data-outcome={item.outcome}>
+          <p
+            key={item.key}
+            className="conversation__verdict"
+            data-outcome={item.outcome}
+            data-item-key={item.key}
+          >
             <span className="conversation__verdict-mark" aria-hidden="true">
               {VERDICT_MARKS[item.outcome]}
             </span>
             <span className="conversation__verdict-text">{item.text}</span>
           </p>
         ) : item.kind === 'notice' ? (
-          <Notice key={item.key} item={item} />
+          <Notice key={item.key} item={item} disclosure={disclosureFor(item.key)} />
         ) : liveActivity !== undefined &&
           liveActivity.state !== 'resting' &&
           index === items.length - 1 ? null : (
           <ActivityIndicator
             key={item.key}
+            itemKey={item.key}
+            disclosure={disclosureFor(item.key)}
             labels={item.labels}
             idleLabel={idleLabel}
             active={liveActivity === undefined && waiting && index === items.length - 1}

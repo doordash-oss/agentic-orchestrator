@@ -58,6 +58,7 @@ import { CurrentRunInspection, type RunMetrics } from './CurrentRunInspection';
 import { classifyHold, railSegments, railTrio } from './phaseRail';
 import { PhaseRail } from './PhaseRailRow';
 import { ReviewSurface } from './ReviewSurface';
+import { ReviewClosedMarker } from './reviewDraft/ReviewDraftNotices';
 import { FeatureConfigPanel } from './ConfigEditor';
 import { ArchiveMode } from './ArchiveMode';
 import { RewindJourney } from './RewindJourney';
@@ -89,6 +90,7 @@ import {
   type CompletionVerbModel,
 } from './completion/completionBarModel';
 import { ChangesSurface } from './completion/ChangesSurface';
+import { useFeatureChangesMemory } from './completion/changesView';
 import { PublishModal } from './completion/PublishModal';
 import { MergeModalBody } from './completion/MergeModal';
 import { MarkDoneModalBody } from './completion/MarkDoneModal';
@@ -123,6 +125,12 @@ import {
 import { registerFeatureCommandExecutor } from './featureCommands';
 import type { FeatureCommandId } from '../../../shared/commands';
 import { defined } from '../../../shared/defined';
+import {
+  resolveRunRestore,
+  useFeatureRunMemory,
+  useReadingPositions,
+  type ReadingSnapshot,
+} from './featureRunView';
 
 type CockpitState = LoadState<
   { phase: 'missing'; error: CanonicalError } | { phase: 'loaded'; snapshot: FeatureSnapshot }
@@ -132,6 +140,11 @@ const FOCUSED_COMPLETION_SETTLE_MS = 500;
 
 interface FeatureCockpitProps {
   featureId: string;
+  /**
+   * The owning server: the remembered run view (run, stage, inspector,
+   * preview, reading positions) is kept under this server and feature.
+   */
+  serverKey?: string;
   /** Immediate, non-durable warnings returned by this feature's creation. */
   creationWarnings?: readonly CanonicalError[];
   /** Whether this cockpit is the active workspace panel. */
@@ -947,6 +960,7 @@ function CockpitModal({
 
 export function FeatureCockpit({
   featureId,
+  serverKey = 'local',
   creationWarnings = [],
   titleHint,
   onClose,
@@ -994,7 +1008,27 @@ export function FeatureCockpit({
   const [restartDialog, setRestartDialog] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState(false);
   const [liveSessionCount, setLiveSessionCount] = useState(0);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const runMemory = useFeatureRunMemory(serverKey, featureId);
+  const changesMemory = useFeatureChangesMemory(serverKey, featureId);
+  const rememberedRun = runMemory.initial;
+  const rememberRun = runMemory.remember;
+  // An explicit jump present at mount outranks the remembered view.
+  const [explicitJumpAtMount] = useState(() => attentionPreviewRequest !== null);
+  const isNarrow = useMediaQuery('(max-width: 900px)');
+  const isNarrowRef = useRef(isNarrow);
+  isNarrowRef.current = isNarrow;
+  // The docked inspector is a remembered preference that survives width
+  // changes; the narrow drawer is a transient overlay that never reopens on
+  // its own.
+  const [dockOpen, setDockOpen] = useState(rememberedRun?.inspectorOpen === true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const inspectorOpen = isNarrow ? drawerOpen : dockOpen;
+  const setInspectorOpen = useCallback((next: boolean | ((current: boolean) => boolean)) => {
+    (isNarrowRef.current ? setDrawerOpen : setDockOpen)(next);
+  }, []);
+  useEffect(() => {
+    rememberRun({ inspectorOpen: dockOpen });
+  }, [dockOpen, rememberRun]);
   const [attentionBusy, setAttentionBusy] = useState<string | null>(null);
   const [rewindDialog, setRewindDialog] = useState(false);
   const [rewindSourceRunNumber, setRewindSourceRunNumber] = useState<number | undefined>();
@@ -1015,8 +1049,47 @@ export function FeatureCockpit({
   const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
   const [aftercareRun, setAftercareRun] = useState<RunDetailView | null>(null);
   const [activeSurface, setActiveSurface] = useState<'live' | 'changes' | 'document' | 'files'>(
-    'document',
+    () => (explicitJumpAtMount ? undefined : rememberedRun?.surface) ?? 'document',
   );
+  useEffect(() => {
+    rememberRun({ surface: activeSurface });
+  }, [activeSurface, rememberRun]);
+  /**
+   * What the return changed, explained once: the watched run was sealed while
+   * away (shown read-only), or the remembered run no longer exists.
+   */
+  const [restoreNotice, setRestoreNotice] = useState<{
+    kind: 'sealedWhileAway' | 'missing';
+    runNumber: number;
+  } | null>(null);
+  const [readingRestore, setReadingRestore] = useState<ReadingSnapshot | null>(() =>
+    explicitJumpAtMount || rememberedRun === undefined
+      ? null
+      : { reading: rememberedRun.reading ?? [], openDetails: rememberedRun.openDetails ?? [] },
+  );
+  const [cockpitRoot, setCockpitRoot] = useState<HTMLElement | null>(null);
+  useReadingPositions(cockpitRoot, readingRestore, (snapshot) =>
+    rememberRun({ reading: snapshot.reading, openDetails: snapshot.openDetails }),
+  );
+  const [previewMemory] = useState(() =>
+    explicitJumpAtMount || rememberedRun === undefined
+      ? undefined
+      : {
+          ...defined('sessionId', rememberedRun.sessionId),
+          ...defined('previewView', rememberedRun.previewView),
+          ...defined('expanded', rememberedRun.expanded),
+        },
+  );
+  /** The run restoration asked for, until the shell's selection reflects it. */
+  const runRestoreRef = useRef<{
+    settled: boolean;
+    /** Selection the shell has not reflected yet. */
+    pending: number | null;
+    /** The sealed run the return reopened, until it is confirmed or gone. */
+    restored: number | null;
+    /** The selection last remembered, to tell a deliberate run switch. */
+    previous: number | null;
+  }>({ settled: false, pending: null, restored: null, previous: null });
   const [rewindLanding, setRewindLanding] = useState<{
     outcome: FeatureActionResult;
     run: RunDetailView | null;
@@ -1026,7 +1099,6 @@ export function FeatureCockpit({
     () => document.visibilityState === 'visible',
   );
   const retainedEffectsActive = active && documentVisible;
-  const isNarrow = useMediaQuery('(max-width: 900px)');
   const actionInFlightRef = useRef(false);
   const loadRequestRef = useRef(0);
   const schedulerRef = useRef<FeatureRefreshScheduler | null>(null);
@@ -1068,13 +1140,16 @@ export function FeatureCockpit({
     [featureId],
   );
 
+  // A sealed run is read-only everywhere: the menu and palette see no live
+  // actions while one is shown.
+  const showingSealedRun = isArchiveRunSelected(selectedRunNumber);
   useEffect(() => {
     onUiStateChangeRef.current?.({
       featureId,
-      actions: state.phase === 'loaded' ? state.snapshot.actions : null,
+      actions: state.phase === 'loaded' && !showingSealedRun ? state.snapshot.actions : null,
       inspectorOpen,
     });
-  }, [featureId, inspectorOpen, state]);
+  }, [featureId, inspectorOpen, showingSealedRun, state]);
 
   useEffect(() => {
     if (attentionPreviewRequest === null || attentionPreviewRequest.attentionId !== undefined) {
@@ -1335,6 +1410,81 @@ export function FeatureCockpit({
     }
   }, [attentionItems, featureId, selectedRunNumber]);
 
+  const onSelectRunRef = useRef(onSelectRun);
+  onSelectRunRef.current = onSelectRun;
+
+  // Returning: once fresh feature data arrives, reopen the remembered run (or
+  // the watched run that was sealed while away); afterwards remember each
+  // selection. A deliberate run switch forgets the previous run's session and
+  // reading positions.
+  useEffect(() => {
+    if (state.phase !== 'loaded') return;
+    const restore = runRestoreRef.current;
+    const activeRun = state.snapshot.activeRun;
+    const selected = isArchiveRunSelected(selectedRunNumber) ? selectedRunNumber! : null;
+    if (!restore.settled) {
+      restore.settled = true;
+      restore.previous = selected;
+      const decision = resolveRunRestore(rememberedRun, activeRun, explicitJumpAtMount);
+      if (decision.kind !== 'current' && onSelectRunRef.current !== undefined) {
+        restore.restored = decision.runNumber;
+        if (decision.kind === 'sealedWhileAway') {
+          setRestoreNotice({ kind: 'sealedWhileAway', runNumber: decision.runNumber });
+        }
+        if (selected !== decision.runNumber) {
+          restore.pending = decision.runNumber;
+          onSelectRunRef.current(decision.runNumber);
+          return;
+        }
+      }
+    }
+    if (restore.pending !== null) {
+      if (selected !== restore.pending) return;
+      restore.pending = null;
+      restore.previous = selected;
+    }
+    if (restore.previous !== selected) {
+      restore.previous = selected;
+      restore.restored = null;
+      rememberRun({ sessionId: undefined, reading: undefined, openDetails: undefined });
+    }
+    rememberRun(selected === null ? { run: null, liveRun: activeRun } : { run: selected });
+  }, [explicitJumpAtMount, rememberRun, rememberedRun, selectedRunNumber, state]);
+
+  // Leaving the run a notice explains retires the notice.
+  useEffect(() => {
+    setRestoreNotice((notice) =>
+      notice?.kind === 'sealedWhileAway' && notice.runNumber !== selectedRunNumber ? null : notice,
+    );
+  }, [selectedRunNumber]);
+
+  // An explicit jump while reading lands on the current run's live work; a
+  // refresh or a new item never moves the reader.
+  useEffect(() => {
+    if (attentionPreviewRequest === null) return;
+    setReadingRestore(null);
+    setRestoreNotice(null);
+    if (isArchiveRunSelected(selectedRunNumberRef.current)) onSelectRunRef.current?.(null);
+  }, [attentionPreviewRequest]);
+
+  const handleArchiveMissing = useCallback((runNumber: number) => {
+    const restore = runRestoreRef.current;
+    if (restore.restored !== runNumber) return;
+    restore.restored = null;
+    setReadingRestore(null);
+    setRestoreNotice({ kind: 'missing', runNumber });
+    onSelectRunRef.current?.(null);
+  }, []);
+
+  const rememberPreview = useCallback(
+    (patch: {
+      sessionId?: string;
+      previewView?: 'conversation' | 'trace' | 'files';
+      expanded?: boolean;
+    }) => rememberRun(patch),
+    [rememberRun],
+  );
+
   const retrySetup = useCallback(() => {
     if (actionInFlightRef.current) {
       return;
@@ -1513,9 +1663,7 @@ export function FeatureCockpit({
   }, []);
 
   useEffect(() => {
-    if (!isNarrow) {
-      setInspectorOpen(false);
-    }
+    if (!isNarrow) setDrawerOpen(false);
   }, [isNarrow]);
 
   // The aftercare receipt's on-demand facts. Gated on the surface actually
@@ -2082,7 +2230,7 @@ export function FeatureCockpit({
     'feature.delete': () => setDeleteDialog(true),
   };
   commandTargetRef.current = {
-    actions: snapshot.actions,
+    actions: isArchiveMode ? null : snapshot.actions,
     run: (id) => featureCommandFlows[id](),
   };
   const renderCompletionControls = (
@@ -2207,12 +2355,30 @@ export function FeatureCockpit({
       </OwnerAwareAttention>
     );
 
+  const missingRunNotice =
+    restoreNotice?.kind === 'missing' ? (
+      <div className="history-notice" role="status">
+        <p className="history-notice__text">
+          Run {restoreNotice.runNumber} is no longer available. Showing the current run.
+        </p>
+        <button
+          type="button"
+          className="history-notice__dismiss"
+          onClick={() => setRestoreNotice(null)}
+        >
+          Dismiss
+        </button>
+      </div>
+    ) : null;
+
   if (!isArchiveMode && postImplementationMode.kind !== 'regular') {
     return (
       <section
+        ref={setCockpitRoot}
         className="cockpit cockpit--post-implementation"
         aria-label={`Feature ${snapshot.name}`}
       >
+        {missingRunNotice}
         {postImplementationMode.kind === 'aftercare' ? (
           snapshot.activeChild !== undefined ? (
             <>
@@ -2421,6 +2587,8 @@ export function FeatureCockpit({
               openExternal={(url) => window.agentico.openExternal({ url })}
               revealPath={(id, repo) => window.agentico.revealPath({ featureId: id, repo })}
               copyText={(text) => window.agentico.writeClipboardText(text)}
+              {...defined('initialView', changesMemory.recall())}
+              onViewChange={changesMemory.remember}
             />
           </CockpitModal>
         ) : null}
@@ -2589,9 +2757,9 @@ export function FeatureCockpit({
   }
 
   return (
-    <section className="cockpit" aria-label={`Feature ${snapshot.name}`}>
+    <section ref={setCockpitRoot} className="cockpit" aria-label={`Feature ${snapshot.name}`}>
       {isArchiveMode ? (
-        <div className="cockpit__archive">
+        <div className="cockpit__archive" data-scroll-region="archive">
           {stageBarRow}
           <ArchiveMode
             featureId={featureId}
@@ -2601,8 +2769,16 @@ export function FeatureCockpit({
             currentRunBadges={currentRunBadges}
             onReturnToCurrent={() => {
               onSelectRun?.(null);
+              setRestoreNotice(null);
               setCurrentRunBadges({ changed: false, attention: false });
             }}
+            sealedWhileAway={
+              restoreNotice?.kind === 'sealedWhileAway' &&
+              restoreNotice.runNumber === selectedRunNumber
+            }
+            {...defined('preferredSessionId', previewMemory?.sessionId)}
+            onSessionChange={(sessionId) => rememberRun({ sessionId })}
+            onMissing={handleArchiveMissing}
           />
         </div>
       ) : (
@@ -2640,6 +2816,8 @@ export function FeatureCockpit({
             />
           ) : null}
 
+          {missingRunNotice}
+
           {isNarrow && inspectorOpen ? (
             <InspectorDrawer onClose={closeInspector}>
               <InspectorContent
@@ -2668,6 +2846,9 @@ export function FeatureCockpit({
 
                 {stageBarRow}
 
+                {/* Unsaved text of a review that closed elsewhere stays readable. */}
+                {!hasPendingReview ? <ReviewClosedMarker featureId={featureId} /> : null}
+
                 {resolvedSurface === 'document' ? (
                   <div className="cockpit__surface cockpit__surface--document">
                     <ReviewSurface
@@ -2678,11 +2859,16 @@ export function FeatureCockpit({
                 ) : null}
 
                 {resolvedSurface === 'live' ? (
-                  <div className="cockpit__surface cockpit__surface--live">
+                  <div
+                    className="cockpit__surface cockpit__surface--live"
+                    data-scroll-region="surface"
+                  >
                     <CurrentRunInspection
                       featureId={featureId}
                       runNumber={snapshot.activeRun}
                       active={retainedEffectsActive}
+                      {...defined('initialView', previewMemory)}
+                      onViewChange={rememberPreview}
                       currentPhase={snapshot.currentPhase}
                       currentRoadmapPhase={snapshot.currentRoadmapPhase}
                       currentIteration={snapshot.currentIteration}
@@ -2760,12 +2946,17 @@ export function FeatureCockpit({
                       openExternal={(url) => window.agentico.openExternal({ url })}
                       revealPath={(id, repo) => window.agentico.revealPath({ featureId: id, repo })}
                       copyText={(text) => window.agentico.writeClipboardText(text)}
+                      {...defined('initialView', changesMemory.recall())}
+                      onViewChange={changesMemory.remember}
                     />
                   </div>
                 ) : null}
 
                 {resolvedSurface === 'files' ? (
-                  <div className="cockpit__surface cockpit__surface--live">
+                  <div
+                    className="cockpit__surface cockpit__surface--live"
+                    data-scroll-region="surface"
+                  >
                     <CurrentRunInspection
                       featureId={featureId}
                       runNumber={snapshot.activeRun}

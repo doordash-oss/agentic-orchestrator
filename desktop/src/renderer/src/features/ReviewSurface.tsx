@@ -14,23 +14,41 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useEffect, useState } from 'react';
-import { DEFAULT_RUNTIME_ID } from '../../../shared/ipc';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { DEFAULT_RUNTIME_ID, ReviewViewSnapshotSchema } from '../../../shared/ipc';
 import type {
   CanonicalError,
   ReviewDraftKey,
   ReviewSession,
   ReviewValidation,
+  ReviewViewSnapshot,
+  SessionViewSlot,
 } from '../../../shared/ipc';
-import { MonacoBuffer, MonacoDiff, useResolvedTheme } from '../components/monaco';
+import {
+  MonacoBuffer,
+  MonacoDiff,
+  useResolvedTheme,
+  type MonacoBufferInitialView,
+  type MonacoBufferView,
+} from '../components/monaco';
 import { ErrorSurface } from '../components/ErrorSurface';
 import { FieldError } from '../components/FieldError';
-import { useConnectionState, useMediaQuery } from '../hooks';
+import { useMediaQuery } from '../hooks';
+import { useSessionNavigation } from '../navigation/sessionNavigation';
 import { parseIpcError } from '../wizard/ipcError';
 import { renderSanitizedMarkdown } from './sanitizedMarkdown';
 import { defined } from '../../../shared/defined';
+import { useReviewEdits, useReviewEditsVersion } from './reviewDraft/reviewEditSession';
+import { reviewEditId } from './reviewDraft/reviewEditStore';
+import { reviewProblemSentence } from './reviewDraft/ReviewDraftNotices';
 
 type View = 'edit' | 'preview' | 'split';
+
+/** The remembered-view slot holding a destination's review reading position. */
+export const REVIEW_VIEW_SLOT: SessionViewSlot = 'reviewView';
+/** Focus targets the pane restore can return to (the editor's host forwards focus). */
+export const REVIEW_EDITOR_ID = 'review-draft-editor';
+export const REVIEW_PREVIEW_ID = 'review-draft-preview';
 
 /**
  * The single notice slot's two branches: plain progress/success text, or a
@@ -50,12 +68,58 @@ interface ReconcileState {
   localKey: ReviewDraftKey;
 }
 
-function MarkdownPreview({ text }: { text: string }) {
+interface PreviewPosition {
+  anchor: number;
+  offset: number;
+  scrollTop: number;
+}
+
+/** The first visible block and how far past its top the preview is scrolled. */
+function readPreviewPosition(node: HTMLElement): PreviewPosition {
+  const scrollTop = node.scrollTop;
+  const blocks = Array.from(node.children) as HTMLElement[];
+  let anchor = Math.max(0, blocks.length - 1);
+  for (const [index, block] of blocks.entries()) {
+    if (block.offsetTop + block.offsetHeight > scrollTop) {
+      anchor = index;
+      break;
+    }
+  }
+  return { anchor, offset: scrollTop - (blocks[anchor]?.offsetTop ?? 0), scrollTop };
+}
+
+function restorePreviewPosition(node: HTMLElement, position: PreviewPosition): void {
+  const block = node.children[position.anchor] as HTMLElement | undefined;
+  node.scrollTop =
+    block === undefined ? position.scrollTop : Math.max(0, block.offsetTop + position.offset);
+}
+
+function MarkdownPreview({
+  text,
+  initialPosition,
+  onPosition,
+}: {
+  text: string;
+  initialPosition?: PreviewPosition | undefined;
+  onPosition?(position: PreviewPosition): void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const initialRef = useRef(initialPosition);
   const html = renderSanitizedMarkdown(text);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const position = initialRef.current;
+    if (node !== null && position !== undefined) restorePreviewPosition(node, position);
+  }, []);
   return (
     <div
+      ref={ref}
+      id={REVIEW_PREVIEW_ID}
       className="review-surface__preview"
       aria-label="Sanitized Markdown preview"
+      // A scrollable reading region is reachable from the keyboard.
+      tabIndex={0}
+      onScroll={(event) => onPosition?.(readPreviewPosition(event.currentTarget))}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -69,18 +133,29 @@ function reviewKey(
   return { runtimeId, featureId: session.featureId, reviewId: session.reviewId, baseDraftRevision };
 }
 
+interface ViewMemory {
+  selection?: ReviewViewSnapshot['selection'];
+  topLine?: number;
+  scrollTop?: number;
+  preview?: PreviewPosition;
+}
+
 export function ReviewSurface({
   featureId,
+  destinationFeatureId = featureId,
   onResolved,
 }: {
+  /** The feature or child that owns the review. */
   featureId: string;
+  /** The feature whose page shows this review (the parent for a child review). */
+  destinationFeatureId?: string;
   onResolved(): Promise<void>;
 }) {
   const [session, setSession] = useState<ReviewSession | null>(null);
   const [text, setText] = useState('');
   const [baseText, setBaseText] = useState('');
   const [runtimeId, setRuntimeId] = useState(DEFAULT_RUNTIME_ID);
-  const [view, setView] = useState<View>('edit');
+  const [preferredView, setPreferredView] = useState<View>('edit');
   const [validation, setValidation] = useState<ReviewValidation | null>(null);
   const [validationError, setValidationError] = useState<CanonicalError | null>(null);
   const [validationAttempt, setValidationAttempt] = useState(0);
@@ -91,9 +166,46 @@ export function ReviewSurface({
   const [recoveredKey, setRecoveredKey] = useState<ReviewDraftKey | null>(null);
   const [reconcile, setReconcile] = useState<ReconcileState | null>(null);
   const isNarrow = useMediaQuery('(max-width: 900px)');
-  const connection = useConnectionState();
   const theme = useResolvedTheme();
   const [editorKey, setEditorKey] = useState(0);
+  const navigation = useSessionNavigation();
+  const edits = useReviewEdits();
+  useReviewEditsVersion(edits);
+
+  // Mirrors read synchronously by edit capture, Save and departure, which can
+  // run between renders or after this surface is gone.
+  const textRef = useRef('');
+  const baseTextRef = useRef('');
+  const sessionRef = useRef<ReviewSession | null>(null);
+  const keyRef = useRef<ReviewDraftKey | null>(null);
+  const reconcileRef = useRef<ReconcileState | null>(null);
+  const runtimeRef = useRef(DEFAULT_RUNTIME_ID);
+  const viewRef = useRef<ViewMemory>({});
+  const preferredViewRef = useRef<View>('edit');
+
+  const latestText = (next: string): void => {
+    textRef.current = next;
+    setText(next);
+  };
+  const adoptBase = (next: string): void => {
+    baseTextRef.current = next;
+    setBaseText(next);
+  };
+  /** The session and the exact key its edits are captured under. */
+  const adoptSession = (next: ReviewSession): void => {
+    sessionRef.current = next;
+    keyRef.current = reviewKey(runtimeRef.current, next);
+    setSession(next);
+  };
+  const adoptReconcile = (next: ReconcileState | null): void => {
+    reconcileRef.current = next;
+    setReconcile(next);
+  };
+  const editContext = (current: ReviewSession) => ({
+    label: current.artifactId,
+    baseText: baseTextRef.current,
+    destinationFeatureId,
+  });
 
   const setStatus = (text: string): void => {
     setNoticeError(null);
@@ -114,65 +226,185 @@ export function ReviewSurface({
       <p role="status">{notice}</p>
     );
 
+  const destination = { kind: 'feature', featureId: destinationFeatureId } as const;
+
+  /** Records the text-free reading position for this destination. */
+  const rememberView = (): void => {
+    const key = keyRef.current;
+    if (key === null) return;
+    const memory = viewRef.current;
+    const snapshot = ReviewViewSnapshotSchema.safeParse({
+      featureId: key.featureId,
+      reviewId: key.reviewId,
+      draftRevision: key.baseDraftRevision,
+      view: preferredViewRef.current,
+      ...defined('selection', memory.selection),
+      ...defined('editorTopLine', memory.topLine),
+      ...defined('editorScrollTop', memory.scrollTop),
+      ...defined('previewAnchor', memory.preview?.anchor),
+      ...defined('previewOffset', memory.preview?.offset),
+      ...defined('previewScrollTop', memory.preview?.scrollTop),
+    });
+    if (snapshot.success) {
+      navigation.rememberView(key.runtimeId, destination, REVIEW_VIEW_SLOT, snapshot.data);
+    }
+  };
+
+  const chooseView = (next: View): void => {
+    preferredViewRef.current = next;
+    setPreferredView(next);
+    rememberView();
+  };
+
+  const onEditorView = (next: MonacoBufferView): void => {
+    viewRef.current = {
+      ...viewRef.current,
+      selection: next.selection,
+      topLine: next.topLine,
+      scrollTop: next.scrollTop,
+    };
+    const key = keyRef.current;
+    if (key !== null) edits.setSelection(key, next.offsets);
+    rememberView();
+  };
+
+  const onPreviewPosition = (position: PreviewPosition): void => {
+    viewRef.current = { ...viewRef.current, preview: position };
+    rememberView();
+  };
+
+  /** Each keystroke is captured synchronously; the disk copy follows on the debounce. */
+  const onEdit = (value: string): void => {
+    latestText(value);
+    const key = keyRef.current;
+    const current = sessionRef.current;
+    if (key === null || current === null || reconcileRef.current !== null) return;
+    edits.edit(key, value, editContext(current));
+  };
+
+  // A departure — pane exit, server switch, readiness loss — writes the
+  // pending edit now instead of letting the unmount cancel its debounce.
+  useLayoutEffect(
+    () => () => {
+      const key = keyRef.current;
+      if (key !== null) void edits.flush(key);
+    },
+    [edits],
+  );
+
+  const mountedReviewId = session?.reviewId ?? null;
   useEffect(() => {
-    if (isNarrow && view === 'split') setView('edit');
-  }, [isNarrow, view]);
+    if (mountedReviewId === null) return;
+    return edits.mount({ runtimeId, featureId, reviewId: mountedReviewId });
+  }, [edits, featureId, mountedReviewId, runtimeId]);
+
+  /** Puts back this review's remembered view when it matches the revision being edited. */
+  const recallView = (serverKey: string, next: ReviewSession, revision: string): void => {
+    const remembered = ReviewViewSnapshotSchema.safeParse(
+      navigation.recallView(serverKey, destination, REVIEW_VIEW_SLOT),
+    );
+    if (!remembered.success) return;
+    const view = remembered.data;
+    if (
+      view.featureId !== featureId ||
+      view.reviewId !== next.reviewId ||
+      view.draftRevision !== revision
+    ) {
+      return;
+    }
+    preferredViewRef.current = view.view;
+    setPreferredView(view.view);
+    viewRef.current = {
+      ...defined('selection', view.selection),
+      ...defined('topLine', view.editorTopLine),
+      ...defined('scrollTop', view.editorScrollTop),
+      ...(view.previewScrollTop === undefined
+        ? {}
+        : {
+            preview: {
+              anchor: view.previewAnchor ?? 0,
+              offset: view.previewOffset ?? 0,
+              scrollTop: view.previewScrollTop,
+            },
+          }),
+    };
+  };
 
   useEffect(() => {
     let alive = true;
-    void window.agentico
-      .openReview({ featureId })
-      .then(async (next) => {
+    void (async () => {
+      try {
         // Local recovery drafts are scoped to the connected server's identity,
-        // never the global runtime selection: drafts for server A are
-        // unreachable while connected to B. The mount-time key is stable —
-        // the connection shell remounts this surface on every switch.
-        const nextRuntime = connection.serverKey ?? DEFAULT_RUNTIME_ID;
-        const local = await window.agentico.loadLocalReviewDraft({
-          runtimeId: nextRuntime,
-          featureId,
-          reviewId: next.reviewId,
-        });
+        // read once per mount: the connection shell remounts this surface on
+        // every switch, and a second load would race the reader's first keys.
+        const serverKey =
+          (await window.agentico.getConnectionStatus()).serverKey ?? DEFAULT_RUNTIME_ID;
+        const next = await window.agentico.openReview({ featureId });
         if (!alive) return;
-        setRuntimeId(nextRuntime);
-        setSession(next);
-        setBaseText(next.text);
+        const lookup = { runtimeId: serverKey, featureId, reviewId: next.reviewId };
+        // Any other review of this feature still held here has closed.
+        edits.markReviewsClosed(serverKey, featureId, next.reviewId);
+        // The latest in-memory edit wins over a disk read that may be stale;
+        // otherwise read only after this review's queued disk work settles,
+        // and never show a copy this session already retired.
+        const memory = edits.latest(lookup);
+        let local: { key: ReviewDraftKey; text: string; fromDisk: boolean } | null =
+          memory === null ? null : { key: memory.key, text: memory.text, fromDisk: false };
         if (local === null) {
-          setText(next.text);
+          await edits.settled(lookup);
+          const disk = await window.agentico.loadLocalReviewDraft(lookup);
+          if (!alive) return;
+          if (disk !== null) {
+            const key = {
+              runtimeId: disk.runtimeId,
+              featureId: disk.featureId,
+              reviewId: disk.reviewId,
+              baseDraftRevision: disk.baseDraftRevision,
+            };
+            if (!edits.isRetired(key)) {
+              edits.adoptDiskCopy(key, disk.text);
+              local = { key, text: disk.text, fromDisk: true };
+            }
+          }
+        }
+        runtimeRef.current = serverKey;
+        setRuntimeId(serverKey);
+        adoptSession(next);
+        adoptBase(next.text);
+        recallView(serverKey, next, local?.key.baseDraftRevision ?? next.draftRevision);
+        if (local === null) {
+          latestText(next.text);
           setStatus('Server draft loaded.');
           return;
         }
-        const recoveredDraftKey = {
-          runtimeId: local.runtimeId,
-          featureId: local.featureId,
-          reviewId: local.reviewId,
-          baseDraftRevision: local.baseDraftRevision,
-        };
-        if (local.baseDraftRevision !== next.draftRevision) {
-          setText(local.text);
+        latestText(local.text);
+        if (local.fromDisk) {
           setRecovered(true);
-          setRecoveredKey(recoveredDraftKey);
-          setStatus('Recovered draft needs reconciliation with a newer server draft.');
-          setReconcile({
+          setRecoveredKey(local.key);
+        }
+        if (local.key.baseDraftRevision !== next.draftRevision) {
+          setStatus(
+            local.fromDisk
+              ? 'Recovered draft needs reconciliation with a newer server draft.'
+              : 'Your unsaved draft needs reconciliation with a newer server draft.',
+          );
+          adoptReconcile({
             current: next,
             localText: local.text,
             baseText: null,
-            localKey: recoveredDraftKey,
+            localKey: local.key,
           });
           return;
         }
-        setText(local.text);
-        setRecovered(true);
-        setRecoveredKey(recoveredDraftKey);
-        setStatus('Recovered unsaved draft loaded.');
-      })
-      .catch((error: unknown) => {
+        setStatus(local.fromDisk ? 'Recovered unsaved draft loaded.' : 'Unsaved changes restored.');
+      } catch (error) {
         if (alive) setFailure(parseIpcError(error));
-      });
+      }
+    })();
     return () => {
       alive = false;
     };
-  }, [featureId, connection.serverKey]);
+  }, [featureId]);
 
   useEffect(() => {
     if (session === null) return;
@@ -199,33 +431,42 @@ export function ReviewSurface({
   }, [featureId, session, text, validationAttempt]);
 
   const dirty = session !== null && text !== baseText;
-  useEffect(() => {
-    if (session === null || !dirty || reconcile !== null) return;
-    const key = reviewKey(runtimeId, session);
-    const timer = window.setTimeout(() => {
-      void window.agentico.saveLocalReviewDraft({ ...key, text }).catch((error: unknown) =>
-        // A local recovery-copy failure: a desktop-local canonical, with the
-        // old lead as the caption naming what was lost.
-        setFailure(parseIpcError(error), 'Local recovery copy could not be saved.'),
-      );
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [dirty, reconcile, runtimeId, session, text]);
+
+  /**
+   * Captures `localText` under the current revision's key first, so later
+   * edits are protected before the old copy is retired by its exact key.
+   */
+  const moveLocalCopy = async (
+    current: ReviewSession,
+    localText: string,
+    oldKey: ReviewDraftKey,
+    failureCaption: string,
+  ): Promise<void> => {
+    const nextKey = reviewKey(runtimeRef.current, current);
+    const unsaved = localText !== baseTextRef.current;
+    if (unsaved) {
+      edits.edit(nextKey, localText, editContext(current));
+      void edits.flush(nextKey);
+    }
+    // An unchanged revision keeps the key: retire it only once nothing is unsaved.
+    if (unsaved && reviewEditId(nextKey) === reviewEditId(oldKey)) return;
+    await edits.retire(oldKey, { label: current.artifactId, destinationFeatureId, failureCaption });
+  };
 
   const startReconcile = async (
     localText: string,
     localKey: ReviewDraftKey,
     baseOverride?: string | null,
   ) => {
-    if (session === null) return;
+    if (sessionRef.current === null) return;
     setBusy(true);
     setStatus('Loading the current server draft…');
     try {
       const current = await window.agentico.readReview({ featureId });
-      setReconcile({
+      adoptReconcile({
         current,
         localText,
-        baseText: baseOverride !== undefined ? baseOverride : baseText,
+        baseText: baseOverride !== undefined ? baseOverride : baseTextRef.current,
         localKey,
       });
       setStatus('Choose how to reconcile the two drafts. Nothing has been written.');
@@ -236,40 +477,62 @@ export function ReviewSurface({
     }
   };
 
-  const discardLocal = async (key: ReviewDraftKey) => {
-    await window.agentico.discardLocalReviewDraft(key);
-    setRecovered(false);
-    setRecoveredKey(null);
-  };
-
+  /**
+   * Saves exactly the submitted snapshot. Typing continues meanwhile: edits
+   * made during the request stay unsaved against the confirmed revision and
+   * keep their caret (no editor remount). A conflict or unexpected returned
+   * text keeps the local text and asks for an explicit choice.
+   */
   const save = async () => {
-    if (session === null || busy) return;
+    const current = sessionRef.current;
+    const submittedKey = keyRef.current;
+    if (current === null || submittedKey === null || busy) return;
+    const submitted = textRef.current;
+    const baseBefore = baseTextRef.current;
     setBusy(true);
     setStatus('Saving draft…');
     try {
       const result = await window.agentico.saveReview({
         featureId,
-        reviewId: session.reviewId,
-        baseRevision: session.draftRevision,
-        text,
+        reviewId: current.reviewId,
+        baseRevision: current.draftRevision,
+        text: submitted,
       });
       if (result.type === 'conflict') {
-        await startReconcile(text, reviewKey(runtimeId, session));
+        void edits.flush(submittedKey);
+        await startReconcile(textRef.current, submittedKey);
         return;
       }
-      setSession(result.session);
-      setBaseText(result.session.text);
-      setText(result.session.text);
-      setEditorKey((k) => k + 1);
-      setStatus('Saved to the server.');
-      try {
-        await discardLocal(reviewKey(runtimeId, session));
-      } catch (error) {
-        setFailure(
-          parseIpcError(error),
-          'Saved, but the local recovery copy could not be removed.',
+      const saved = result.session;
+      if (saved.text !== submitted) {
+        void edits.flush(submittedKey);
+        adoptReconcile({
+          current: saved,
+          localText: textRef.current,
+          baseText: baseBefore,
+          localKey: submittedKey,
+        });
+        setStatus(
+          'The server saved different text than you sent. Choose how to reconcile — nothing else has been written.',
         );
+        return;
       }
+      adoptSession(saved);
+      adoptBase(submitted);
+      setRecovered(false);
+      setRecoveredKey(null);
+      const later = textRef.current;
+      setStatus(
+        later === submitted
+          ? 'Saved to the server.'
+          : 'Saved what you submitted. Your later edits are not saved yet.',
+      );
+      await moveLocalCopy(
+        saved,
+        later,
+        submittedKey,
+        'Saved, but the local recovery copy could not be removed.',
+      );
     } catch (error) {
       setFailure(parseIpcError(error), 'Save failed');
     } finally {
@@ -295,6 +558,27 @@ export function ReviewSurface({
         {noticeSlot}
       </section>
     );
+
+  const problems = edits
+    .problems(runtimeId)
+    .filter(
+      (problem) => problem.key.featureId === featureId && problem.key.reviewId === session.reviewId,
+    );
+  const problemSlot =
+    problems.length === 0 ? null : (
+      <div className="review-surface__validation-failure">
+        {problems.map((problem) => (
+          <ErrorSurface
+            key={problem.id}
+            error={problem.error}
+            variant="compact"
+            caption={problem.caption ?? reviewProblemSentence(problem)}
+            localAction={{ label: 'Retry', onAction: () => void edits.retry(problem.id) }}
+          />
+        ))}
+      </div>
+    );
+
   const proceedBlocked =
     validation === null ||
     (validation.applicable && (!validation.valid || validation.revision !== session.draftRevision));
@@ -326,15 +610,16 @@ export function ReviewSurface({
         decision,
       });
       if (result.type === 'conflict') {
-        await startReconcile(text, reviewKey(runtimeId, session));
+        await startReconcile(textRef.current, reviewKey(runtimeId, session));
         return;
       }
       setStatus(result.result);
-      try {
-        await discardLocal(reviewKey(runtimeId, session));
-      } catch {
-        // Decision succeeded; a leftover recovery copy self-heals on reopen.
-      }
+      // The decision stands; a failed removal stays a retryable problem.
+      await edits.retire(reviewKey(runtimeId, session), {
+        label: session.artifactId,
+        destinationFeatureId,
+        failureCaption: 'The review was decided, but the local recovery copy could not be removed.',
+      });
       await onResolved();
     } catch (error) {
       setFailure(parseIpcError(error), 'Decision failed');
@@ -345,34 +630,33 @@ export function ReviewSurface({
 
   if (reconcile !== null) {
     const takeServer = async () => {
-      try {
-        await window.agentico.discardLocalReviewDraft(reconcile.localKey);
-      } catch (error) {
-        setFailure(parseIpcError(error), 'Could not discard the local draft');
-        return;
-      }
+      adoptSession(reconcile.current);
+      adoptBase(reconcile.current.text);
+      latestText(reconcile.current.text);
       setRecovered(false);
       setRecoveredKey(null);
-      setSession(reconcile.current);
-      setText(reconcile.current.text);
-      setBaseText(reconcile.current.text);
-      setReconcile(null);
+      adoptReconcile(null);
       setStatus('Using the current server draft.');
+      await edits.retire(reconcile.localKey, {
+        label: reconcile.current.artifactId,
+        destinationFeatureId,
+        failureCaption: 'Using the server draft, but your local copy could not be removed.',
+      });
     };
     const continueEditing = async () => {
-      try {
-        await window.agentico.discardLocalReviewDraft(reconcile.localKey);
-      } catch (error) {
-        setFailure(parseIpcError(error), 'Could not discard the old draft');
-        return;
-      }
+      adoptSession(reconcile.current);
+      adoptBase(reconcile.current.text);
+      latestText(reconcile.localText);
       setRecovered(true);
       setRecoveredKey(reviewKey(runtimeId, reconcile.current));
-      setSession(reconcile.current);
-      setBaseText(reconcile.current.text);
-      setText(reconcile.localText);
-      setReconcile(null);
+      adoptReconcile(null);
       setStatus('Your local text is ready to edit against the current server revision.');
+      await moveLocalCopy(
+        reconcile.current,
+        reconcile.localText,
+        reconcile.localKey,
+        'Could not discard the old draft',
+      );
     };
     const replaceServer = async () => {
       setBusy(true);
@@ -387,24 +671,39 @@ export function ReviewSurface({
           await startReconcile(reconcile.localText, reconcile.localKey);
           return;
         }
-        setSession(result.session);
-        setBaseText(result.session.text);
-        setText(result.session.text);
-        setReconcile(null);
+        adoptSession(result.session);
+        adoptBase(result.session.text);
+        latestText(result.session.text);
+        adoptReconcile(null);
         setStatus('Your local draft replaced the server draft.');
-        try {
-          await discardLocal(reconcile.localKey);
-        } catch (error) {
-          setFailure(
-            parseIpcError(error),
+        await edits.retire(reconcile.localKey, {
+          label: reconcile.current.artifactId,
+          destinationFeatureId,
+          failureCaption:
             'Replaced the server draft, but the local recovery copy could not be removed.',
-          );
-        }
+        });
       } catch (error) {
         setFailure(parseIpcError(error), 'Could not replace the server draft');
       } finally {
         setBusy(false);
       }
+    };
+    const cancel = () => {
+      if (
+        reconcile.baseText === null &&
+        reconcile.localKey.baseDraftRevision !== reconcile.current.draftRevision
+      ) {
+        // Editing continues against the current revision: the text moves to
+        // that key before the orphaned copy goes.
+        setRecoveredKey(reviewKey(runtimeId, reconcile.current));
+        void moveLocalCopy(
+          reconcile.current,
+          textRef.current,
+          reconcile.localKey,
+          'Could not remove the orphaned local draft — it may reappear on reopen.',
+        );
+      }
+      adoptReconcile(null);
     };
     return (
       <section
@@ -443,27 +742,7 @@ export function ReviewSurface({
         <footer className="review-surface__footer">
           {noticeSlot}
           <div>
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  reconcile.baseText === null &&
-                  reconcile.localKey.baseDraftRevision !== reconcile.current.draftRevision
-                ) {
-                  void window.agentico
-                    .discardLocalReviewDraft(reconcile.localKey)
-                    .catch((error: unknown) =>
-                      setFailure(
-                        parseIpcError(error),
-                        'Could not remove the orphaned local draft — it may reappear on reopen.',
-                      ),
-                    );
-                  setRecoveredKey(reviewKey(runtimeId, reconcile.current));
-                }
-                setReconcile(null);
-              }}
-              disabled={busy}
-            >
+            <button type="button" onClick={cancel} disabled={busy}>
               Cancel
             </button>
             <button type="button" onClick={() => void takeServer()} disabled={busy}>
@@ -485,6 +764,45 @@ export function ReviewSurface({
       </section>
     );
   }
+
+  // The chosen view survives resizing: Split shows as Edit only while narrow.
+  const view: View = isNarrow && preferredView === 'split' ? 'edit' : preferredView;
+  const memory = viewRef.current;
+  const editorView: MonacoBufferInitialView = {
+    ...defined('selection', memory.selection),
+    ...defined('topLine', memory.topLine),
+    ...defined('scrollTop', memory.scrollTop),
+  };
+  const editor = (
+    <MonacoBuffer
+      key={editorKey}
+      id={REVIEW_EDITOR_ID}
+      defaultValue={text}
+      language="markdown"
+      theme={theme}
+      ariaLabel="Review draft"
+      className="review-surface__editor"
+      initialView={editorView}
+      onViewChange={onEditorView}
+      onChange={onEdit}
+    />
+  );
+  const preview = (
+    <MarkdownPreview text={text} initialPosition={memory.preview} onPosition={onPreviewPosition} />
+  );
+  const discardRecovered = (): void => {
+    const key = recoveredKey ?? reviewKey(runtimeId, session);
+    setRecovered(false);
+    setRecoveredKey(null);
+    latestText(baseText);
+    setEditorKey((k) => k + 1);
+    setStatus('Recovered local draft discarded.');
+    void edits.retire(key, {
+      label: session.artifactId,
+      destinationFeatureId,
+      failureCaption: 'Discarded, but the recovered draft could not be removed from disk.',
+    });
+  };
   return (
     <section className="review-surface" aria-label="Review editor">
       <header className="review-surface__header">
@@ -503,14 +821,18 @@ export function ReviewSurface({
         </p>
       </header>
       <div className="review-surface__toolbar" role="group" aria-label="Review view">
-        <button type="button" onClick={() => setView('edit')} aria-pressed={view === 'edit'}>
+        <button type="button" onClick={() => chooseView('edit')} aria-pressed={view === 'edit'}>
           Edit
         </button>
-        <button type="button" onClick={() => setView('preview')} aria-pressed={view === 'preview'}>
+        <button
+          type="button"
+          onClick={() => chooseView('preview')}
+          aria-pressed={view === 'preview'}
+        >
           Preview
         </button>
         {!isNarrow ? (
-          <button type="button" onClick={() => setView('split')} aria-pressed={view === 'split'}>
+          <button type="button" onClick={() => chooseView('split')} aria-pressed={view === 'split'}>
             Split
           </button>
         ) : null}
@@ -528,45 +850,20 @@ export function ReviewSurface({
             >
               Compare to server
             </button>
-            <button
-              type="button"
-              onClick={() =>
-                void discardLocal(recoveredKey ?? reviewKey(runtimeId, session)).then(() => {
-                  setText(baseText);
-                  setEditorKey((k) => k + 1);
-                  setStatus('Recovered local draft discarded.');
-                })
-              }
-            >
+            <button type="button" onClick={discardRecovered}>
               Discard recovered draft
             </button>
           </>
         ) : null}
       </div>
       {view === 'edit' ? (
-        <MonacoBuffer
-          key={editorKey}
-          defaultValue={text}
-          language="markdown"
-          theme={theme}
-          ariaLabel="Review draft"
-          className="review-surface__editor"
-          onChange={setText}
-        />
+        editor
       ) : view === 'preview' ? (
-        <MarkdownPreview text={text} />
+        preview
       ) : (
         <div className="review-surface__split">
-          <MonacoBuffer
-            key={editorKey}
-            defaultValue={text}
-            language="markdown"
-            theme={theme}
-            ariaLabel="Review draft"
-            className="review-surface__editor"
-            onChange={setText}
-          />
-          <MarkdownPreview text={text} />
+          {editor}
+          {preview}
         </div>
       )}
       {validation?.applicable && !validation.valid ? (
@@ -596,6 +893,7 @@ export function ReviewSurface({
           </button>
         </div>
       ) : null}
+      {problemSlot}
       <footer className="review-surface__footer">
         {noticeSlot}
         <div className="review-surface__decisions">

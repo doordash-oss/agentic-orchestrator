@@ -35,8 +35,8 @@ function rect(top: number, height: number): DOMRect {
   };
 }
 
-function rowHeight(element: Element): number {
-  return element instanceof HTMLElement && element.hidden ? 0 : ROW_HEIGHT_PX;
+function defaultRowHeight(): number {
+  return ROW_HEIGHT_PX;
 }
 
 /**
@@ -44,9 +44,15 @@ function rowHeight(element: Element): number {
  * `isContainer`: every visible direct child is one fixed-height row stacked
  * in DOM order, offset by the container's `scrollTop`, and the container
  * reports a fixed viewport with a scroll height covering its rows. Returns
- * the restore function.
+ * the restore function. `height` overrides a visible row's height (read on
+ * every measurement, so a test can change it to model a resize).
  */
-export function installTranscriptLayout(isContainer: (element: Element) => boolean): () => void {
+export function installTranscriptLayout(
+  isContainer: (element: Element) => boolean,
+  height: (row: Element) => number = defaultRowHeight,
+): () => void {
+  const rowHeight = (element: Element): number =>
+    element instanceof HTMLElement && element.hidden ? 0 : height(element);
   const contentHeight = (container: Element): number =>
     [...container.children].reduce((total, child) => total + rowHeight(child), 0);
   const spies = [

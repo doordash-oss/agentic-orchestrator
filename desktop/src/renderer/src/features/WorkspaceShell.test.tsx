@@ -39,19 +39,7 @@ import { WorkspaceShell } from './WorkspaceShell';
 import { SupervisorDraftsContext, SupervisorDraftsStore } from './supervisor/supervisorDrafts';
 import { SessionNavigation, SessionNavigationContext } from '../navigation/sessionNavigation';
 
-vi.mock('monaco-editor', () => ({
-  editor: {
-    create: vi.fn(() => ({
-      dispose: vi.fn(),
-      onDidChangeModelContent: vi.fn(),
-      getValue: vi.fn(() => ''),
-      setValue: vi.fn(),
-    })),
-    createModel: vi.fn(() => ({ dispose: vi.fn() })),
-    createDiffEditor: vi.fn(() => ({ dispose: vi.fn(), setModel: vi.fn() })),
-    setTheme: vi.fn(),
-  },
-}));
+vi.mock('monaco-editor', async () => (await import('../test/mockMonacoEditor')).monacoModule);
 
 afterEach(() => {
   cleanup();

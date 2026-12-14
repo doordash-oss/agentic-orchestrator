@@ -147,6 +147,8 @@ import {
   restorePaneFocus,
   type PaneFocusSnapshot,
 } from '../navigation/paneFocus';
+import { ReviewDraftNotices } from './reviewDraft/ReviewDraftNotices';
+import { useReviewEdits } from './reviewDraft/reviewEditSession';
 
 /** How long a restore waits for lazily loaded content before giving up (frames). */
 const PANE_FOCUS_RESTORE_FRAMES = 60;
@@ -310,6 +312,7 @@ export function WorkspaceShell({
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
   const navigation = useSessionNavigation();
+  const reviewEdits = useReviewEdits();
   const navigationVersion = useSessionNavigationVersion(navigation);
   // Reactive, so the menu and the title controls show Back and Forward as
   // unavailable beneath a modal instead of only refusing at dispatch.
@@ -456,6 +459,8 @@ export function WorkspaceShell({
   useEffect(() => {
     if (!setupIncomplete) setSetupSheetOpen(false);
   }, [setupIncomplete]);
+  // Keyed by server and feature; the cockpit also remembers the choice in the
+  // session navigation store, which survives this shell remounting.
   const [selectedRuns, setSelectedRuns] = useState<Record<string, number | null>>({});
   const [creationWarnings, setCreationWarnings] = useState<
     Record<string, readonly CanonicalError[]>
@@ -769,6 +774,8 @@ export function WorkspaceShell({
   const confirmDeletion = useCallback(
     (serverKey: string, featureId: string) => {
       const removal = navigation.removeFeature(serverKey, featureId);
+      // Unsaved review text for the feature stays readable from Supervisor.
+      reviewEdits.markFeatureDeleted(serverKey, featureId);
       knownSinceRef.current.delete(`${serverKey}\u0000${featureId}`);
       if (serverKey !== scopeKeyRef.current) return;
       reflectCurrent();
@@ -780,7 +787,7 @@ export function WorkspaceShell({
         });
       }
     },
-    [navigation, reflectCurrent],
+    [navigation, reflectCurrent, reviewEdits],
   );
 
   confirmListedAbsencesRef.current = (serverKey, request, ids) => {
@@ -1545,6 +1552,9 @@ export function WorkspaceShell({
             </button>
           </div>
         ) : null}
+        {/* Review drafts that outlived their surface: disk problems and
+         * preserved text, for this server only (owned by reviewDraft/). */}
+        <ReviewDraftNotices serverKey={scopeKey} activeFeatureId={activeFeatureId} />
         {setupReadiness !== null ? (
           <section className="setup-banner" aria-label="Setup incomplete">
             {/* The compact canonical surface takes its role from the issue's
@@ -1603,10 +1613,11 @@ export function WorkspaceShell({
                   : null
               }
               onAttentionPreviewClose={closeAttentionPreview}
-              selectedRunNumber={selectedRuns[selection.featureId] ?? null}
+              serverKey={scopeKey}
+              selectedRunNumber={selectedRuns[`${scopeKey}\u0000${selection.featureId}`] ?? null}
               onSelectRun={(runNumber) => {
-                const featureId = selection.featureId;
-                setSelectedRuns((current) => ({ ...current, [featureId]: runNumber }));
+                const runKey = `${scopeKey}\u0000${selection.featureId}`;
+                setSelectedRuns((current) => ({ ...current, [runKey]: runNumber }));
               }}
               actionsHost={actionsSlot}
               overflowMenuHost={overflowSlot}
@@ -1642,6 +1653,7 @@ export function WorkspaceShell({
           key={scopeKey}
           retainedDraft={creationEntry?.state}
           onDraftDetach={(state) => creationDrafts.persist(scopeKey, state)}
+          onDraftChange={(state) => creationDrafts.noteLive(scopeKey, state)}
           onClose={closeCreation}
           onCreated={({ featureId, warnings }) => {
             // A successful creation retires the draft only after the

@@ -22,21 +22,28 @@ limitations under the License.
  * exists per server; nothing is copied between servers. The store lives in
  * memory only — drafts are never written to disk, browser persistent
  * storage, or the server, so closing or relaunching the application never
- * restores them.
+ * restores them. A window reload hands them to the main process's memory
+ * and back (`exportHandoff` / `importHandoff`).
  *
  * Retirement: an explicit discard or a successful creation removes the
  * server's entry; nested dialogs, Settings navigation, and
  * connection/readiness transitions never do.
  */
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react';
-import type {
-  CanonicalError,
-  CreationDefaults,
-  RepositoryFileRef,
-  RepositoryIdentity,
-  WorkspaceRootState,
+import {
+  SessionCreationDraftSchema,
+  type CanonicalError,
+  type CreationDefaults,
+  type RepositoryFileRef,
+  type RepositoryIdentity,
+  type SessionCreationDraft,
+  type WorkspaceRootState,
 } from '../../../shared/ipc';
-import type { ComposerUploadItem } from './stagedItems';
+import {
+  interruptUploads,
+  UPLOAD_INTERRUPTED_BY_RELOAD,
+  type ComposerUploadItem,
+} from './stagedItems';
 import { checkpointsForPipeline, type CheckpointState, type Pipeline } from './runContract';
 import type { RepoSelection } from './repoSelections';
 import type { SourceUpdateUncertainty } from './sourceUpdates';
@@ -269,15 +276,98 @@ export function freshCreationDraft(): CreationDraftState {
  */
 export class CreationDraftsStore {
   private readonly entries = new Map<string, CreationDraftEntry>();
+  /**
+   * The mounted sheet's latest state per server, kept apart from `entries`:
+   * a reload never runs the sheet's detach, so the handoff reads this instead
+   * of the state captured at the last unmount. Writing it re-renders nothing.
+   */
+  private readonly live = new Map<string, CreationDraftState>();
   private readonly listeners = new Set<() => void>();
+  private readonly handoffListeners = new Set<() => void>();
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
 
+  /** Follows every change a handoff would carry, including live sheet state. */
+  subscribeHandoff = (listener: () => void): (() => void) => {
+    this.handoffListeners.add(listener);
+    return () => this.handoffListeners.delete(listener);
+  };
+
   private notify(): void {
     for (const listener of this.listeners) listener();
+    this.notifyHandoff();
+  }
+
+  private notifyHandoff(): void {
+    for (const listener of this.handoffListeners) listener();
+  }
+
+  /** Records the mounted sheet's current state for the handoff. */
+  noteLive(serverKey: string, state: CreationDraftState): void {
+    if (this.entries.get(serverKey)?.open !== true) return;
+    this.live.set(serverKey, state);
+    this.notifyHandoff();
+  }
+
+  /**
+   * Every open draft in its handoff form: retainable (no in-flight
+   * operation, uploads in flight failed and retryable) and without the
+   * catalog, which the restored sheet re-reads. A draft that does not fit
+   * the bounded schema stays behind rather than costing the others.
+   */
+  exportHandoff(): SessionCreationDraft[] {
+    const drafts: SessionCreationDraft[] = [];
+    for (const [serverKey, entry] of this.entries) {
+      if (!entry.open) continue;
+      const current = this.live.get(serverKey) ?? entry.state;
+      const state = retainableDraft({
+        ...current,
+        imageUploads: interruptUploads(current.imageUploads, UPLOAD_INTERRUPTED_BY_RELOAD),
+        attachmentUploads: interruptUploads(
+          current.attachmentUploads,
+          UPLOAD_INTERRUPTED_BY_RELOAD,
+        ),
+      });
+      const parsed = SessionCreationDraftSchema.safeParse({
+        serverKey,
+        state: {
+          ...state,
+          defaultsState:
+            state.defaultsState.phase === 'loaded'
+              ? { phase: 'loaded', defaults: state.defaultsState.defaults.defaults }
+              : state.defaultsState,
+        },
+      });
+      if (parsed.success) drafts.push(parsed.data);
+    }
+    return drafts;
+  }
+
+  /** Restores handed-off drafts, open, before any sheet mounts. */
+  importHandoff(drafts: readonly SessionCreationDraft[]): void {
+    for (const { serverKey, state } of drafts) {
+      this.entries.set(serverKey, {
+        open: true,
+        state: {
+          ...state,
+          defaultsState:
+            state.defaultsState.phase === 'loaded'
+              ? {
+                  phase: 'loaded',
+                  defaults: {
+                    repositories: [],
+                    workspaceRoots: [],
+                    defaults: state.defaultsState.defaults,
+                  },
+                }
+              : state.defaultsState,
+        },
+      });
+    }
+    if (drafts.length > 0) this.notify();
   }
 
   entry(serverKey: string): CreationDraftEntry | undefined {
@@ -302,12 +392,14 @@ export class CreationDraftsStore {
   persist(serverKey: string, state: CreationDraftState): void {
     const current = this.entries.get(serverKey);
     if (current === undefined || !current.open) return;
+    this.live.delete(serverKey);
     this.entries.set(serverKey, { open: true, state });
     this.notify();
   }
 
   /** Retires the server's draft: explicit discard or successful creation. */
   retire(serverKey: string): void {
+    this.live.delete(serverKey);
     if (this.entries.delete(serverKey)) this.notify();
   }
 }

@@ -343,7 +343,7 @@ export class SupervisorService {
     // Remote submit boundary: a stale local-path draft must fail, never leak
     // a path the server cannot read; staged references travel instead.
     assertNoLocalPathsRemotely(remote, images, attachments);
-    const clientMessageId = this.makeClientMessageId();
+    const clientMessageId = input.clientMessageId ?? this.makeClientMessageId();
     if (!CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId)) {
       throw new Error('minted client message id violates the server syntax');
     }

@@ -34,19 +34,7 @@ import { runFeatureCommand, toggleActiveInspector } from './featureCommands';
 
 // The Review doc surface instantiates Monaco, which needs no real editor in
 // jsdom; the stub keeps the segmented-control tests light.
-vi.mock('monaco-editor', () => ({
-  editor: {
-    create: vi.fn(() => ({
-      dispose: vi.fn(),
-      onDidChangeModelContent: vi.fn(),
-      getValue: vi.fn(() => ''),
-      setValue: vi.fn(),
-    })),
-    createModel: vi.fn(() => ({ dispose: vi.fn() })),
-    createDiffEditor: vi.fn(() => ({ dispose: vi.fn(), setModel: vi.fn() })),
-    setTheme: vi.fn(),
-  },
-}));
+vi.mock('monaco-editor', async () => (await import('../test/mockMonacoEditor')).monacoModule);
 
 afterEach(() => {
   cleanup();

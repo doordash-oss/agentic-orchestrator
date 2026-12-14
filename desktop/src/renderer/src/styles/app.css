@@ -5257,6 +5257,20 @@ body {
   white-space: pre-wrap;
   font: 0.8rem/1.45 var(--bench-font-mono);
 }
+/* A preserved draft's read-only text inside its recovery dialog. */
+.review-surface__preserved-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 240px;
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--content);
+  color: var(--text);
+  font: 0.8rem/1.45 var(--bench-font-mono);
+  resize: vertical;
+}
 .review-surface__base-note {
   margin: 0;
   padding: var(--space-3) var(--space-4);
@@ -13337,6 +13351,15 @@ body {
 
 .supervisor-queue__error {
   grid-column: 2 / -1;
+}
+
+/* The orphaned strip's one line of explanation, set like a slip's meta text. */
+.supervisor-queue__note {
+  margin: 0;
+  padding: 6px var(--space-3);
+  border-bottom: var(--bench-hairline-width) dashed var(--hairline);
+  color: var(--muted);
+  font: var(--type-meta);
 }
 
 .supervisor-composer__blocked {

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary, TranscriptMessage } from '../../../shared/ipc';
 import { reconcileMessages } from './transcript/conversation';
 import {
@@ -52,6 +52,7 @@ export function useCohortTranscripts(
   currentReviewAxes?: readonly string[],
   active = true,
   onSessionSettled?: () => void,
+  preferredSessionId?: string,
 ): CohortTranscripts {
   const [runSessions, setRunSessions] = useState<SessionSummary[]>([]);
   const [membership, setMembership] = useState(EMPTY_COHORT);
@@ -130,8 +131,18 @@ export function useCohortTranscripts(
   );
   const cohortKey = membershipKey(membership.sessionIds);
 
+  // A remembered session is selected once it joins the cohort (sessions are
+  // discovered late), unless the reader picks another first.
+  const preferredRef = useRef(preferredSessionId);
+
   // Keep a valid selection as the cohort evolves.
   useEffect(() => {
+    const preferred = preferredRef.current;
+    if (preferred !== undefined && cohort.some((session) => session.id === preferred)) {
+      preferredRef.current = undefined;
+      setSelectedId(preferred);
+      return;
+    }
     setSelectedId((previous) => resolveCohortSelection(cohort, previous));
   }, [cohort, cohortKey]);
 
@@ -223,7 +234,10 @@ export function useCohortTranscripts(
     onSessionSettled,
   ]);
 
-  const selectSession = useCallback((id: string) => setSelectedId(id), []);
+  const selectSession = useCallback((id: string) => {
+    preferredRef.current = undefined;
+    setSelectedId(id);
+  }, []);
 
   return { cohort, transcripts, selectedId, selectSession, refresh };
 }

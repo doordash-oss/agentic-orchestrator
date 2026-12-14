@@ -113,6 +113,17 @@ interface CurrentRunInspectionProps {
    * fall back to an inline row when no host is given.
    */
   controlsHost?: HTMLElement | null;
+  /** The reader's remembered preview: cohort session, view and expansion. */
+  initialView?: PreviewMemory;
+  /** Reports the reader's changes to the preview's session, view or expansion. */
+  onViewChange?(patch: PreviewMemory): void;
+}
+
+/** The part of a feature's remembered run view the live preview owns. */
+export interface PreviewMemory {
+  sessionId?: string;
+  previewView?: PreviewView;
+  expanded?: boolean;
 }
 
 /** This run's cumulative totals, surfaced to the inspector sidebar and rail. */
@@ -451,6 +462,8 @@ export function CurrentRunInspection({
   mode = 'live',
   expandHost = null,
   controlsHost = null,
+  initialView,
+  onViewChange,
 }: CurrentRunInspectionProps): React.ReactElement {
   const [preview, setPreview] = useState<LivePreviewView | null>(null);
   const [artifacts, setArtifacts] = useState<RunArtifactsListResult['artifacts']>([]);
@@ -464,8 +477,26 @@ export function CurrentRunInspection({
   const [error, setError] = useState<CanonicalError | null>(null);
   const [logListError, setLogListError] = useState<CanonicalError | null>(null);
   const [contentError, setContentError] = useState<FailedOpen | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
-  const [view, setView] = useState<PreviewView>('conversation');
+  // An attention request opens the conversation expanded; it outranks the
+  // remembered preview.
+  const [fullscreen, setFullscreenState] = useState(
+    () => attentionRequestId === undefined && initialView?.expanded === true,
+  );
+  const [view, setViewState] = useState<PreviewView>(() =>
+    attentionRequestId === undefined
+      ? (initialView?.previewView ?? 'conversation')
+      : 'conversation',
+  );
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  const setFullscreen = useCallback((next: boolean) => {
+    setFullscreenState(next);
+    onViewChangeRef.current?.({ expanded: next });
+  }, []);
+  const setView = useCallback((next: PreviewView) => {
+    setViewState(next);
+    onViewChangeRef.current?.({ previewView: next });
+  }, []);
   const requestRef = useRef(0);
 
   const currentReviewAxes = useMemo(
@@ -484,8 +515,17 @@ export function CurrentRunInspection({
     currentReviewAxes,
     active,
     onSessionSettled,
+    initialView?.sessionId,
   );
   const presentedCohort = live.cohort;
+  const { selectSession: selectLiveSession } = live;
+  const selectSession = useCallback(
+    (id: string) => {
+      selectLiveSession(id);
+      onViewChangeRef.current?.({ sessionId: id });
+    },
+    [selectLiveSession],
+  );
   const selectedSession =
     presentedCohort.find((session) => session.id === live.selectedId) ?? presentedCohort[0] ?? null;
   const metricPhase = currentPhase;
@@ -505,13 +545,13 @@ export function CurrentRunInspection({
   const closeFullscreen = useCallback(() => {
     setFullscreen(false);
     onAttentionPreviewClose?.();
-  }, [onAttentionPreviewClose]);
+  }, [onAttentionPreviewClose, setFullscreen]);
 
   useEffect(() => {
     if (attentionRequestId === undefined) return;
     setView('conversation');
     setFullscreen(true);
-  }, [attentionRequestId]);
+  }, [attentionRequestId, setFullscreen, setView]);
 
   const refresh = useCallback(async () => {
     const request = ++requestRef.current;
@@ -722,7 +762,7 @@ export function CurrentRunInspection({
           stage={stage}
           view={view}
           selectedId={live.selectedId}
-          selectSession={live.selectSession}
+          selectSession={selectSession}
           attentionTurn={attentionTurn}
         />
       )}
@@ -781,7 +821,7 @@ export function CurrentRunInspection({
           view={view}
           onChangeView={setView}
           selectedId={live.selectedId}
-          selectSession={live.selectSession}
+          selectSession={selectSession}
           preview={preview}
           attentionFooter={attentionFooter}
           attentionTurn={attentionTurn}

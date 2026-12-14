@@ -55,6 +55,17 @@ interface ArchiveModeProps {
   currentRunBadges?: { changed: boolean; attention: boolean };
   /** Returns to the live run — the run/iteration popup is the only switcher now. */
   onReturnToCurrent(): void;
+  /**
+   * Set when the reader was watching this run live and it was sealed while
+   * they were away: the view explains the change and offers Return to current.
+   */
+  sealedWhileAway?: boolean;
+  /** The session the reader last had open; reopened once when this run still has it. */
+  preferredSessionId?: string;
+  /** Reports the session the reader opens. */
+  onSessionChange?(sessionId: string): void;
+  /** The server has no record of this run (not_found): the evidence is gone. */
+  onMissing?(runNumber: number): void;
 }
 
 type ArchiveState = LoadState<{
@@ -70,7 +81,16 @@ export function ArchiveMode(props: ArchiveModeProps) {
     pipeline,
     currentRunBadges = { changed: false, attention: false },
     onReturnToCurrent,
+    sealedWhileAway = false,
+    preferredSessionId,
+    onSessionChange,
+    onMissing,
   } = props;
+  const onMissingRef = useRef(onMissing);
+  onMissingRef.current = onMissing;
+  const onSessionChangeRef = useRef(onSessionChange);
+  onSessionChangeRef.current = onSessionChange;
+  const preferredSessionRef = useRef(preferredSessionId);
 
   const [state, setState] = useState<ArchiveState>({ phase: 'loading' });
   const [artifacts, setArtifacts] = useState<RunArtifactView[]>([]);
@@ -99,7 +119,9 @@ export function ArchiveMode(props: ArchiveModeProps) {
         setState({ phase: 'loaded', detail: runDetail });
       } catch (err) {
         if (loadRef.current !== reqId) return;
-        setState({ phase: 'error', error: parseIpcError(err) });
+        const error = parseIpcError(err);
+        setState({ phase: 'error', error });
+        if (error.code === 'not_found') onMissingRef.current?.(runNumber);
       }
     },
     [featureId],
@@ -228,6 +250,7 @@ export function ArchiveMode(props: ArchiveModeProps) {
 
   const handleSessionSelect = useCallback(
     async (sessionId: string) => {
+      onSessionChangeRef.current?.(sessionId);
       try {
         setInspectionError(null);
         setSelectedSession(
@@ -246,19 +269,48 @@ export function ArchiveMode(props: ArchiveModeProps) {
     [featureId, selectedRunNumber],
   );
 
+  // The reader's session reopens once, only when this run still recorded it.
+  useEffect(() => {
+    const preferred = preferredSessionRef.current;
+    if (preferred === undefined || sessions === null) return;
+    preferredSessionRef.current = undefined;
+    if (sessions.sessions.some((session) => session.id === preferred)) {
+      void handleSessionSelect(preferred);
+    }
+  }, [handleSessionSelect, sessions]);
+
+  const notice = sealedWhileAway ? (
+    <div className="history-notice" role="status">
+      <p className="history-notice__text">
+        This run was sealed while you were away. Showing it read-only.
+      </p>
+      <button type="button" className="history-notice__dismiss" onClick={onReturnToCurrent}>
+        Return to current
+      </button>
+    </div>
+  ) : null;
+
   if (state.phase === 'loading') {
-    return <ArchiveShell state="loading" onReturnToCurrent={onReturnToCurrent} />;
+    return (
+      <>
+        {notice}
+        <ArchiveShell state="loading" onReturnToCurrent={onReturnToCurrent} />
+      </>
+    );
   }
 
   if (state.phase === 'error') {
     return (
-      <ArchiveShell state="error" onReturnToCurrent={onReturnToCurrent}>
-        <ErrorSurface
-          error={state.error}
-          variant="compact"
-          localAction={retryAction(() => void load(selectedRunNumber))}
-        />
-      </ArchiveShell>
+      <>
+        {notice}
+        <ArchiveShell state="error" onReturnToCurrent={onReturnToCurrent}>
+          <ErrorSurface
+            error={state.error}
+            variant="compact"
+            localAction={retryAction(() => void load(selectedRunNumber))}
+          />
+        </ArchiveShell>
+      </>
     );
   }
 
@@ -279,6 +331,7 @@ export function ArchiveMode(props: ArchiveModeProps) {
 
   return (
     <>
+      {notice}
       <div className="archive-mode__band" role="status">
         <span className="archive-mode__band-label">Sealed run · Read only</span>
         {detail && (

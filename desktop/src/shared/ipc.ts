@@ -2851,13 +2851,19 @@ export type SupervisorPendingChangeCancelRequest = z.output<
 /**
  * The renderer supplies the text and, for an explain draft, the error-home
  * reference whose context reaches the harness hidden; the main process mints
- * `client_message_id`.
+ * `client_message_id` unless the renderer supplies the key of an earlier
+ * attempt of the same message, so a retry of a delivery that did land is
+ * deduplicated by the server instead of repeated.
  */
 export const SupervisorMessageRequestSchema = z
   .strictObject({
     /** The visible text; may be blank when the message carries an attachment. */
     text: z.string().max(SUPERVISOR_MESSAGE_MAX_CHARS),
     errorReference: ErrorReferenceSchema.optional(),
+    clientMessageId: z
+      .string()
+      .regex(/^[A-Za-z0-9._-]{1,128}$/)
+      .optional(),
     /**
      * Native-picker approved local paths (local connections) and
      * server-staged upload references (remote connections), with the
@@ -3788,6 +3794,142 @@ const PaneFocusSnapshotSchema = z.strictObject({
   scrollTop: z.number().nonnegative().max(10_000_000).optional(),
 });
 
+const EditorPositionSchema = z.number().int().positive().max(10_000_000);
+
+/**
+ * Where a review document was being read and edited, for one review of one
+ * feature or child at one draft revision: Edit, Preview or Split, the
+ * editor's selection (anchor and caret, so its direction survives), the
+ * first visible editor line and pixel scroll, and the preview's first
+ * visible block and offset. Identities and positions only — never draft text.
+ */
+export const ReviewViewSnapshotSchema = z.strictObject({
+  featureId: FeatureIdSchema,
+  reviewId: z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(/^[a-z0-9._-]+$/i),
+  draftRevision: z.string().min(1).max(512),
+  view: z.enum(['edit', 'preview', 'split']),
+  selection: z
+    .strictObject({
+      anchorLine: EditorPositionSchema,
+      anchorColumn: EditorPositionSchema,
+      headLine: EditorPositionSchema,
+      headColumn: EditorPositionSchema,
+    })
+    .optional(),
+  editorTopLine: EditorPositionSchema.optional(),
+  editorScrollTop: z.number().nonnegative().max(100_000_000).optional(),
+  previewAnchor: z.number().int().nonnegative().max(100_000).optional(),
+  previewOffset: z.number().min(-1_000_000).max(1_000_000).optional(),
+  previewScrollTop: z.number().nonnegative().max(100_000_000).optional(),
+});
+export type ReviewViewSnapshot = z.output<typeof ReviewViewSnapshotSchema>;
+
+/** A transcript row identity: the conversation item key, never its text. */
+const TranscriptItemKeySchema = z.string().min(1).max(200);
+
+/**
+ * Where the Supervisor transcript was being read, for one conversation and
+ * process generation: following the newest row, or the first visible row
+ * (its item key, the seq of the record it starts at, whether it was a live
+ * streamed row) and its offset from the viewport top, plus the disclosures
+ * the reader opened or closed. Identities and positions only.
+ */
+export const SupervisorReadingViewSchema = z.strictObject({
+  conversationId: z.string().min(1).max(200),
+  generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  follow: z.boolean(),
+  anchor: z
+    .strictObject({
+      key: TranscriptItemKeySchema,
+      seq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      live: z.boolean(),
+      offset: z.number().min(-1_000_000).max(1_000_000),
+    })
+    .optional(),
+  disclosures: z.array(z.tuple([TranscriptItemKeySchema, z.boolean()])).max(100),
+});
+export type SupervisorReadingView = z.output<typeof SupervisorReadingViewSchema>;
+
+const ScrollOffsetSchema = z.number().nonnegative().max(10_000_000);
+
+/**
+ * One scroll region of a feature's run view: its offset and, when the region
+ * renders identified rows, the first visible row's key and its offset from
+ * the region's top.
+ */
+/** A rendered row's identity (e.g. a timeline record), never its text. */
+const RunAnchorKeySchema = z
+  .string()
+  .min(1)
+  .max(80)
+  .regex(/^[\w:.-]+$/);
+
+const RunReadingPositionSchema = z.strictObject({
+  region: z.enum(['archive', 'surface', 'timeline']),
+  top: ScrollOffsetSchema,
+  anchor: z
+    .strictObject({
+      key: RunAnchorKeySchema,
+      offset: z.number().min(-1_000_000).max(1_000_000),
+    })
+    .optional(),
+});
+
+/**
+ * A feature's last run view: the sealed run deliberately selected (null for
+ * the current run), the current run number it was read against, the stage,
+ * the docked inspector, the cohort session, the preview's view and expansion,
+ * the reading positions and opened details. Identities and positions only.
+ */
+export const FeatureRunViewSchema = z.strictObject({
+  run: z.number().int().positive().max(1_000_000).nullable(),
+  liveRun: z.number().int().nonnegative().max(1_000_000).optional(),
+  surface: z.enum(['live', 'changes', 'document', 'files']).optional(),
+  inspectorOpen: z.boolean().optional(),
+  sessionId: z.string().min(1).max(200).optional(),
+  previewView: z.enum(['conversation', 'trace', 'files']).optional(),
+  expanded: z.boolean().optional(),
+  reading: z.array(RunReadingPositionSchema).max(4).optional(),
+  /** Rows whose details the reader opened. */
+  openDetails: z.array(RunAnchorKeySchema).max(50).optional(),
+});
+export type FeatureRunView = z.output<typeof FeatureRunViewSchema>;
+
+/**
+ * A feature's last comparison: the repository, the file's identity (path,
+ * rename source and fingerprint) and the revision it was read at, the
+ * explicitly chosen diff mode, the file list's and diff's offsets, the hunk
+ * at the top of the diff (by ordinal and start lines) and the focused part.
+ */
+export const FeatureChangesViewSchema = z.strictObject({
+  repo: z.string().min(1).max(128),
+  file: z
+    .strictObject({
+      path: z.string().min(1).max(512),
+      oldPath: z.string().max(512).optional(),
+      fingerprint: z.string().max(128).optional(),
+    })
+    .optional(),
+  sourceRevision: z.string().max(512).optional(),
+  layout: z.enum(['unified', 'side-by-side']).optional(),
+  listTop: ScrollOffsetSchema.optional(),
+  diffTop: ScrollOffsetSchema.optional(),
+  diffLeft: ScrollOffsetSchema.optional(),
+  hunk: z
+    .strictObject({
+      ordinal: z.number().int().nonnegative().max(100_000),
+      oldStart: z.number().int().nonnegative().max(100_000_000),
+      newStart: z.number().int().nonnegative().max(100_000_000),
+    })
+    .optional(),
+  focus: z.enum(['repository', 'file', 'layout', 'diff']).optional(),
+});
+export type FeatureChangesView = z.output<typeof FeatureChangesViewSchema>;
+
 /** Session history bound per server; mirrors the renderer's MAX_SESSION_HISTORY. */
 export const SESSION_HISTORY_LIMIT = 50;
 
@@ -3801,6 +3943,10 @@ export const SESSION_HISTORY_LIMIT = 50;
  */
 export const SESSION_VIEW_SLOT_SCHEMAS = {
   paneFocus: PaneFocusSnapshotSchema,
+  supervisorReading: SupervisorReadingViewSchema,
+  featureRun: FeatureRunViewSchema,
+  featureChanges: FeatureChangesViewSchema,
+  reviewView: ReviewViewSnapshotSchema,
 } as const;
 export type SessionViewSlot = keyof typeof SESSION_VIEW_SLOT_SCHEMAS;
 
@@ -3824,16 +3970,297 @@ const SessionServerHistorySchema = z
     message: 'index must point at an entry',
   });
 
+// --- Draft sessions handed off across a reload -------------------------------
+
+/** Generous bounds on unsent text: above every send cap, so no draft is dropped for length. */
+const SESSION_DRAFT_TEXT_MAX = 200_000;
+const SESSION_DRAFT_NOTE_MAX = 4000;
+/** Queued and orphaned messages each server hands off, at most. */
+export const SESSION_DRAFT_QUEUE_LIMIT = 50;
+/** Each handed-off server's drafts serialize to at most this many characters. */
+const SESSION_DRAFT_ENTRY_CHARS_MAX = 1_000_000;
+
+const ClientMessageIdSchema = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
+const SessionServerKeySchema = z.string().min(1).max(200);
+const DraftPathSchema = z.string().min(1).max(4096);
+/** A canonical error kept with a draft (a held failure); bounded as a whole. */
+const SessionDraftErrorSchema = CanonicalErrorSchema.refine(
+  (error) => JSON.stringify(error).length <= 16_384,
+  { message: 'A handed-off error is too large.' },
+);
+
+function boundedEntry<T extends z.ZodType>(schema: T) {
+  return schema.refine((entry) => JSON.stringify(entry).length <= SESSION_DRAFT_ENTRY_CHARS_MAX, {
+    message: 'A handed-off draft is too large.',
+  });
+}
+
+function uniqueServers<T extends { serverKey: string }>(entries: readonly T[]): boolean {
+  return new Set(entries.map((entry) => entry.serverKey)).size === entries.length;
+}
+
+/**
+ * A composer attachment chip: its renderer identity, the local source path a
+ * retry re-reads, and the opaque staged reference once ready. File bytes
+ * never travel; a chip that was uploading is restored failed and retryable.
+ */
+const SessionDraftUploadSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  kind: CreationFileKindSchema,
+  name: z.string().max(4096),
+  sourcePath: DraftPathSchema,
+  state: z.enum(['uploading', 'ready', 'failed']),
+  upload: StagedUploadSchema.optional(),
+  message: z.string().max(SESSION_DRAFT_NOTE_MAX).optional(),
+});
+
+const SessionDraftItemsSchema = z.strictObject({
+  images: z.array(DraftPathSchema).max(CREATION_IMAGE_LIMIT * 4),
+  attachments: z.array(DraftPathSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
+  imageUploads: z.array(SessionDraftUploadSchema).max(CREATION_IMAGE_LIMIT * 4),
+  attachmentUploads: z.array(SessionDraftUploadSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
+});
+
+const SessionQueuedMessageSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  text: z.string().max(SESSION_DRAFT_TEXT_MAX),
+  items: SessionDraftItemsSchema,
+  errorReference: ErrorReferenceSchema.nullable(),
+  next: z.boolean().optional(),
+  clientMessageId: ClientMessageIdSchema.optional(),
+  failure: SessionDraftErrorSchema.optional(),
+});
+
+const SessionSendFailureSchema = z.strictObject({
+  error: SessionDraftErrorSchema,
+  uncertain: z.boolean(),
+  conversationId: SupervisorIdentifierSchema.nullable(),
+  sentText: z.string().max(SESSION_DRAFT_TEXT_MAX),
+  clientMessageId: ClientMessageIdSchema.optional(),
+});
+
+/**
+ * One server's Supervisor composer: both drafts with their error references,
+ * attachments and send failures, the queue in order with priority and held
+ * failures, the delivery whose outcome is unresolved (restored unconfirmed:
+ * a reload never resends it) and the queue of a replaced conversation.
+ */
+export const SessionSupervisorDraftSchema = boundedEntry(
+  z.strictObject({
+    serverKey: SessionServerKeySchema,
+    conversationId: SupervisorIdentifierSchema.nullable(),
+    text: z.string().max(SESSION_DRAFT_TEXT_MAX),
+    errorReference: ErrorReferenceSchema.nullable(),
+    items: SessionDraftItemsSchema,
+    queue: z.array(SessionQueuedMessageSchema).max(SESSION_DRAFT_QUEUE_LIMIT),
+    inFlight: z
+      .strictObject({
+        message: SessionQueuedMessageSchema.extend({ clientMessageId: ClientMessageIdSchema }),
+        conversationId: SupervisorIdentifierSchema.nullable(),
+        origin: z.enum(['composer', 'queue']),
+      })
+      .nullable(),
+    orphaned: z
+      .array(SessionQueuedMessageSchema.extend({ conversationId: SupervisorIdentifierSchema }))
+      .max(SESSION_DRAFT_QUEUE_LIMIT),
+    failure: SessionSendFailureSchema.nullable(),
+    alternate: z
+      .strictObject({
+        text: z.string().max(SESSION_DRAFT_TEXT_MAX),
+        items: SessionDraftItemsSchema,
+        errorReference: ErrorReferenceSchema.nullable(),
+        failure: SessionSendFailureSchema.nullable(),
+      })
+      .nullable(),
+    handoffConversation: SupervisorIdentifierSchema.nullable(),
+  }),
+);
+export type SessionSupervisorDraft = z.output<typeof SessionSupervisorDraftSchema>;
+
+/** The unsent answers of one server's attention requests, keyed by request. */
+export const SessionAttentionDraftsSchema = boundedEntry(
+  z.strictObject({
+    serverKey: SessionServerKeySchema,
+    questions: z
+      .array(
+        z.strictObject({
+          requestKey: z.string().min(1).max(400),
+          answers: z
+            .array(
+              z.strictObject({
+                index: z.number().int().positive().max(1000),
+                selected: z.array(z.number().int().nonnegative().max(1000)).max(100),
+                freeText: z.string().max(SESSION_DRAFT_TEXT_MAX),
+              }),
+            )
+            .max(100),
+        }),
+      )
+      .max(200),
+    help: z
+      .array(
+        z.strictObject({
+          requestKey: z.string().min(1).max(400),
+          text: z.string().max(SESSION_DRAFT_TEXT_MAX),
+        }),
+      )
+      .max(200),
+  }),
+);
+export type SessionAttentionDrafts = z.output<typeof SessionAttentionDraftsSchema>;
+
+const SessionPhaseKeySchema = z.enum([
+  'inquiry',
+  'research',
+  'planning',
+  'implementation',
+  'review',
+  'utilities',
+  'automaticReview',
+]);
+const SessionRepositoryKeySchema = z.string().min(1).max(512);
+
+/**
+ * One server's open creation form with its nested work. The catalog itself
+ * stays behind (the restored sheet re-reads it); in-flight submissions,
+ * creations and initializations are dropped and clone starts marked settled
+ * before handoff, so a restore never replays one.
+ */
+export const SessionCreationDraftSchema = boundedEntry(
+  z.strictObject({
+    serverKey: SessionServerKeySchema,
+    state: z.strictObject({
+      restored: z.boolean(),
+      creationKey: z.string().min(1).max(128),
+      defaultsState: z.discriminatedUnion('phase', [
+        z.strictObject({ phase: z.literal('loading') }),
+        z.strictObject({ phase: z.literal('error'), error: SessionDraftErrorSchema }),
+        z.strictObject({
+          phase: z.literal('loaded'),
+          defaults: z.strictObject({
+            pipeline: z.string().max(64).optional(),
+            inquireness: z.string().max(64).optional(),
+            models: z
+              .array(z.strictObject({ phase: z.string().max(64), model: z.string().max(200) }))
+              .max(32),
+            effort: z
+              .array(z.strictObject({ phase: z.string().max(64), effort: EffortLevelSchema }))
+              .max(32),
+            useCurrentBranch: z.boolean(),
+          }),
+        }),
+      ]),
+      stepIndex: z.number().int().nonnegative().max(32),
+      name: z.string().max(SESSION_DRAFT_NOTE_MAX),
+      description: z.string().max(SESSION_DRAFT_TEXT_MAX),
+      repoSelections: z
+        .array(
+          z.strictObject({ key: SessionRepositoryKeySchema, identity: RepositoryIdentitySchema }),
+        )
+        .max(100),
+      repoQuery: z.string().max(SESSION_DRAFT_NOTE_MAX),
+      useCurrentBranch: z.boolean(),
+      pipeline: z.enum(['medium', 'large', 'moonshot']),
+      checkpoints: z.strictObject({
+        inquiryReview: z.boolean(),
+        researchReview: z.boolean(),
+        designReview: z.boolean(),
+        roadmapReview: z.boolean(),
+        phasePlanReview: z.boolean(),
+        manualPublish: z.boolean(),
+        draftPublish: z.boolean(),
+      }),
+      modelChoices: z.partialRecord(SessionPhaseKeySchema, z.string().max(200)),
+      effortChoices: z.partialRecord(SessionPhaseKeySchema, EffortLevelSchema),
+      riskLevel: z.enum(['low', 'medium', 'high']),
+      inquireness: z.enum(['none', 'medium', 'high']),
+      exitCriteria: z.string().max(SESSION_DRAFT_TEXT_MAX),
+      images: z.array(DraftPathSchema).max(CREATION_IMAGE_LIMIT * 4),
+      attachments: z.array(DraftPathSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
+      imageUploads: z.array(SessionDraftUploadSchema).max(CREATION_IMAGE_LIMIT * 4),
+      attachmentUploads: z.array(SessionDraftUploadSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
+      repositoryFiles: z.array(RepositoryFileRefSchema).max(CREATION_REPOSITORY_FILE_LIMIT * 4),
+      autoStart: z.boolean(),
+      folderCandidate: DraftPathSchema.nullable(),
+      folderHoldsNoRepository: z.boolean(),
+      folderNotice: z.string().max(SESSION_DRAFT_NOTE_MAX),
+      workspaceRoots: z.array(DraftPathSchema).max(64),
+      consentOpen: z.boolean(),
+      discardOpen: z.boolean(),
+      folderDraft: z.string().max(4096),
+      folderError: z.string().max(SESSION_DRAFT_NOTE_MAX).nullable(),
+      nameError: z.string().max(SESSION_DRAFT_NOTE_MAX).nullable(),
+      repoError: z.string().max(SESSION_DRAFT_NOTE_MAX).nullable(),
+      formError: SessionDraftErrorSchema.nullable(),
+      catalogRefreshError: SessionDraftErrorSchema.nullable(),
+      cloneOpen: z.boolean(),
+      cloneableRoots: z.array(WorkspaceRootStateSchema).max(64),
+      cloneAssociation: z
+        .strictObject({
+          idempotencyKey: z.string().min(1).max(128),
+          operationId: z.string().min(1).max(128).nullable(),
+          adopted: z.boolean(),
+          startInFlight: z.literal(false),
+        })
+        .nullable(),
+      createOpen: z.boolean(),
+      pendingCreate: z
+        .strictObject({
+          idempotencyKey: z.string().min(1).max(128),
+          identity: RepositoryIdentitySchema,
+        })
+        .nullable(),
+      pendingInitialize: z
+        .strictObject({ repoKey: SessionRepositoryKeySchema, identity: RepositoryIdentitySchema })
+        .nullable(),
+      sourceUpdateUncertainty: z
+        .array(
+          z.strictObject({
+            serverKey: SessionServerKeySchema.nullable(),
+            repoKey: SessionRepositoryKeySchema,
+            identity: RepositoryIdentitySchema,
+            mode: z.enum(['default', 'current']),
+            branch: z.string().max(1000),
+            originBranch: z.string().max(1000),
+            expectedLocalSha: z.string().max(128),
+            expectedOriginSha: z.string().max(128),
+            checkoutHeadRef: z.string().max(1000),
+            checkoutHeadSha: z.string().max(128),
+            attempt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+          }),
+        )
+        .max(100),
+    }),
+  }),
+);
+export type SessionCreationDraft = z.output<typeof SessionCreationDraftSchema>;
+
+/**
+ * The person's unsent work per server: Supervisor composers, attention
+ * answers and creation forms. Unlike history and positions this carries
+ * draft text, so it lives only in main-process memory beside them and is
+ * never logged, written to disk or put in Settings or menu state.
+ */
+const SessionDraftsSchema = z.strictObject({
+  supervisor: z.array(SessionSupervisorDraftSchema).max(32).refine(uniqueServers),
+  attention: z.array(SessionAttentionDraftsSchema).max(32).refine(uniqueServers),
+  creation: z.array(SessionCreationDraftSchema).max(32).refine(uniqueServers),
+  /** Review editors' latest in-memory text; omitted when it would not fit. */
+  reviewEdits: z.lazy(() => ReviewEditsHandoffSchema).optional(),
+});
+export type SessionDrafts = z.output<typeof SessionDraftsSchema>;
+
 /**
  * The main window's session state handed to the main process so a reload or
  * a recreated window resumes it: per server, the history with its position
- * and the destinations' last pane positions. In memory only, for the life of
- * the app process. `generation` orders writes: a stale window's late write
- * carrying an older generation is rejected.
+ * and the destinations' last pane positions, and the draft sessions. In
+ * memory only, for the life of the app process. `generation` orders writes:
+ * a stale window's late write carrying an older generation is rejected.
  */
 export const SessionHandoffSchema = z.strictObject({
   generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   servers: z.array(SessionServerHistorySchema).max(32),
+  drafts: SessionDraftsSchema.optional(),
 });
 export type SessionHandoff = z.output<typeof SessionHandoffSchema>;
 
@@ -4058,6 +4485,49 @@ const ReviewDraftKeySchema = z.strictObject({
   baseDraftRevision: DraftRevisionSchema,
 });
 export type ReviewDraftKey = z.output<typeof ReviewDraftKeySchema>;
+
+/** How many unsaved review edits the renderer keeps in session memory. */
+export const MAX_REVIEW_EDITS = 32;
+
+/**
+ * The renderer's in-memory review edits handed across a window reload in the
+ * same process (never persisted by this channel; disk recovery stays with the
+ * owner-only local draft store). Each edit is the latest text under its exact
+ * key, the review name, the destination it is reached from, the caret as
+ * text offsets, why it was left behind (closed elsewhere or deleted) and
+ * whether its text is known to be on disk. `pendingDiscards` are retired
+ * keys whose removal from disk has not succeeded yet.
+ */
+export const ReviewEditsHandoffSchema = z.strictObject({
+  edits: z
+    .array(
+      z.strictObject({
+        key: ReviewDraftKeySchema,
+        text: z.string().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),
+        label: z.string().min(1).max(500),
+        destinationFeatureId: FeatureIdSchema,
+        selection: z
+          .strictObject({
+            start: z.number().int().nonnegative().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),
+            end: z.number().int().nonnegative().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),
+          })
+          .nullable(),
+        orphan: z.enum(['closed', 'deleted']).nullable(),
+        onDisk: z.boolean(),
+      }),
+    )
+    .max(MAX_REVIEW_EDITS),
+  pendingDiscards: z
+    .array(
+      z.strictObject({
+        key: ReviewDraftKeySchema,
+        label: z.string().min(1).max(500),
+        destinationFeatureId: FeatureIdSchema,
+      }),
+    )
+    .max(MAX_REVIEW_EDITS),
+});
+export type ReviewEditsHandoff = z.output<typeof ReviewEditsHandoffSchema>;
 
 const LocalReviewDraftSchema = ReviewDraftKeySchema.extend({
   text: z.string().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),

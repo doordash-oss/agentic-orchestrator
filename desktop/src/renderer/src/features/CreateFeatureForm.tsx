@@ -321,6 +321,12 @@ interface CreateFeatureFormProps {
    * successful creation) never call it. Absent in standalone renders.
    */
   onDraftDetach?(state: CreationDraftState): void;
+  /**
+   * Receives the live draft after every render, for the session handoff: a
+   * window reload never unmounts the sheet, so the detach capture alone
+   * would miss it. Absent in standalone renders.
+   */
+  onDraftChange?(state: CreationDraftState): void;
 }
 
 export function CreateFeatureForm({
@@ -328,6 +334,7 @@ export function CreateFeatureForm({
   onClose,
   retainedDraft,
   onDraftDetach,
+  onDraftChange,
 }: CreateFeatureFormProps) {
   // A retained draft rehydrates every user-owned value; only in-flight
   // work (a submission, a folder probe) resets, and the mount effect
@@ -841,6 +848,7 @@ export function CreateFeatureForm({
       pendingInitialize: pendingInitialize === null ? null : { ...pendingInitialize },
       sourceUpdateUncertainty: scopeUncertainty.map((record) => ({ ...record })),
     };
+    if (!retiredRef.current) onDraftChange?.(snapshotRef.current);
   });
   const detachRef = useRef(onDraftDetach);
   useEffect(() => {

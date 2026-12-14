@@ -771,6 +771,21 @@ export function WorkspaceShell({
    */
   const selectSupervisor = useCallback(() => visit({ kind: 'supervisor' }), [visit]);
 
+  /**
+   * A move from outside any open modal — the sidebar, ⌘2-9, the menu, the
+   * tray, a notification. A blocking modal owns the window, so the move is
+   * dropped (never queued for after dismissal) and the pane beneath, the
+   * sheet and its draft stay as they are. Moves a modal makes itself (a
+   * creation success, Recovery's Open feature) call `visit` directly.
+   */
+  const selectFromChrome = useCallback(
+    (destination: Destination) => {
+      if (blockingModalOpen()) return;
+      visit(destination);
+    },
+    [visit],
+  );
+
   const requestNewConversation = useCallback(() => {
     selectSupervisor();
     newConversationSeqRef.current += 1;
@@ -845,6 +860,11 @@ export function WorkspaceShell({
     }
     if (shell === null || handledAttentionJump.current === attentionJump.requestId) return;
     handledAttentionJump.current = attentionJump.requestId;
+    if (blockingModalOpen()) {
+      // A notification or tray jump never moves beneath a blocking modal.
+      onAttentionJumpHandled();
+      return;
+    }
     if (attentionJump.featureId === '__recovery__') {
       // Recovery opens over whatever page is showing; the selection stays.
       openRecoverySheet(null);
@@ -951,13 +971,18 @@ export function WorkspaceShell({
     // The session store outlives this shell: a request already consumed by an
     // earlier mount (before a reconnect or a server switch) is never replayed.
     if (!navigation.claimRoute(routeRequest)) return;
-    // Routed navigation acts on the pane beneath an open creation sheet: it
-    // never closes the sheet or touches the draft.
+    // Routed navigation never moves beneath a blocking modal (an open
+    // creation sheet included): the move is dropped, never replayed, and the
+    // sheet and its draft stay intact.
     if (routeRequest.event.target === 'home') {
-      selectSupervisor();
+      selectFromChrome({ kind: 'supervisor' });
     } else if (routeRequest.event.target === 'back' || routeRequest.event.target === 'forward') {
       traverse(routeRequest.event.target);
     } else if (routeRequest.event.target === 'supervisor') {
+      const { draft: routedDraft, errorReference: routedReference } = routeRequest.event;
+      // Explain in chat and compose carry their own content and may come from
+      // inside a dialog; a bare Message Supervisor is chrome navigation.
+      if (routedDraft === undefined && routedReference === undefined && blockingModalOpen()) return;
       selectSupervisor();
       const { draft, errorReference } = routeRequest.event;
       setSupervisorCompose({
@@ -966,6 +991,7 @@ export function WorkspaceShell({
         ...defined('errorReference', errorReference),
       });
     } else if (routeRequest.event.target === 'new-conversation') {
+      if (blockingModalOpen()) return;
       requestNewConversation();
     } else if (routeRequest.event.target === 'recovery') {
       openRecoverySheet(null);
@@ -983,7 +1009,7 @@ export function WorkspaceShell({
     } else if (routeRequest.event.target === 'select-feature') {
       const featureId = routeRequest.event.featureId;
       if (featureId !== undefined) {
-        selectFeature(featureId);
+        selectFromChrome({ kind: 'feature', featureId });
       }
     } else if (routeRequest.event.target === 'switch-server') {
       setSwitcherRoute({ id: routeRequest.id });
@@ -1066,7 +1092,12 @@ export function WorkspaceShell({
 
   // Keep the global ⌘2-9/⌘⌃S listener's stale-closure guard current every
   // render — see the ref's declaration above for why it isn't itself a hook.
-  shortcutRef.current = { featureOrder, navigateFeature: selectFeature, toggleSidebar, traverse };
+  shortcutRef.current = {
+    featureOrder,
+    navigateFeature: (featureId) => selectFromChrome({ kind: 'feature', featureId }),
+    toggleSidebar,
+    traverse,
+  };
 
   const destinationLabel = (destination: Destination | null): string | null =>
     destination === null
@@ -1121,6 +1152,7 @@ export function WorkspaceShell({
     const target = rows[next];
     if (target === undefined) return;
     event.preventDefault();
+    if (blockingModalOpen()) return;
     target.focus();
     previewDestination(
       target.id === 'sidebar-supervisor'
@@ -1194,7 +1226,7 @@ export function WorkspaceShell({
         >
           <SidebarSupervisorRow
             selected={selection.kind === 'supervisor'}
-            onSelect={selectSupervisor}
+            onSelect={() => selectFromChrome({ kind: 'supervisor' })}
           />
           {LANES.map((lane) => {
             const laneFeatures = laneGroups[lane];
@@ -1220,7 +1252,7 @@ export function WorkspaceShell({
                       feature={feature}
                       attentionKinds={attentionKindsByFeature.get(feature.id)}
                       selected={selection.kind === 'feature' && selection.featureId === feature.id}
-                      onSelect={() => selectFeature(feature.id)}
+                      onSelect={() => selectFromChrome({ kind: 'feature', featureId: feature.id })}
                     />
                   ))}
                 </div>

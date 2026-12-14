@@ -550,13 +550,13 @@ describe('WorkspaceShell sidebar', () => {
     await waitFor(() => expect(newFeature).toHaveFocus());
   });
 
-  it('keeps the sheet open and the draft intact while navigation acts on the pane beneath', async () => {
+  it('drops navigation from beneath an open creation sheet, keeping the sheet and its draft', async () => {
     installAgenticoMock({
       settings: settingsWithActive(null),
       features: [summaryOf(featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }))],
       feature: featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' }),
     });
-    render(<WorkspaceShell />);
+    const { rerender } = render(<WorkspaceShell />);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
@@ -564,13 +564,30 @@ describe('WorkspaceShell sidebar', () => {
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsaved feature');
 
-    // A sidebar row selects the feature beneath the scrim; no discard prompt,
-    // no closed sheet, no lost draft.
-    await user.click(await screen.findByRole('option', { name: /Search revamp/ }));
-    expect(await screen.findByRole('region', { name: 'Feature Search revamp' })).toBeVisible();
+    // The sheet is a blocking modal: a sidebar row, ⌘2 and a routed
+    // select-feature all leave the pane beneath alone. No discard prompt, no
+    // closed sheet, no lost draft.
+    fireEvent.click(await screen.findByRole('option', { name: /Search revamp/, hidden: true }));
+    fireEvent.keyDown(window, { key: '2', metaKey: true });
+    rerender(
+      <WorkspaceShell
+        routeRequest={{ id: 9, event: { target: 'select-feature', featureId: FEATURE_ID } }}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.queryByRole('region', { name: 'Feature Search revamp' })).toBeNull();
     expect(screen.queryByRole('dialog', { name: 'Discard feature draft' })).not.toBeInTheDocument();
     expect(screen.getByRole('form', { name: /create a feature/i })).toBeInTheDocument();
     expect(screen.getByDisplayValue('Unsaved feature')).toBeInTheDocument();
+
+    // Dismissing the sheet does not replay any of the dropped moves.
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Discard draft' }));
+    await act(async () => {});
+    expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 
   it('routes menu navigation beneath an open creation sheet without touching the draft', async () => {

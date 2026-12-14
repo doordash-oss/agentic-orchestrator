@@ -193,6 +193,20 @@ export function routeWindowPurpose(event: AppRouteEvent): WindowPurpose {
 }
 
 /**
+ * Whether a route may be delivered given which window owns focus. Back and
+ * Forward step the main window's history in place, so they act only while
+ * the main window is focused: from Settings, a hidden main window or another
+ * app they are unavailable rather than raising the window and moving it.
+ */
+export function routeAllowedWithFocus(
+  event: AppRouteEvent,
+  focused: WindowPurpose | null,
+): boolean {
+  if (event.target === 'back' || event.target === 'forward') return focused === 'main';
+  return true;
+}
+
+/**
  * The pane a settings-targeted route lands on, or null to keep whichever pane
  * was last viewed. The deep-link section names are pane ids by construction.
  */

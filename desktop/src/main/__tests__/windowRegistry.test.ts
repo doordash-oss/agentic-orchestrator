@@ -19,6 +19,7 @@ import {
   RendererCrashRecovery,
   WindowRegistry,
   routeSettingsPane,
+  routeAllowedWithFocus,
   routeWindowPurpose,
 } from '../windowRegistry';
 import type { AppRouteEvent, WindowPurpose } from '../../shared/ipc';
@@ -287,6 +288,21 @@ describe('RendererCrashRecovery', () => {
 });
 
 // --- route dispatch ---------------------------------------------------------
+
+describe('routeAllowedWithFocus', () => {
+  it('delivers Back and Forward only while the main window owns focus', () => {
+    for (const target of ['back', 'forward'] as const) {
+      expect(routeAllowedWithFocus({ target }, 'main')).toBe(true);
+      expect(routeAllowedWithFocus({ target }, 'settings')).toBe(false);
+      expect(routeAllowedWithFocus({ target }, null)).toBe(false);
+    }
+  });
+
+  it('leaves every other route to the window-aware dispatcher', () => {
+    expect(routeAllowedWithFocus({ target: 'home' }, null)).toBe(true);
+    expect(routeAllowedWithFocus({ target: 'settings' }, 'settings')).toBe(true);
+  });
+});
 
 describe('routeWindowPurpose', () => {
   it('sends settings routes to the Settings window, with and without a section', () => {

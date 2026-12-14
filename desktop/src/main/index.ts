@@ -116,6 +116,7 @@ import {
   RendererCrashRecovery,
   WindowRegistry,
   routeSettingsPane,
+  routeAllowedWithFocus,
   routeWindowPurpose,
 } from './windowRegistry';
 import { redactText, toCanonicalError } from '../shared/errors';
@@ -915,6 +916,11 @@ if (!hasSingleInstanceLock) {
      * everything else shows the main window and delivers there.
      */
     const route = (event: AppRouteEvent): void => {
+      const focusedWindow = BrowserWindow.getFocusedWindow();
+      const focusedPurpose = focusedWindow === null ? null : windows.purposeOf(focusedWindow);
+      // Rechecked at dispatch: a history step never moves a window the
+      // person is not looking at.
+      if (!routeAllowedWithFocus(event, focusedPurpose)) return;
       if (routeWindowPurpose(event) === 'settings') {
         openSettingsWindow(routeSettingsPane(event), event.settingsFocus ?? null);
         return;

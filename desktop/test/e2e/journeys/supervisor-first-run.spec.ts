@@ -225,7 +225,7 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     await expect(status(page)).toHaveAttribute('data-lifecycle', 'running');
     await expect(status(page)).toHaveText('Working…');
     await expect(stopButton(page)).toBeEnabled();
-    await expect(conversation(page).getByText(/elapsed/)).toBeVisible();
+    await expect(conversation(page).getByText(/Turn time/)).toBeVisible();
     const workingMark = conversation(page).locator('.agentico-activity-mark');
     await conversation(page).evaluate((element) => {
       element.scrollTop = element.scrollHeight;

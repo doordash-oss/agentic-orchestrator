@@ -58,7 +58,13 @@ import {
 import { seedPlanReview } from '../helpers/reviewFixture';
 import { findFeatureId } from '../helpers/reviewHelpers';
 import { Transcript } from '../helpers/transcript';
-import { createRepo, createWorld, destroyWorld, seedRunHistory } from '../helpers/world';
+import {
+  createRepo,
+  createWorld,
+  destroyWorld,
+  seedRunHistory,
+  seedSupervisorConversation,
+} from '../helpers/world';
 
 test.use({ actionTimeout: 30_000 });
 
@@ -228,7 +234,12 @@ function auditInPage(selectors: string[]): Audit {
         name: nameOf(control),
         width: Math.round(rect.width * 10) / 10,
         height: Math.round(rect.height * 10) / 10,
-        ok: rect.width >= 24 && rect.height >= 24,
+        // WCAG 2.5.8's inline exception: a link set in running text sizes with the line.
+        ok:
+          (rect.width >= 24 && rect.height >= 24) ||
+          (control instanceof HTMLAnchorElement &&
+            getComputedStyle(control).display === 'inline' &&
+            control.closest('p, li, td, th, blockquote') !== null),
       };
     });
 
@@ -599,6 +610,8 @@ interface SweepOptions {
   covered?: boolean;
   /** Why this unchanged surface's target and boundary findings are recorded only. */
   preexisting?: string;
+  /** The image name's phase prefix (default `p2`). */
+  prefix?: string;
 }
 
 /** Captures one surface at every size in both themes, auditing each image. */
@@ -623,7 +636,7 @@ async function sweep(
       const audit = await page.evaluate(auditInPage, options.subjects);
       const focus =
         options.refocus === undefined ? undefined : await page.evaluate(focusRingInPage);
-      const image = `p2-${surface}-${theme}-${width}x${height}`;
+      const image = `${options.prefix ?? 'p2'}-${surface}-${theme}-${width}x${height}`;
       await evidenceShot(handle, image, isMain ? undefined : page);
       ledger.entries.push({
         surface,
@@ -655,6 +668,7 @@ async function zoomSweep(
   surface: string,
   subjects: string[],
   interaction: string,
+  prefix = 'p2',
 ): Promise<void> {
   const page = handle.page;
   const setZoom = (factor: number): Promise<void> =>
@@ -673,7 +687,7 @@ async function zoomSweep(
         await setTheme(handle, theme);
         await settle(page);
         const audit = await page.evaluate(auditInPage, subjects);
-        const image = `p2-${surface}-zoom${factor * 100}-${theme}-1080x720`;
+        const image = `${prefix}-${surface}-zoom${factor * 100}-${theme}-1080x720`;
         // Playwright's page capture ignores Electron's zoom factor and crops;
         // the compositor's own capture shows the whole zoomed window.
         const png = await handle.app.evaluate(async ({ BrowserWindow }, mainId) => {
@@ -1369,6 +1383,260 @@ test('phase 2 ledger: Settings window behaviour at 680 × 460 and 900 × 640', a
     ledger.write();
     if (handle !== null) {
       persistAppLogs(handle, 'phase2-visual-ledger-settings');
+      await closeApp(handle);
+    }
+    assertNoLeakedProcesses(world);
+    destroyWorld(world);
+  }
+});
+
+// --- Phase 4: the Supervisor conversation's reading surfaces ----------------------
+
+const P4_DIFF = Array.from({ length: 14 }, (_, index) =>
+  index % 3 === 0
+    ? `-const width${index} = measure(column, ${index});`
+    : `+const width${index} = measureReadingColumn(column, ${index}, { gutter: 20 });`,
+).join('\n');
+
+const P4_REPLY = [
+  'Here is what the **reading column** looks like now. Each run of tools folds to one line, ' +
+    'and the turn clock stays on the live line only.',
+  '',
+  '- Folded runs recap the kinds of work',
+  '- Delegated tasks name failures and missing reports',
+  '- Diffs show eight lines, then the rest on request',
+  '',
+  '> Measured at 1000 and 620 px wide; the composer stays 32 px clear.',
+  '',
+  '| Surface | Width | Height | Theme | Density | Zoom | Contrast | Result |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| Folded run | 1080 | 720 | light | 1× | 100 % | 4.5:1 | clear of the composer |',
+  '| Expanded diff | 400 | 480 | dark | 2× | 200 % | 3:1 boundary | scrolls in its own frame |',
+  '',
+  '```ts',
+  'export const readingColumn = { measure: 64, max: 72, prose: "15/24", code: "14/21", gutter: 20, note: "a deliberately long line that scrolls inside its own frame" };',
+  '```',
+  '',
+  'Ask me to [open the guide](https://example.com/guide) or copy this reply.',
+].join('\n');
+
+/** Appends one rich turn after `seeded` plain records: a tool run, tasks, a diff and wide Markdown. */
+function seedReadingTurn(world: ReturnType<typeof createWorld>, id: string, seeded: number): void {
+  const file = path.join(world.stateDir, 'supervisor', 'conversations', id, 'transcript.jsonl');
+  const turn = `g0.t${seeded / 2 + 1}`;
+  const tool = (toolId: string, name: string, input: Record<string, string>) => ({
+    kind: 'tool_use',
+    data: { content: [{ type: 'tool_use', id: toolId, name, input }] },
+  });
+  const records = [
+    {
+      kind: 'user',
+      data: {
+        text:
+          'Bitte prüfe die Lesespalte — 読みやすさを確認して — and keep this long path readable: ' +
+          'desktop/src/renderer/src/features/transcript/conversation-reading/very/long/nested/path/ConversationTranscript.tsx',
+      },
+    },
+    tool('p4-read', 'Read', {
+      file_path: 'desktop/src/renderer/src/styles/conversation-reading.css',
+    }),
+    tool('p4-grep', 'Grep', { pattern: 'NEAR_BOTTOM_PX' }),
+    tool('p4-bash', 'Bash', { command: 'npm test -- ConversationTranscript' }),
+    tool('p4-edit', 'Edit', {
+      file_path: 'desktop/src/renderer/src/styles/conversation-reading.css',
+    }),
+    ...[
+      ['audit', 'Audit the reading column'],
+      ['clearance', 'Measure the composer clearance'],
+      ['colors', 'Check forced colors'],
+    ].map(([taskId, description]) => ({
+      kind: 'tool_use',
+      visibility: 'display_only',
+      data: { task_started: { task_id: taskId, description } },
+    })),
+    {
+      kind: 'tool_use',
+      visibility: 'display_only',
+      data: {
+        task_notification: { task_id: 'audit', status: 'completed', summary: 'Column audited' },
+      },
+    },
+    {
+      kind: 'tool_use',
+      visibility: 'display_only',
+      data: {
+        task_notification: {
+          task_id: 'clearance',
+          status: 'failed',
+          summary: 'Clearance check failed (exit 1)',
+        },
+      },
+    },
+    tool('p4-write', 'Write', { file_path: 'desktop/src/renderer/src/test/readingColumn.ts' }),
+    {
+      kind: 'tool_result',
+      data: {
+        content: [{ type: 'tool_result', tool_use_id: 'p4-write', content: 'Updated one file' }],
+        file_changes: [
+          {
+            Path: 'desktop/src/renderer/src/test/readingColumn.ts',
+            Operation: 'update',
+            Detail: P4_DIFF,
+            HasDiffPatch: true,
+            AddedLines: 9,
+            RemovedLines: 5,
+          },
+        ],
+      },
+    },
+    { kind: 'assistant', data: { content: [{ type: 'text', text: P4_REPLY }] } },
+  ];
+  const lines = records.map((record, index) =>
+    JSON.stringify({
+      conversation_id: id,
+      generation: 0,
+      turn_id: turn,
+      visibility: 'content',
+      created_at: new Date(Date.UTC(2026, 0, 1) + (seeded + index + 1) * 1000)
+        .toISOString()
+        .replace('.000Z', 'Z'),
+      seq: seeded + index + 1,
+      id: `p4-${index}`,
+      ...record,
+    }),
+  );
+  fs.appendFileSync(file, `${lines.join('\n')}\n`);
+}
+
+test('phase 4 ledger: Supervisor conversation reading surfaces', async ({}, testInfo) => {
+  test.setTimeout(570_000);
+  const ledger = new Ledger('phase4-visual-ledger-conversation');
+  const world = createWorld('phase4-visual-ledger', {
+    auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
+    presetWorkspaceRoot: true,
+    supervisorProvider: true,
+  });
+  const seeded = 30;
+  const id = seedSupervisorConversation(world, seeded);
+  seedReadingTurn(world, id, seeded);
+  let handle: AppHandle | null = null;
+  // Interactions the package under test may lack (the unchanged baseline) are
+  // noted and soft-failed, so every capture is still taken.
+  const attempt = async (what: string, action: () => Promise<void>): Promise<void> => {
+    try {
+      await action();
+    } catch (error) {
+      ledger.notes.push(`${what}: ${String(error).split('\n')[0]?.slice(0, 200) ?? ''}`);
+      expect.soft(false, `${what} failed`).toBe(true);
+    }
+  };
+  try {
+    handle = await launchApp(world, testInfo, { traceName: 'phase4-visual-ledger' });
+    const page = handle.page;
+    const feed = page.getByRole('region', { name: 'Supervisor conversation' });
+    await expect(feed.getByText('Ask me to', { exact: false })).toBeVisible({ timeout: 60_000 });
+    const run = feed
+      .locator('.conversation__activity')
+      .filter({ hasText: /Read files, searched and ran commands/ });
+    const showRun = async (): Promise<void> => {
+      await feed.evaluate((element) => {
+        const target = [...element.querySelectorAll('[data-role="user"]')].at(-1);
+        if (target !== undefined)
+          element.scrollTop +=
+            target.getBoundingClientRect().top - element.getBoundingClientRect().top - 8;
+      });
+    };
+    const work = ['.conversation__activity', '.conversation__tasks', '.conversation__file-change'];
+
+    await sweep(handle, ledger, 'conversation-folded', {
+      prefix: 'p4',
+      subjects: work,
+      interaction:
+        'seeded rich turn; the run, tasks and diff as they open; scrolled to the request',
+      ensure: showRun,
+    });
+
+    await attempt('open the run, the tasks and the whole diff', async () => {
+      await showRun();
+      const runToggle = run.getByRole('button', { name: /3 steps/ });
+      if ((await runToggle.getAttribute('aria-expanded')) !== 'true') await runToggle.click();
+      await expect(run.getByRole('listitem')).toHaveCount(3);
+      const more = feed.getByRole('button', { name: /^Show \d+ more lines?$/ });
+      await more.click();
+      await expect(feed.getByRole('button', { name: 'Show less' })).toBeVisible();
+    });
+    await sweep(handle, ledger, 'conversation-expanded', {
+      prefix: 'p4',
+      subjects: work,
+      interaction: 'Ran the run disclosure and Show more lines open; scrolled to the request',
+      ensure: showRun,
+    });
+    await zoomSweep(
+      handle,
+      ledger,
+      'conversation-expanded',
+      work,
+      'run and diff open; scrolled to the request',
+      'p4',
+    );
+
+    const wide = feed.getByRole('region', { name: 'Wide table' });
+    // The table's frame at the top of the column, then focused by keyboard:
+    // it scrolls in place where it overflows; elsewhere the long code line does.
+    const showTable = async (): Promise<void> => {
+      await feed.evaluate((element) => {
+        const table = [...element.querySelectorAll('.conversation__wide')].find(
+          (frame) => frame.querySelector('table') !== null,
+        );
+        if (table !== undefined) {
+          element.scrollTop +=
+            table.getBoundingClientRect().top - element.getBoundingClientRect().top - 8;
+        }
+      });
+    };
+    await sweep(handle, ledger, 'conversation-wide-markdown', {
+      prefix: 'p4',
+      subjects: ['.conversation__wide:has(> table)'],
+      interaction:
+        'the reply’s wide table at the top of the column, focused and scrolled by keyboard',
+      ensure: showTable,
+      refocus: () =>
+        attempt('focus a wide frame by keyboard', async () => {
+          const frame =
+            (await wide.count()) > 0 ? wide : feed.getByRole('region', { name: 'Code' });
+          await frame.last().focus({ timeout: 5_000 });
+          await page.keyboard.press('ArrowRight');
+        }),
+    });
+
+    await attempt('copy the reply', async () => {
+      await handle!.app.evaluate(({ clipboard }) => clipboard.clear());
+      const copy = feed.getByRole('button', { name: 'Copy message' }).last();
+      await copy.focus();
+      await page.keyboard.press('Enter');
+      await expect(feed.getByRole('button', { name: 'Copied' })).toBeVisible();
+      const copied = await handle!.app.evaluate(({ clipboard }) => clipboard.readText());
+      expect(copied).toBe(P4_REPLY);
+      await evidenceShot(handle!, 'p4-conversation-copied-light-1080x720');
+    });
+
+    await sweep(handle, ledger, 'conversation-paused', {
+      prefix: 'p4',
+      subjects: ['.supervisor-jump', '.supervisor-page__dock .composer'],
+      interaction: 'scrolled 300 px above the newest line: the Jump to latest strip',
+      ensure: async () => {
+        await feed.evaluate((element) => {
+          element.scrollTop = element.scrollHeight - element.clientHeight - 300;
+        });
+        await attempt('the paused strip', () =>
+          expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible(),
+        );
+      },
+    });
+  } finally {
+    ledger.write();
+    if (handle !== null) {
+      persistAppLogs(handle, 'phase4-visual-ledger');
       await closeApp(handle);
     }
     assertNoLeakedProcesses(world);

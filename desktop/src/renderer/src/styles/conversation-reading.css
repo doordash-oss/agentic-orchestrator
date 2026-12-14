@@ -104,14 +104,15 @@ limitations under the License.
 
 .conversation__activity-count::before,
 .conversation__activity-time::before {
-  content: '·';
+  /* A visual separator only: kept out of the control's accessible name. */
+  content: '·' / '';
   margin-inline-end: var(--space-2);
 }
 
 .conversation__activity-chevron {
   flex: none;
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   transition: transform var(--motion-control, 120ms) ease;
 }
 

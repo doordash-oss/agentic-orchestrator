@@ -850,10 +850,10 @@ body {
 
 .conversation__tasks-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   max-width: 100%;
-  min-height: 22px;
+  min-height: var(--hit-target-min);
   padding: 0;
   border: 0;
   color: inherit;
@@ -13430,8 +13430,8 @@ body {
 
 .supervisor-chip__chevron {
   flex: none;
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   color: var(--muted);
 }
 

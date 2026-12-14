@@ -71,7 +71,7 @@ export function installTranscriptLayout(
     ) {
       if (isContainer(this)) return rect(0, VIEWPORT_HEIGHT_PX);
       if (this.hasAttribute('data-anchor-part')) {
-        let row: Element | null = this;
+        let row: Element | null = this.parentElement;
         while (row !== null && (row.parentElement === null || !isContainer(row.parentElement))) {
           row = row.parentElement;
         }

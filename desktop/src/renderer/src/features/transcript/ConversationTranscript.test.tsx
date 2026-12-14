@@ -273,6 +273,60 @@ describe('ConversationTranscript', () => {
     }
   });
 
+  it('holds the visible step of an open run an earlier page extends from the front', () => {
+    const restore = installTranscriptLayout(isTranscript);
+    try {
+      const step = (seq: number): ActivityStep => ({
+        key: `${String(seq)}:0`,
+        label: `Running reading-step ${String(seq)}`,
+        kind: 'command',
+      });
+      const run = (first: number): ConversationItem => ({
+        kind: 'activity',
+        key: `activity-${String(first)}:0`,
+        steps: Array.from({ length: 304 - first }, (_, index) => step(first + index)),
+      });
+      const tail = rows(304, 320);
+      const props = { ariaLabel: 'Transcript', idleLabel: 'Idle', waiting: false } as const;
+      // The owner keeps the reader's choice under the key it was made on.
+      const disclosures = new Map([['activity-301:0', true]]);
+      const onDisclosureChange = vi.fn();
+      const { rerender } = render(
+        <ConversationTranscript
+          {...props}
+          items={[run(301), ...tail]}
+          anchorPrepend
+          disclosures={disclosures}
+          onDisclosureChange={onDisclosureChange}
+        />,
+      );
+      const region = screen.getByRole('region', { name: 'Transcript' });
+      const part = (seq: number): Element =>
+        region.querySelector(`[data-anchor-part="step:${String(seq)}:0"]`)!;
+      region.scrollTop = 0;
+      fireEvent.scroll(region);
+      const before = viewportOffset(part(303));
+
+      rerender(
+        <ConversationTranscript
+          {...props}
+          items={[...rows(290, 295), run(296), ...tail]}
+          anchorPrepend
+          disclosures={disclosures}
+          onDisclosureChange={onDisclosureChange}
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: /8 steps/ })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      expect(viewportOffset(part(303))).toBe(before);
+    } finally {
+      restore();
+    }
+  });
+
   it('leaves the scroll position alone without prepend anchoring', () => {
     const restore = installTranscriptLayout(isTranscript);
     try {

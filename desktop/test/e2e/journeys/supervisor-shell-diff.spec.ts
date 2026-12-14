@@ -52,6 +52,11 @@ test('shell edits appear as live diff nuggets before the command completes', asy
       .fill(`${SUPERVISOR_E2E_MARKERS.shellDiff}[${repo}]`);
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const feed = page.getByRole('region', { name: 'Supervisor conversation' });
+    // The live run folds to its plain-language action; the command is a step inside.
+    const live = feed.getByRole('button', { name: /^Running a command/ });
+    await expect(live).toBeVisible();
+    await live.click();
+    await expect(live).toHaveAttribute('aria-expanded', 'true');
     await expect(feed.getByText(/Rewrite two source files/)).toBeVisible();
     fs.writeFileSync(`${world.supervisorGatePath}.diff`, '');
     const changed = feed.getByRole('region', { name: /Diff for .*app.ts/ });

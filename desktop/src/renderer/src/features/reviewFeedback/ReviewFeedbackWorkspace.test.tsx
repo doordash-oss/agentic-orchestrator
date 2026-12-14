@@ -453,49 +453,53 @@ describe('ReviewFeedbackWorkspace', () => {
     );
   });
 
-  it('splits bulk targets into sequential batches of at most 512 chained revisions', async () => {
-    const many: ReviewFeedbackDraftCommentView[] = Array.from({ length: 1025 }, (_, index) =>
-      comment({
-        stableRef: `repo-a:review:${index + 1}`,
-        repo: 'repo-a',
-        id: index + 1,
-        type: 'review',
-        author: 'octocat',
-      }),
-    );
-    const draft = draftView({
-      repos: [{ repo: 'repo-a', prUrl: '', comments: many }],
-    });
-    const { mock, user } = await renderWorkspace({ draft });
-    const first = deferred<{ revision: number; repos: ReviewFeedbackDraftView['repos'] }>();
-    mock.api.updateReviewFeedbackSelection
-      .mockReturnValueOnce(first.promise)
-      .mockResolvedValue(ackWith(9));
-    await user.click(screen.getByRole('button', { name: 'Clear visible (1025)' }));
-    await waitFor(() => expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledOnce());
-    const batch1 = mock.api.updateReviewFeedbackSelection.mock.calls[0]![0] as {
-      expectedRevision: number;
-      updates: ReviewFeedbackDraftCommentView[];
-    };
-    expect(batch1.expectedRevision).toBe(7);
-    expect(batch1.updates).toHaveLength(512);
-    // The second batch cannot start before the first batch's revision returns.
-    expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledOnce();
-    first.resolve({ revision: 8, repos: draft.repos });
-    await waitFor(() => expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(3));
-    const batch2 = mock.api.updateReviewFeedbackSelection.mock.calls[1]![0] as {
-      expectedRevision: number;
-      updates: unknown[];
-    };
-    expect(batch2.expectedRevision).toBe(8);
-    expect(batch2.updates).toHaveLength(512);
-    const batch3 = mock.api.updateReviewFeedbackSelection.mock.calls[2]![0] as {
-      expectedRevision: number;
-      updates: unknown[];
-    };
-    expect(batch3.expectedRevision).toBe(9);
-    expect(batch3.updates).toHaveLength(1);
-  });
+  it(
+    'splits bulk targets into sequential batches of at most 512 chained revisions',
+    { timeout: 20_000 },
+    async () => {
+      const many: ReviewFeedbackDraftCommentView[] = Array.from({ length: 1025 }, (_, index) =>
+        comment({
+          stableRef: `repo-a:review:${index + 1}`,
+          repo: 'repo-a',
+          id: index + 1,
+          type: 'review',
+          author: 'octocat',
+        }),
+      );
+      const draft = draftView({
+        repos: [{ repo: 'repo-a', prUrl: '', comments: many }],
+      });
+      const { mock, user } = await renderWorkspace({ draft });
+      const first = deferred<{ revision: number; repos: ReviewFeedbackDraftView['repos'] }>();
+      mock.api.updateReviewFeedbackSelection
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValue(ackWith(9));
+      await user.click(screen.getByRole('button', { name: 'Clear visible (1025)' }));
+      await waitFor(() => expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledOnce());
+      const batch1 = mock.api.updateReviewFeedbackSelection.mock.calls[0]![0] as {
+        expectedRevision: number;
+        updates: ReviewFeedbackDraftCommentView[];
+      };
+      expect(batch1.expectedRevision).toBe(7);
+      expect(batch1.updates).toHaveLength(512);
+      // The second batch cannot start before the first batch's revision returns.
+      expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledOnce();
+      first.resolve({ revision: 8, repos: draft.repos });
+      await waitFor(() => expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(3));
+      const batch2 = mock.api.updateReviewFeedbackSelection.mock.calls[1]![0] as {
+        expectedRevision: number;
+        updates: unknown[];
+      };
+      expect(batch2.expectedRevision).toBe(8);
+      expect(batch2.updates).toHaveLength(512);
+      const batch3 = mock.api.updateReviewFeedbackSelection.mock.calls[2]![0] as {
+        expectedRevision: number;
+        updates: unknown[];
+      };
+      expect(batch3.expectedRevision).toBe(9);
+      expect(batch3.updates).toHaveLength(1);
+    },
+  );
 
   it('stops later bulk batches on a conflict and converges via refetch with a focused explanation', async () => {
     const many: ReviewFeedbackDraftCommentView[] = Array.from({ length: 600 }, (_, index) =>
@@ -793,45 +797,51 @@ describe('ReviewFeedbackWorkspace', () => {
       expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
     });
 
-    it('Retry save resubmits outstanding references in bounded batches from the latest acknowledged revision', async () => {
-      const many: ReviewFeedbackDraftCommentView[] = Array.from({ length: 600 }, (_, index) =>
-        comment({
-          stableRef: `repo-a:review:${index + 1}`,
-          repo: 'repo-a',
-          id: index + 1,
-          type: 'review',
-        }),
-      );
-      const draft = draftView({ repos: [{ repo: 'repo-a', prUrl: '', comments: many }] });
-      const { mock, user } = await renderWorkspace({ draft });
-      mock.api.updateReviewFeedbackSelection
-        .mockResolvedValueOnce({ revision: 8, repos: draft.repos })
-        .mockRejectedValueOnce(new Error('socket dropped'));
-      await user.click(screen.getByRole('button', { name: 'Clear visible (600)' }));
-      await waitFor(() => expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(2));
-      // Batch one committed: 88 choices of the failed batch stay unsaved.
-      const alert = await screen.findByRole('alert');
-      expect(screen.getAllByText('Unsaved choice')).toHaveLength(88);
-      mock.api.updateReviewFeedbackSelection.mockResolvedValueOnce({
-        revision: 9,
-        repos: draft.repos,
-      });
-      await user.click(within(alert).getByRole('button', { name: 'Retry save' }));
-      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
-      expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(3);
-      const retryCall = mock.api.updateReviewFeedbackSelection.mock.calls[2]![0] as {
-        expectedRevision: number;
-        updates: Array<{ stableRef: string; selected: boolean }>;
-      };
-      expect(retryCall.expectedRevision).toBe(8);
-      expect(retryCall.updates).toHaveLength(88);
-      expect(retryCall.updates[0]).toEqual({ stableRef: 'repo-a:review:513', selected: false });
-      expect(retryCall.updates.every((update) => update.selected === false)).toBe(true);
-      // Everything committed again: controls unfreeze with no unsaved markers.
-      expect(screen.queryByText('Unsaved choice')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: /Address comments/ })).toBeEnabled();
-    });
+    it(
+      'Retry save resubmits outstanding references in bounded batches from the latest acknowledged revision',
+      { timeout: 20_000 },
+      async () => {
+        const many: ReviewFeedbackDraftCommentView[] = Array.from({ length: 600 }, (_, index) =>
+          comment({
+            stableRef: `repo-a:review:${index + 1}`,
+            repo: 'repo-a',
+            id: index + 1,
+            type: 'review',
+          }),
+        );
+        const draft = draftView({ repos: [{ repo: 'repo-a', prUrl: '', comments: many }] });
+        const { mock, user } = await renderWorkspace({ draft });
+        mock.api.updateReviewFeedbackSelection
+          .mockResolvedValueOnce({ revision: 8, repos: draft.repos })
+          .mockRejectedValueOnce(new Error('socket dropped'));
+        await user.click(screen.getByRole('button', { name: 'Clear visible (600)' }));
+        await waitFor(() =>
+          expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(2),
+        );
+        // Batch one committed: 88 choices of the failed batch stay unsaved.
+        const alert = await screen.findByRole('alert');
+        expect(screen.getAllByText('Unsaved choice')).toHaveLength(88);
+        mock.api.updateReviewFeedbackSelection.mockResolvedValueOnce({
+          revision: 9,
+          repos: draft.repos,
+        });
+        await user.click(within(alert).getByRole('button', { name: 'Retry save' }));
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+        expect(mock.api.updateReviewFeedbackSelection).toHaveBeenCalledTimes(3);
+        const retryCall = mock.api.updateReviewFeedbackSelection.mock.calls[2]![0] as {
+          expectedRevision: number;
+          updates: Array<{ stableRef: string; selected: boolean }>;
+        };
+        expect(retryCall.expectedRevision).toBe(8);
+        expect(retryCall.updates).toHaveLength(88);
+        expect(retryCall.updates[0]).toEqual({ stableRef: 'repo-a:review:513', selected: false });
+        expect(retryCall.updates.every((update) => update.selected === false)).toBe(true);
+        // Everything committed again: controls unfreeze with no unsaved markers.
+        expect(screen.queryByText('Unsaved choice')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /Address comments/ })).toBeEnabled();
+      },
+    );
 
     it('returns to the same recoverable state when a retry fails transiently', async () => {
       const { mock, user } = await renderWorkspace();

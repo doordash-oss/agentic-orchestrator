@@ -153,6 +153,26 @@ async function clickMenuItem(handle: AppHandle, id: string): Promise<void> {
   );
 }
 
+/**
+ * Back and Forward act only while the main window owns focus (a real menu
+ * click implies it). Under a loaded Xvfb the window can lose focus between
+ * steps, so focus it and wait before the click.
+ */
+async function clickHistoryMenuItem(handle: AppHandle, id: string): Promise<void> {
+  await waitFor(
+    () =>
+      handle.app.evaluate(({ BrowserWindow }) => {
+        const main = BrowserWindow.getAllWindows()[0];
+        if (main === undefined) return false;
+        if (!main.isFocused()) main.focus();
+        return main.isFocused();
+      }),
+    'the main window to own focus before a history menu click',
+    15_000,
+  );
+  await clickMenuItem(handle, id);
+}
+
 async function featureItem(handle: AppHandle, id: string): Promise<boolean> {
   const state = await menuState(handle);
   const item = state.feature.find((entry) => entry.id === id);
@@ -455,10 +475,10 @@ test(
         'Navigate ▸ Back to enable with a stop behind',
         15_000,
       );
-      await clickMenuItem(handle, 'global.back');
+      await clickHistoryMenuItem(handle, 'global.back');
       await expect(cockpit).toBeVisible({ timeout: 30_000 });
       await expect(titleForward).toHaveAttribute('title', 'Forward to Supervisor');
-      await clickMenuItem(handle, 'global.forward');
+      await clickHistoryMenuItem(handle, 'global.forward');
       await expect(supervisorRow).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
       await expect(cockpit).toHaveCount(0);
 

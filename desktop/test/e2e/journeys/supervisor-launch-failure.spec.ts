@@ -96,11 +96,14 @@ test('supervisor launch failure: the draft returns, the card offers Retry, and R
     await expect(supervisorPage(page)).toBeVisible({ timeout: 60_000 });
     await expect(status(page)).toHaveText('Supervisor failed — Retry');
     await expect(card(page)).toHaveCount(1);
-    await expect(composer(page)).toHaveValue('');
+    // The session handoff keeps the returned draft across a window reload.
+    await expect(composer(page)).toHaveValue(MESSAGE);
+    await expect(retry(page)).toBeEnabled();
+    await expect(conversation(page).getByText(/^Supervisor failed to start · /)).toBeVisible();
+    await composer(page).fill('');
     await expect(retry(page)).toHaveCount(0);
     await expect(card(page)).toContainText('Type a message to retry.');
-    await expect(conversation(page).getByText(/^Supervisor failed to start · /)).toBeVisible();
-    transcript.step('after a reload the card stays, with Retry waiting for composer text');
+    transcript.step('after a reload the card and the draft stay; Retry waits for composer text');
 
     transcript.section('With the sentinel gone, Retry re-sends the composer text');
     fs.rmSync(world.supervisorLaunchFailurePath);

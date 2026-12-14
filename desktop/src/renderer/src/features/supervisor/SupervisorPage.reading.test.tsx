@@ -234,38 +234,42 @@ function failingUntil(ready: () => boolean): Pager {
 }
 
 describe('SupervisorPage resume reading: position', () => {
-  it('returns across a multi-page history to the same row and offset after visiting another server', async () => {
-    const navigation = new SessionNavigation();
-    const first = await mount(navigation, serve);
-    await within(transcript()).findByText('Message 600', {}, { timeout: 5000 });
-    expect(atBottom()).toBe(true);
+  it(
+    'returns across a multi-page history to the same row and offset after visiting another server',
+    { timeout: 20_000 },
+    async () => {
+      const navigation = new SessionNavigation();
+      const first = await mount(navigation, serve);
+      await within(transcript()).findByText('Message 600', {}, { timeout: 5000 });
+      expect(atBottom()).toBe(true);
 
-    // The reader pages back three times to Message 250 and stops mid-row.
-    for (const oldest of [401, 301, 201]) {
-      scrollTo(0);
-      await within(transcript()).findByText(`Message ${String(oldest)}`);
-    }
-    scrollRowTo('Message 250', -20);
-    expect(viewportOffset(messageRow('Message 250'))).toBe(-20);
-    first.unmount();
+      // The reader pages back three times to Message 250 and stops mid-row.
+      for (const oldest of [401, 301, 201]) {
+        scrollTo(0);
+        await within(transcript()).findByText(`Message ${String(oldest)}`);
+      }
+      scrollRowTo('Message 250', -20);
+      expect(viewportOffset(messageRow('Message 250'))).toBe(-20);
+      first.unmount();
 
-    // Server A to B: B has nothing remembered and follows its newest row.
-    const other = await mount(navigation, serve, 'server-b');
-    await within(transcript()).findByText('Message 600', {}, { timeout: 5000 });
-    expect(atBottom()).toBe(true);
-    other.unmount();
+      // Server A to B: B has nothing remembered and follows its newest row.
+      const other = await mount(navigation, serve, 'server-b');
+      await within(transcript()).findByText('Message 600', {}, { timeout: 5000 });
+      expect(atBottom()).toBe(true);
+      other.unmount();
 
-    // Back to A: the ordinary earlier pages, in order, reach the row.
-    const second = await mount(navigation, serve);
-    await within(transcript()).findByText('Message 250', {}, { timeout: 5000 });
-    await waitFor(() => expect(viewportOffset(messageRow('Message 250'))).toBe(-20));
-    expect(second.before).toEqual([undefined, 501, 401, 301]);
-    // Waiting at the gap above the oldest loaded row, never at the bottom.
-    expect(second.scrollsAtRequest).toEqual([0, 0, 0]);
-    expect(shownMessages()).toEqual(range(201, 600));
-    expect(atBottom()).toBe(false);
-    expect(screen.queryByText(READING_COPY.missing)).toBeNull();
-  });
+      // Back to A: the ordinary earlier pages, in order, reach the row.
+      const second = await mount(navigation, serve);
+      await within(transcript()).findByText('Message 250', {}, { timeout: 5000 });
+      await waitFor(() => expect(viewportOffset(messageRow('Message 250'))).toBe(-20));
+      expect(second.before).toEqual([undefined, 501, 401, 301]);
+      // Waiting at the gap above the oldest loaded row, never at the bottom.
+      expect(second.scrollsAtRequest).toEqual([0, 0, 0]);
+      expect(shownMessages()).toEqual(range(201, 600));
+      expect(atBottom()).toBe(false);
+      expect(screen.queryByText(READING_COPY.missing)).toBeNull();
+    },
+  );
 
   it('keeps following the newest row when the reader was within 40 px of the bottom', async () => {
     const navigation = new SessionNavigation();

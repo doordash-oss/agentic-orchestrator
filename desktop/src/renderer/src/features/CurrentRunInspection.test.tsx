@@ -833,7 +833,7 @@ describe('CurrentRunInspection', () => {
   it('shows the working indicator while a running agent is selected', async () => {
     renderCohort();
     expect(await screen.findByText('Security review underway.')).toBeVisible();
-    expect(screen.getByText('Working')).toBeVisible();
+    expect(screen.getByText('Thinking through the next step')).toBeVisible();
   });
 
   it('renders created and updated files as readable inline diffs', async () => {

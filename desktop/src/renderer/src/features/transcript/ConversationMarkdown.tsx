@@ -14,7 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useState, type MouseEvent, type ReactNode } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -65,6 +72,38 @@ function ConversationLink({ href, children }: { href?: string; children?: ReactN
   );
 }
 
+/**
+ * A table or code block that may be wider than the reading column: it
+ * scrolls in its own frame, and only when it actually overflows does it
+ * become a named, focusable region a keyboard can scroll.
+ */
+function WideFrame({ label, children }: { label: string; children: ReactNode }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (element === null) return;
+    const measure = (): void => setOverflows(element.scrollWidth > element.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div
+      ref={frame}
+      className="conversation__wide"
+      data-local-scroll="wide"
+      {...(overflows ? { role: 'region', 'aria-label': label, tabIndex: 0 } : {})}
+    >
+      {children}
+    </div>
+  );
+}
+
+type ElementProps<T extends 'table' | 'pre'> = ComponentPropsWithoutRef<T> & { node?: unknown };
+
 /** Parse links structurally so URLs in code stay literal and raw HTML stays text. */
 export function ConversationMarkdown({ text }: { text: string }) {
   return (
@@ -74,6 +113,16 @@ export function ConversationMarkdown({ text }: { text: string }) {
         a: ConversationLink,
         // Transcript media must never fetch remote resources on render.
         img: ({ alt }) => <span>{alt}</span>,
+        table: ({ node: _node, ...props }: ElementProps<'table'>) => (
+          <WideFrame label="Wide table">
+            <table {...props} />
+          </WideFrame>
+        ),
+        pre: ({ node: _node, ...props }: ElementProps<'pre'>) => (
+          <WideFrame label="Code">
+            <pre {...props} />
+          </WideFrame>
+        ),
       }}
     >
       {text}

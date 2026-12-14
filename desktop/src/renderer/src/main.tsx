@@ -25,6 +25,7 @@ import './styles/sidebar.css';
 import './styles/controls.css';
 import './styles/supervisor-welcome.css';
 import './styles/supervisor-margin.css';
+import './styles/conversation-reading.css';
 import './styles/phase-handoff.css';
 
 // Set before first paint so platform-conditional CSS (Bench material,

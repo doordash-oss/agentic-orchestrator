@@ -23,6 +23,7 @@ import '../../../src/renderer/src/styles/sidebar.css';
 import '../../../src/renderer/src/styles/controls.css';
 import '../../../src/renderer/src/styles/supervisor-welcome.css';
 import '../../../src/renderer/src/styles/supervisor-margin.css';
+import '../../../src/renderer/src/styles/conversation-reading.css';
 import '../../../src/renderer/src/styles/phase-handoff.css';
 
 import { installMockApi, CYCLES_FEATURE_SNAPSHOT, FEATURE_QUESTION_ITEM } from './mock-api';

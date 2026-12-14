@@ -84,6 +84,9 @@ export const SUPERVISOR_COPY = {
   alternateHeld: 'Other draft',
   swapDrafts: 'Swap drafts',
   discardAlternate: 'Discard',
+  jumpToLatest: 'Jump to latest',
+  newActivity: 'New activity below',
+  skipToEnd: 'Skip to the end of the conversation',
 } as const;
 
 /** "Rebuilding history for <Harness>…" while a launch rebuilds the native session. */
@@ -472,13 +475,21 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
   // A user message row's key -> its record's attachment chips. The record's
   // text is the visible text only; the chips stand for the attachments.
   const attachmentsByKey = new Map<string, readonly ConversationAttachment[]>();
+  // An assistant reply row's key -> the stream identity its record committed.
+  const streamByKey = new Map<string, string>();
   const flush = (): void => {
     if (segment.length === 0) return;
     push(
       segmentTurn,
       buildConversation(segment, { mode: 'chat' }).map((item) => {
-        const attachments = item.kind === 'message' ? attachmentsByKey.get(item.key) : undefined;
-        return attachments === undefined ? item : { ...item, attachments };
+        if (item.kind !== 'message') return item;
+        const attachments = attachmentsByKey.get(item.key);
+        const stream = streamByKey.get(item.key);
+        return {
+          ...item,
+          ...(attachments === undefined ? {} : { attachments }),
+          ...(stream === undefined ? {} : { streamKey: stream }),
+        };
       }),
     );
     segment = [];
@@ -547,6 +558,18 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
           continue;
         }
         attachmentsByKey.set(`message-${messageKey(visible)}`, chips);
+      }
+      if (record.streamMessageId !== undefined) {
+        const reply = record.messages.find(
+          (message) =>
+            message.role.toLocaleLowerCase() === 'assistant' && (message.text?.trim() ?? '') !== '',
+        );
+        if (reply !== undefined) {
+          streamByKey.set(
+            `message-${messageKey(reply)}`,
+            streamKey(record.generation, record.streamMessageId),
+          );
+        }
       }
       if (record.turnId !== segmentTurn || record.generation !== segmentGeneration) flush();
       if (segment.length === 0) segmentSeq = record.seq;
@@ -650,6 +673,7 @@ export function supervisorConversationTail(
       key: `provisional-${String(reply.generation)}-${reply.streamMessageId}`,
       role: 'assistant',
       text,
+      streamKey: streamKey(reply.generation, reply.streamMessageId),
     });
   }
 

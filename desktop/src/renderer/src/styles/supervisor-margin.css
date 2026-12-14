@@ -155,14 +155,6 @@ limitations under the License.
   max-width: calc(68ch + var(--margin-gutter) + var(--margin-gap));
 }
 
-/* The live activity line keeps its mark in the gutter, beside the column. */
-.conversation--margin .conversation__activity-line > .agentico-activity-mark {
-  flex-basis: var(--margin-gutter);
-  width: var(--margin-gutter);
-  height: var(--margin-gutter);
-  margin-inline-end: calc(var(--margin-gap) - 8px);
-}
-
 /* A waiting decision: the amber notch and its words beside the request. */
 .supervisor-request__heading {
   display: flex;

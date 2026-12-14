@@ -34,7 +34,7 @@ const reply = (key: string, footer?: string): ConversationItem => ({
 const activity = (key: string): ConversationItem => ({
   kind: 'activity',
   key,
-  labels: ['Using read'],
+  steps: [{ key: '0:0', label: 'Using read', kind: 'read' }],
 });
 
 describe('conversationMargin', () => {

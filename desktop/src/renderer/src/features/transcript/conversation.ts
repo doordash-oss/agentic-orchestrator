@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import type { SessionTaskActivity, TranscriptMessage } from '../../../../shared/ipc';
+import { activityKind, type ActivityStep } from './activitySteps';
 
 /** Upper bound on retained rows; keeps the live preview memory-safe. */
 export const MAX_TRANSCRIPT_MESSAGES = 200;
@@ -72,6 +73,12 @@ export type ConversationItem =
       footer?: string;
       /** The message's attachments, one chip each under the text. */
       attachments?: readonly ConversationAttachment[];
+      /**
+       * A streamed reply's generation-scoped stream identity: its provisional
+       * preview and the committed record share it, so the row stays one
+       * element (reading position, focus) when the commit replaces it.
+       */
+      streamKey?: string;
     }
   | {
       kind: 'auto-pick';
@@ -84,7 +91,12 @@ export type ConversationItem =
       key: string;
       change: NonNullable<TranscriptMessage['fileChange']>;
     }
-  | { kind: 'activity'; key: string; labels: string[] }
+  | {
+      /** One run of consecutive tools: its visible steps in order. */
+      kind: 'activity';
+      key: string;
+      steps: ActivityStep[];
+    }
   | { kind: 'tasks'; key: string; tasks: DelegatedTask[] }
   | {
       /**
@@ -175,6 +187,13 @@ export function activityLabel(entry: TranscriptMessage): string | null {
   if (type.includes('tool')) return 'Using a workspace tool';
   if (type.includes('task')) return 'Working on a task';
   return null;
+}
+
+function stepKind(entry: TranscriptMessage): ActivityStep['kind'] {
+  const tool = entry.tool ?? entry.task?.lastToolName;
+  if (tool !== undefined && tool.trim() !== '') return activityKind(tool);
+  if (entry.task?.description?.trim()) return 'delegate';
+  return 'other';
 }
 
 export function friendlyToolName(tool: string): string {
@@ -372,15 +391,22 @@ export function buildConversation(
 
     const label = activityLabel(entry);
     if (label === null) continue;
+    // Hidden reasoning contributes no step and no content.
+    const step: ActivityStep[] =
+      label === ''
+        ? []
+        : [
+            {
+              key: messageKey(entry),
+              label,
+              kind: entry.type.toLocaleLowerCase() === 'read' ? 'read' : stepKind(entry),
+            },
+          ];
     const previous = items.at(-1);
     if (previous?.kind === 'activity') {
-      if (label !== '') previous.labels.push(label);
+      previous.steps.push(...step);
     } else {
-      items.push({
-        kind: 'activity',
-        key: `activity-${messageKey(entry)}`,
-        labels: label === '' ? [] : [label],
-      });
+      items.push({ kind: 'activity', key: `activity-${messageKey(entry)}`, steps: step });
     }
   }
 

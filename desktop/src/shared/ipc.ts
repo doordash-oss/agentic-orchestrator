@@ -3848,9 +3848,28 @@ export const SupervisorReadingViewSchema = z.strictObject({
       seq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
       live: z.boolean(),
       offset: z.number().min(-1_000_000).max(1_000_000),
+      /** The step, task or block inside the row where reading stood, and its offset. */
+      part: TranscriptItemKeySchema.optional(),
+      partOffset: z.number().min(-1_000_000).max(1_000_000).optional(),
     })
     .optional(),
   disclosures: z.array(z.tuple([TranscriptItemKeySchema, z.boolean()])).max(100),
+  /** Scrolled tables, code blocks and diffs: row key, order in the row, offsets. */
+  local: z
+    .array(
+      z.strictObject({
+        key: TranscriptItemKeySchema,
+        index: z.number().int().nonnegative().max(500),
+        left: z.number().nonnegative().max(10_000_000),
+        top: z.number().nonnegative().max(10_000_000),
+      }),
+    )
+    .max(20)
+    .optional(),
+  /** New work had arrived below the paused reader, unseen. */
+  newActivity: z.boolean().optional(),
+  /** The newest committed record the reader had loaded when they left. */
+  seenSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 export type SupervisorReadingView = z.output<typeof SupervisorReadingViewSchema>;
 

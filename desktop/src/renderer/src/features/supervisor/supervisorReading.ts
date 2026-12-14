@@ -27,7 +27,10 @@ limitations under the License.
  * view waits at the top beside the earlier-page row meanwhile, never at the
  * bottom. A failed page keeps that gap row with Retry; a reset conversation,
  * exhausted history or a missing row lands on a valid position with a
- * sentence saying why. The reader scrolling, or a send, ends restoration.
+ * sentence saying why. The reader scrolling, a send or Jump to latest ends
+ * restoration. Inside the row it also remembers the step, task or block
+ * reading stood in (preferred after reflow), scrolled tables, code and
+ * diffs, and whether unseen work had arrived below a paused reader.
  *
  * While a restoration is unfinished the remembered view is never
  * overwritten, so leaving before it completes resumes it next time.
@@ -35,7 +38,10 @@ limitations under the License.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SupervisorReadingViewSchema, type SupervisorReadingView } from '../../../../shared/ipc';
 import { SUPERVISOR_DESTINATION, useSessionNavigation } from '../../navigation/sessionNavigation';
+import { defined } from '../../../../shared/defined';
 import type {
+  LocalScroll,
+  TranscriptAnchor,
   TranscriptReadingPosition,
   TranscriptRestore,
 } from '../transcript/ConversationTranscript';
@@ -75,13 +81,18 @@ export interface ReadingContext {
   oldestSeq: number | undefined;
   hasMoreBefore: boolean;
   earlierStatus: 'idle' | 'loading' | 'failed';
+  /**
+   * Keys a row was known by before: a provisional reply's key for its
+   * commit, a tool run's former key after an earlier page extended it.
+   */
+  aliases?: ReadonlyMap<string, string>;
 }
 
 /** The next move toward a remembered reading position. */
 export type ReadingStep =
   | { kind: 'follow' }
   | { kind: 'reset' }
-  | { kind: 'anchor'; key: string; offset: number }
+  | ({ kind: 'anchor'; local?: readonly LocalScroll[] } & TranscriptAnchor)
   | { kind: 'page' }
   | { kind: 'wait' }
   | { kind: 'failed' }
@@ -102,9 +113,18 @@ export function planReadingRestore(
   if (view.conversationId !== context.conversationId) return { kind: 'reset' };
   const anchor = view.anchor;
   if (view.follow || anchor === undefined || context.keys.length === 0) return { kind: 'follow' };
+  const part =
+    anchor.part === undefined
+      ? {}
+      : { part: anchor.part, ...defined('partOffset', anchor.partOffset) };
+  const local = view.local === undefined ? {} : { local: view.local };
+  const aliased = context.aliases?.get(anchor.key);
+  if (aliased !== undefined && context.keys.includes(aliased)) {
+    return { kind: 'anchor', key: aliased, offset: anchor.offset, ...part, ...local };
+  }
   const retired = anchor.live && view.generation !== context.generation;
   if (!retired && context.keys.includes(anchor.key)) {
-    return { kind: 'anchor', key: anchor.key, offset: anchor.offset };
+    return { kind: 'anchor', key: anchor.key, offset: anchor.offset, ...part, ...local };
   }
   if (
     !anchor.live &&
@@ -149,8 +169,12 @@ export interface SupervisorReadingInput {
   earlierStatus: 'idle' | 'loading' | 'failed';
   /** Requests the page before the oldest loaded record (the ordinary paging path). */
   loadEarlier(): void;
-  /** Bumped by every send; following the reply ends restoration. */
+  /** Bumped by every send and Jump to latest; following ends restoration. */
   pinToBottom: number;
+  /** See ReadingContext.aliases. */
+  aliases?: ReadonlyMap<string, string>;
+  /** Unseen work is waiting below the paused reader. */
+  newActivity: boolean;
 }
 
 export interface SupervisorReading {
@@ -163,6 +187,8 @@ export interface SupervisorReading {
   restoreFailed: boolean;
   landing: ReadingLanding | null;
   dismissLanding(): void;
+  /** A restored paused view had unseen work below it; bumped once per restoration. */
+  restoredCue: number;
 }
 
 export function useSupervisorReading(input: SupervisorReadingInput): SupervisorReading {
@@ -189,13 +215,17 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
   );
   const disclosuresRef = useRef(disclosures);
   const [landing, setLanding] = useState<ReadingLanding | null>(null);
+  const [restoredCue, setRestoredCue] = useState(0);
   const position = useRef<TranscriptReadingPosition | null>(null);
   const validated = useRef(false);
   const timer = useRef<number | null>(null);
   const mounted = useRef(true);
 
   const request = useCallback(
-    (next: TranscriptRestore['mode'], anchor?: { key: string; offset: number }) => {
+    (
+      next: TranscriptRestore['mode'],
+      anchor?: TranscriptAnchor & { local?: readonly LocalScroll[] },
+    ) => {
       setRestore((current) => {
         if (next === 'top' && current?.mode === 'top') return current;
         token.current += 1;
@@ -228,12 +258,13 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
       const at = position.current;
       const index = at?.anchor === null || at === null ? -1 : current.keys.indexOf(at.anchor.key);
       const seq = current.itemSeqs[index];
+      const paused = at !== null && !at.follow && at.anchor !== null && index >= 0;
       view = {
         conversationId: current.conversationId,
         generation: current.generation,
         follow: at?.follow ?? true,
         disclosures: [...disclosuresRef.current].slice(-MAX_DISCLOSURES),
-        ...(at === null || at.follow || at.anchor === null || index < 0
+        ...(!paused || at.anchor === null
           ? {}
           : {
               anchor: {
@@ -241,7 +272,12 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
                 seq: seq ?? current.lastSeq + 1,
                 live: seq === undefined,
                 offset: at.anchor.offset,
+                ...defined('part', at.anchor.part),
+                ...defined('partOffset', at.anchor.partOffset),
               },
+              ...(at.local.length === 0 ? {} : { local: at.local }),
+              newActivity: current.newActivity,
+              seenSeq: current.lastSeq,
             }),
       };
     }
@@ -285,6 +321,7 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
     oldestSeq,
     hasMoreBefore,
     earlierStatus,
+    aliases,
   } = input;
   // Each commit that changes what is loaded moves restoration one step,
   // before paint, so no intermediate position is ever shown.
@@ -307,7 +344,16 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
       oldestSeq,
       hasMoreBefore,
       earlierStatus,
+      ...defined('aliases', aliases),
     });
+    // A paused view comes back with its cue when work arrived unseen,
+    // before or during the detour.
+    const cue = (): void => {
+      const lastSeq = latest.current.lastSeq;
+      if (view.newActivity === true || (view.seenSeq !== undefined && lastSeq > view.seenSeq)) {
+        setRestoredCue((current) => current + 1);
+      }
+    };
     switch (step.kind) {
       case 'reset':
         finish();
@@ -318,14 +364,18 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
         finish();
         request('follow');
         return;
-      case 'anchor':
+      case 'anchor': {
         finish();
-        request('anchor', { key: step.key, offset: step.offset });
+        const { kind: _kind, ...target } = step;
+        request('anchor', target);
+        cue();
         return;
+      }
       case 'nearest':
         finish();
         if (step.explained) setLanding('missing');
         request('anchor', { key: step.key, offset: step.offset });
+        cue();
         return;
       case 'page':
         latest.current.loadEarlier();
@@ -337,6 +387,7 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
         return;
     }
   }, [
+    aliases,
     conversationId,
     earlierStatus,
     finish,
@@ -394,5 +445,6 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
     restoreFailed: restoring && earlierStatus === 'failed',
     landing,
     dismissLanding: useCallback(() => setLanding(null), []),
+    restoredCue,
   };
 }

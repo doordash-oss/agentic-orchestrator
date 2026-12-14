@@ -69,7 +69,7 @@ import type {
   SupervisorState,
 } from '../../../../shared/ipc';
 import { ErrorSurface } from '../../components/ErrorSurface';
-import { StopIcon } from '../../components/icons';
+import { ChevronDownIcon, StopIcon } from '../../components/icons';
 import { retryAction, useConnectionState } from '../../hooks';
 import { parseIpcError } from '../../wizard/ipcError';
 import {
@@ -303,9 +303,14 @@ export function SupervisorPage({
   serverKeyRef.current = serverKey;
   const handledComposeRequest = useRef<number | null>(null);
   const handledNewConversationRequest = useRef<number | null>(null);
+  // The message on its way: its idempotency key tells it apart from an
+  // earlier message with the same text, and its send time starts the turn
+  // clock until the committed record carries the server's.
   const [optimistic, setOptimistic] = useState<{
     text: string;
     attachments: ConversationAttachment[];
+    clientMessageId: string;
+    sentAt: string;
   } | null>(null);
   // The stream state event a queued delivery last went out on: the next
   // automatic delivery waits for a newer idle-and-completed state. It starts
@@ -329,6 +334,11 @@ export function SupervisorPage({
   // next state confirms they are gone.
   const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
   const [pinToBottom, setPinToBottom] = useState(0);
+  // The reader's place relative to the newest line: following it, or
+  // paused above it with a cue once new work arrives below.
+  const [following, setFollowing] = useState(true);
+  const [newActivity, setNewActivity] = useState(false);
+  const jumpRef = useRef<HTMLButtonElement | null>(null);
   const [hasMoreBefore, setHasMoreBefore] = useState(false);
   const [earlierStatus, setEarlierStatus] = useState<EarlierPageStatus>('idle');
   const loadRequest = useRef(0);
@@ -570,7 +580,14 @@ export function SupervisorPage({
         }
         const text = userRecordText(record);
         if (text !== undefined) {
-          setOptimistic((current) => (current?.text === text ? null : current));
+          setOptimistic((current) =>
+            current !== null &&
+            (record.clientMessageId === undefined
+              ? current.text === text
+              : record.clientMessageId === current.clientMessageId)
+              ? null
+              : current,
+          );
           // A send that failed uncertainly but committed after all: its held
           // draft goes, once, so it is never sent twice.
           drafts.reconcileCommitted(
@@ -734,6 +751,24 @@ export function SupervisorPage({
   const historyReady = state !== null && historyConversation === state.conversationId;
   const historyBlocked = state !== null && !historyReady && transcriptError !== null;
   const conversationKeys = useMemo(() => conversation.map((item) => item.key), [conversation]);
+  // Keys a row was known by before: a streamed preview's for its commit,
+  // and a tool run's former keys once an earlier page extended it.
+  const readingAliases = useMemo(() => {
+    const aliases = new Map<string, string>();
+    for (const item of conversation) {
+      if (item.kind === 'message' && item.streamKey !== undefined) {
+        const [generation, ...id] = item.streamKey.split(':');
+        aliases.set(`provisional-${generation ?? ''}-${id.join(':')}`, item.key);
+      }
+      if (item.kind === 'activity') {
+        for (const step of item.steps) {
+          const former = `activity-${step.key}`;
+          if (former !== item.key) aliases.set(former, item.key);
+        }
+      }
+    }
+    return aliases;
+  }, [conversation]);
   const reading = useSupervisorReading({
     serverKey,
     conversationId: state?.conversationId ?? null,
@@ -747,7 +782,12 @@ export function SupervisorPage({
     earlierStatus,
     loadEarlier: () => void loadEarlier(false),
     pinToBottom,
+    aliases: readingAliases,
+    newActivity,
   });
+  useEffect(() => {
+    if (reading.restoredCue > 0) setNewActivity(true);
+  }, [reading.restoredCue]);
   const canSend =
     state !== null &&
     historyReady &&
@@ -764,6 +804,9 @@ export function SupervisorPage({
   const transcriptWaiting =
     sending || (turnActive && !waitingOnRequest && !requestPending && provisional.size === 0);
   const latestUserRecord = records.findLast((record) => record.kind === 'user');
+  // The turn clock starts at the send: the outgoing message's time until its
+  // record commits, then the record's, so a remount never restarts it.
+  const turnStartedAt = optimistic?.sentAt ?? latestUserRecord?.createdAt;
   // Once the first send handed off, the conversation stays in chat, even if
   // that send was rejected and nothing committed.
   const handedOff = state !== null && entry.handoffConversation === state.conversationId;
@@ -858,10 +901,14 @@ export function SupervisorPage({
       connectionServerKey,
     );
     const sentIn = conversationIdRef.current;
-    setOptimistic({ text: message.text, attachments: outgoingChips(items) });
+    setOptimistic({
+      text: message.text,
+      attachments: outgoingChips(items),
+      clientMessageId,
+      sentAt: new Date().toISOString(),
+    });
     setInlineError(null);
     setSending(true);
-    setPinToBottom((token) => token + 1);
     try {
       const result = await window.agentico.sendSupervisorMessage({
         text: message.text,
@@ -909,6 +956,9 @@ export function SupervisorPage({
       queueMessage(message);
       return;
     }
+    // An explicit send follows its reply once; automatic deliveries and
+    // their late acknowledgments leave the reader's choice alone.
+    setPinToBottom((token) => token + 1);
     // The first real send of an empty conversation hands the landscape over
     // to the margin, once per conversation.
     const sentIn = state?.conversationId ?? null;
@@ -1113,6 +1163,9 @@ export function SupervisorPage({
 
   const sendQueuedNow = (id: string): void => {
     drafts.markNext(serverKey, id);
+    // Send now follows at the click; the stop-first delivery that comes
+    // later never overrides a scroll choice made meanwhile.
+    setPinToBottom((token) => token + 1);
     if (turnActive) void stop();
   };
 
@@ -1299,6 +1352,21 @@ export function SupervisorPage({
     }
   }, [composeRequest, entryTarget, focusToken]);
 
+  /** Back to the newest line: follow again, retire the strip, keep scrolling by keyboard. */
+  const jumpToLatest = (): void => {
+    pageRef.current
+      ?.querySelector<HTMLElement>('.supervisor-page__transcript')
+      ?.focus({ preventScroll: true });
+    setNewActivity(false);
+    setPinToBottom((token) => token + 1);
+  };
+
+  /** From history to the controls after it, leaving the reading position alone. */
+  const skipToEnd = (): void => {
+    if (jumpRef.current !== null) jumpRef.current.focus({ preventScroll: true });
+    else composerRef.current?.focus();
+  };
+
   if (state === null && stateError !== null) {
     return (
       <section className="supervisor-page" aria-label={SUPERVISOR_COPY.title} ref={pageRef}>
@@ -1378,7 +1446,8 @@ export function SupervisorPage({
         assistantName={SUPERVISOR_COPY.title}
         items={conversation}
         waiting={transcriptWaiting}
-        activityStartedAt={latestUserRecord?.createdAt}
+        activityStartedAt={turnStartedAt}
+        turnClock
         liveActivity={{
           key: `${state?.conversationId ?? ''}:${latestUserRecord?.turnId ?? ''}`,
           state: activityState,
@@ -1392,8 +1461,16 @@ export function SupervisorPage({
         trailing={trailing}
         anchorPrepend
         restore={reading.restore}
-        onPositionChange={reading.onPositionChange}
+        onPositionChange={(position) => {
+          reading.onPositionChange(position);
+          setFollowing(position.follow);
+          if (position.follow) setNewActivity(false);
+        }}
         onReaderMove={reading.onReaderMove}
+        onNewActivityBelow={() => setNewActivity(true)}
+        skipLink={
+          showWelcome ? undefined : { label: SUPERVISOR_COPY.skipToEnd, onActivate: skipToEnd }
+        }
         disclosures={reading.disclosures}
         onDisclosureChange={reading.onDisclosureChange}
         onNearTop={hasMoreBefore ? () => void loadEarlier(false) : undefined}
@@ -1613,6 +1690,24 @@ export function SupervisorPage({
               </button>
             </div>
           </section>
+        ) : null}
+        {!following && !showWelcome ? (
+          <div className="supervisor-jump">
+            <button
+              ref={jumpRef}
+              type="button"
+              className="supervisor-jump__button"
+              onClick={jumpToLatest}
+            >
+              <ChevronDownIcon />
+              {SUPERVISOR_COPY.jumpToLatest}
+            </button>
+            <span className="supervisor-jump__status" role="status">
+              {newActivity ? (
+                <span className="supervisor-jump__cue">{SUPERVISOR_COPY.newActivity}</span>
+              ) : null}
+            </span>
+          </div>
         ) : null}
         <div className="supervisor-composer">
           <DescriptionComposer

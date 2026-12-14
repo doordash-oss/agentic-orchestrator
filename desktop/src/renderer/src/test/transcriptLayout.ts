@@ -20,6 +20,10 @@ import { vi } from 'vitest';
 export const ROW_HEIGHT_PX = 50;
 /** The laid-out scroll container's viewport height. */
 export const VIEWPORT_HEIGHT_PX = 400;
+/** A row's anchorable parts (tool steps, tasks) start this far down the row... */
+export const PART_TOP_PX = 30;
+/** ...and stack at this height each, when not inside a hidden list. */
+export const PART_HEIGHT_PX = 20;
 
 function rect(top: number, height: number): DOMRect {
   return {
@@ -45,14 +49,20 @@ function defaultRowHeight(): number {
  * in DOM order, offset by the container's `scrollTop`, and the container
  * reports a fixed viewport with a scroll height covering its rows. Returns
  * the restore function. `height` overrides a visible row's height (read on
- * every measurement, so a test can change it to model a resize).
+ * every measurement, so a test can change it to model a resize). A row's
+ * visible `[data-anchor-part]` descendants stack from PART_TOP_PX down it.
  */
 export function installTranscriptLayout(
   isContainer: (element: Element) => boolean,
   height: (row: Element) => number = defaultRowHeight,
 ): () => void {
+  // The skip link takes no room in the column (its CSS cancels its own
+  // height and gap), so it lays out as nothing here too.
   const rowHeight = (element: Element): number =>
-    element instanceof HTMLElement && element.hidden ? 0 : height(element);
+    (element instanceof HTMLElement && element.hidden) ||
+    element.classList.contains('conversation__skip')
+      ? 0
+      : height(element);
   const contentHeight = (container: Element): number =>
     [...container.children].reduce((total, child) => total + rowHeight(child), 0);
   const spies = [
@@ -60,6 +70,18 @@ export function installTranscriptLayout(
       this: Element,
     ) {
       if (isContainer(this)) return rect(0, VIEWPORT_HEIGHT_PX);
+      if (this.hasAttribute('data-anchor-part')) {
+        let row: Element | null = this;
+        while (row !== null && (row.parentElement === null || !isContainer(row.parentElement))) {
+          row = row.parentElement;
+        }
+        if (row === null || this.closest('[hidden]') !== null) return rect(0, 0);
+        const parts = [...row.querySelectorAll('[data-anchor-part]')].filter(
+          (part) => part.closest('[hidden]') === null,
+        );
+        const rowTop = row.getBoundingClientRect().top;
+        return rect(rowTop + PART_TOP_PX + parts.indexOf(this) * PART_HEIGHT_PX, PART_HEIGHT_PX);
+      }
       const container = this.parentElement;
       if (container === null || !isContainer(container)) return rect(0, 0);
       let top = -container.scrollTop;

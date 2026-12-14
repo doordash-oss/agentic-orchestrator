@@ -4324,11 +4324,6 @@ body {
   padding-left: 80px;
 }
 
-/* A failed feature-list load: one compact surface pinned above the footer. */
-.sidebar__list-error {
-  flex: 0 0 auto;
-  padding: 0 var(--space-2) var(--space-2);
-}
 
 .sidebar__footer {
   flex: 0 0 auto;

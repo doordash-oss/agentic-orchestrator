@@ -106,10 +106,11 @@ import { orderDashboardFeatures } from './featureView';
 import { classifyLane } from './laneClassification';
 import { FeatureSidebar } from './sidebar/FeatureSidebar';
 import { buildSidebarModel } from './sidebar/sidebarGroups';
+import { ListStatus, type OpenCheck } from './sidebar/ListStatus';
 import { RecoverySheet } from './RecoverySheet';
 import { SetupWizard } from '../components/wizard/SetupWizard';
 import { setupBannerIssue } from '../wizard/deriveWizardState';
-import { retryAction, useConnectionState, useMediaQuery, type LoadState } from '../hooks';
+import { useConnectionState, useMediaQuery, type LoadState } from '../hooks';
 import { defined } from '../../../shared/defined';
 import {
   blockingModalOpen,
@@ -157,7 +158,15 @@ function listedFeatureIds(features: readonly FeatureSummaryView[]): Set<string> 
 /** The list endpoint's page bound: a full page may be truncated, so it proves no absence. */
 const MAX_LISTED_FEATURES = 500;
 
-type ListState = LoadState<{ phase: 'loaded'; features: FeatureSnapshot[]; serverKey: string }>;
+type ListState = LoadState<{
+  phase: 'loaded';
+  features: FeatureSnapshot[];
+  serverKey: string;
+  /** A later refresh failed: these are the server's last rows, out of date. */
+  stale: CanonicalError | null;
+  /** The read came back with warnings: some features may be missing. */
+  incomplete: boolean;
+}>;
 
 type Selection = Destination;
 
@@ -324,6 +333,9 @@ export function WorkspaceShell({
   const shellStateRef = useRef<ShellPrefs | null>(null);
   const shellPersistenceRef = useRef<Promise<void>>(Promise.resolve());
   const [list, setList] = useState<ListState>({ phase: 'loading' });
+  /** A stale row being checked with a fresh read before it opens. */
+  const [openCheck, setOpenCheck] = useState<OpenCheck | null>(null);
+  const openCheckTokenRef = useRef(0);
   const [localAttentionDrafts, setLocalAttentionDrafts] = useState(emptyAttentionDrafts);
   const activeAttentionDrafts = attentionDrafts ?? localAttentionDrafts;
   const updateAttentionDrafts = setAttentionDrafts ?? setLocalAttentionDrafts;
@@ -549,6 +561,12 @@ export function WorkspaceShell({
     };
   }, [withSessionDestination]);
 
+  // A switch abandons any check made on the previous server.
+  useEffect(() => {
+    openCheckTokenRef.current += 1;
+    setOpenCheck(null);
+  }, [scopeKey]);
+
   // A server change inside one mount seeds that server's destination too.
   useEffect(() => {
     const current = shellStateRef.current;
@@ -609,7 +627,15 @@ export function WorkspaceShell({
       (list) => {
         if (!isCurrent()) return;
         const rows = orderDashboardFeatures(list.features.map(snapshotFromSummary));
-        setList({ phase: 'loaded', features: rows, serverKey });
+        setList({
+          phase: 'loaded',
+          features: rows,
+          serverKey,
+          stale: null,
+          incomplete: list.warnings.length > 0,
+        });
+        // A fresh list ends any check made against the old one.
+        setOpenCheck(null);
         // Only a complete list is authoritative: warnings mean a partial read,
         // a full page may have been truncated, and a truncated child history
         // hides closed children.
@@ -627,8 +653,15 @@ export function WorkspaceShell({
         });
       },
       (err: unknown) => {
-        // Only a failed LIST is fatal: there is nothing to render without it.
-        if (isCurrent()) setList({ phase: 'error', error: parseIpcError(err) });
+        if (!isCurrent()) return;
+        const error = parseIpcError(err);
+        // A failed refresh keeps this server's last rows, marked out of date;
+        // only a first failure leaves nothing to show.
+        setList((current) =>
+          current.phase === 'loaded' && current.serverKey === serverKey
+            ? { ...current, stale: error }
+            : { phase: 'error', error },
+        );
       },
     );
   }, [refineDetails]);
@@ -687,6 +720,9 @@ export function WorkspaceShell({
     (destination: Destination) => {
       if (navigation.visit(scopeKey, destination)) setHistoryNotice(null);
       setRevealToken((token) => token + 1);
+      // Any newer navigation supersedes a pending check and its explanation.
+      openCheckTokenRef.current += 1;
+      setOpenCheck(null);
       markCurrentKnown();
       const featureId = destinationFeatureId(destination);
       if ((shellStateRef.current?.featureByServer[scopeKey] ?? null) === featureId) return;
@@ -720,6 +756,8 @@ export function WorkspaceShell({
       if (target === null) return;
       setHistoryNotice(null);
       setRevealToken((token) => token + 1);
+      openCheckTokenRef.current += 1;
+      setOpenCheck(null);
       markCurrentKnown();
       restoreTokenRef.current += 1;
       pendingRestoreRef.current = {
@@ -736,6 +774,8 @@ export function WorkspaceShell({
   const previewDestination = useCallback(
     (destination: Destination) => {
       navigation.preview(scopeKey, destination);
+      openCheckTokenRef.current += 1;
+      setOpenCheck(null);
       setHistoryNotice(null);
       markCurrentKnown();
       reflectCurrent();
@@ -807,6 +847,53 @@ export function WorkspaceShell({
       visit(destination);
     },
     [visit],
+  );
+
+  const listStateRef = useRef(list);
+  listStateRef.current = list;
+
+  /**
+   * A deliberate open from the list, a number, or Search. While the list is
+   * out of date a feature opens only after a fresh read of that identity on
+   * the same server; only the latest still-intended choice may navigate,
+   * and a failed check explains itself in place, keeping work and history.
+   */
+  const openFromList = useCallback(
+    (destination: Destination, onOpened?: () => void) => {
+      if (blockingModalOpen()) return;
+      const token = ++openCheckTokenRef.current;
+      const current = listStateRef.current;
+      const serverKey = scopeKeyRef.current;
+      const stale =
+        current.phase === 'loaded' && current.serverKey === serverKey && current.stale !== null;
+      if (destination.kind !== 'feature' || !stale) {
+        visit(destination);
+        onOpened?.();
+        return;
+      }
+      const { featureId } = destination;
+      const name = featureNamesRef.current.get(`${serverKey}\u0000${featureId}`) ?? 'that feature';
+      const intended = (): boolean =>
+        token === openCheckTokenRef.current && serverKey === scopeKeyRef.current;
+      setOpenCheck({ featureId, name, state: 'checking' });
+      window.agentico.getFeature(featureId).then(
+        (snapshot) => {
+          if (!intended() || snapshot.id !== featureId) return;
+          setOpenCheck(null);
+          if (blockingModalOpen()) return;
+          visit(destination);
+          onOpened?.();
+        },
+        (err: unknown) => {
+          if (!intended()) return;
+          const error = parseIpcError(err);
+          // A not_found read is an authoritative deletion (Phase 2 rules).
+          if (error.code === 'not_found') confirmDeletion(serverKey, featureId);
+          setOpenCheck({ featureId, name, state: 'failed', error });
+        },
+      );
+    },
+    [confirmDeletion, visit],
   );
 
   const requestNewConversation = useCallback(() => {
@@ -1016,16 +1103,14 @@ export function WorkspaceShell({
       toggleActiveInspector();
     } else if (routeRequest.event.target === 'select-feature') {
       const featureId = routeRequest.event.featureId;
-      if (featureId !== undefined && !blockingModalOpen()) {
+      if (featureId !== undefined) {
         const destination: Destination = { kind: 'feature', featureId };
-        selectFromChrome(destination);
-        // A search result opens with its own focus, like a step Back would.
-        restoreTokenRef.current += 1;
-        pendingRestoreRef.current = {
-          serverKey: scopeKey,
-          destination,
-          token: restoreTokenRef.current,
-        };
+        const serverKey = scopeKey;
+        openFromList(destination, () => {
+          // A search result opens with its own focus, like a step Back would.
+          restoreTokenRef.current += 1;
+          pendingRestoreRef.current = { serverKey, destination, token: restoreTokenRef.current };
+        });
       }
     } else if (routeRequest.event.target === 'switch-server') {
       setSwitcherRoute({ id: routeRequest.id });
@@ -1041,6 +1126,7 @@ export function WorkspaceShell({
     }
   }, [
     navigation,
+    openFromList,
     openRecoverySheet,
     openSetupSheet,
     requestNewConversation,
@@ -1234,7 +1320,7 @@ export function WorkspaceShell({
   // render — see the ref's declaration above for why it isn't itself a hook.
   shortcutRef.current = {
     featureOrder,
-    navigateFeature: (featureId) => selectFromChrome({ kind: 'feature', featureId }),
+    navigateFeature: (featureId) => openFromList({ kind: 'feature', featureId }),
     toggleSidebar,
     traverse,
   };
@@ -1313,10 +1399,11 @@ export function WorkspaceShell({
           loaded={listLoaded}
           selection={selection}
           revealToken={revealToken}
+          stale={listLoaded && list.stale !== null}
           onActivate={(destination) => {
             // Explicit activation commits the scan where it stands.
             navigation.endScan(scopeKey);
-            selectFromChrome(destination);
+            openFromList(destination);
           }}
           onPreview={(destination) => {
             if (blockingModalOpen()) return;
@@ -1325,17 +1412,15 @@ export function WorkspaceShell({
           onEndScan={() => navigation.endScan(scopeKey)}
           loadDetail={loadRowDetail}
         />
-        {/* Only a failed LIST is surfaced: the Supervisor page stays usable
-         * beneath it, and Retry reloads the list in place. */}
-        {list.phase === 'error' ? (
-          <div className="sidebar__list-error">
-            <ErrorSurface
-              error={list.error}
-              variant="compact"
-              localAction={retryAction(loadList)}
-            />
-          </div>
-        ) : null}
+        {/* The list's own state stays local to navigation: the Supervisor
+         * page and the open feature stay usable beside it. */}
+        <ListStatus
+          failure={list.phase === 'error' ? list.error : null}
+          stale={listLoaded ? list.stale : null}
+          incomplete={listLoaded && list.incomplete}
+          check={openCheck}
+          onRetry={loadList}
+        />
         <div className="sidebar__footer" data-tone={runtimeTone}>
           {/* The runtime pill is the server control while connected; every
            * non-ready state keeps the passive pill. */}

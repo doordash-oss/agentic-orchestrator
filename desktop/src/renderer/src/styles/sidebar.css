@@ -298,6 +298,78 @@ limitations under the License.
   color: var(--muted);
 }
 
+/* --- list state: failed, out of date, incomplete --------------------------- */
+
+/* Pinned above the foot, never inside the scrolling rows. */
+.sidebar__status {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.sidebar__stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--bench-hairline-width) solid var(--boundary);
+  border-radius: var(--bench-radius-card);
+  background: var(--content);
+}
+
+.sidebar__stale-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar__stale-title,
+.sidebar__stale-hint,
+.sidebar__incomplete {
+  margin: 0;
+  font: var(--type-meta);
+}
+
+.sidebar__stale-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sidebar__stale-hint,
+.sidebar__incomplete {
+  color: var(--muted);
+}
+
+.sidebar__stale-retry {
+  flex: 0 0 auto;
+  min-height: var(--hit-target);
+  padding: 0 var(--space-3);
+  border: var(--bench-hairline-width) solid var(--control-edge);
+  border-radius: var(--bench-radius-control);
+  background: var(--raised);
+  color: var(--text);
+  font: var(--type-control);
+  cursor: pointer;
+}
+
+.sidebar__stale-retry:hover {
+  border-color: var(--control-hover-edge);
+}
+
+.sidebar__check-failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* Out-of-date rows read as such: their state words recede to a dashed
+ * underline, so nothing relies on transparency alone. */
+.sidebar__list[data-stale='true'] .sidebar__row-state {
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+
 /* --- row details ----------------------------------------------------------- */
 
 .row-details {

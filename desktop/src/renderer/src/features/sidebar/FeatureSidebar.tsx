@@ -33,7 +33,6 @@ import {
   useState,
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
 } from 'react';
 import type { FeatureSnapshot } from '../../../../shared/ipc';
 import { defined } from '../../../../shared/defined';
@@ -89,8 +88,11 @@ export interface FeatureSidebarProps {
   onEndScan(): void;
   /** One bounded detail read for a row's details. */
   loadDetail?(featureId: string): Promise<FeatureSnapshot>;
-  /** Local list state (failure, out of date) shown above the foot. */
-  status?: ReactNode;
+  /**
+   * The rows are out of date: arrows, Home and End move focus only, and
+   * opening waits for a fresh check (the owner's onActivate does it).
+   */
+  stale?: boolean;
 }
 
 export function FeatureSidebar({
@@ -103,7 +105,7 @@ export function FeatureSidebar({
   onPreview,
   onEndScan,
   loadDetail,
-  status,
+  stale = false,
 }: FeatureSidebarProps) {
   const disclosure = useSidebarDisclosure();
   const listRef = useRef<HTMLDivElement>(null);
@@ -296,6 +298,8 @@ export function FeatureSidebar({
     event.preventDefault();
     focusedKeyRef.current = next.dataset['key'] ?? null;
     next.focus();
+    // An out-of-date list only moves focus: scanning never checks or opens.
+    if (stale) return;
     const destination = destinationOf(next.dataset['key'] ?? '');
     if (destination !== null) onPreview(destination);
   };
@@ -337,6 +341,7 @@ export function FeatureSidebar({
       className="sidebar__list"
       role="listbox"
       aria-label="Features"
+      data-stale={stale}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
       onBlur={onBlur}
@@ -402,7 +407,6 @@ export function FeatureSidebar({
           </div>
         ) : null}
       </div>
-      {status}
       {details !== null && detailsRow !== undefined && details.anchor.isConnected ? (
         <RowDetails
           id={`sidebar-details-${details.featureId}`}

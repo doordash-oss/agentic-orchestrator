@@ -22,6 +22,7 @@ import {
   defaultSettings,
   type AttentionItem,
   type ConnectionState,
+  type FeatureSnapshot,
   type MainWindowUiState,
   type OwnedError,
   type Settings,
@@ -1012,6 +1013,127 @@ describe('WorkspaceShell feature list loading', () => {
 
     expect(await screen.findByRole('option', { name: /Search revamp/ })).toBeInTheDocument();
     expect(within(sidebar).queryByText('E_PAYLOAD_TOO_LARGE')).not.toBeInTheDocument();
+  });
+
+  describe('an out-of-date list', () => {
+    const rows = () => [
+      featureSnapshot({
+        id: FEATURE_ID,
+        name: 'First feature',
+        status: 'Implementing',
+        createdAt: '2026-07-02T00:00:00Z',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [],
+      }),
+      featureSnapshot({
+        id: SECOND_FEATURE_ID,
+        name: 'Second feature',
+        status: 'Implementing',
+        createdAt: '2026-07-01T00:00:00Z',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [],
+      }),
+    ];
+
+    async function renderStale() {
+      const features = rows();
+      const mock = installAgenticoMock({
+        settings: settingsWithActive(null),
+        features: features.map(summaryOf),
+      });
+      mock.api.getFeature.mockImplementation((featureId: string) =>
+        Promise.resolve(features.find((feature) => feature.id === featureId) ?? features[0]!),
+      );
+      render(<WorkspaceShell />);
+      await screen.findByRole('option', { name: 'First feature' });
+      mock.api.listFeatures.mockRejectedValueOnce(
+        ipcError('E_RUNTIME_UNAVAILABLE', 'runtime gone', { title: 'Runtime unavailable' }),
+      );
+      act(() => mock.emitAppEvent({ type: 'invalidated', kind: 'feature' } as never));
+      const stale = await screen.findByTestId('feature-list-stale');
+      await waitFor(() => expect(mock.api.getFeature).toHaveBeenCalledTimes(2));
+      mock.api.getFeature.mockClear();
+      return { mock, stale, features };
+    }
+
+    it('keeps the last rows, marked out of date with Retry, and arrows only move focus', async () => {
+      const { mock, stale } = await renderStale();
+      expect(stale).toHaveTextContent('List out of date');
+      expect(stale).toHaveTextContent('Enter to open after a fresh check');
+      const supervisor = screen.getByRole('option', { name: 'Supervisor' });
+      act(() => supervisor.focus());
+      await userEvent.keyboard('{ArrowDown}{ArrowDown}{End}');
+      expect(screen.getByRole('option', { name: 'Second feature' })).toHaveFocus();
+      expect(supervisor).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('region', { name: 'Supervisor' })).toBeInTheDocument();
+      // Scanning made no destination checks.
+      expect(mock.api.getFeature).not.toHaveBeenCalled();
+    });
+
+    it('opens a row only after a fresh read of that identity', async () => {
+      const { mock } = await renderStale();
+      const row = screen.getByRole('option', { name: 'Second feature' });
+      act(() => row.focus());
+      await userEvent.keyboard('{Enter}');
+      expect(mock.api.getFeature).toHaveBeenCalledWith(SECOND_FEATURE_ID);
+      expect(await screen.findByRole('region', { name: 'Feature Second feature' })).toBeVisible();
+      expect(row).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('explains a failed check in place and keeps the work and history', async () => {
+      const { mock } = await renderStale();
+      mock.api.getFeature.mockRejectedValueOnce(
+        ipcError('E_RUNTIME_UNAVAILABLE', 'runtime gone', { title: 'Runtime unavailable' }),
+      );
+      await userEvent.click(screen.getByRole('option', { name: 'First feature' }));
+      expect(await screen.findByText("Couldn't open First feature.")).toBeVisible();
+      expect(screen.getByRole('region', { name: 'Supervisor' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Back' })).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('lets only the latest still-intended choice navigate', async () => {
+      const { mock, features } = await renderStale();
+      let releaseFirst: (value: FeatureSnapshot) => void = () => {};
+      mock.api.getFeature.mockImplementationOnce(
+        () => new Promise<FeatureSnapshot>((resolve) => (releaseFirst = resolve)),
+      );
+      await userEvent.click(screen.getByRole('option', { name: 'First feature' }));
+      await userEvent.click(screen.getByRole('option', { name: 'Second feature' }));
+      expect(await screen.findByRole('region', { name: 'Feature Second feature' })).toBeVisible();
+      await act(async () => releaseFirst(features[0]!));
+      expect(screen.getByRole('region', { name: 'Feature Second feature' })).toBeVisible();
+      expect(screen.getByRole('option', { name: 'First feature' })).toHaveAttribute(
+        'aria-selected',
+        'false',
+      );
+    });
+
+    it('returns to normal browsing after a successful Retry without opening anything', async () => {
+      const { stale } = await renderStale();
+      await userEvent.click(within(stale).getByRole('button', { name: 'Retry' }));
+      await waitFor(() =>
+        expect(screen.queryByTestId('feature-list-stale')).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      act(() => screen.getByRole('option', { name: 'Supervisor' }).focus());
+      await userEvent.keyboard('{ArrowDown}');
+      expect(await screen.findByRole('region', { name: 'Feature First feature' })).toBeVisible();
+    });
+  });
+
+  it('notes an incomplete read without showing codes', async () => {
+    const feature = featureSnapshot({ id: FEATURE_ID, name: 'Search revamp', status: 'Created' });
+    installAgenticoMock({
+      features: [summaryOf(feature)],
+      listWarnings: [canonicalWarning({ code: 'feature_load_failed' })],
+    });
+    render(<WorkspaceShell />);
+    expect(
+      await screen.findByText('Some features could not be read. The list may be incomplete.'),
+    ).toBeVisible();
   });
 
   it('never renders the list-level load warnings strip', async () => {

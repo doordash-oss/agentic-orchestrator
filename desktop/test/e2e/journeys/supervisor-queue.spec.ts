@@ -21,8 +21,10 @@ limitations under the License.
  * interrupting it (the stub logs every interrupt it reads); Shift+Enter
  * stays a newline; Edit and Remove change only their row; Send now stops
  * the turn once and sends its row first; the rest go one per completed
- * turn, in order; and a waiting permission blocks the queue behind a
- * keyboard-reachable jump to the inline decision.
+ * turn, in order; a waiting permission blocks the queue behind a
+ * keyboard-reachable jump to the inline decision; and two follow-ups queued
+ * behind a gated turn still go, one per completed turn, while the main
+ * window is hidden.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
@@ -35,11 +37,18 @@ import {
 } from '../helpers/app';
 import {
   chooseSupervisorModel,
+  hideMainWindow,
+  mainWindowVisible,
   readProviderLog,
   sendSupervisorMessage,
   waitForProviderLog,
 } from '../helpers/supervisor';
-import { createWorld, destroyWorld, SUPERVISOR_E2E_MARKERS } from '../helpers/world';
+import {
+  createWorld,
+  destroyWorld,
+  openSupervisorGate,
+  SUPERVISOR_E2E_MARKERS,
+} from '../helpers/world';
 
 const RUN_NAME = 'supervisor-queue';
 
@@ -80,7 +89,7 @@ test('supervisor queue: queue without interrupting, decision jump, Send now firs
     presetWorkspaceRoot: true,
     supervisorProvider: true,
   });
-  const { hold, permission } = SUPERVISOR_E2E_MARKERS;
+  const { gatedPermission, hold, permission } = SUPERVISOR_E2E_MARKERS;
   let handle: AppHandle | null = null;
   try {
     handle = await launchApp(world, testInfo, { traceName: RUN_NAME });
@@ -171,6 +180,41 @@ test('supervisor queue: queue without interrupting, decision jump, Send now firs
     await page.waitForTimeout(1_000);
     expect(readProviderLog(world)).not.toContain('turn:6');
     expect(readProviderLog(world)).not.toMatch(/interrupted:[2-5]/);
+
+    // Two follow-ups behind a gated turn go while the window is hidden.
+    await sendSupervisorMessage(page, `Gate it ${gatedPermission}`);
+    await waitForProviderLog(world, 'gated:6');
+    await composer(page).fill('Hidden follow-up one');
+    await composer(page).press('Enter');
+    await composer(page).fill('Hidden follow-up two');
+    await composer(page).press('Enter');
+    await expect(queue(page).getByRole('listitem')).toHaveCount(2);
+    await hideMainWindow(handle);
+    expect(await mainWindowVisible(handle)).toBe(false);
+    openSupervisorGate(world, 1);
+    await waitForProviderLog(world, 'pending:supervisor-perm-6');
+    await page.evaluate(() =>
+      window.agentico.answerPermission({
+        requestId: 'supervisor-perm-6',
+        decision: 'allow_once',
+      }),
+    );
+    openSupervisorGate(world, 2);
+    await waitForProviderLog(world, 'turn:8');
+    expect(await mainWindowVisible(handle)).toBe(false);
+    const hiddenLog = turnLog(world);
+    expect(hiddenLog.slice(hiddenLog.indexOf('pending:supervisor-perm-6'))).toEqual([
+      'pending:supervisor-perm-6',
+      'turn:7',
+      'turn:8',
+    ]);
+    await expect(status(page)).toHaveAttribute('data-lifecycle', 'idle', { timeout: 30_000 });
+    await expect(queue(page)).toHaveCount(0);
+    const afterHidden = await userMessages(page);
+    expect(afterHidden.slice(-2)).toEqual([
+      expect.stringContaining('Hidden follow-up one'),
+      expect.stringContaining('Hidden follow-up two'),
+    ]);
   } finally {
     if (handle !== null) {
       persistAppLogs(handle, RUN_NAME);

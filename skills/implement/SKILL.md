@@ -26,7 +26,7 @@ Never create or edit `phase_complete`.
 ## Implementation Rules
 
 - The approved Tasks, acceptance criteria, and Verification section define scope.
-- For behavior changes, use a red-green-refactor loop: add a focused failing test, verify the expected failure, implement the smallest fix, run the focused test and relevant surrounding suite, then refactor while green.
+- For behavior changes, use a red-green-refactor loop: add a focused failing test, verify the expected failure, implement the smallest fix, rerun the focused test, broaden coverage as regression risk warrants, then refactor while green.
 - Pin discovered bugs with regression tests before fixing them when practical.
 - Manual evidence does not replace an automated test for behavior that can reasonably be automated.
 - Use stubs only when the plan explicitly requests them. Mark intentional stubs with `// STUB(Phase N): <purpose>`.

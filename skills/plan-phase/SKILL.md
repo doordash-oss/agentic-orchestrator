@@ -63,7 +63,7 @@ Do not add a grounding table, file inventory, stub inventory, testing strategy s
 
 Derive verification from the phase and repository instead of interviewing the user about bookkeeping choices. Do not ask whether to include verification, whether an already-sequenced phase depends on its predecessor, or whether a fully specified task is AFK/HITL. Ask only when an unresolved product or scope decision would materially change the plan.
 
-Write the `## Verification` section for the person who will check the phase: the commands to run and what to look at to confirm the acceptance criteria. Prefer commands for anything deterministic, and describe what to look at for behavior a command cannot show, such as a rendered screen or a user journey. When the phase spans several repos, say which repo each command runs in. Keep it short and do not restate checks.
+Write `## Verification` with commands and observations proportionate to the phase's acceptance criteria and regression risk. Distinguish phase-specific verification from overall feature exit criteria. Prefer commands for anything deterministic, and describe what to look at for behavior a command cannot show, such as a rendered screen or a user journey. When the phase spans several repos, say which repo each command runs in. Keep it short and do not restate checks.
 
 ## Plan Template
 

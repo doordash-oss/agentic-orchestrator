@@ -178,6 +178,9 @@ export interface SupervisorReadingInput {
 }
 
 export interface SupervisorReading {
+  /** The reader's current place, for a later `returnTo`. */
+  capture(): SupervisorReadingView | null;
+  returnTo(view: SupervisorReadingView): void;
   restore: TranscriptRestore | null;
   disclosures: ReadonlyMap<string, boolean>;
   onDisclosureChange(key: string, open: boolean): void;
@@ -242,13 +245,10 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
     setRestoring(false);
   }, []);
 
-  const remember = useCallback(() => {
-    if (timer.current !== null) {
-      window.clearTimeout(timer.current);
-      timer.current = null;
-    }
+  /** The reader's current place as a reading view; null before history loads. */
+  const viewNow = useCallback((): SupervisorReadingView | null => {
     const current = latest.current;
-    if (current.conversationId === null || !validated.current) return;
+    if (current.conversationId === null) return null;
     const saved = pending.current;
     let view: SupervisorReadingView;
     if (saved !== null) {
@@ -281,7 +281,17 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
             }),
       };
     }
-    const parsed = parseReadingView(view);
+    return parseReadingView(view);
+  }, []);
+
+  const remember = useCallback(() => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const current = latest.current;
+    if (current.conversationId === null || !validated.current) return;
+    const parsed = viewNow();
     if (parsed === null) return;
     navigation.rememberView(
       current.serverKey,
@@ -289,7 +299,7 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
       SUPERVISOR_READING_SLOT,
       parsed,
     );
-  }, [navigation]);
+  }, [navigation, viewNow]);
 
   const scheduleRemember = useCallback(() => {
     if (!mounted.current) return;
@@ -436,7 +446,51 @@ export function useSupervisorReading(input: SupervisorReadingInput): SupervisorR
     [scheduleRemember],
   );
 
+  /**
+   * Returns to a captured place without a history entry: the same row, part
+   * and local offsets, following again when it was following. A row that
+   * reflowed away or is no longer loaded lands on the nearest one, with the
+   * usual explanation; another conversation keeps the reader where they are.
+   */
+  const returnTo = useCallback(
+    (view: SupervisorReadingView) => {
+      const current = latest.current;
+      if (current.conversationId === null) return;
+      const step = planReadingRestore(view, {
+        conversationId: current.conversationId,
+        generation: current.generation,
+        keys: current.keys,
+        itemSeqs: current.itemSeqs,
+        oldestSeq: current.oldestSeq,
+        hasMoreBefore: current.hasMoreBefore,
+        earlierStatus: current.earlierStatus,
+        ...defined('aliases', current.aliases),
+      });
+      if (step.kind === 'reset') {
+        setLanding('reset');
+        return;
+      }
+      if (step.kind === 'follow') {
+        request('follow');
+        return;
+      }
+      if (step.kind === 'anchor') {
+        const { kind: _kind, ...anchor } = step;
+        request('anchor', anchor);
+        return;
+      }
+      const key =
+        step.kind === 'nearest' ? step.key : (current.keys[0] ?? current.keys.at(-1) ?? '');
+      if (key === '') return;
+      request('anchor', { key, offset: view.anchor?.offset ?? 0 });
+      setLanding('missing');
+    },
+    [request],
+  );
+
   return {
+    capture: viewNow,
+    returnTo,
     restore,
     disclosures,
     onDisclosureChange,

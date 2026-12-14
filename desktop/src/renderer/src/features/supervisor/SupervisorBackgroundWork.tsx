@@ -97,11 +97,12 @@ function timestamp(value: string): string {
 export function SupervisorBackgroundWork({
   tasks = [],
   onStop,
-  stopDisabled,
+  stopBlockedReason,
 }: {
   tasks?: readonly SupervisorBackgroundTask[];
   onStop(task: SupervisorBackgroundTask): void;
-  stopDisabled: boolean;
+  /** Why Ask to stop cannot go now (shown beside the tasks); null when it can. */
+  stopBlockedReason: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -150,7 +151,10 @@ export function SupervisorBackgroundWork({
           type="button"
           className="supervisor-background__stop"
           aria-label={`Ask to stop ${task.title}`}
-          disabled={stopDisabled}
+          disabled={stopBlockedReason !== null}
+          aria-describedby={
+            stopBlockedReason === null ? undefined : 'supervisor-background-blocked'
+          }
           onClick={() => onStop(task)}
         >
           Ask to stop
@@ -190,6 +194,11 @@ export function SupervisorBackgroundWork({
         onDismiss={dismiss}
       >
         <h2 className="supervisor-chip__heading">Background work</h2>
+        {stopBlockedReason !== null && current.some(backgroundTaskActive) ? (
+          <p id="supervisor-background-blocked" className="supervisor-background__blocked">
+            {stopBlockedReason}
+          </p>
+        ) : null}
         {current.length === 0 ? null : <ul>{current.map(row)}</ul>}
         {recent.length === 0 ? null : (
           <details className="supervisor-background__recent">

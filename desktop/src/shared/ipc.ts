@@ -4040,6 +4040,25 @@ const SessionDraftItemsSchema = z.strictObject({
   attachmentUploads: z.array(SessionDraftUploadSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
 });
 
+/**
+ * Why a queued message waits for an explicit action: a stop-first Send now
+ * whose stop failed, or a stop request whose background task identity no
+ * longer checks out.
+ */
+const SessionQueueHoldSchema = z.strictObject({
+  reason: z.enum(['stop-failed', 'task-review']),
+  detail: z.string().max(SESSION_DRAFT_NOTE_MAX).optional(),
+});
+
+/** The background task a queued "Ask to stop" request was written for. */
+const SessionQueuedTaskSchema = z.strictObject({
+  conversationId: SupervisorIdentifierSchema,
+  generation: z.number().int().nonnegative(),
+  taskId: z.string().max(500),
+  providerId: z.string().max(200),
+  title: z.string().max(500),
+});
+
 const SessionQueuedMessageSchema = z.strictObject({
   id: z.string().min(1).max(128),
   text: z.string().max(SESSION_DRAFT_TEXT_MAX),
@@ -4048,6 +4067,10 @@ const SessionQueuedMessageSchema = z.strictObject({
   next: z.boolean().optional(),
   clientMessageId: ClientMessageIdSchema.optional(),
   failure: SessionDraftErrorSchema.optional(),
+  /** The harness the message was queued for; another committed harness holds it. */
+  destination: z.string().max(100).optional(),
+  hold: SessionQueueHoldSchema.optional(),
+  task: SessionQueuedTaskSchema.optional(),
 });
 
 const SessionSendFailureSchema = z.strictObject({

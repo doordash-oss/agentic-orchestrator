@@ -2044,8 +2044,8 @@ describe('SupervisorPage message queue', () => {
       ipcError('supervisor_launch_failed', 'The supervisor could not start.'),
     );
     emit(mock, { type: 'state', ...envelope(RUNNING), state: idleState(RUNNING, 'completed') });
-    const strip = await screen.findByRole('region', { name: 'Queued messages' });
-    expect(await within(strip).findByText('The supervisor could not start.')).toBeVisible();
+    await waitFor(() => expect(mock.api.sendSupervisorMessage).toHaveBeenCalledTimes(1));
+    expect(await within(queueStrip()).findByText('The supervisor could not start.')).toBeVisible();
     await user.click(within(queueStrip()).getByRole('button', { name: 'Remove' }));
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
   });

@@ -76,7 +76,21 @@ export const SUPERVISOR_COPY = {
   launchFailedMarker: 'Supervisor failed to start',
   errorMarker: 'Supervisor error',
   send: 'Send',
+  queue: 'Queue',
   stop: 'Stop',
+  blockedSetup: 'Choose a harness and model to send.',
+  blockedDecision: 'Answer the pending request first. Your draft is kept.',
+  queueFull:
+    'The queue is full (50 messages). Remove or edit a queued message to make room; this draft is kept.',
+  queueTooLarge:
+    'This message is too large to keep in the queue with the others. Remove a queued message or shorten this one; it is kept here.',
+  askToStopNotRunning:
+    'The supervisor is not running. Its background work reports when it restarts.',
+  goToRequest: 'Go to request',
+  goToRequests: 'Go to requests',
+  requestArriving: 'The request details are still arriving. Try again in a moment.',
+  backToReading: 'Back to where you were',
+  stopFailed: "Couldn't stop the turn. Your draft and queue are kept.",
   waitingPermission: 'Waiting for your permission',
   waitingAnswer: 'Waiting for your answer',
   alternateLabel: 'Unsent message',

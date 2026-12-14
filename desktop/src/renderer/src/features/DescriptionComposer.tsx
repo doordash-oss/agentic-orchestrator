@@ -102,6 +102,18 @@ function isResolvedReference(
 export interface DescriptionComposerHandle {
   /** Focuses the textarea with the caret after its last character. */
   focus(): void;
+  /** The draft's selection and scroll, for a host that leaves and comes back. */
+  capture(): ComposerPlace | null;
+  /** Focuses the textarea at a captured place, clamped to the current text. */
+  restore(place: ComposerPlace): void;
+}
+
+/** Where the person was in the draft: the selection and the textarea's scroll. */
+export interface ComposerPlace {
+  selectionStart: number;
+  selectionEnd: number;
+  direction: 'forward' | 'backward' | 'none';
+  scrollTop: number;
 }
 
 export interface ComposerSlashCommand {
@@ -241,6 +253,28 @@ export function DescriptionComposer({
         element.focus();
         const end = element.value.length;
         element.setSelectionRange(end, end);
+      },
+      capture() {
+        const element = textareaRef.current;
+        if (element === null) return null;
+        return {
+          selectionStart: element.selectionStart,
+          selectionEnd: element.selectionEnd,
+          direction: element.selectionDirection ?? 'none',
+          scrollTop: element.scrollTop,
+        };
+      },
+      restore(place) {
+        const element = textareaRef.current;
+        if (element === null) return;
+        const length = element.value.length;
+        element.focus({ preventScroll: true });
+        element.setSelectionRange(
+          Math.min(place.selectionStart, length),
+          Math.min(place.selectionEnd, length),
+          place.direction,
+        );
+        element.scrollTop = place.scrollTop;
       },
     }),
     [],
@@ -464,6 +498,8 @@ export function DescriptionComposer({
         !event.nativeEvent.isComposing
       ) {
         event.preventDefault();
+        // A held Enter submits once; its repeats never send or queue again.
+        if (event.repeat) return;
         if (runComposerSlashCommand(value, slashCommands)) onValueChange('');
         else if (!submitDisabled) onSubmit();
       }

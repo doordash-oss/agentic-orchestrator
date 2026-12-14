@@ -37,7 +37,10 @@ limitations under the License.
  */
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react';
 import {
+  CREATION_ATTACHMENT_LIMIT,
+  CREATION_IMAGE_LIMIT,
   SESSION_DRAFT_QUEUE_LIMIT,
+  SUPERVISOR_MESSAGE_MAX_CHARS,
   SessionSupervisorDraftSchema,
   type CanonicalError,
   type ErrorReference,
@@ -74,7 +77,39 @@ export interface SupervisorQueuedMessage {
   clientMessageId?: string;
   /** A refused delivery held on the item until Edit, Send now or Remove. */
   failure?: CanonicalError;
+  /**
+   * The harness the message was queued for. Once another harness is
+   * committed the message is held for an explicit release; empty or absent
+   * when no harness was chosen at admission.
+   */
+  destination?: string;
+  /** Why the message waits for an explicit Send now, Edit or Remove. */
+  hold?: SupervisorQueueHold;
+  /** The background task an "Ask to stop" request was written for. */
+  task?: SupervisorQueuedTask;
 }
+
+/** An explicit hold on one queued message. */
+export interface SupervisorQueueHold {
+  /** `stop-failed`: a stop-first Send now could not stop the turn. `task-review`: its task changed. */
+  reason: 'stop-failed' | 'task-review';
+  detail?: string;
+}
+
+/** The identity an "Ask to stop" request is bound to; rechecked before every delivery. */
+export interface SupervisorQueuedTask {
+  conversationId: string;
+  generation: number;
+  taskId: string;
+  providerId: string;
+  title: string;
+}
+
+/** Why a message cannot join the queue now; null when it fits. */
+export type SupervisorQueueRefusal = 'rows' | 'size';
+
+/** Why a queued message cannot move into the composer without losing something. */
+export type SupervisorEditRefusal = 'text' | 'images' | 'files' | 'reference';
 
 /** A queued message whose conversation was replaced elsewhere: Copy or Remove only. */
 export interface SupervisorOrphanedMessage extends SupervisorQueuedMessage {
@@ -96,6 +131,8 @@ export interface SupervisorInFlight {
   status: 'sending' | 'unconfirmed';
   /** Fences replies: only the attempt that is in flight may settle it. */
   attempt: number;
+  /** When this window sent it; starts the turn clock. Absent after a reload. */
+  sentAt?: string;
 }
 
 /** Why a draft is back with the person instead of in the conversation. */
@@ -270,7 +307,10 @@ function withSendFailure(
   return { ...entry, alternate: { ...content, failure } };
 }
 
-/** A queued message without its per-attempt marks (Next, a held failure). */
+/**
+ * A queued message without its per-attempt marks (Next, a held failure, an
+ * explicit hold); its destination and task binding stay.
+ */
 function plainQueued(message: SupervisorQueuedMessage): SupervisorQueuedMessage {
   return {
     id: message.id,
@@ -278,7 +318,46 @@ function plainQueued(message: SupervisorQueuedMessage): SupervisorQueuedMessage 
     items: message.items,
     errorReference: message.errorReference,
     ...defined('clientMessageId', message.clientMessageId),
+    ...defined('destination', message.destination),
+    ...defined('task', message.task),
   };
+}
+
+/** A queued message's attachments counted by kind, of either source. */
+function itemKinds(items: SupervisorDraftItems): { images: number; files: number } {
+  return {
+    images: items.images.length + items.imageUploads.length,
+    files: items.attachments.length + items.attachmentUploads.length,
+  };
+}
+
+/** True when two error references point at the same error. */
+function sameReference(a: ErrorReference, b: ErrorReference): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * Whether moving `item` into a composer holding `entry`'s draft loses
+ * nothing: the joined text, the merged images and files fit the message
+ * limits, and at most one distinct error reference rides along.
+ */
+export function editRefusal(
+  entry: Pick<SupervisorDraftEntry, 'text' | 'items' | 'errorReference'>,
+  item: SupervisorQueuedMessage,
+): SupervisorEditRefusal | null {
+  const text = item.text === '' ? entry.text : appendDraftText(entry.text, item.text);
+  if (text.length > SUPERVISOR_MESSAGE_MAX_CHARS) return 'text';
+  const merged = itemKinds(mergeDraftItems(entry.items, item.items));
+  if (merged.images > CREATION_IMAGE_LIMIT) return 'images';
+  if (merged.files > CREATION_ATTACHMENT_LIMIT) return 'files';
+  if (
+    entry.errorReference !== null &&
+    item.errorReference !== null &&
+    !sameReference(entry.errorReference, item.errorReference)
+  ) {
+    return 'reference';
+  }
+  return null;
 }
 
 /** Tags messages with the replaced conversation they were queued for. */
@@ -493,9 +572,38 @@ export class SupervisorDraftsStore {
     return true;
   }
 
-  /** Appends a message to the queue's tail. */
-  enqueue(serverKey: string, message: SupervisorQueuedMessage): void {
+  /**
+   * Whether `message` can join the queue's tail within the session bounds:
+   * the row limit, leaving room for an unresolved delivery to come back to
+   * the queue, and the serialized size a reload hands off.
+   */
+  queueRefusal(serverKey: string, message: SupervisorQueuedMessage): SupervisorQueueRefusal | null {
+    const entry = this.entry(serverKey);
+    const reserved = entry.inFlight === null ? 0 : 1;
+    if (entry.queue.length + reserved >= SESSION_DRAFT_QUEUE_LIMIT) return 'rows';
+    const probe = handoffForm(serverKey, {
+      ...entry,
+      queue: [...entry.queue, message],
+      inFlight: null,
+    });
+    // The unresolved delivery returns to the queue on a refusal: count it.
+    const returning = entry.inFlight === null ? [] : [plainQueued(entry.inFlight.message)];
+    const parsed = SessionSupervisorDraftSchema.safeParse({
+      ...probe,
+      queue: [...returning, ...probe.queue],
+    });
+    return parsed.success ? null : 'size';
+  }
+
+  /**
+   * Appends a message to the queue's tail when it fits; otherwise nothing
+   * changes and the reason comes back, so the unsent draft stays intact.
+   */
+  enqueue(serverKey: string, message: SupervisorQueuedMessage): SupervisorQueueRefusal | null {
+    const refusal = this.queueRefusal(serverKey, message);
+    if (refusal !== null) return refusal;
     this.update(serverKey, (entry) => ({ ...entry, queue: [...entry.queue, message] }));
+    return null;
   }
 
   /** Puts a message back at the queue's head (a send the server refused as stale). */
@@ -515,18 +623,73 @@ export class SupervisorDraftsStore {
     );
   }
 
-  /** Marks one queued message as next, clearing the mark on every other. */
-  markNext(serverKey: string, id: string): void {
+  /**
+   * Marks one queued message as next: it moves to the head with its held
+   * failure and hold cleared, the mark leaves every other row, and the rest
+   * keep their relative order. `destination` re-targets it at the harness
+   * it is explicitly released to.
+   */
+  markNext(serverKey: string, id: string, destination?: string): void {
+    this.update(serverKey, (entry) => {
+      const item = entry.queue.find((candidate) => candidate.id === id);
+      if (item === undefined) return entry;
+      const marked: SupervisorQueuedMessage = {
+        ...plainQueued(item),
+        ...defined('destination', destination ?? item.destination),
+        next: true,
+      };
+      return {
+        ...entry,
+        queue: [
+          marked,
+          ...entry.queue
+            .filter((candidate) => candidate.id !== id)
+            .map((candidate) =>
+              candidate.next === true ? { ...candidate, next: false } : candidate,
+            ),
+        ],
+      };
+    });
+  }
+
+  /** Clears a Send now mark without sending (a decision or another hold disarmed it). */
+  clearNext(serverKey: string, id: string): void {
     this.update(serverKey, (entry) =>
-      entry.queue.some((item) => item.id === id)
+      entry.queue.some((item) => item.id === id && item.next === true)
+        ? {
+            ...entry,
+            queue: entry.queue.map((item) => (item.id === id ? { ...item, next: false } : item)),
+          }
+        : entry,
+    );
+  }
+
+  /** Holds one queued message at the head with a reason, disarming any Send now mark. */
+  holdQueued(serverKey: string, id: string, hold: SupervisorQueueHold): void {
+    this.update(serverKey, (entry) => {
+      const item = entry.queue.find((candidate) => candidate.id === id);
+      if (item === undefined) return entry;
+      return {
+        ...entry,
+        queue: [
+          { ...plainQueued(item), hold },
+          ...entry.queue.filter((candidate) => candidate.id !== id),
+        ],
+      };
+    });
+  }
+
+  /**
+   * "Resume queue" after a harness change: every message queued for another
+   * harness is re-targeted at `harness`, in order; other holds stay.
+   */
+  releaseDestination(serverKey: string, harness: string): void {
+    this.update(serverKey, (entry) =>
+      entry.queue.some((item) => isProviderHeld(item, harness))
         ? {
             ...entry,
             queue: entry.queue.map((item) =>
-              item.id === id
-                ? { ...plainQueued(item), next: true }
-                : item.next === true
-                  ? { ...item, next: false }
-                  : item,
+              isProviderHeld(item, harness) ? { ...item, destination: harness } : item,
             ),
           }
         : entry,
@@ -536,9 +699,15 @@ export class SupervisorDraftsStore {
   /**
    * Moves a queued message back into the composer: its text appended after
    * a blank line, its attachments merged, its reference attached when the
-   * composer has none.
+   * composer has none. When that would lose something (a limit or a second
+   * reference) both stay where they are and the reason comes back.
    */
-  editQueued(serverKey: string, id: string): void {
+  editQueued(serverKey: string, id: string): SupervisorEditRefusal | null {
+    const current = this.entry(serverKey);
+    const target = current.queue.find((candidate) => candidate.id === id);
+    if (target === undefined) return null;
+    const refusal = editRefusal(current, target);
+    if (refusal !== null) return refusal;
     this.update(serverKey, (entry) => {
       const item = entry.queue.find((candidate) => candidate.id === id);
       if (item === undefined) return entry;
@@ -550,6 +719,7 @@ export class SupervisorDraftsStore {
         queue: entry.queue.filter((candidate) => candidate.id !== id),
       };
     });
+    return null;
   }
 
   /** Empties the queue. */
@@ -650,6 +820,7 @@ export class SupervisorDraftsStore {
         origin,
         status: 'sending',
         attempt,
+        sentAt: new Date().toISOString(),
       },
     }));
     return attempt;
@@ -813,38 +984,7 @@ export class SupervisorDraftsStore {
     const drafts: SessionSupervisorDraft[] = [];
     for (const [serverKey, entry] of this.entries) {
       if (entryEmpty(entry)) continue;
-      const items = (value: SupervisorDraftItems): SupervisorDraftItems => ({
-        ...value,
-        imageUploads: interruptUploads(value.imageUploads, UPLOAD_INTERRUPTED_BY_RELOAD),
-        attachmentUploads: interruptUploads(value.attachmentUploads, UPLOAD_INTERRUPTED_BY_RELOAD),
-      });
-      const message = <T extends SupervisorQueuedMessage>(value: T): T => ({
-        ...value,
-        items: items(value.items),
-      });
-      const parsed = SessionSupervisorDraftSchema.safeParse({
-        serverKey,
-        conversationId: entry.conversationId,
-        text: entry.text,
-        errorReference: entry.errorReference,
-        items: items(entry.items),
-        queue: entry.queue.slice(0, SESSION_DRAFT_QUEUE_LIMIT).map(message),
-        inFlight:
-          entry.inFlight === null
-            ? null
-            : {
-                message: message(entry.inFlight.message),
-                conversationId: entry.inFlight.conversationId,
-                origin: entry.inFlight.origin,
-              },
-        orphaned: entry.orphaned.slice(-SESSION_DRAFT_QUEUE_LIMIT).map(message),
-        failure: entry.failure,
-        alternate:
-          entry.alternate === null
-            ? null
-            : { ...entry.alternate, items: items(entry.alternate.items) },
-        handoffConversation: entry.handoffConversation,
-      });
+      const parsed = SessionSupervisorDraftSchema.safeParse(handoffForm(serverKey, entry));
       if (parsed.success) drafts.push(parsed.data);
     }
     return drafts;
@@ -866,6 +1006,57 @@ export class SupervisorDraftsStore {
     }
     if (drafts.length > 0) this.notify();
   }
+}
+
+/**
+ * The entry in the shape a reload hands off: uploads in flight become
+ * failed and retryable, the transient Send now mark and the in-flight
+ * attempt bookkeeping stay behind.
+ */
+function handoffForm(serverKey: string, entry: SupervisorDraftEntry) {
+  const items = (value: SupervisorDraftItems): SupervisorDraftItems => ({
+    ...value,
+    imageUploads: interruptUploads(value.imageUploads, UPLOAD_INTERRUPTED_BY_RELOAD),
+    attachmentUploads: interruptUploads(value.attachmentUploads, UPLOAD_INTERRUPTED_BY_RELOAD),
+  });
+  const message = <T extends SupervisorQueuedMessage>(value: T): T => {
+    const { next: _next, ...rest } = value;
+    return { ...rest, items: items(value.items) } as T;
+  };
+  return {
+    serverKey,
+    conversationId: entry.conversationId,
+    text: entry.text,
+    errorReference: entry.errorReference,
+    items: items(entry.items),
+    queue: entry.queue.slice(0, SESSION_DRAFT_QUEUE_LIMIT).map(message),
+    inFlight:
+      entry.inFlight === null
+        ? null
+        : {
+            message: message(entry.inFlight.message),
+            conversationId: entry.inFlight.conversationId,
+            origin: entry.inFlight.origin,
+          },
+    orphaned: entry.orphaned.slice(-SESSION_DRAFT_QUEUE_LIMIT).map(message),
+    failure: entry.failure,
+    alternate:
+      entry.alternate === null ? null : { ...entry.alternate, items: items(entry.alternate.items) },
+    handoffConversation: entry.handoffConversation,
+  };
+}
+
+/**
+ * True when a committed `harness` differs from the one the message was
+ * queued for: it waits for an explicit Send now or Resume queue.
+ */
+export function isProviderHeld(item: SupervisorQueuedMessage, harness: string): boolean {
+  return (
+    item.destination !== undefined &&
+    item.destination !== '' &&
+    harness !== '' &&
+    item.destination !== harness
+  );
 }
 
 /** True when the entry holds nothing a reload would need to restore. */

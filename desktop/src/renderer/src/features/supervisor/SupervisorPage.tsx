@@ -62,6 +62,7 @@ import type {
   CanonicalError,
   ConnectionState,
   ErrorReference,
+  SupervisorBackgroundTask,
   SupervisorPendingRequest,
   SupervisorRecord,
   SupervisorSettingsRequest,
@@ -85,6 +86,7 @@ import {
   DescriptionComposer,
   runComposerSlashCommand,
   type ComposerSlashCommand,
+  type ComposerPlace,
   type DescriptionComposerHandle,
 } from '../DescriptionComposer';
 import {
@@ -120,12 +122,20 @@ import { SupervisorResetDialog } from './SupervisorResetDialog';
 import {
   draftItemCount,
   draftItemsEmpty,
+  isProviderHeld,
   useSupervisorDraftEntry,
   useSupervisorDrafts,
   type SupervisorDraftItems,
-  type SupervisorInFlight,
   type SupervisorQueuedMessage,
+  type SupervisorQueueRefusal,
 } from './supervisorDrafts';
+import {
+  TURN_ACTIVE,
+  connectDelivery,
+  useDeliverySnapshot,
+  useSupervisorDelivery,
+  type OutgoingMessage,
+} from './supervisorDelivery';
 import {
   findCatalogueModel,
   harnessLabel,
@@ -144,7 +154,8 @@ import {
   type ProvisionalReply,
 } from './supervisorModel';
 import { READING_COPY, useSupervisorReading } from './supervisorReading';
-import { SUPERVISOR_MESSAGE_MAX_CHARS } from '../../../../shared/ipc';
+import type { SupervisorReadingView } from '../../../../shared/ipc';
+import { SESSION_DRAFT_QUEUE_LIMIT, SUPERVISOR_MESSAGE_MAX_CHARS } from '../../../../shared/ipc';
 import { defined } from '../../../../shared/defined';
 
 const NO_REPOSITORIES: readonly never[] = [];
@@ -152,8 +163,6 @@ const NO_FILES: readonly never[] = [];
 const ignoreUpdate = (): void => {};
 /** The drafts-store key when the shell supplies no server key (standalone renders). */
 const DEFAULT_SERVER_KEY = 'default';
-/** The server's machine code for a send refused because a turn is running. */
-const TURN_ACTIVE = 'turn_active';
 
 /**
  * A routed ask to focus the composer, optionally drafting `draft` into it
@@ -197,6 +206,19 @@ interface SupervisorPageProps {
 const UNCERTAIN_SEND_SUMMARY =
   'This message may have reached the supervisor before the connection dropped. It is kept here; check the conversation before sending it again.';
 
+const EMPTY_ITEMS: SupervisorDraftItems = Object.freeze({
+  images: [],
+  attachments: [],
+  imageUploads: [],
+  attachmentUploads: [],
+});
+
+/** The visible message Ask to stop sends: the task by name and provider id. */
+function askToStopText(task: SupervisorBackgroundTask): string {
+  const noun = task.kind === 'scheduled' ? 'schedule' : 'task';
+  return `Stop ${JSON.stringify(task.title)} (background ${noun} ${task.providerId}). Confirm when it has stopped.`;
+}
+
 /** A one-line preview of a held draft: its first line and attachment count. */
 function draftPreview(text: string, items: SupervisorDraftItems): string {
   const firstLine = text.trim().split('\n', 1)[0] ?? '';
@@ -204,13 +226,6 @@ function draftPreview(text: string, items: SupervisorDraftItems): string {
   const attachments = count === 0 ? '' : `${String(count)} attachment${count === 1 ? '' : 's'}`;
   if (firstLine === '') return attachments;
   return attachments === '' ? firstLine : `${firstLine} · ${attachments}`;
-}
-
-/** One message on its way to the server: the composer's or a queued item's. */
-interface OutgoingMessage {
-  text: string;
-  items: SupervisorDraftItems;
-  errorReference: ErrorReference | null;
 }
 
 /** An outgoing message's attachments as optimistic chips. */
@@ -244,14 +259,6 @@ interface CommittedStreams {
 
 /** The server's machine code for a transcript cursor beyond the head. */
 const CURSOR_OUT_OF_RANGE = 'cursor_out_of_range';
-
-function userRecordText(record: SupervisorRecord): string | undefined {
-  if (record.kind !== 'user') return undefined;
-  return record.messages
-    .map((message) => message.text ?? '')
-    .join('')
-    .trim();
-}
 
 export function SupervisorPage({
   serverKey = DEFAULT_SERVER_KEY,
@@ -289,6 +296,10 @@ export function SupervisorPage({
   const queue = entry.queue;
   const connection = useConnectionState();
   const connectionServerKey = connection.status === 'ready' ? (connection.serverKey ?? null) : null;
+  // Delivery lives at the app root so the queue moves while this page is
+  // unmounted; a standalone render feeds a private controller itself.
+  const { controller: delivery, standalone } = useSupervisorDelivery(drafts);
+  const deliveryState = useDeliverySnapshot(delivery, serverKey);
   const [focusToken, setFocusToken] = useState(0);
   const composerRef = useRef<DescriptionComposerHandle | null>(null);
   const chipTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -303,26 +314,22 @@ export function SupervisorPage({
   serverKeyRef.current = serverKey;
   const handledComposeRequest = useRef<number | null>(null);
   const handledNewConversationRequest = useRef<number | null>(null);
-  // The message on its way: its idempotency key tells it apart from an
-  // earlier message with the same text, and its send time starts the turn
-  // clock until the committed record carries the server's.
-  const [optimistic, setOptimistic] = useState<{
-    text: string;
-    attachments: ConversationAttachment[];
-    clientMessageId: string;
-    sentAt: string;
-  } | null>(null);
-  // The stream state event a queued delivery last went out on: the next
-  // automatic delivery waits for a newer idle-and-completed state. It starts
-  // at the mount's tick, so a remount alone never sends the queue's head;
-  // only a turn this page sees complete does.
-  const [stateTick, setStateTick] = useState(0);
-  const flushedAtTick = useRef(0);
   const [resetConfirm, setResetConfirm] = useState<{ draft?: string } | null>(null);
   const pageRef = useRef<HTMLElement | null>(null);
-  const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [inlineError, setInlineError] = useState<CanonicalError | null>(null);
+  // Why the last Queue or Edit could not go through without losing work.
+  const [queueRefusal, setQueueRefusal] = useState<SupervisorQueueRefusal | null>(null);
+  // The passage an explicit decision jump left from older history, kept for
+  // one return; a conversation replacement or reset invalidates it.
+  const [decisionReturn, setDecisionReturn] = useState<{
+    conversationId: string;
+    view: SupervisorReadingView;
+    composer: ComposerPlace | null;
+  } | null>(null);
+  const [decisionNote, setDecisionNote] = useState<string | null>(null);
+  // Set by an answer from this page: once its card leaves, focus moves on.
+  const focusAfterAnswer = useRef(false);
   const [openSection, setOpenSection] = useState<{
     section: 'model' | 'effort';
     filter: string;
@@ -374,10 +381,11 @@ export function SupervisorPage({
       if (tick !== streamStateTick.current) return;
       setState(next);
       setStateError(null);
+      delivery.observeSnapshot(serverKeyRef.current, next);
     } catch {
       // The stream keeps the read model current; a missed refresh is not fatal.
     }
-  }, []);
+  }, [delivery]);
 
   /** Remembers committed stream ids, starting a fresh set for a newer generation. */
   const rememberCommitted = useCallback((committed: readonly SupervisorRecord[]) => {
@@ -433,12 +441,12 @@ export function SupervisorPage({
         if (tick === streamStateTick.current || swapped) {
           conversationIdRef.current = stateResult.value.conversationId;
           setState(stateResult.value);
+          delivery.observeSnapshot(serverKeyRef.current, stateResult.value);
         }
         setStateError(null);
       } else {
         setStateError(parseIpcError(stateResult.reason));
       }
-      if (swapped) setOptimistic(null);
       if (pageResult.status === 'fulfilled') {
         const fetched = pageResult.value;
         if (replace || swapped) {
@@ -464,7 +472,7 @@ export function SupervisorPage({
         setTranscriptError(parseIpcError(pageResult.reason));
       }
     },
-    [rememberCommitted],
+    [delivery, rememberCommitted],
   );
 
   const oldestSeq = records[0]?.seq;
@@ -553,15 +561,6 @@ export function SupervisorPage({
           conversationId: event.conversationId,
           record: event.record,
         });
-        // A late commit confirms its own delivery, even one now kept apart
-        // because its conversation was replaced.
-        if (event.record.kind === 'user' && event.record.clientMessageId !== undefined) {
-          drafts.confirmDelivered(
-            serverKeyRef.current,
-            event.conversationId,
-            event.record.clientMessageId,
-          );
-        }
       }
       const conversationId = conversationIdRef.current;
       if (conversationId !== null && event.conversationId !== conversationId) return;
@@ -577,25 +576,6 @@ export function SupervisorPage({
             next.delete(committed);
             return next;
           });
-        }
-        const text = userRecordText(record);
-        if (text !== undefined) {
-          setOptimistic((current) =>
-            current !== null &&
-            (record.clientMessageId === undefined
-              ? current.text === text
-              : record.clientMessageId === current.clientMessageId)
-              ? null
-              : current,
-          );
-          // A send that failed uncertainly but committed after all: its held
-          // draft goes, once, so it is never sent twice.
-          drafts.reconcileCommitted(
-            serverKeyRef.current,
-            event.conversationId,
-            text,
-            record.clientMessageId,
-          );
         }
       } else if (event.type === 'delta') {
         const { delta } = event;
@@ -623,7 +603,6 @@ export function SupervisorPage({
         });
       } else if (event.type === 'state') {
         streamStateTick.current += 1;
-        setStateTick(streamStateTick.current);
         generationRef.current = event.state.generation;
         if (event.state.generation !== committedStreams.current.generation) {
           committedStreams.current = { generation: event.state.generation, ids: new Set() };
@@ -648,7 +627,29 @@ export function SupervisorPage({
       loadRequest.current += 1;
       unsubscribe();
     };
-  }, [drafts, load, rememberCommitted]);
+  }, [load, rememberCommitted]);
+
+  // A standalone render (no app-root controller) feeds its own delivery.
+  useEffect(() => {
+    if (!standalone) return;
+    delivery.attach(serverKey, connectionServerKey);
+    return connectDelivery(delivery, serverKey);
+  }, [connectionServerKey, delivery, serverKey, standalone]);
+
+  // A delivery's reply merges its committed record at once, unless the
+  // conversation it went to was replaced meanwhile.
+  useEffect(
+    () =>
+      delivery.onDelivered((key, conversationId, result) => {
+        if (key !== serverKeyRef.current) return;
+        if (conversationId === conversationIdRef.current) {
+          rememberCommitted([result.record]);
+          setRecords((current) => mergeRecords(current, [result.record]));
+        }
+        void refreshState();
+      }),
+    [delivery, refreshState, rememberCommitted],
+  );
 
   // Each routed compose request is handled once by its id, so a re-render
   // carrying the same request never replays its draft.
@@ -709,6 +710,29 @@ export function SupervisorPage({
     return { greeting: greetingFor(now), daypart: daypartFor(now) };
   });
 
+  // The message on its way, shown once until its record commits: the drafts
+  // store's delivery in flight, so a remount mid-send still shows it. Its
+  // idempotency key tells it apart from an earlier message with the same
+  // text, and its send time starts the turn clock.
+  const inFlight = entry.inFlight;
+  const sending = inFlight?.status === 'sending';
+  const optimistic = useMemo(() => {
+    if (
+      inFlight?.status !== 'sending' ||
+      inFlight.conversationId !== (state?.conversationId ?? null)
+    ) {
+      return null;
+    }
+    const { message } = inFlight;
+    if (records.some((record) => record.clientMessageId === message.clientMessageId)) return null;
+    return {
+      text: message.text,
+      attachments: outgoingChips(message.items),
+      clientMessageId: message.clientMessageId,
+      sentAt: inFlight.sentAt ?? new Date().toISOString(),
+    };
+  }, [inFlight, records, state?.conversationId]);
+
   const conversation = useMemo(
     () =>
       supervisorConversationTail(committedConversation, {
@@ -745,7 +769,7 @@ export function SupervisorPage({
   const composerFilled = draft.trim() !== '' || !draftItemsEmpty(draftItems);
   // Submitting during a turn, while a send is in flight, or while an earlier
   // delivery is unconfirmed queues instead: later sends hold behind it.
-  const queues = turnActive || sending || entry.inFlight !== null;
+  const queues = turnActive || entry.inFlight !== null;
   // Sending waits for a successful read of the current conversation's history,
   // so a message never lands on a conversation the page cannot show.
   const historyReady = state !== null && historyConversation === state.conversationId;
@@ -788,19 +812,60 @@ export function SupervisorPage({
   useEffect(() => {
     if (reading.restoredCue > 0) setNewActivity(true);
   }, [reading.restoredCue]);
+  const waitingOnRequest = isWaitingOnRequest(lifecycle);
+  // A decision blocks every send: the waiting lifecycle or a live request,
+  // whichever arrives first.
+  const decisionWaiting = requestPending || waitingOnRequest;
+  // The queue's room, keeping one row for an unresolved delivery to return.
+  const queueFull = queue.length + (inFlight === null ? 0 : 1) >= SESSION_DRAFT_QUEUE_LIMIT;
+  /** Why the composer's Send or Queue cannot go; null when it can (or the draft is empty). */
+  const submitBlockedReason =
+    state === null
+      ? null
+      : !chosen
+        ? SUPERVISOR_COPY.blockedSetup
+        : decisionWaiting
+          ? SUPERVISOR_COPY.blockedDecision
+          : !historyReady
+            ? null
+            : uploadsBlocking
+              ? STAGED_ITEMS_BLOCK_SUBMIT
+              : queues && queueFull && composerFilled
+                ? SUPERVISOR_COPY.queueFull
+                : null;
   const canSend =
     state !== null &&
     historyReady &&
     chosen &&
-    !requestPending &&
+    !decisionWaiting &&
     !uploadsBlocking &&
-    composerFilled;
-  const placeholderOverride = requestPending
+    composerFilled &&
+    !(queues && queueFull);
+  const askToStopBlocked =
+    state === null || !chosen
+      ? SUPERVISOR_COPY.blockedSetup
+      : decisionWaiting
+        ? SUPERVISOR_COPY.blockedDecision
+        : lifecycle === 'stopped' || lifecycle === 'failed'
+          ? SUPERVISOR_COPY.askToStopNotRunning
+          : queueFull
+            ? SUPERVISOR_COPY.queueFull
+            : null;
+  // One line explains why Send or Queue is unavailable for a written draft.
+  const blockedNote = historyBlocked
+    ? SUPERVISOR_COPY.historyBlocksSend
+    : queueRefusal !== null && composerFilled
+      ? queueRefusal === 'rows'
+        ? SUPERVISOR_COPY.queueFull
+        : SUPERVISOR_COPY.queueTooLarge
+      : uploadsBlocking || (composerFilled && submitBlockedReason !== null)
+        ? submitBlockedReason
+        : null;
+  const placeholderOverride = decisionWaiting
     ? SUPERVISOR_COPY.pendingPlaceholder
     : state !== null && !chosen
       ? SUPERVISOR_COPY.unsetPlaceholder
       : undefined;
-  const waitingOnRequest = isWaitingOnRequest(lifecycle);
   const transcriptWaiting =
     sending || (turnActive && !waitingOnRequest && !requestPending && provisional.size === 0);
   const latestUserRecord = records.findLast((record) => record.kind === 'user');
@@ -886,55 +951,14 @@ export function SupervisorPage({
       : inlineError;
 
   /**
-   * Sends one message through the ordinary path: local paths as paths and
-   * staged items as references scoped to the connected server. Throws what
-   * the send threw; a result from a conversation retired meanwhile is not
-   * merged. `clientMessageId` is the delivery's idempotency key: a retry
-   * reuses it so the server deduplicates a copy that already landed.
+   * Queues a message at the tail when the session bounds allow it. On
+   * refusal nothing is queued and the reason is shown, so the caller keeps
+   * the unsent draft and its files.
    */
-  const deliver = async (message: OutgoingMessage, clientMessageId: string): Promise<void> => {
-    const { items } = message;
-    const imageUploads = submittableReferences(items.imageUploads, 'image', connectionServerKey);
-    const attachmentUploads = submittableReferences(
-      items.attachmentUploads,
-      'attachment',
-      connectionServerKey,
-    );
-    const sentIn = conversationIdRef.current;
-    setOptimistic({
-      text: message.text,
-      attachments: outgoingChips(items),
-      clientMessageId,
-      sentAt: new Date().toISOString(),
-    });
-    setInlineError(null);
-    setSending(true);
-    try {
-      const result = await window.agentico.sendSupervisorMessage({
-        text: message.text,
-        clientMessageId,
-        ...(message.errorReference === null ? {} : { errorReference: message.errorReference }),
-        ...(items.images.length === 0 ? {} : { images: [...items.images] }),
-        ...(items.attachments.length === 0 ? {} : { attachments: [...items.attachments] }),
-        ...(imageUploads.length === 0 ? {} : { imageUploads }),
-        ...(attachmentUploads.length === 0 ? {} : { attachmentUploads }),
-      });
-      if (sentIn === conversationIdRef.current) {
-        rememberCommitted([result.record]);
-        setRecords((current) => mergeRecords(current, [result.record]));
-      }
-      setOptimistic(null);
-    } catch (error) {
-      setOptimistic(null);
-      throw error;
-    } finally {
-      setSending(false);
-      void refreshState();
-    }
-  };
-
-  const queueMessage = (message: OutgoingMessage): void => {
-    drafts.enqueue(serverKey, { id: crypto.randomUUID(), ...message });
+  const queueMessage = (message: SupervisorQueuedMessage): boolean => {
+    const refusal = drafts.enqueue(serverKey, message);
+    setQueueRefusal(refusal);
+    return refusal === null;
   };
 
   const send = async (options: { fromButton?: boolean } = {}): Promise<void> => {
@@ -943,19 +967,22 @@ export function SupervisorPage({
       return;
     }
     if (!canSend) return;
-    const message: OutgoingMessage = {
+    const message: SupervisorQueuedMessage = {
+      id: crypto.randomUUID(),
       text: draft.trim(),
       items: draftItems,
       errorReference,
+      ...defined('destination', settings.harness === '' ? undefined : settings.harness),
     };
-    drafts.clearComposer(serverKey);
-    // Typing continues where it was: the Send button turns into Stop, so
-    // activating it hands focus back to the composer.
-    if (options.fromButton === true) composerRef.current?.focus();
     if (queues) {
-      queueMessage(message);
+      // Only the accepted draft clears; a refused one stays intact.
+      if (queueMessage(message)) drafts.clearComposer(serverKey);
+      if (options.fromButton === true) composerRef.current?.focus();
       return;
     }
+    drafts.clearComposer(serverKey);
+    // Typing continues where it was.
+    if (options.fromButton === true) composerRef.current?.focus();
     // An explicit send follows its reply once; automatic deliveries and
     // their late acknowledgments leave the reader's choice alone.
     setPinToBottom((token) => token + 1);
@@ -970,38 +997,11 @@ export function SupervisorPage({
     ) {
       setHandoff({ conversationId: sentIn, startedAt: Date.now() });
     }
+    setInlineError(null);
     // A manual send goes ahead of held items; the queue resumes after the
     // turn it starts completes, not on the idle state already showing.
-    flushedAtTick.current = streamStateTick.current;
-    await deliverHeld({ id: crypto.randomUUID(), ...message }, 'composer');
-  };
-
-  /**
-   * Delivers one message as the server's single delivery in flight, held in
-   * the drafts store so leaving the page or reloading the window cannot lose
-   * it. Each reply settles only its own attempt: a stale reply never clears a
-   * newer draft or releases a later message. A busy server takes it back to
-   * the queue's head; a refusal returns it to the composer or holds it in
-   * the queue with its error; an uncertain failure leaves it unconfirmed.
-   */
-  const deliverHeld = async (
-    message: SupervisorQueuedMessage,
-    origin: SupervisorInFlight['origin'],
-  ): Promise<void> => {
-    const attempt = drafts.beginDelivery(serverKey, { message, origin });
-    if (attempt === null) {
-      if (origin === 'composer') drafts.requeueFront(serverKey, message);
-      return;
-    }
-    const held = drafts.entry(serverKey).inFlight!.message;
-    try {
-      await deliver(held, held.clientMessageId);
-      drafts.settleDelivered(serverKey, attempt);
-    } catch (error) {
-      const parsed = parseIpcError(error);
-      if (parsed.code === TURN_ACTIVE) drafts.settleBusy(serverKey, attempt);
-      else drafts.settleFailed(serverKey, attempt, parsed);
-    }
+    await delivery.deliver(serverKey, message, 'composer');
+    void refreshState();
   };
 
   const swapDrafts = (): void => {
@@ -1009,45 +1009,7 @@ export function SupervisorPage({
     setFocusToken((token) => token + 1);
   };
 
-  /** Sends one queued item, removing it on success and marking it failed otherwise. */
-  const flushQueued = async (item: SupervisorQueuedMessage): Promise<void> => {
-    flushedAtTick.current = streamStateTick.current;
-    await deliverHeld(item, 'queue');
-  };
-
   const lastTurnOutcome = state?.lastTurnOutcome ?? 'none';
-  const queueHead = queue[0];
-  const markedNext = queue.find((item) => item.next === true);
-  const deliveryUnresolved = entry.inFlight !== null;
-  // The flush controller: a marked item goes at the first moment no turn is
-  // working, whatever the last outcome; otherwise the head goes only after a
-  // turn completed naturally, once per state event, and holds while failed.
-  // Nothing goes while an earlier delivery is unresolved.
-  useEffect(() => {
-    if (state === null || sending || deliveryUnresolved || requestPending || !chosen) return;
-    if (markedNext !== undefined) {
-      if (!turnActive) void flushQueued(markedNext);
-      return;
-    }
-    if (queueHead === undefined || queueHead.failure !== undefined) return;
-    if (lifecycle !== 'idle' || lastTurnOutcome !== 'completed') return;
-    if (flushedAtTick.current === stateTick) return;
-    void flushQueued(queueHead);
-    // flushQueued reads the latest render's values; the listed inputs are
-    // the conditions that decide whether a delivery is due.
-  }, [
-    state,
-    sending,
-    deliveryUnresolved,
-    requestPending,
-    chosen,
-    markedNext,
-    turnActive,
-    queueHead,
-    lifecycle,
-    lastTurnOutcome,
-    stateTick,
-  ]);
 
   const editQueued = (id: string): void => {
     drafts.editQueued(serverKey, id);
@@ -1057,6 +1019,35 @@ export function SupervisorPage({
   const removeQueued = (id: string): void => {
     // Staged references the item held are left to the server's sweep.
     drafts.removeQueued(serverKey, id);
+  };
+
+  /**
+   * Ask to stop: a visible Supervisor message naming one active task, bound
+   * to its server, conversation, process generation and identity. It goes
+   * at once when nothing is in the way, queues during a turn, and never
+   * touches the person's draft or interrupts the foreground turn.
+   */
+  const askToStop = (task: SupervisorBackgroundTask): void => {
+    if (state === null || askToStopBlocked !== null) return;
+    const message: SupervisorQueuedMessage = {
+      id: crypto.randomUUID(),
+      text: askToStopText(task),
+      items: EMPTY_ITEMS,
+      errorReference: null,
+      ...defined('destination', settings.harness === '' ? undefined : settings.harness),
+      task: {
+        conversationId: state.conversationId,
+        generation: task.generation,
+        taskId: task.id,
+        providerId: task.providerId,
+        title: task.title,
+      },
+    };
+    if (turnActive || inFlight !== null || queue.length > 0) {
+      queueMessage(message);
+      return;
+    }
+    void delivery.deliver(serverKey, message, 'queue');
   };
 
   const copyOrphaned = (text: string): void => {
@@ -1086,11 +1077,14 @@ export function SupervisorPage({
   // on the window runs after those document- and element-level handlers.
   const stopRef = useRef(stop);
   stopRef.current = stop;
-  const escapeStops = lifecycle === 'running' || lifecycle === 'starting';
+  // Escape stops a starting or running turn once, never one waiting on a
+  // decision (Stop stays explicit there).
+  const escapeStops = (lifecycle === 'running' || lifecycle === 'starting') && !decisionWaiting;
   useEffect(() => {
     if (!escapeStops) return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (event.repeat) return;
       const target = event.target;
       const onPage =
         target === document.body ||
@@ -1130,7 +1124,6 @@ export function SupervisorPage({
       setState(result.state);
       setRecords([]);
       setProvisional(new Map());
-      setOptimistic(null);
       setAnswered(new Set());
       setHasMoreBefore(false);
       setInlineError(null);
@@ -1162,11 +1155,15 @@ export function SupervisorPage({
   }, [newConversationRequest, onNewConversationRequestHandled, state === null]);
 
   const sendQueuedNow = (id: string): void => {
-    drafts.markNext(serverKey, id);
+    const item = queue.find((candidate) => candidate.id === id);
+    if (item === undefined) return;
+    // Send now on a row queued for another harness releases just that row
+    // to the current one; every other held row stays held.
+    const destination = isProviderHeld(item, settings.harness) ? settings.harness : undefined;
     // Send now follows at the click; the stop-first delivery that comes
     // later never overrides a scroll choice made meanwhile.
     setPinToBottom((token) => token + 1);
-    if (turnActive) void stop();
+    void delivery.sendNow(serverKey, id, destination);
   };
 
   const commitSettings = async (
@@ -1286,6 +1283,8 @@ export function SupervisorPage({
     setInlineError(null);
     try {
       await runAttentionSubmit(action, refreshAttention, { collapseOnSuccess: false, ...options });
+      focusAfterAnswer.current = true;
+      delivery.resolveRequest(serverKey, item.id);
       setAnswered((current) => new Set(current).add(item.id));
       void refreshState();
     } catch (error) {
@@ -1351,6 +1350,93 @@ export function SupervisorPage({
       composerRef.current?.focus();
     }
   }, [composeRequest, entryTarget, focusToken]);
+
+  /**
+   * The decision jump: reveal and focus the first outstanding request's
+   * heading without choosing or submitting anything. From older history it
+   * first captures the passage and the composer's place for one return.
+   * Details still arriving: recheck and say so rather than target a stale
+   * or unrelated item.
+   */
+  const jumpToDecision = (): void => {
+    const heading = pageRef.current?.querySelector<HTMLElement>(
+      '.supervisor-page__requests .supervisor-request__heading',
+    );
+    if (heading === null || heading === undefined) {
+      setDecisionNote(SUPERVISOR_COPY.requestArriving);
+      void refreshState();
+      return;
+    }
+    setDecisionNote(null);
+    const view = reading.capture();
+    if (!following && view !== null && state !== null) {
+      setDecisionReturn({
+        conversationId: state.conversationId,
+        view,
+        composer: composerRef.current?.capture() ?? null,
+      });
+    }
+    heading.scrollIntoView?.({ block: 'start' });
+    heading.focus({ preventScroll: true });
+  };
+
+  /** The return link: the saved passage, follow mode and composer place, no history entry. */
+  const returnFromDecision = (): void => {
+    const saved = decisionReturn;
+    setDecisionReturn(null);
+    if (saved === null) return;
+    reading.returnTo(saved.view);
+    if (saved.composer !== null) composerRef.current?.restore(saved.composer);
+    else composerRef.current?.focus();
+  };
+
+  // After an answer, focus the next outstanding heading or, with none left,
+  // the return link or the conversation where the outcome shows — only when
+  // focus fell to the page (the answered card left), never over newer focus.
+  const pendingIds = pendingRequests.map((item) => item.id).join('\u0000');
+  useEffect(() => {
+    if (!focusAfterAnswer.current) return;
+    const active = document.activeElement;
+    const page = pageRef.current;
+    const orphaned =
+      active === null ||
+      active === document.body ||
+      (page?.querySelector('.supervisor-page__requests')?.contains(active) ?? false);
+    if (!orphaned) {
+      focusAfterAnswer.current = false;
+      return;
+    }
+    const next = page?.querySelector<HTMLElement>(
+      '.supervisor-page__requests .supervisor-request__heading',
+    );
+    if (next !== null && next !== undefined && pendingIds !== '') {
+      if (next.contains(active)) return;
+      focusAfterAnswer.current = false;
+      next.focus({ preventScroll: true });
+      next.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    if (pendingIds !== '') return;
+    focusAfterAnswer.current = false;
+    const back = page?.querySelector<HTMLElement>('.supervisor-return__link');
+    if (back !== null && back !== undefined) back.focus({ preventScroll: true });
+    else
+      page
+        ?.querySelector<HTMLElement>('.supervisor-page__transcript')
+        ?.focus({ preventScroll: true });
+  }, [pendingIds]);
+
+  // A replaced or reset conversation retires the return link and its note.
+  useEffect(() => {
+    setDecisionReturn((current) =>
+      current === null || current.conversationId === loadedConversation ? current : null,
+    );
+    setDecisionNote(null);
+  }, [loadedConversation]);
+  // The arriving-details note clears once the request can be reached.
+  useEffect(() => {
+    if (pendingIds !== '') setDecisionNote(null);
+  }, [pendingIds]);
 
   /** Back to the newest line: follow again, retire the strip, keep scrolling by keyboard. */
   const jumpToLatest = (): void => {
@@ -1557,6 +1643,18 @@ export function SupervisorPage({
             >
               {SUPERVISOR_COPY.dismiss}
             </button>
+          </p>
+        ) : null}
+        {decisionReturn !== null ? (
+          <p className="supervisor-return">
+            <button type="button" className="supervisor-return__link" onClick={returnFromDecision}>
+              {SUPERVISOR_COPY.backToReading}
+            </button>
+          </p>
+        ) : null}
+        {decisionNote !== null ? (
+          <p className="supervisor-composer__blocked" role="status">
+            {decisionNote}
           </p>
         ) : null}
         {state?.pendingChange !== undefined ? (
@@ -1775,48 +1873,33 @@ export function SupervisorPage({
                 </p>
                 <SupervisorBackgroundWork
                   tasks={state?.backgroundTasks}
-                  stopDisabled={
-                    sending ||
-                    !settings.harness ||
-                    lifecycle === 'stopped' ||
-                    lifecycle === 'failed'
-                  }
-                  onStop={(task) => {
-                    const message: OutgoingMessage = {
-                      text: `Stop ${JSON.stringify(task.title)} (background ${task.kind === 'scheduled' ? 'schedule' : 'task'} ${task.providerId}). Confirm when it has stopped.`,
-                      items: {
-                        images: [],
-                        attachments: [],
-                        imageUploads: [],
-                        attachmentUploads: [],
-                      },
-                      errorReference: null,
-                    };
-                    if (turnActive || requestPending || entry.inFlight !== null) {
-                      queueMessage(message);
-                      return;
-                    }
-                    void deliver(message, crypto.randomUUID()).catch((error) => {
-                      const parsed = parseIpcError(error);
-                      if (parsed.code === TURN_ACTIVE) {
-                        queueMessage(message);
-                        return;
-                      }
-                      setInlineError(parsed);
-                    });
-                  }}
+                  stopBlockedReason={askToStopBlocked}
+                  onStop={askToStop}
                 />
-                {uploadsBlocking ? (
-                  <p className="supervisor-composer__blocked" role="status">
-                    {STAGED_ITEMS_BLOCK_SUBMIT}
+                {blockedNote !== null ? (
+                  <p
+                    id="supervisor-submit-blocked"
+                    className="supervisor-composer__blocked"
+                    role="status"
+                  >
+                    {blockedNote}
                   </p>
                 ) : null}
-                {historyBlocked ? (
-                  <p className="supervisor-composer__blocked" role="status">
-                    {SUPERVISOR_COPY.historyBlocksSend}
-                  </p>
+                {decisionWaiting ? (
+                  <button
+                    type="button"
+                    className="supervisor-composer__decision"
+                    onClick={jumpToDecision}
+                  >
+                    <HandoffMark kind="waiting" />
+                    {pendingRequests.length > 1
+                      ? `${SUPERVISOR_COPY.goToRequests} (${String(pendingRequests.length)})`
+                      : SUPERVISOR_COPY.goToRequest}
+                  </button>
                 ) : null}
                 {turnActive ? (
+                  // Its own control, never Send's slot: an activation that
+                  // spans a state change cannot turn Send or Queue into Stop.
                   <button
                     type="button"
                     className="supervisor-composer__stop"
@@ -1826,17 +1909,18 @@ export function SupervisorPage({
                     <StopIcon className="supervisor-composer__stop-icon" />
                     {SUPERVISOR_COPY.stop}
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="supervisor-composer__send"
-                    disabled={!canSend}
-                    onClick={() => void send({ fromButton: true })}
-                  >
-                    {SUPERVISOR_COPY.send}
-                    <span aria-hidden="true"> ↵</span>
-                  </button>
-                )}
+                ) : null}
+                <button
+                  type="button"
+                  className="supervisor-composer__send"
+                  data-action={queues ? 'queue' : 'send'}
+                  disabled={!canSend}
+                  aria-describedby={blockedNote === null ? undefined : 'supervisor-submit-blocked'}
+                  onClick={() => void send({ fromButton: true })}
+                >
+                  {queues ? SUPERVISOR_COPY.queue : SUPERVISOR_COPY.send}
+                  <span aria-hidden="true"> ↵</span>
+                </button>
               </div>
             }
           />

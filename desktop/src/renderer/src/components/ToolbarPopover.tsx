@@ -46,6 +46,8 @@ interface ToolbarPopoverProps {
    * Escape returns focus here. */
   anchorRef: RefObject<HTMLButtonElement | null>;
   onDismiss(): void;
+  /** Where Escape sends focus after dismissing; the trigger when omitted. */
+  onEscape?(): void;
   children: ReactNode;
 }
 
@@ -57,6 +59,7 @@ export function ToolbarPopover({
   as = 'section',
   anchorRef,
   onDismiss,
+  onEscape,
   children,
 }: ToolbarPopoverProps) {
   const surface = useRef<HTMLElement>(null);
@@ -95,7 +98,8 @@ export function ToolbarPopover({
       // Claimed here, so a page's own Escape (the Supervisor's Stop) stays out.
       event.preventDefault();
       onDismiss();
-      anchorRef.current?.focus();
+      if (onEscape !== undefined) onEscape();
+      else anchorRef.current?.focus();
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -103,7 +107,7 @@ export function ToolbarPopover({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [anchorRef, onDismiss, open]);
+  }, [anchorRef, onDismiss, onEscape, open]);
 
   if (!open) return null;
   const surfaceProps = {

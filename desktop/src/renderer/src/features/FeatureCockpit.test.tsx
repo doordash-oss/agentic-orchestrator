@@ -31,6 +31,7 @@ import { ExplainChatProvider } from '../explainChat';
 import { emptyAttentionDrafts } from './AttentionInbox';
 import { FeatureCockpit } from './FeatureCockpit';
 import { runFeatureCommand, toggleActiveInspector } from './featureCommands';
+import { currentResult as current } from './attention/attentionRead';
 
 // The Review doc surface instantiates Monaco, which needs no real editor in
 // jsdom; the stub keeps the segmented-control tests light.
@@ -68,7 +69,7 @@ function renderCockpit(
       onClose={onClose}
       onLoadedName={onLoadedName}
       attentionItems={attentionItems}
-      refreshAttention={() => Promise.resolve(attentionItems)}
+      refreshAttention={() => Promise.resolve(current(attentionItems))}
       attentionDrafts={emptyAttentionDrafts()}
       setAttentionDrafts={vi.fn()}
       active={active}
@@ -86,7 +87,7 @@ function renderCockpit(
           onClose={onClose}
           onLoadedName={onLoadedName}
           attentionItems={attentionItems}
-          refreshAttention={() => Promise.resolve(attentionItems)}
+          refreshAttention={() => Promise.resolve(current(attentionItems))}
           attentionDrafts={emptyAttentionDrafts()}
           setAttentionDrafts={vi.fn()}
           active={next}
@@ -139,7 +140,7 @@ describe('FeatureCockpit snapshot rendering', () => {
         onClose={vi.fn()}
         onLoadedName={vi.fn()}
         attentionItems={[]}
-        refreshAttention={() => Promise.resolve([])}
+        refreshAttention={() => Promise.resolve(current([]))}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
         onSelectRun={vi.fn()}
@@ -364,7 +365,7 @@ describe('FeatureCockpit snapshot rendering', () => {
         onClose={vi.fn()}
         onLoadedName={vi.fn()}
         attentionItems={[helpAttention]}
-        refreshAttention={() => Promise.resolve([helpAttention])}
+        refreshAttention={() => Promise.resolve(current([helpAttention]))}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
       />,
@@ -1182,7 +1183,7 @@ describe('FeatureCockpit wide-layout inspector', () => {
         onClose={vi.fn()}
         onLoadedName={vi.fn()}
         attentionItems={[]}
-        refreshAttention={() => Promise.resolve([])}
+        refreshAttention={() => Promise.resolve(current([]))}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
       />,
@@ -1410,7 +1411,7 @@ describe('FeatureCockpit explain-in-chat', () => {
           onClose={vi.fn()}
           onLoadedName={vi.fn()}
           attentionItems={[]}
-          refreshAttention={() => Promise.resolve([])}
+          refreshAttention={() => Promise.resolve(current([]))}
           attentionDrafts={emptyAttentionDrafts()}
           setAttentionDrafts={vi.fn()}
           active
@@ -1579,7 +1580,7 @@ describe('FeatureCockpit warnings', () => {
         onClose={vi.fn()}
         onLoadedName={vi.fn()}
         attentionItems={[]}
-        refreshAttention={() => Promise.resolve([])}
+        refreshAttention={() => Promise.resolve(current([]))}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
         creationWarnings={[warning]}
@@ -2486,7 +2487,7 @@ describe('FeatureCockpit convergence', () => {
           attentionItems={items}
           refreshAttention={() => {
             setItems(latest);
-            return Promise.resolve(latest);
+            return Promise.resolve(current(latest));
           }}
           attentionDrafts={drafts}
           setAttentionDrafts={setDrafts}
@@ -2544,7 +2545,7 @@ describe('FeatureCockpit convergence', () => {
           attentionItems={items}
           refreshAttention={() => {
             setItems(latest);
-            return Promise.resolve(latest);
+            return Promise.resolve(current(latest));
           }}
           attentionDrafts={drafts}
           setAttentionDrafts={setDrafts}
@@ -2604,7 +2605,7 @@ describe('FeatureCockpit convergence', () => {
           onClose={vi.fn()}
           onLoadedName={vi.fn()}
           attentionItems={[reviewAttention, helpAttention]}
-          refreshAttention={() => Promise.resolve([reviewAttention, helpAttention])}
+          refreshAttention={() => Promise.resolve(current([reviewAttention, helpAttention]))}
           attentionDrafts={drafts}
           setAttentionDrafts={setDrafts}
         />
@@ -2907,7 +2908,7 @@ describe('FeatureCockpit Stop', () => {
         onClose={vi.fn()}
         onLoadedName={vi.fn()}
         attentionItems={[]}
-        refreshAttention={() => Promise.resolve([])}
+        refreshAttention={() => Promise.resolve(current([]))}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
         selectedRunNumber={null}
@@ -2948,7 +2949,7 @@ describe('FeatureCockpit Stop', () => {
         onClose={vi.fn()}
         onLoadedName={vi.fn()}
         attentionItems={[]}
-        refreshAttention={() => Promise.resolve([])}
+        refreshAttention={() => Promise.resolve(current([]))}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
         selectedRunNumber={7}
@@ -3338,7 +3339,7 @@ describe('FeatureCockpit run switcher popup', () => {
         onClose={vi.fn()}
         onLoadedName={vi.fn()}
         attentionItems={[]}
-        refreshAttention={() => Promise.resolve([])}
+        refreshAttention={() => Promise.resolve(current([]))}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
         onSelectRun={vi.fn()}

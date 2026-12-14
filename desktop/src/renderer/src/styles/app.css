@@ -3101,6 +3101,122 @@ body {
   font-family: var(--bench-font-mono);
 }
 
+/* A count that is not current reads as an outline, not a fill: the shape,
+ * not only the colour, says the number may be out of date or unknown. */
+.attention-bell__count[data-state='stale'],
+.attention-bell__count[data-state='unknown'] {
+  background: var(--content);
+  color: var(--attention);
+  box-shadow: inset 0 0 0 1px var(--attention);
+}
+
+/* One line names the request; the owner line beneath says whose it is. */
+.attention-popover__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.attention-popover__kind {
+  flex: 0 0 auto;
+}
+
+.attention-popover__identity {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.attention-popover__feature {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+  min-width: 0;
+}
+
+.attention-popover__owner {
+  overflow-wrap: anywhere;
+}
+
+.attention-popover__phase::before,
+.attention-popover__provenance::before {
+  content: '·';
+  margin-right: var(--space-2);
+}
+
+.attention-popover__provenance {
+  font-family: var(--bench-font-mono);
+}
+
+.attention-popover__item {
+  min-height: 24px;
+}
+
+.attention-popover__freshness,
+.attention-popover__recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  border-radius: var(--bench-radius-control);
+  padding: var(--space-2) var(--space-3);
+  font-size: 12px;
+}
+
+.attention-popover__freshness {
+  background: var(--content);
+  box-shadow: inset 2px 0 0 var(--attention);
+  color: var(--text);
+}
+
+.attention-popover__freshness p {
+  margin: 0;
+}
+
+/* Recovery sits below the requests, visibly apart: it is never counted. */
+.attention-popover__recovery {
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: 0;
+  padding-inline: var(--space-1);
+  color: var(--muted);
+}
+
+.attention-popover__recovery-link {
+  min-height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.attention-popover__empty:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.attention-detail__blocked {
+  margin: 0 var(--space-3);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Narrow windows: the inbox takes the full usable width. */
+@media (max-width: 699px) {
+  .attention-popover {
+    width: calc(100vw - var(--space-2) * 2);
+  }
+}
+
 .attention-detail {
   display: grid;
   gap: var(--space-3);

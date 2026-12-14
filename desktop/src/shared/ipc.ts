@@ -2208,6 +2208,10 @@ const AttentionReviewSchema = z.strictObject({
   kind: z.literal('review'),
   id: AttentionIDSchema,
   featureId: FeatureIdSchema,
+  /** Set for an active child pass's review: the parent tab owns it. */
+  parentFeatureId: FeatureIdSchema.optional(),
+  /** The active child pass's name, set alongside parentFeatureId. */
+  passName: z.string().max(500).optional(),
   waitingSince: z.string().max(100),
   reviewKind: z.string().max(200),
   phase: z.string().max(200),

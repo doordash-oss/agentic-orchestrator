@@ -47,6 +47,7 @@ import { emptyAttentionDrafts } from '../../../src/renderer/src/features/Attenti
 import { classifyHold, railSegments, railTrio } from '../../../src/renderer/src/features/phaseRail';
 import { PhaseRail } from '../../../src/renderer/src/features/PhaseRailRow';
 import type { AttentionItem } from '../../../src/shared/ipc';
+import { currentResult } from '../../../src/renderer/src/features/attention/attentionRead';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -519,7 +520,7 @@ function AftercareScene() {
               onClose={() => undefined}
               onLoadedName={setTitle}
               attentionItems={[]}
-              refreshAttention={() => Promise.resolve([])}
+              refreshAttention={() => Promise.resolve(currentResult([]))}
               attentionDrafts={drafts}
               setAttentionDrafts={setDrafts}
             />
@@ -545,7 +546,7 @@ function FeatureQuestionScene(): React.ReactElement {
             onClose={() => undefined}
             onLoadedName={() => undefined}
             attentionItems={attentionItems}
-            refreshAttention={() => Promise.resolve(attentionItems)}
+            refreshAttention={() => Promise.resolve(currentResult(attentionItems))}
             attentionDrafts={drafts}
             setAttentionDrafts={setDrafts}
           />
@@ -594,7 +595,7 @@ function OverviewLanesScene(): React.ReactElement {
         </header>
         <WorkspaceShell
           attentionItems={attentionItems}
-          refreshAttention={async () => attentionItems}
+          refreshAttention={async () => currentResult(attentionItems)}
         />
       </div>
     </SupervisorDraftsContext.Provider>

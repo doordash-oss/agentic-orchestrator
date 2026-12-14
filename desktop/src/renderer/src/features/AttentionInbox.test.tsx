@@ -28,6 +28,7 @@ import {
 } from './AttentionInbox';
 import { installAgenticoMock } from '../test/agenticoMock';
 import { ErrorSurface } from '../components/ErrorSurface';
+import { currentResult as current } from './attention/attentionRead';
 
 afterEach(cleanup);
 
@@ -114,19 +115,22 @@ const helpWaitingItem: Extract<AttentionItem, { kind: 'help' }> = {
 function Harness({
   items,
   onJump,
+  onOpenRecovery,
 }: {
   items: AttentionItem[];
   onJump: ComponentProps<typeof AttentionInbox>['onJump'];
+  onOpenRecovery?: () => void;
 }) {
   const [drafts, setDrafts] = useState<AttentionDrafts>(emptyAttentionDrafts);
   return (
     <AttentionInbox
       items={items}
-      refresh={async () => items}
+      refresh={async () => current(items)}
       featureLabel={() => 'Search revamp'}
       drafts={drafts}
       setDrafts={setDrafts}
       onJump={onJump}
+      {...(onOpenRecovery === undefined ? {} : { onOpenRecovery })}
     />
   );
 }
@@ -284,7 +288,7 @@ describe('AttentionInbox popover presentation', () => {
     const { rerender } = render(
       <AttentionInbox
         items={[permissionItem, reviewItem, recoveryItem]}
-        refresh={async () => []}
+        refresh={async () => current([])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -302,7 +306,7 @@ describe('AttentionInbox popover presentation', () => {
     rerender(
       <AttentionInbox
         items={[]}
-        refresh={async () => []}
+        refresh={async () => current([])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -320,7 +324,7 @@ describe('AttentionInbox popover presentation', () => {
     const view = render(
       <AttentionInbox
         items={[permissionItem]}
-        refresh={async () => [permissionItem]}
+        refresh={async () => current([permissionItem])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -337,7 +341,7 @@ describe('AttentionInbox popover presentation', () => {
     view.rerender(
       <AttentionInbox
         items={[permissionItem]}
-        refresh={async () => [permissionItem]}
+        refresh={async () => current([permissionItem])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -349,20 +353,27 @@ describe('AttentionInbox popover presentation', () => {
     expect(popover()).not.toBeInTheDocument();
   });
 
-  it('expands an ownerless item inline and jumps for a recovery item', async () => {
+  it('expands an ownerless item inline and offers recovery as a separate uncounted link', async () => {
     const onJump = vi.fn();
+    const onOpenRecovery = vi.fn();
     const ownerless: AttentionItem = { ...helpQuestionItem, featureId: undefined };
-    render(<Harness items={[ownerless, recoveryItem]} onJump={onJump} />);
+    render(
+      <Harness items={[ownerless, recoveryItem]} onJump={onJump} onOpenRecovery={onOpenRecovery} />,
+    );
     const user = userEvent.setup();
 
     await user.click(bell());
+    // Recovery is never a request row.
+    const list = screen.getByRole('list', { name: 'Requests, oldest first' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
     const row = screen.getByRole('button', { name: /Help request/ });
     await user.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByLabelText('Help reply')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: /Recovery/ }));
-    expect(onJump).toHaveBeenCalledWith('__recovery__');
+    await user.click(screen.getByRole('button', { name: 'Open Recovery' }));
+    expect(onOpenRecovery).toHaveBeenCalledTimes(1);
+    expect(onJump).not.toHaveBeenCalled();
     expect(popover()).not.toBeInTheDocument();
   });
 
@@ -453,6 +464,10 @@ describe('AttentionInbox popover presentation', () => {
       expect(screen.getByRole('status')).toHaveTextContent(/Waiting for the server snapshot/),
     );
 
+    // Escape closes the innermost surface first: the expanded request, then the inbox.
+    await user.keyboard('{Escape}');
+    expect(popover()).toBeVisible();
+    expect(screen.getByRole('button', { name: /Help request/ })).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(popover()).not.toBeInTheDocument();
     const announcement = screen.getByRole('status');
@@ -460,7 +475,7 @@ describe('AttentionInbox popover presentation', () => {
     expect(announcement).toHaveTextContent(/Waiting for the server snapshot/);
   });
 
-  it('notices an already-resolved item and moves focus to its neighbour', async () => {
+  it('focuses a routed row without expanding it, and its neighbour once it resolves', async () => {
     const ownerless: AttentionItem = { ...helpQuestionItem, featureId: undefined };
     const neighbour: AttentionItem = {
       ...helpQuestionItem,
@@ -471,7 +486,7 @@ describe('AttentionInbox popover presentation', () => {
     const view = render(
       <AttentionInbox
         items={[ownerless, neighbour]}
-        refresh={async () => [neighbour]}
+        refresh={async () => current([neighbour])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -479,11 +494,15 @@ describe('AttentionInbox popover presentation', () => {
         openRequest={{ id: 3, attentionId: ownerless.id }}
       />,
     );
+
+    const routed = screen.getByRole('button', { name: /Help request: Where should the config/ });
+    await waitFor(() => expect(routed).toHaveFocus());
+    expect(routed).toHaveAttribute('aria-expanded', 'false');
 
     view.rerender(
       <AttentionInbox
         items={[neighbour]}
-        refresh={async () => [neighbour]}
+        refresh={async () => current([neighbour])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -492,11 +511,6 @@ describe('AttentionInbox popover presentation', () => {
       />,
     );
 
-    await waitFor(() =>
-      expect(
-        screen.getByText('This item was already resolved. The inbox has been refreshed.'),
-      ).toBeVisible(),
-    );
     const rows = screen.getAllByRole('button', { name: /Help request/ });
     expect(rows).toHaveLength(1);
     await waitFor(() => expect(rows[0]).toHaveFocus());
@@ -537,7 +551,7 @@ describe('AttentionInbox navigation', () => {
     const onJump = vi.fn();
     const props = {
       items: [reviewItem],
-      refresh: async () => [reviewItem],
+      refresh: async () => current([reviewItem]),
       featureLabel: () => 'Search revamp',
       drafts: emptyAttentionDrafts(),
       setDrafts: vi.fn(),

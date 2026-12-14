@@ -26,6 +26,7 @@ import { emptyAttentionDrafts } from './AttentionInbox';
 import { FeatureCockpit } from './FeatureCockpit';
 import { runFeatureCommand } from './featureCommands';
 import { FEATURE_RUN_VIEW_SLOT } from './featureRunView';
+import { currentResult as current } from './attention/attentionRead';
 
 vi.mock('monaco-editor', () => ({
   editor: {
@@ -98,7 +99,7 @@ function mount(navigation: SessionNavigation, options: MountOptions = {}) {
           onClose={vi.fn()}
           onLoadedName={vi.fn()}
           attentionItems={props.attentionItems ?? []}
-          refreshAttention={() => Promise.resolve([])}
+          refreshAttention={() => Promise.resolve(current([]))}
           attentionDrafts={emptyAttentionDrafts()}
           setAttentionDrafts={vi.fn()}
           attentionPreviewRequest={props.attentionPreviewRequest ?? null}

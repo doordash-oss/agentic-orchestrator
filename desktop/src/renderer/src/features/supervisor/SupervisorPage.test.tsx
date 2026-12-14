@@ -49,6 +49,7 @@ import {
 } from './SupervisorPage';
 import { SupervisorDraftsContext, SupervisorDraftsStore } from './supervisorDrafts';
 import { resetSupervisorEntriesForTest } from './supervisorEntry';
+import { currentResult as current, type RefreshAttention } from '../attention/attentionRead';
 
 afterEach(() => {
   cleanup();
@@ -155,7 +156,7 @@ function Harness({
   entryFocus = false,
 }: {
   entryFocus?: boolean;
-  refreshAttention?: () => Promise<AttentionItem[]>;
+  refreshAttention?: RefreshAttention;
   composeRequest?: SupervisorComposeRequest | null;
   onComposeRequestHandled?: () => void;
   serverKey?: string;
@@ -168,7 +169,7 @@ function Harness({
       serverKey={serverKey}
       attentionDrafts={drafts}
       setAttentionDrafts={setDrafts}
-      refreshAttention={refreshAttention ?? (async () => [])}
+      refreshAttention={refreshAttention ?? (async () => current([]))}
       composeRequest={composeRequest}
       onComposeRequestHandled={onComposeRequestHandled}
       newConversationRequest={newConversationRequest}
@@ -623,7 +624,7 @@ describe('SupervisorPage pending requests', () => {
       sessionId: SESSION_ID,
       pendingRequests: [permissionRequest],
     });
-    const refreshAttention = vi.fn(async () => [] as AttentionItem[]);
+    const refreshAttention = vi.fn(async () => current([]));
     const mock = installAgenticoMock({
       supervisorState: state,
       supervisorTranscript: supervisorTranscriptPage({

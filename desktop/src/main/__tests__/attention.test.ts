@@ -934,3 +934,258 @@ describe('AttentionService supervisor items', () => {
     ]);
   });
 });
+
+describe('AttentionService identity and child reviews', () => {
+  const parent = {
+    id: 'parent-1',
+    name: 'Parent feature',
+    slug: 'parent-feature',
+    status: 'Published',
+    current_phase: 'Publish',
+    repos: ['repo-a'],
+    created_at: '2026-07-16T10:00:00Z',
+    active_run: 1,
+    run_count: 1,
+    progress: {},
+  };
+  function child(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: 'child-1',
+      name: 'Fix pass',
+      kind: 'refactor',
+      display_token: 'refactor:child-1',
+      display_state: 'Active — review',
+      pipeline: 'medium',
+      status: 'PhasePlanNeedsReview',
+      started_at: '2026-07-16T11:00:00Z',
+      cost: { total_usd: 0, by_phase: {} },
+      integration_state: 'pending',
+      warnings: [],
+      ...overrides,
+    };
+  }
+  function childDetail(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      api_version: 'v1',
+      feature: {
+        id: 'child-1',
+        name: 'Fix pass',
+        slug: 'fix-pass',
+        status: 'PhasePlanNeedsReview',
+        current_phase: 'plan',
+        repos: ['repo-a'],
+        created_at: '2026-07-16T10:30:00Z',
+        active_run: 2,
+        run_count: 2,
+        progress: {},
+        actions: [],
+        automatic_review: { mode: 'default', enabled: false, source: 'global' },
+        review_gate: { reviewing_gate: false, review_fixing: false, validating_plan: false },
+        ...overrides,
+      },
+    };
+  }
+
+  interface Fixture {
+    features: unknown[];
+    permissions?: unknown[];
+    questions?: unknown[];
+    details?: Record<string, unknown>;
+  }
+  function fixtureTransport(fixture: Fixture): {
+    transport: ServerTransport;
+    paths: string[];
+  } {
+    const paths: string[] = [];
+    const transport: ServerTransport = {
+      apiRequest: (path) => {
+        paths.push(path);
+        if (path === '/api/v1/prompts') {
+          return Promise.resolve({
+            status: 200,
+            body: {
+              api_version: 'v1',
+              ask_user_questions: fixture.questions ?? [],
+              help_queue: [],
+            },
+          });
+        }
+        if (path === '/api/v1/permissions') {
+          return Promise.resolve({
+            status: 200,
+            body: { api_version: 'v1', requests: fixture.permissions ?? [] },
+          });
+        }
+        if (path === '/api/v1/sessions') {
+          return Promise.resolve({ status: 200, body: { api_version: 'v1', sessions: [] } });
+        }
+        if (path === '/api/v1/features') {
+          return Promise.resolve({
+            status: 200,
+            body: { api_version: 'v1', features: fixture.features },
+          });
+        }
+        const detail = fixture.details?.[path];
+        if (detail instanceof Error) return Promise.reject(detail);
+        if (detail === undefined) {
+          return Promise.resolve({ status: 404, body: canonicalBody('not_found') });
+        }
+        return Promise.resolve({ status: 200, body: detail });
+      },
+    };
+    return { transport, paths };
+  }
+
+  it('keeps a permission and a question that share a request id apart', async () => {
+    const { transport } = fixtureTransport({
+      features: [{ ...parent, id: 'feature-1' }],
+      permissions: [
+        { request_id: 'req-1', feature_id: 'feature-1', tool_name: 'Bash', status: 'pending' },
+        { request_id: 'req-1', feature_id: 'feature-1', tool_name: 'Bash', status: 'pending' },
+      ],
+      questions: [
+        {
+          request_id: 'req-1',
+          feature_id: 'feature-1',
+          tool_name: 'AskUserQuestion',
+          status: 'pending',
+          questions: [{ index: 1, question: 'Which branch?' }],
+        },
+      ],
+    });
+    const snapshot = await new AttentionService(transport).getSnapshot();
+    // Equivalent observations of one kind+id still collapse.
+    expect(snapshot.items.map((item) => `${item.kind}:${item.id}`).sort()).toEqual([
+      'permission:req-1',
+      'questions:req-1',
+    ]);
+  });
+
+  it('never collapses distinct error references that share a code', async () => {
+    const recovery = (snapshotId: string, key: string) => ({
+      ref: { scope: 'recovery', code: 'recovery_stale', snapshot_id: snapshotId, key },
+      error: {
+        code: 'recovery_stale',
+        class: 'needs_action',
+        title: 'Recovery needed',
+        summary: 'A session needs recovery.',
+      },
+    });
+    const transaction = {
+      ref: { scope: 'transaction', code: 'integration_parent_dirty', feature_id: 'parent-1' },
+      error: {
+        code: 'integration_parent_dirty',
+        class: 'needs_action',
+        title: 'Parent worktree is dirty',
+        summary: 'The parent worktree has uncommitted changes.',
+      },
+    };
+    const { transport } = fixtureTransport({
+      features: [
+        {
+          ...parent,
+          errors: [
+            transaction,
+            recovery('snap-1', 'k-1'),
+            recovery('snap-1', 'k-2'),
+            recovery('snap-2', 'k-1'),
+          ],
+        },
+      ],
+    });
+    const snapshot = await new AttentionService(transport).getSnapshot();
+    const base = 'error:parent-1:recovery::recovery_stale';
+    expect(
+      snapshot.items
+        .filter((item) => item.kind === 'error')
+        .map((item) => item.id)
+        .sort(),
+    ).toEqual(
+      [
+        // Entries without a snapshot or key keep their established id.
+        'error:parent-1:transaction::integration_parent_dirty',
+        `${base}:snapshot=snap-1:key=k-1`,
+        `${base}:snapshot=snap-1:key=k-2`,
+        `${base}:snapshot=snap-2:key=k-1`,
+      ].sort(),
+    );
+  });
+
+  it("emits an active child pass's pending review with its parent context", async () => {
+    const { transport, paths } = fixtureTransport({
+      features: [{ ...parent, active_child: child() }],
+      details: { '/api/v1/features/child-1': childDetail() },
+    });
+    const snapshot = await new AttentionService(transport).getSnapshot();
+    expect(snapshot.items).toEqual([
+      {
+        kind: 'review',
+        id: 'review:child-1:2:plan:PhasePlanNeedsReview',
+        featureId: 'child-1',
+        parentFeatureId: 'parent-1',
+        passName: 'Fix pass',
+        waitingSince: '2026-07-16T11:00:00Z',
+        reviewKind: 'PhasePlan',
+        phase: 'plan',
+      },
+    ]);
+    expect(attentionOwnerFeatureId(snapshot.items[0]!)).toBe('parent-1');
+    expect(paths.filter((path) => path === '/api/v1/features/child-1')).toHaveLength(1);
+  });
+
+  it('omits only the child review whose detail read fails', async () => {
+    const { transport } = fixtureTransport({
+      features: [
+        { ...parent, active_child: child() },
+        {
+          ...parent,
+          id: 'parent-2',
+          active_child: child({ id: 'child-2', display_token: 'refactor:child-2' }),
+        },
+        { ...parent, id: 'feature-3', status: 'PhasePlanNeedsReview', current_phase: 'plan' },
+      ],
+      details: {
+        '/api/v1/features/child-1': new Error('connection reset'),
+        '/api/v1/features/child-2': childDetail({ id: 'child-2' }),
+      },
+    });
+    const snapshot = await new AttentionService(transport).getSnapshot();
+    expect(snapshot.items.map((item) => item.id).sort()).toEqual([
+      'review:child-2:2:plan:PhasePlanNeedsReview',
+      'review:feature-3:1:plan:PhasePlanNeedsReview',
+    ]);
+    // The top-level review stays parentless.
+    expect(
+      snapshot.items.find((item) => item.id === 'review:feature-3:1:plan:PhasePlanNeedsReview'),
+    ).not.toHaveProperty('parentFeatureId');
+  });
+
+  it.each([
+    { name: 'a closed pass', summary: { closed_at: '2026-07-16T12:00:00Z' }, detail: {} },
+    { name: 'a pass with an outcome', summary: { outcome: 'completed' }, detail: {} },
+    { name: 'a review the detail shows advanced', summary: {}, detail: { status: 'Implementing' } },
+    { name: 'a superseded child', summary: {}, detail: { id: 'child-9' } },
+    {
+      name: 'a pass the detail shows closed',
+      summary: {},
+      detail: { closed_at: '2026-07-16T12:00:00Z' },
+    },
+  ])('ignores $name', async ({ summary, detail }) => {
+    const { transport } = fixtureTransport({
+      features: [{ ...parent, active_child: child(summary) }],
+      details: { '/api/v1/features/child-1': childDetail(detail) },
+    });
+    const snapshot = await new AttentionService(transport).getSnapshot();
+    expect(snapshot.items).toEqual([]);
+  });
+
+  it('issues no detail read for a child that is not reviewing', async () => {
+    const { transport, paths } = fixtureTransport({
+      features: [{ ...parent, active_child: child({ status: 'Implementing' }) }],
+      details: { '/api/v1/features/child-1': childDetail() },
+    });
+    const snapshot = await new AttentionService(transport).getSnapshot();
+    expect(snapshot.items).toEqual([]);
+    expect(paths.some((path) => path.startsWith('/api/v1/features/'))).toBe(false);
+  });
+});

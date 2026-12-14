@@ -41,12 +41,15 @@ import { readinessGateMode } from '../wizard/deriveWizardState';
 import { retryAction, useIpcLoad } from '../hooks';
 import { SetupWizard } from './wizard/SetupWizard';
 import { ErrorSurface } from './ErrorSurface';
+import { currentRefresh, type RefreshAttention } from '../features/attention/attentionRead';
+
+const EMPTY_REFRESH = currentRefresh();
 
 export function ReadinessGate({
   attentionDrafts,
   setAttentionDrafts,
   attentionItems = [],
-  refreshAttention = async () => [],
+  refreshAttention = EMPTY_REFRESH,
   attentionJump = null,
   onAttentionJumpHandled = () => {},
   onAttentionJump = () => {},
@@ -63,7 +66,7 @@ export function ReadinessGate({
   attentionDrafts?: AttentionDrafts;
   setAttentionDrafts?: Dispatch<SetStateAction<AttentionDrafts>>;
   attentionItems?: AttentionItem[];
-  refreshAttention?: () => Promise<AttentionItem[]>;
+  refreshAttention?: RefreshAttention;
   attentionJump?: {
     requestId: number;
     featureId: string;

@@ -133,6 +133,7 @@ import {
   SupervisorNotificationCoordinator,
 } from './supervisorNotifications';
 import { NativeCommandController, type NativeCommandSnapshot } from './nativeCommands';
+import { AttentionCountTracker } from './attentionCount';
 import { DiagnosticsService } from './diagnostics';
 import { armHardExitGuard } from './exitGuard';
 import { installMainProcessFaultHandlers } from './faults';
@@ -692,6 +693,8 @@ if (!hasSingleInstanceLock) {
     const runHistory = new RunHistoryService(gateway);
     let nativeCommands: NativeCommandController | null = null;
     let featureLabels = new Map<string, string>();
+    // Per-server last known tray attention count and read sequencing.
+    const attentionCounts = new AttentionCountTracker();
     let stopStreams = (): void => {};
 
     // The main window's ready-to-show normally enters the gateway's standard
@@ -1305,36 +1308,51 @@ if (!hasSingleInstanceLock) {
     });
 
     async function refreshBackgroundState(): Promise<void> {
-      if (gateway.getState().status !== 'ready') {
-        nativeCommands?.update({ attentionCount: 0, supervisorGrade: 'idle' });
+      const state = gateway.getState();
+      const serverKey = state.serverKey ?? DEFAULT_RUNTIME_ID;
+      if (state.status !== 'ready') {
+        nativeCommands?.update({
+          ...attentionCounts.notReady(serverKey),
+          supervisorGrade: 'idle',
+        });
         publishNativeCommandTestState(nativeCommands);
         return;
       }
-      try {
-        const [snapshot, list, supervisorStatusGrade] = await Promise.all([
-          attention.getSnapshot(),
-          features
-            .listFeatures()
-            .catch(() => ({ features: [], warnings: [] }) as FeaturesListResult),
-          supervisor
-            .getState()
-            .then((state) => supervisorGrade(state.lifecycle))
-            .catch(() => 'idle' as const),
-        ]);
+      const operation = attentionCounts.begin(serverKey);
+      // Only the attention read decides the count's trust: the feature list
+      // and supervisor reads degrade on their own.
+      const [read, list, supervisorStatusGrade] = await Promise.all([
+        attention.getSnapshot().then(
+          (snapshot) => ({ ok: true as const, snapshot }),
+          () => ({ ok: false as const }),
+        ),
+        features.listFeatures().catch(() => ({ features: [], warnings: [] }) as FeaturesListResult),
+        supervisor
+          .getState()
+          .then((state) => supervisorGrade(state.lifecycle))
+          .catch(() => 'idle' as const),
+      ]);
+      const currentServerKey = gateway.getState().serverKey ?? DEFAULT_RUNTIME_ID;
+      const attentionStatus = read.ok
+        ? attentionCounts.succeed(
+            operation,
+            actionableAttentionCount(read.snapshot.items),
+            currentServerKey,
+          )
+        : attentionCounts.fail(operation, currentServerKey);
+      // A newer read already landed, or the server changed underneath.
+      if (attentionStatus === null) return;
+      if (read.ok) {
         featureLabels = new Map(list.features.map((feature) => [feature.id, feature.name]));
-        notifications.update(snapshot, {
+        notifications.update(read.snapshot, {
           previewEnabled: settings.get().notifications.previewEnabled,
           featureLabel: (featureId) => featureLabels.get(featureId) ?? 'Untitled feature',
         });
-        nativeCommands?.update({
-          attentionCount: actionableAttentionCount(snapshot.items),
-          supervisorGrade: supervisorStatusGrade,
-        });
-        publishNativeCommandTestState(nativeCommands);
-        await updates.reconcileScheduledInstall();
-      } catch {
-        nativeCommands?.update({ attentionCount: 0, supervisorGrade: 'idle' });
-        publishNativeCommandTestState(nativeCommands);
+      }
+      nativeCommands?.update({ ...attentionStatus, supervisorGrade: supervisorStatusGrade });
+      publishNativeCommandTestState(nativeCommands);
+      if (read.ok) {
+        await updates.reconcileScheduledInstall().catch(() => undefined);
       }
     }
     if (testUserData !== null) {
@@ -1458,7 +1476,10 @@ if (!hasSingleInstanceLock) {
         eventSupervisor.stop();
         supervisorStream.stop();
         sessions.cancelAll();
-        nativeCommands?.update({ attentionCount: 0, supervisorGrade: 'idle' });
+        nativeCommands?.update({
+          ...attentionCounts.notReady(state.serverKey ?? DEFAULT_RUNTIME_ID),
+          supervisorGrade: 'idle',
+        });
         publishNativeCommandTestState(nativeCommands);
       }
       if (state.status === 'launch-failed' || state.status === 'crashed') {
@@ -1736,6 +1757,7 @@ function publishNativeCommandTestState(nativeCommands: NativeCommandController |
   };
   global.__agenticoNativeCommandState = nativeCommands?.snapshot() ?? {
     attentionCount: 0,
+    attentionState: 'unknown',
     supervisorGrade: 'idle',
     trayInstalled: false,
     trayFallbackActive: true,

@@ -162,6 +162,7 @@ import { READING_COPY, useSupervisorReading } from './supervisorReading';
 import type { SupervisorReadingView } from '../../../../shared/ipc';
 import { SESSION_DRAFT_QUEUE_LIMIT, SUPERVISOR_MESSAGE_MAX_CHARS } from '../../../../shared/ipc';
 import { defined } from '../../../../shared/defined';
+import { type RefreshAttention } from '../attention/attentionRead';
 
 const NO_REPOSITORIES: readonly never[] = [];
 const NO_FILES: readonly never[] = [];
@@ -190,7 +191,7 @@ interface SupervisorPageProps {
   attentionDrafts: AttentionDrafts;
   setAttentionDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
   /** Refreshes the shell-wide attention snapshot after an answer. */
-  refreshAttention(): Promise<AttentionItem[]>;
+  refreshAttention: RefreshAttention;
   /** Owned by the shell: the newest routed compose request, until handled. */
   composeRequest?: SupervisorComposeRequest | null;
   onComposeRequestHandled?(): void;

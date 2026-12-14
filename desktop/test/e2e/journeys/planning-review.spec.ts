@@ -63,7 +63,7 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
     await handle.page.getByRole('option', { name: 'Supervisor', exact: true }).click();
     await handle.page.getByRole('button', { name: /Attention inbox, 1 pending/ }).click();
     const inbox = handle.page.getByRole('complementary', { name: 'Attention inbox' });
-    await inbox.getByRole('button', { name: 'Review' }).click();
+    await inbox.getByRole('button', { name: /^Review:/ }).click();
     await expect(inbox).toHaveCount(0);
     await expect(handle.page.getByLabel('Review editor')).toBeVisible();
     await setWindowSize(handle, 1440, 900);

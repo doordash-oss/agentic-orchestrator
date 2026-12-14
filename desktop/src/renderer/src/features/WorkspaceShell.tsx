@@ -48,6 +48,7 @@ limitations under the License.
  */
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -143,6 +144,14 @@ import {
 } from '../navigation/paneFocus';
 import { ReviewDraftNotices } from './reviewDraft/ReviewDraftNotices';
 import { useReviewEdits } from './reviewDraft/reviewEditSession';
+import {
+  AttentionReadContext,
+  currentRefresh,
+  useAttentionView,
+  type RefreshAttention,
+} from './attention/attentionRead';
+
+const EMPTY_REFRESH = currentRefresh();
 
 /** How long a restore waits for lazily loaded content before giving up (frames). */
 const PANE_FOCUS_RESTORE_FRAMES = 60;
@@ -248,7 +257,7 @@ function detailFetchIds(
 
 export function WorkspaceShell({
   attentionItems = [],
-  refreshAttention = async () => [],
+  refreshAttention = EMPTY_REFRESH,
   attentionDrafts,
   setAttentionDrafts,
   attentionJump = null,
@@ -265,7 +274,7 @@ export function WorkspaceShell({
   setupReadiness = null,
 }: {
   attentionItems?: AttentionItem[];
-  refreshAttention?: () => Promise<AttentionItem[]>;
+  refreshAttention?: RefreshAttention;
   attentionDrafts?: AttentionDrafts;
   setAttentionDrafts?: Dispatch<SetStateAction<AttentionDrafts>>;
   attentionJump?: {
@@ -296,6 +305,9 @@ export function WorkspaceShell({
     onSnapshot(next: RuntimeReadinessSnapshot): void;
   } | null;
 }) {
+  // The shared request read's freshness, when App mounts one (tests may not).
+  const attentionReadStore = useContext(AttentionReadContext);
+  const attentionView = useAttentionView();
   // null while the local shell prefs are being restored.
   const [sidebarPreviewWidth, setSidebarPreviewWidth] = useState<number | null>(null);
   const [shell, setShell] = useState<ShellPrefs | null>(null);
@@ -1630,7 +1642,9 @@ export function WorkspaceShell({
           }}
           attention={{
             items: attentionItems,
+            ...(attentionReadStore === null ? {} : { view: attentionView }),
             refresh: refreshAttention,
+            onOpenRecovery: () => openRecoverySheet(null),
             featureLabel,
             drafts: activeAttentionDrafts,
             setDrafts: updateAttentionDrafts,

@@ -71,6 +71,7 @@ import {
   commentKey,
   type PassAction,
 } from './refactorPassModel';
+import { type RefreshAttention } from '../attention/attentionRead';
 
 type ChildState = LoadState<{ phase: 'loaded'; child: FeatureSnapshot }>;
 
@@ -261,7 +262,7 @@ interface RefactorPassWorkspaceProps {
    */
   launchReceipt?: string | null;
   attentionItems: AttentionItem[];
-  refreshAttention(): Promise<AttentionItem[]>;
+  refreshAttention: RefreshAttention;
   attentionDrafts: AttentionDrafts;
   setAttentionDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
   /** Whether the shell is at the narrow (drawer) width; mirrors the cockpit. */

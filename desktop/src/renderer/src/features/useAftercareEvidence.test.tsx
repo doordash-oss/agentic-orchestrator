@@ -20,6 +20,7 @@ import type { FeatureSnapshot, RepositoryDiffResult } from '../../../shared/ipc'
 import { featureSnapshot, installAgenticoMock } from '../test/agenticoMock';
 import { emptyAttentionDrafts } from './AttentionInbox';
 import { FeatureCockpit } from './FeatureCockpit';
+import { currentResult as current } from './attention/attentionRead';
 
 afterEach(cleanup);
 
@@ -83,7 +84,7 @@ function renderCockpit() {
       onClose={vi.fn()}
       onLoadedName={vi.fn()}
       attentionItems={[]}
-      refreshAttention={() => Promise.resolve([])}
+      refreshAttention={() => Promise.resolve(current([]))}
       attentionDrafts={emptyAttentionDrafts()}
       setAttentionDrafts={vi.fn()}
       active

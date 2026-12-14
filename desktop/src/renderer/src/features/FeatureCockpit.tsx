@@ -132,6 +132,7 @@ import {
   useReadingPositions,
   type ReadingSnapshot,
 } from './featureRunView';
+import { type RefreshAttention } from './attention/attentionRead';
 
 type CockpitState = LoadState<
   { phase: 'missing'; error: CanonicalError } | { phase: 'loaded'; snapshot: FeatureSnapshot }
@@ -162,7 +163,7 @@ interface FeatureCockpitProps {
   /** Reports the authoritative feature name for the tab title hint. */
   onLoadedName(name: string): void;
   attentionItems: AttentionItem[];
-  refreshAttention(): Promise<AttentionItem[]>;
+  refreshAttention: RefreshAttention;
   attentionDrafts: AttentionDrafts;
   setAttentionDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
   attentionPreviewRequest?: { requestId: number; attentionId?: string } | null;

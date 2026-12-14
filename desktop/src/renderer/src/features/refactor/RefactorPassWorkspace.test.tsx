@@ -29,6 +29,7 @@ import {
   type RefactorPassController,
 } from './RefactorPassWorkspace';
 import { passActions } from './refactorPassModel';
+import { currentResult as current, type RefreshAttention } from '../attention/attentionRead';
 
 afterEach(cleanup);
 
@@ -211,7 +212,7 @@ function renderWorkspace(
   pass: RefactorPassController,
   attentionItems: AttentionItem[] = [],
   options: {
-    refreshAttention?: () => Promise<AttentionItem[]>;
+    refreshAttention?: RefreshAttention;
     isNarrow?: boolean;
     inspectorOpen?: boolean;
     onCloseInspector?: () => void;
@@ -222,7 +223,7 @@ function renderWorkspace(
       parent={parent}
       pass={pass}
       attentionItems={attentionItems}
-      refreshAttention={options.refreshAttention ?? (() => Promise.resolve([]))}
+      refreshAttention={options.refreshAttention ?? (() => Promise.resolve(current([])))}
       attentionDrafts={emptyAttentionDrafts()}
       setAttentionDrafts={vi.fn()}
       isNarrow={options.isNarrow ?? false}
@@ -787,7 +788,7 @@ describe('RefactorPassWorkspace with its live pass controller', () => {
         pass={pass}
         active={active}
         attentionItems={[]}
-        refreshAttention={() => Promise.resolve([])}
+        refreshAttention={() => Promise.resolve(current([]))}
         attentionDrafts={emptyAttentionDrafts()}
         setAttentionDrafts={vi.fn()}
       />
@@ -899,7 +900,7 @@ describe('RefactorPassWorkspace explain-in-chat', () => {
           parent={parent}
           pass={pass}
           attentionItems={attentionItems}
-          refreshAttention={() => Promise.resolve([])}
+          refreshAttention={() => Promise.resolve(current([]))}
           attentionDrafts={emptyAttentionDrafts()}
           setAttentionDrafts={vi.fn()}
           isNarrow={false}

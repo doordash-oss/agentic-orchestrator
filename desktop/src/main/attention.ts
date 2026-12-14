@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import {
+  FeatureDetailResponseSchema,
   FeatureListResponseSchema,
   PermissionSnapshotResponseSchema,
   type ServerPermissionSnapshot,
@@ -26,6 +27,7 @@ import {
 import {
   AskUserAnswerRequestSchema,
   AttentionSnapshotSchema,
+  FeatureIdSchema,
   HelpAnswerRequestSchema,
   PermissionDecisionRequestSchema,
   ATTENTION_ALREADY_RESOLVED_NOTICE,
@@ -91,6 +93,34 @@ function runningTaskDescriptions(session: ServerSessionSummary | undefined): str
 type ServerControlRequest = ServerPermissionSnapshot['requests'][number];
 type AttentionPermissionItem = Extract<AttentionItem, { kind: 'permission' }>;
 type AttentionQuestionsItem = Extract<AttentionItem, { kind: 'questions' }>;
+type AttentionReviewItem = Extract<AttentionItem, { kind: 'review' }>;
+type ServerFeatureListEntry = ReturnType<
+  typeof FeatureListResponseSchema.parse
+>['features'][number];
+
+/**
+ * The error item's identity. The prefix shape is stable (journeys key on it);
+ * the snapshot id and key are appended only when present so two distinct
+ * references sharing a code never collapse into one item.
+ */
+function errorItemId(
+  featureId: string,
+  ref: {
+    scope: string;
+    repository?: string;
+    task_key?: string;
+    snapshot_id?: string;
+    key?: string;
+  },
+  code: string,
+): string {
+  const base = `error:${featureId}:${ref.scope}:${ref.repository ?? ref.task_key ?? ''}:${code}`;
+  const extra = [
+    ...(ref.snapshot_id === undefined ? [] : [`snapshot=${ref.snapshot_id}`]),
+    ...(ref.key === undefined ? [] : [`key=${ref.key}`]),
+  ];
+  return extra.length === 0 ? base : `${base}:${extra.join(':')}`;
+}
 
 /**
  * Who owns a control-request item: a feature tab (optionally through its
@@ -277,7 +307,7 @@ export class AttentionService {
         // check keeps the item's class type honest without trusting it.
         if (entry.error.class === 'warning') return [];
         const refFeatureId = entry.ref.feature_id ?? feature.id;
-        const id = `error:${refFeatureId}:${entry.ref.scope}:${entry.ref.repository ?? entry.ref.task_key ?? ''}:${entry.error.code}`;
+        const id = errorItemId(refFeatureId, entry.ref, entry.error.code);
         return [
           {
             kind: 'error' as const,
@@ -301,6 +331,7 @@ export class AttentionService {
         ];
       }),
     );
+    const childReviewItems = await this.activeChildReviewItems(featuresRaw.features);
     const errorIds = new Set(errorItems.map((item) => item.id));
     for (const id of this.errorFirstSeen.keys()) {
       if (!errorIds.has(id)) this.errorFirstSeen.delete(id);
@@ -354,9 +385,12 @@ export class AttentionService {
           reviewKind: reviewKindLabel(feature.status),
           phase: feature.current_phase,
         })),
+      ...childReviewItems,
       ...errorItems,
     ];
-    const unique = new Map(items.map((item) => [item.id, item]));
+    // Ids are only unique within a kind: a permission and a question may share
+    // a request id. Equivalent observations of one kind+id collapse (last wins).
+    const unique = new Map(items.map((item) => [`${item.kind}:${item.id}`, item]));
     const classRank: Record<AttentionItem['kind'], number> = {
       recovery: 0,
       permission: 1,
@@ -406,6 +440,64 @@ export class AttentionService {
       message: input.message,
     });
   }
+  /**
+   * One review item per listed feature whose open active child pass sits in
+   * a pending review. The list projection only hints at the child's status,
+   * so each candidate is confirmed with a single bounded detail read; a
+   * failed read or a pass that is no longer pending review is omitted
+   * without failing the snapshot. Children that are not reviewing are never
+   * read.
+   */
+  private async activeChildReviewItems(
+    features: readonly ServerFeatureListEntry[],
+  ): Promise<AttentionReviewItem[]> {
+    const candidates = features.flatMap((feature) => {
+      const child = feature.active_child;
+      if (
+        child === undefined ||
+        child.closed_at !== undefined ||
+        child.outcome !== undefined ||
+        !isPendingReviewStatus(child.status)
+      ) {
+        return [];
+      }
+      return [{ parentId: feature.id, child }];
+    });
+    const items = await Promise.all(
+      candidates.map(async ({ parentId, child }): Promise<AttentionReviewItem | null> => {
+        try {
+          const childId = validateWithSchema(child.id, FeatureIdSchema);
+          const detail = await this.get(
+            `/api/v1/features/${encodeURIComponent(childId)}`,
+            FeatureDetailResponseSchema,
+          );
+          const current = detail.feature;
+          // A closed pass, a superseded child, or an advanced review is ignored.
+          if (
+            current.id !== childId ||
+            current.closed_at !== undefined ||
+            !isPendingReviewStatus(current.status)
+          ) {
+            return null;
+          }
+          return {
+            kind: 'review',
+            id: `review:${childId}:${current.active_run}:${current.current_phase}:${current.status}`,
+            featureId: childId,
+            parentFeatureId: parentId,
+            passName: child.name,
+            waitingSince: child.started_at || current.created_at || fallbackTime,
+            reviewKind: reviewKindLabel(current.status),
+            phase: current.current_phase,
+          };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return items.filter((item): item is AttentionReviewItem => item !== null);
+  }
+
   private async get<T extends { api_version: string }>(
     path: string,
     schema: { parse: (value: unknown) => T },

@@ -52,6 +52,7 @@ import { emptyAttentionDrafts, type AttentionDrafts } from '../AttentionInbox';
 import { SupervisorPage } from './SupervisorPage';
 import { READING_COPY, SUPERVISOR_READING_SLOT } from './supervisorReading';
 import { resetSupervisorEntriesForTest } from './supervisorEntry';
+import { currentResult as current } from '../attention/attentionRead';
 
 const CHOSEN = { harness: 'claude', model: 'claude-opus', effort: 'high' };
 const CONVERSATION = 'supervisor-conversation-1';
@@ -126,7 +127,7 @@ function Harness({ navigation, serverKey }: { navigation: SessionNavigation; ser
         serverKey={serverKey}
         attentionDrafts={drafts}
         setAttentionDrafts={setDrafts}
-        refreshAttention={async () => []}
+        refreshAttention={async () => current([])}
       />
     </SessionNavigationContext.Provider>
   );

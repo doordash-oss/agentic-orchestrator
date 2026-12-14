@@ -55,10 +55,15 @@ import { AttentionInbox, type AttentionDrafts } from './AttentionInbox';
 import { UpdatePopover } from '../components/UpdatePopover';
 import { ChevronLeftIcon, ChevronRightIcon, RecoveryIcon } from '../components/icons';
 import { focusTip } from '../components/focusTip';
+import { type AttentionView, type RefreshAttention } from './attention/attentionRead';
 
 export interface ToolbarAttentionProps {
   items: AttentionItem[];
-  refresh(): Promise<AttentionItem[]>;
+  /** The shared read's freshness; omitted, the rows are taken as current. */
+  view?: Pick<AttentionView, 'state' | 'loading' | 'failure' | 'confirmedAt'>;
+  refresh: RefreshAttention;
+  /** Opens the Recovery sheet from the inbox's separate, uncounted link. */
+  onOpenRecovery?(): void;
   featureLabel(featureId: string | undefined): string;
   drafts: AttentionDrafts;
   setDrafts: Dispatch<SetStateAction<AttentionDrafts>>;

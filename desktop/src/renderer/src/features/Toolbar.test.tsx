@@ -21,6 +21,7 @@ import type { AttentionItem, UpdateState } from '../../../shared/ipc';
 import { emptyAttentionDrafts } from './AttentionInbox';
 import { claimTransientPopover } from '../components/transientPopover';
 import { Toolbar, type ToolbarAttentionProps, type ToolbarUpdateProps } from './Toolbar';
+import { currentResult as current } from './attention/attentionRead';
 
 afterEach(cleanup);
 
@@ -53,7 +54,7 @@ const readyUpdate: UpdateState = {
 function attentionProps(): ToolbarAttentionProps {
   return {
     items: [pendingItem],
-    refresh: async () => [pendingItem],
+    refresh: async () => current([pendingItem]),
     featureLabel: () => 'Search revamp',
     drafts: emptyAttentionDrafts(),
     setDrafts: vi.fn(),

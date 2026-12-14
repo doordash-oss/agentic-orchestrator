@@ -34,9 +34,7 @@ import {
   isSubagentAttentionItem,
   isSupervisorAttentionItem,
   isSupervisorSessionId,
-  isSyntheticHelpItem,
   SUBAGENT_ORIGIN_LABEL,
-  SUPERVISOR_CONTEXT_LABEL,
   SUPERVISOR_FEATURE_ID,
   type AttentionActionResult,
   type AttentionItem,
@@ -52,6 +50,23 @@ import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { formatWaitingDuration } from './phaseRail';
 import { defined } from '../../../shared/defined';
 import { focusTip } from '../components/focusTip';
+import {
+  type AttentionRefreshResult,
+  type AttentionView,
+  type RefreshAttention,
+} from './attention/attentionRead';
+import {
+  attentionIdentifyingLine,
+  attentionKey,
+  attentionKindLabel,
+  attentionOwner,
+  attentionOwnerLabel,
+  attentionPhase,
+  attentionProvenance,
+  inboxItems,
+  nextRowAfterRemoval,
+  type InboxItem,
+} from './attention/attentionModel';
 
 interface QuestionAnswerDraft {
   selected: number[];
@@ -89,11 +104,15 @@ export function emptyAttentionDrafts(): AttentionDrafts {
 
 interface AttentionInboxProps {
   items: AttentionItem[];
-  refresh(): Promise<AttentionItem[]>;
+  /** The shared read's freshness; omitted, the rows are taken as current. */
+  view?: Pick<AttentionView, 'state' | 'loading' | 'failure' | 'confirmedAt'>;
+  refresh: RefreshAttention;
   featureLabel(featureId: string | undefined): string;
   drafts: AttentionDrafts;
   setDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
   onJump(featureId: string, attentionId?: string): void;
+  /** Opens the Recovery sheet: offered as a separate, uncounted link. */
+  onOpenRecovery?(): void;
   openRequest?: { id: number; attentionId?: string } | null;
   /**
    * Lifts the popover's open state to the toolbar, which enforces the
@@ -113,9 +132,9 @@ export type AttentionAction = () => Promise<AttentionActionResult>;
 
 export async function runAttentionSubmit(
   action: AttentionAction,
-  refresh: () => Promise<AttentionItem[]>,
+  refresh: RefreshAttention,
   options: AttentionSubmitOptions = {},
-): Promise<{ latest: AttentionItem[]; notice: string; result: AttentionActionResult }> {
+): Promise<{ latest: AttentionRefreshResult; notice: string; result: AttentionActionResult }> {
   const result = await action();
   const latest = await refresh();
   return {
@@ -151,34 +170,68 @@ export function attentionError(error: unknown): CanonicalError {
   return parseIpcError(error);
 }
 
+/** How the inbox reads its rows when no shared read store is mounted. */
+const CONFIRMED_VIEW: Pick<AttentionView, 'state' | 'loading' | 'failure' | 'confirmedAt'> = {
+  state: 'current',
+  loading: false,
+  failure: null,
+  confirmedAt: null,
+};
+
+/** The bell's accessible total: the same words the tooltip shows. */
+export function attentionBellLabel(count: number, state: AttentionView['state']): string {
+  if (state === 'unknown') return 'Attention inbox, count unknown';
+  const total = `Attention inbox, ${count} pending`;
+  return state === 'stale' ? `${total}, out of date` : total;
+}
+
 /**
- * Global, snapshot-only blocking-input inbox, presented as a transient popover
- * anchored under the toolbar bell. Draft text stays in renderer session state
- * until submitted.
+ * Global blocking-input inbox, presented as a transient popover anchored
+ * under the toolbar bell. It lists requests oldest first and lets the reader
+ * tell one from another before leaving their work: a row is a deliberate
+ * jump to the request's owner, or, for a request no feature or Supervisor
+ * owns, a disclosure answered in place. Draft text stays in renderer
+ * session state until submitted.
  */
 export function AttentionInbox({
   items: allItems,
+  view,
   refresh,
   featureLabel,
   drafts,
   setDrafts,
   onJump,
+  onOpenRecovery,
   openRequest = null,
   open: controlledOpen,
   onOpenChange,
 }: AttentionInboxProps) {
-  // Synthetic help items (a phase session idling between turns) are never
-  // inbox rows. Memoized: effects key on the list's identity, so a fresh array
-  // every render would loop them.
-  const items = useMemo(() => allItems.filter((item) => !isSyntheticHelpItem(item)), [allItems]);
+  const read = view ?? CONFIRMED_VIEW;
+  // Requests only: recovery is a separate uncounted link, and a coordination
+  // wait is never a row. Memoized: effects key on the list's identity.
+  const items = useMemo(() => inboxItems(allItems), [allItems]);
+  const recoveryWaiting = useMemo(
+    () => allItems.some((item) => item.kind === 'recovery'),
+    [allItems],
+  );
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
+  const bell = useRef<HTMLButtonElement>(null);
+  /** Focus before the inbox opened: Escape and a departing jump return to it. */
+  const priorFocus = useRef<HTMLElement | null>(null);
   const setOpen = useCallback(
     (next: boolean) => {
+      if (next && !open) {
+        const active = document.activeElement;
+        priorFocus.current =
+          active instanceof HTMLElement && active !== document.body && active !== bell.current
+            ? active
+            : null;
+      }
       setUncontrolledOpen(next);
       onOpenChange?.(next);
     },
-    [onOpenChange],
+    [onOpenChange, open],
   );
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -187,65 +240,99 @@ export function AttentionInbox({
   // ErrorSurface. Success notices stay the plain status line.
   const [noticeError, setNoticeError] = useState<CanonicalError | null>(null);
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
-  const bell = useRef<HTMLButtonElement>(null);
   const itemButtons = useRef(new Map<string, HTMLButtonElement>());
+  const emptyResult = useRef<HTMLParagraphElement>(null);
   const openedRequestId = useRef<number | null>(null);
+  const focusedRow = useRef<string | null>(null);
+  const rowOrder = useRef<string[]>([]);
+
+  /** Back to where the reader was, or the bell when that control is gone. */
+  const restorePriorFocus = useCallback(() => {
+    const prior = priorFocus.current;
+    priorFocus.current = null;
+    if (prior !== null && prior.isConnected && !prior.hasAttribute('disabled')) {
+      prior.focus({ preventScroll: true });
+      return;
+    }
+    bell.current?.focus();
+  }, []);
+
+  const dismiss = useCallback(() => {
+    setOpen(false);
+    restorePriorFocus();
+  }, [restorePriorFocus, setOpen]);
 
   useEffect(() => {
     if (openRequest === null) return;
-    if (openedRequestId.current !== openRequest.id) {
-      openedRequestId.current = openRequest.id;
-      setOpen(true);
-    }
-    if (openRequest.attentionId !== undefined) {
-      const requested = items.find((item) => item.id === openRequest.attentionId);
-      setExpanded(
-        requested !== undefined &&
-          requested.kind !== 'recovery' &&
-          requested.featureId === undefined &&
-          !isSupervisorAttentionItem(requested)
-          ? openRequest.attentionId
-          : null,
-      );
-      setPendingFocus(openRequest.attentionId);
-    }
-  }, [items, openRequest, setOpen]);
+    if (openedRequestId.current === openRequest.id) return;
+    openedRequestId.current = openRequest.id;
+    if (!open) setOpen(true);
+    // A routed id is focused, never opened or expanded: choosing stays the
+    // reader's act.
+    setPendingFocus(openRequest.attentionId ?? FIRST_ROW);
+  }, [open, openRequest, setOpen]);
+
+  // A pointer or shortcut open hands focus to the list so arrows work at once.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current && pendingFocus === null) setPendingFocus(FIRST_ROW);
+    if (!open) setExpanded(null);
+    wasOpen.current = open;
+  }, [open, pendingFocus]);
 
   useEffect(() => {
-    if (!open) return;
-    if (pendingFocus === null) return;
-    if (hasActiveModalDialog()) {
-      setPendingFocus(null);
-      return;
-    }
-    itemButtons.current.get(pendingFocus)?.focus();
+    if (!open || pendingFocus === null) return;
     setPendingFocus(null);
+    if (hasActiveModalDialog()) return;
+    const target =
+      pendingFocus === FIRST_ROW
+        ? itemButtons.current.get(items[0]?.id ?? '')
+        : itemButtons.current.get(pendingFocus);
+    if (target !== undefined) target.focus({ preventScroll: false });
+    else emptyResult.current?.focus();
   }, [items, open, pendingFocus]);
 
+  // Rows come and go while the list is open: a focused row that leaves hands
+  // focus to the row now at its place (wrapping), or to the empty result.
   useEffect(() => {
-    if (!open) return;
-    if (expanded === null || busy !== null) return;
+    const previous = rowOrder.current;
+    const current = items.map((item) => item.id);
+    rowOrder.current = current;
+    const focused = focusedRow.current;
+    if (!open || focused === null || current.includes(focused)) return;
+    focusedRow.current = null;
+    const active = document.activeElement;
+    const orphaned = active === null || active === document.body;
+    if (!orphaned || hasActiveModalDialog()) return;
+    setPendingFocus(nextRowAfterRemoval(previous, current, focused) ?? EMPTY_RESULT);
+  }, [items, open]);
+
+  // An expanded ownerless request resolved elsewhere: say so and collapse,
+  // leaving the reader on a row rather than opening another request.
+  useEffect(() => {
+    if (!open || expanded === null || busy !== null) return;
+    if (read.state !== 'current') return;
     if (items.some((item) => item.id === expanded)) return;
-    const next = items[0];
+    setExpanded(null);
     setNoticeError(null);
     setNotice(ATTENTION_ALREADY_RESOLVED_NOTICE);
-    setExpanded(next?.id ?? null);
-    setPendingFocus(hasActiveModalDialog() ? null : (next?.id ?? null));
-  }, [busy, expanded, items, open]);
+  }, [busy, expanded, items, open, read.state]);
 
   // ⌘⇧A is the bell click's keyboard twin: it toggles, and closing returns
-  // focus to the bell. Escape and the outside pointer live in ToolbarPopover.
+  // focus to where the reader was. Escape and the outside pointer live in
+  // ToolbarPopover.
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'a') {
         event.preventDefault();
-        setOpen(!open);
-        if (open) bell.current?.focus();
+        if (open) dismiss();
+        else if (!hasActiveModalDialog()) setOpen(true);
       }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [open, setOpen]);
+  }, [dismiss, open, setOpen]);
 
   const submit = async (
     id: string,
@@ -260,13 +347,16 @@ export function AttentionInbox({
       const { latest, notice: nextNotice } = await runAttentionSubmit(action, refresh, options);
       setNoticeError(null);
       setNotice(nextNotice);
-      const stillPending = latest.some((item) => item.id === id);
+      // Only a current read may say the request resolved; a failed refresh
+      // keeps it where it is.
+      const stillPending =
+        latest.state !== 'current' || latest.items.some((item) => item.id === id);
       if (options.collapseOnSuccess !== false && !stillPending) {
-        const previousIndex = items.findIndex((item) => item.id === id);
-        const remaining = latest.filter((item) => item.id !== id);
-        const next = remaining[Math.min(Math.max(previousIndex, 0), remaining.length - 1)];
-        setExpanded(next?.id ?? null);
-        setPendingFocus(next?.id ?? null);
+        // Stay in the inbox on the next row, collapsed: never open another
+        // request on the reader's behalf.
+        const remaining = inboxItems(latest.items).map((item) => item.id);
+        setExpanded(null);
+        setPendingFocus(nextRowAfterRemoval(rowOrder.current, remaining, id) ?? EMPTY_RESULT);
       }
     } catch (error) {
       setNotice('');
@@ -276,15 +366,49 @@ export function AttentionInbox({
     }
   };
 
-  const focusRelativeItem = (currentId: string, direction: 1 | -1) => {
-    const index = items.findIndex((item) => item.id === currentId);
-    if (index < 0 || items.length === 0) return;
-    const next = items[(index + direction + items.length) % items.length];
-    if (next === undefined) return;
-    itemButtons.current.get(next.id)?.focus();
+  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, id: string) => {
+    if (event.nativeEvent.isComposing) return;
+    const index = items.findIndex((item) => item.id === id);
+    let target: AttentionItem | undefined;
+    if (event.key === 'ArrowDown') target = items[(index + 1) % items.length];
+    else if (event.key === 'ArrowUp') target = items[(index - 1 + items.length) % items.length];
+    else if (event.key === 'Home') target = items[0];
+    else if (event.key === 'End') target = items[items.length - 1];
+    else return;
+    event.preventDefault();
+    if (target !== undefined) itemButtons.current.get(target.id)?.focus();
   };
 
-  const actionableCount = actionableAttentionCount(items);
+  /** Escape inside an expanded request closes that request before the inbox. */
+  const onDetailKeyDown = (event: ReactKeyboardEvent<HTMLElement>, id: string) => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setExpanded(null);
+    itemButtons.current.get(id)?.focus();
+  };
+
+  const choose = (item: InboxItem) => {
+    const owner = attentionOwner(item);
+    if (owner.kind === 'ownerless') {
+      setExpanded(expanded === item.id ? null : item.id);
+      return;
+    }
+    // Focus goes back to the reader's own control before the jump, so the
+    // place they leave is remembered as they left it, not as an inbox row.
+    setOpen(false);
+    restorePriorFocus();
+    if (owner.kind === 'supervisor') {
+      onJump(SUPERVISOR_ATTENTION_ROUTE, item.id);
+      return;
+    }
+    onJump(attentionOwnerFeatureId(item)!, item.kind === 'review' ? undefined : item.id);
+  };
+
+  const count = actionableAttentionCount(allItems);
+  const bellLabel = attentionBellLabel(count, read.state);
+  const quiet = read.state === 'current' && count === 0;
+  const stale = read.state !== 'current';
 
   return (
     <ToolbarPopoverAnchor>
@@ -292,25 +416,24 @@ export function AttentionInbox({
         ref={bell}
         type="button"
         className="attention-bell"
-        data-empty={actionableCount === 0}
-        aria-label={`Attention inbox, ${actionableCount} pending`}
-        {...focusTip(
-          actionableCount === 0 ? 'Attention inbox' : `Attention inbox, ${actionableCount} pending`,
-        )}
+        data-empty={quiet}
+        data-state={read.state}
+        aria-label={bellLabel}
+        {...focusTip(quiet ? 'Attention inbox' : bellLabel)}
         aria-expanded={open}
         aria-controls="attention-popover"
         onClick={() => {
-          setOpen(!open);
-          if (open) bell.current?.focus();
+          if (open) dismiss();
+          else setOpen(true);
         }}
       >
         <BellIcon />
-        {/* Quiet at zero: no badge at all, rather than a badge reading "0". */}
-        {actionableCount > 0 ? (
-          <span className="attention-bell__count" aria-hidden="true">
-            {actionableCount}
+        {/* Quiet at a confirmed zero: no badge at all, rather than one reading "0". */}
+        {quiet ? null : (
+          <span className="attention-bell__count" data-state={read.state} aria-hidden="true">
+            {read.state === 'unknown' ? '?' : count}
           </span>
-        ) : null}
+        )}
       </button>
       {(notice !== '' || noticeError !== null) && !open ? (
         <p className="sr-only" role="status">
@@ -325,11 +448,36 @@ export function AttentionInbox({
         label="Attention inbox"
         anchorRef={bell}
         onDismiss={() => setOpen(false)}
+        onEscape={restorePriorFocus}
       >
         <header className="attention-popover__header">
           <h2>Attention inbox</h2>
-          <span className="attention-popover__count">{actionableCount} waiting</span>
+          <span className="attention-popover__count">
+            {read.state === 'unknown' ? 'count unknown' : `${count} waiting`}
+          </span>
         </header>
+        {stale && (read.failure !== null || read.state === 'unknown') ? (
+          <div className="attention-popover__freshness" role="status" data-state={read.state}>
+            <p>
+              {read.state === 'unknown'
+                ? read.loading
+                  ? 'Loading requests…'
+                  : 'Requests could not be loaded.'
+                : `Could not refresh. Showing requests as of ${formatConfirmedAt(read.confirmedAt)}.`}
+            </p>
+            {read.loading ? null : (
+              <button
+                type="button"
+                className="attention-button"
+                onClick={() => {
+                  void refresh();
+                }}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : null}
         {noticeError !== null ? (
           // A rejected inbox action renders the whole canonical error; a
           // success notice stays the plain polite status line.
@@ -340,86 +488,114 @@ export function AttentionInbox({
           </p>
         ) : null}
         {items.length === 0 ? (
-          <p className="attention-popover__empty" role="status">
-            No blocking input is waiting.
-          </p>
+          read.state === 'unknown' ? null : (
+            <p ref={emptyResult} className="attention-popover__empty" role="status" tabIndex={-1}>
+              {read.state === 'stale'
+                ? 'Nothing was waiting at the last refresh.'
+                : 'No blocking input is waiting.'}
+            </p>
+          )
         ) : (
-          <ul className="attention-popover__list">
-            {items.map((item) => (
-              <li key={`${item.kind}:${item.id}`} className="attention-popover__row">
-                <button
-                  ref={(node) => {
-                    if (node === null) itemButtons.current.delete(item.id);
-                    else itemButtons.current.set(item.id, node);
-                  }}
-                  type="button"
-                  className="attention-popover__item"
-                  aria-expanded={
-                    item.kind !== 'recovery' &&
-                    item.featureId === undefined &&
-                    !isSupervisorAttentionItem(item)
-                      ? expanded === item.id
-                      : undefined
-                  }
-                  onClick={() => {
-                    if (item.kind === 'recovery') {
-                      setOpen(false);
-                      onJump('__recovery__');
-                      return;
-                    }
-                    // A supervisor request is answered on the Supervisor page,
-                    // where its card sits at the bottom of the conversation.
-                    if (isSupervisorAttentionItem(item)) {
-                      setOpen(false);
-                      onJump(SUPERVISOR_ATTENTION_ROUTE, item.id);
-                      return;
-                    }
-                    const ownerFeatureId = attentionOwnerFeatureId(item);
-                    if (ownerFeatureId !== undefined) {
-                      setOpen(false);
-                      onJump(ownerFeatureId, item.kind === 'review' ? undefined : item.id);
-                      return;
-                    }
-                    setExpanded(expanded === item.id ? null : item.id);
-                  }}
-                  onKeyDown={(event) => handleItemKeyDown(event, item.id, focusRelativeItem)}
+          <ul className="attention-popover__list" aria-label="Requests, oldest first">
+            {items.map((item) => {
+              const ownerless = attentionOwner(item).kind === 'ownerless';
+              const identity = attentionIdentifyingLine(item);
+              const owner = attentionOwnerLabel(item, { featureLabel });
+              const phase = attentionPhase(item);
+              const provenance = attentionProvenance(item);
+              const ageId = `attention-age-${attentionKey(item)}`;
+              return (
+                <li
+                  key={attentionKey(item)}
+                  className="attention-popover__row"
+                  data-expanded={expanded === item.id ? true : undefined}
                 >
-                  <span className="attention-popover__item-main">
-                    <span className="attention-popover__kind">{attentionKindLabel(item)}</span>
-                    <span className="attention-popover__feature">
-                      {item.kind === 'recovery'
-                        ? 'Recovery workspace'
-                        : isSupervisorAttentionItem(item)
-                          ? SUPERVISOR_CONTEXT_LABEL
-                          : featureLabel(attentionOwnerFeatureId(item))}
-                      {isSubagentAttentionItem(item) ? <SubagentTag /> : null}
-                    </span>
-                  </span>
-                  <span className="attention-popover__waiting">
-                    {formatWaitingSince(item.waitingSince)}
-                  </span>
-                </button>
-                {expanded === item.id ? (
-                  <AttentionDetail
-                    item={item}
-                    busy={busy === item.id}
-                    submit={(action, options) => submit(item.id, action, options)}
-                    onJump={(featureId, attentionId) => {
-                      setExpanded(null);
-                      setOpen(false);
-                      onJump?.(featureId, attentionId);
+                  <button
+                    ref={(node) => {
+                      if (node === null) itemButtons.current.delete(item.id);
+                      else itemButtons.current.set(item.id, node);
                     }}
-                    drafts={drafts}
-                    setDrafts={setDrafts}
-                  />
-                ) : null}
-              </li>
-            ))}
+                    type="button"
+                    className="attention-popover__item"
+                    aria-label={`${attentionKindLabel(item)}: ${identity}, ${owner}`}
+                    aria-describedby={ageId}
+                    aria-expanded={ownerless ? expanded === item.id : undefined}
+                    onFocus={() => {
+                      focusedRow.current = item.id;
+                    }}
+                    onClick={() => choose(item)}
+                    onKeyDown={(event) => onRowKeyDown(event, item.id)}
+                  >
+                    <span className="attention-popover__item-main">
+                      <span className="attention-popover__line">
+                        <span className="attention-popover__kind">{attentionKindLabel(item)}</span>
+                        <span className="attention-popover__identity">{identity}</span>
+                      </span>
+                      <span className="attention-popover__feature">
+                        <span className="attention-popover__owner">{owner}</span>
+                        {phase === null ? null : (
+                          <span className="attention-popover__phase">{phase}</span>
+                        )}
+                        {provenance === null ? null : (
+                          <span className="attention-popover__provenance">{provenance}</span>
+                        )}
+                        {isSubagentAttentionItem(item) ? <SubagentTag /> : null}
+                      </span>
+                    </span>
+                    <span id={ageId} className="attention-popover__waiting">
+                      {formatWaitingSince(item.waitingSince)}
+                    </span>
+                  </button>
+                  {expanded === item.id ? (
+                    <div onKeyDown={(event) => onDetailKeyDown(event, item.id)}>
+                      <AttentionDetail
+                        item={item}
+                        busy={busy === item.id}
+                        {...(stale ? { blockedReason: 'Refresh the inbox before answering.' } : {})}
+                        submit={(action, options) => submit(item.id, action, options)}
+                        onJump={(featureId, attentionId) => {
+                          setExpanded(null);
+                          setOpen(false);
+                          restorePriorFocus();
+                          onJump(featureId, attentionId);
+                        }}
+                        drafts={drafts}
+                        setDrafts={setDrafts}
+                      />
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
+        {recoveryWaiting && onOpenRecovery !== undefined ? (
+          <p className="attention-popover__recovery">
+            <span>Recovery work is waiting. It is not a request.</span>
+            <button
+              type="button"
+              className="attention-popover__recovery-link"
+              onClick={() => {
+                setOpen(false);
+                restorePriorFocus();
+                onOpenRecovery();
+              }}
+            >
+              Open Recovery
+            </button>
+          </p>
+        ) : null}
       </ToolbarPopover>
     </ToolbarPopoverAnchor>
   );
+}
+
+const FIRST_ROW = '\u0000first';
+const EMPTY_RESULT = '\u0000empty';
+
+function formatConfirmedAt(confirmedAt: number | null): string {
+  if (confirmedAt === null) return 'an earlier read';
+  return new Date(confirmedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 /**
@@ -501,7 +677,31 @@ function AutoModeSplitButton({
   );
 }
 
-export function AttentionDetail({
+interface AttentionDetailProps {
+  item: AttentionItem;
+  busy: boolean;
+  /** Why answering is unavailable right now; the controls stay visible, disabled. */
+  blockedReason?: string;
+  submit(action: AttentionAction, options?: AttentionSubmitOptions): void;
+  /** Jumps to the feature, optionally carrying the attention item id. */
+  onJump?: (featureId: string, attentionId?: string) => void;
+  drafts: AttentionDrafts;
+  setDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
+}
+
+export function AttentionDetail({ blockedReason, busy, ...props }: AttentionDetailProps) {
+  if (blockedReason === undefined) return <AttentionDetailBody busy={busy} {...props} />;
+  return (
+    <>
+      <p className="attention-detail__blocked" role="note">
+        {blockedReason}
+      </p>
+      <AttentionDetailBody busy {...props} />
+    </>
+  );
+}
+
+function AttentionDetailBody({
   item,
   busy,
   submit,
@@ -1001,45 +1201,8 @@ function AttentionJumpAction({
   );
 }
 
-function handleItemKeyDown(
-  event: ReactKeyboardEvent<HTMLButtonElement>,
-  id: string,
-  focusRelativeItem: (currentId: string, direction: 1 | -1) => void,
-): void {
-  if (event.key === 'ArrowDown') {
-    event.preventDefault();
-    focusRelativeItem(id, 1);
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault();
-    focusRelativeItem(id, -1);
-  }
-}
-
 function hasActiveModalDialog(): boolean {
   return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
-}
-
-function attentionKindLabel(item: AttentionItem): string {
-  switch (item.kind) {
-    case 'questions':
-      return 'Questions';
-    case 'help':
-      return item.waitingKind === 'question' ? 'Help request' : 'Agent waiting';
-    case 'permission':
-      return 'Permission';
-    case 'review':
-      return 'Review';
-    case 'recovery':
-      return 'Recovery';
-    // An error row is labeled by its class, the same word every other
-    // presence surface renders.
-    case 'error':
-      return ERROR_CLASS_LABELS[item.class];
-    default: {
-      const exhaustive: never = item;
-      return exhaustive;
-    }
-  }
 }
 
 function shortSessionId(id: string): string {

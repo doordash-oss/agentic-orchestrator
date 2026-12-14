@@ -327,6 +327,59 @@ describe('ConversationTranscript', () => {
     }
   });
 
+  it('restores a remembered step and a scrolled frame inside its row', () => {
+    const restore = installTranscriptLayout(isTranscript);
+    try {
+      const run: ConversationItem = {
+        kind: 'activity',
+        key: 'activity-20:0',
+        steps: [20, 21, 22].map((seq) => ({
+          key: `${String(seq)}:0`,
+          label: `Running step ${String(seq)}`,
+          kind: 'command' as const,
+        })),
+      };
+      const table: ConversationItem = {
+        kind: 'message',
+        key: 'message-23:0',
+        role: 'assistant',
+        text: '| a | b |\n| --- | --- |\n| 1 | 2 |',
+      };
+      const items = [...rows(1, 19), run, table, ...rows(24, 40)];
+      const disclosures = new Map([['activity-20:0', true]]);
+      render(
+        <ConversationTranscript
+          ariaLabel="Transcript"
+          idleLabel="Idle"
+          waiting={false}
+          items={items}
+          anchorPrepend
+          disclosures={disclosures}
+          onDisclosureChange={vi.fn()}
+          restore={{
+            token: 1,
+            mode: 'anchor',
+            key: 'activity-20:0',
+            offset: -40,
+            part: 'step:22:0',
+            partOffset: 6,
+            local: [{ key: 'message-23:0', index: 0, left: 120, top: 0 }],
+          }}
+        />,
+      );
+      const region = screen.getByRole('region', { name: 'Transcript' });
+      const step = region.querySelector('[data-anchor-part="step:22:0"]')!;
+      // The step itself lands where it was, not merely its row.
+      expect(viewportOffset(step)).toBe(6);
+      const frame = region.querySelector<HTMLElement>(
+        '[data-item-key="message-23:0"] [data-local-scroll]',
+      )!;
+      expect(frame.scrollLeft).toBe(120);
+    } finally {
+      restore();
+    }
+  });
+
   it('leaves the scroll position alone without prepend anchoring', () => {
     const restore = installTranscriptLayout(isTranscript);
     try {

@@ -56,6 +56,43 @@ describe('planReadingRestore', () => {
     });
   });
 
+  it('carries the step and the scrolled frames inside the row', () => {
+    const local = [{ key: 'message-550:0', index: 1, left: 240, top: 0 }];
+    const view = {
+      ...VIEW,
+      anchor: {
+        ...VIEW.anchor!,
+        key: 'message-550:0',
+        seq: 550,
+        part: 'block:3',
+        partOffset: -4,
+      },
+      local,
+    };
+    expect(planReadingRestore(view, context())).toEqual({
+      kind: 'anchor',
+      key: 'message-550:0',
+      offset: -20,
+      part: 'block:3',
+      partOffset: -4,
+      local,
+    });
+  });
+
+  it('follows a provisional reply or a re-keyed run to the row that now carries it', () => {
+    const view = {
+      ...VIEW,
+      anchor: { key: 'activity-552:0', seq: 552, live: false, offset: 12, part: 'step:553:0' },
+    };
+    const aliases = new Map([['activity-552:0', 'message-550:0']]);
+    expect(planReadingRestore(view, context({ aliases }))).toEqual({
+      kind: 'anchor',
+      key: 'message-550:0',
+      offset: 12,
+      part: 'step:553:0',
+    });
+  });
+
   it('pages back while the row is older than the loaded history, waiting on a page in flight', () => {
     expect(planReadingRestore(VIEW, context())).toEqual({ kind: 'page' });
     expect(planReadingRestore(VIEW, context({ earlierStatus: 'loading' }))).toEqual({

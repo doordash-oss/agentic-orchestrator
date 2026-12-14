@@ -49,6 +49,7 @@ limitations under the License.
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -86,7 +87,7 @@ import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { CreateFeatureForm } from './CreateFeatureForm';
 import { useCreationDrafts, useCreationDraftEntry } from './creationDrafts';
 import { FeatureCockpit } from './FeatureCockpit';
-import { NewConversationIcon } from '../components/icons';
+import { CloseIcon, NewConversationIcon } from '../components/icons';
 import { updateNoticePending } from '../components/UpdatePopover';
 import {
   emptyAttentionDrafts,
@@ -107,6 +108,16 @@ import { classifyLane } from './laneClassification';
 import { FeatureSidebar } from './sidebar/FeatureSidebar';
 import { buildSidebarModel } from './sidebar/sidebarGroups';
 import { ListStatus, type OpenCheck } from './sidebar/ListStatus';
+import {
+  DRAWER_MEDIA_QUERY,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  clampWidth,
+  dockBounds,
+  useViewportWidth,
+} from './sidebar/sidebarWidth';
+import { useModalDismiss } from '../components/useModalDismiss';
 import { RecoverySheet } from './RecoverySheet';
 import { SetupWizard } from '../components/wizard/SetupWizard';
 import { setupBannerIssue } from '../wizard/deriveWizardState';
@@ -288,11 +299,21 @@ export function WorkspaceShell({
   // null while the local shell prefs are being restored.
   const [sidebarPreviewWidth, setSidebarPreviewWidth] = useState<number | null>(null);
   const [shell, setShell] = useState<ShellPrefs | null>(null);
-  // A purely visual auto-collapse below ~700px: it never writes
-  // `shell.sidebarCollapsed` (only the toolbar button and ⌘⌃S do that), so
-  // widening back past the breakpoint restores whatever the user last chose
-  // explicitly instead of fighting a value this hook itself set.
-  const isNarrowForSidebar = useMediaQuery('(max-width: 700px)');
+  // Below 700 CSS px the list is a drawer, never docked. That is a fact of
+  // the window, not a preference: it never writes `shell.sidebarCollapsed`
+  // or `shell.sidebarWidth` (only deliberate toggles and resizes do), so
+  // widening back restores whatever the user last chose.
+  const isNarrowForSidebar = useMediaQuery(DRAWER_MEDIA_QUERY);
+  const viewportWidth = useViewportWidth();
+  const dock = isNarrowForSidebar ? null : dockBounds(viewportWidth);
+  // The drawer: a session-only, modal browse of the same list. It stays open
+  // across a widening until the user picks or dismisses.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const drawerMode = dock === null || drawerOpen;
+  const drawerModeRef = useRef(drawerMode);
+  drawerModeRef.current = drawerMode;
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const connection = useConnectionState();
   const runtimeReady = connection.status === 'ready';
   // Per-server scoping: the active-feature selection is keyed on the
@@ -813,11 +834,17 @@ export function WorkspaceShell({
   /**
    * The sidebar header's chrome-cluster toggle (the toolbar's leading zone
    * hosts it while collapsed): click-to-collapse/expand, persisted
-   * through the same settings IPC as the selection. The ⌘⌃S handler above
-   * calls this same function; the visual-only auto-collapse below ~700px is
-   * `effectiveSidebarCollapsed`, computed above the restore gate below.
+   * through the same settings IPC as the selection — or, without room to
+   * dock, the drawer's open/close, which is never persisted. The ⌘⌃S handler
+   * above calls this same function.
    */
   const toggleSidebar = useCallback(() => {
+    // Without room to dock, the toggle opens and closes the drawer and never
+    // touches the saved preference.
+    if (drawerModeRef.current) {
+      setDrawerOpen((open) => !open);
+      return;
+    }
     const base = shellStateRef.current ?? shell ?? defaultShellPrefs();
     persistPatch({ sidebarCollapsed: !base.sidebarCollapsed });
   }, [persistPatch, shell]);
@@ -846,6 +873,15 @@ export function WorkspaceShell({
   const listStateRef = useRef(list);
   listStateRef.current = list;
 
+  /** Hands the destination its own focus once it shows, as a step Back would. */
+  const scheduleDestinationFocus = useCallback(
+    (destination: Destination, serverKey: string = scopeKeyRef.current) => {
+      restoreTokenRef.current += 1;
+      pendingRestoreRef.current = { serverKey, destination, token: restoreTokenRef.current };
+    },
+    [],
+  );
+
   /**
    * A deliberate open from the list, a number, or Search. While the list is
    * out of date a feature opens only after a fresh read of that identity on
@@ -854,15 +890,20 @@ export function WorkspaceShell({
    */
   const openFromList = useCallback(
     (destination: Destination, onOpened?: () => void) => {
-      if (blockingModalOpen()) return;
+      // The drawer is the one modal a choice may come from (or sit beneath).
+      if (modalOpenBesidesDrawer()) return;
+      const opened = (): void => {
+        setDrawerOpen(false);
+        visit(destination);
+        onOpened?.();
+      };
       const token = ++openCheckTokenRef.current;
       const current = listStateRef.current;
       const serverKey = scopeKeyRef.current;
       const stale =
         current.phase === 'loaded' && current.serverKey === serverKey && current.stale !== null;
       if (destination.kind !== 'feature' || !stale) {
-        visit(destination);
-        onOpened?.();
+        opened();
         return;
       }
       const { featureId } = destination;
@@ -874,9 +915,8 @@ export function WorkspaceShell({
         (snapshot) => {
           if (!intended() || snapshot.id !== featureId) return;
           setOpenCheck(null);
-          if (blockingModalOpen()) return;
-          visit(destination);
-          onOpened?.();
+          if (modalOpenBesidesDrawer()) return;
+          opened();
         },
         (err: unknown) => {
           if (!intended()) return;
@@ -936,6 +976,8 @@ export function WorkspaceShell({
       ),
     [attentionItems, list, scopeKey],
   );
+  const sidebarModelRef = useRef(sidebarModel);
+  sidebarModelRef.current = sidebarModel;
   const loadRowDetail = useCallback(
     (featureId: string) => window.agentico.getFeature(featureId),
     [],
@@ -978,13 +1020,66 @@ export function WorkspaceShell({
 
   const closeAttentionPreview = useCallback(() => setAttentionPreviewRequest(null), []);
 
-  // A visual-only auto-collapse: never persisted, and an explicit user choice
-  // (persisted `true`) always wins over the breakpoint once one exists — see
-  // the module doc comment above `isNarrowForSidebar`. Computed here, ahead of
-  // the restore gate below, because the pushed summary carries what the user
-  // actually sees rather than only what is stored.
-  const effectiveSidebarCollapsed =
-    shell !== null && (shell.sidebarCollapsed || isNarrowForSidebar);
+  // The docked list is out of the layout in drawer mode (never persisted) or
+  // by the user's explicit choice — see the comment above
+  // `isNarrowForSidebar`. Computed here, ahead of the restore gate below,
+  // because the pushed summary carries what the user actually sees rather
+  // than only what is stored.
+  const effectiveSidebarCollapsed = shell !== null && (shell.sidebarCollapsed || drawerMode);
+  // What the list toggle shows: hidden only while neither docked nor drawn.
+  const listHidden = effectiveSidebarCollapsed && !drawerOpen;
+  /** The rendered selection, for effects declared ahead of the restore gate. */
+  const selectionRef = useRef<Selection>({ kind: 'supervisor' });
+
+  // The drawer is modal: Escape, the close control and the backdrop cancel
+  // browsing and hand focus back to whatever opened it (a draft keeps its
+  // range); commands beneath stay blocked while it is open.
+  useModalDismiss(drawerRef, closeDrawer, drawerOpen);
+  // Declared after the modal hook so it runs after its first-control focus:
+  // browsing starts at the current row, or its closed heading.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const drawer = drawerRef.current;
+    if (drawer === null) return;
+    const current = selectionRef.current;
+    const row =
+      current.kind === 'feature' ? sidebarModelRef.current.rows.get(current.featureId) : null;
+    const target =
+      (current.kind === 'supervisor'
+        ? document.getElementById('sidebar-supervisor')
+        : document.getElementById(`sidebar-row-${current.featureId}`)) ??
+      (row != null ? document.getElementById(`sidebar-group-${row.group}`) : null) ??
+      document.getElementById('sidebar-supervisor');
+    if (target !== null && drawer.contains(target)) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [drawerOpen]);
+
+  // Another server's list is another list: its highlight never carries over.
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [scopeKey]);
+
+  // When the docked list goes away with focus inside it (a deliberate hide,
+  // or the window narrowing into drawer mode), focus moves to the toggle that
+  // brings it back rather than falling to the document.
+  const sidebarNavRef = useRef<HTMLElement>(null);
+  const sidebarHadFocusRef = useRef(false);
+  const drawerWasOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    const drawerJustClosed = drawerWasOpenRef.current && !drawerOpen;
+    drawerWasOpenRef.current = drawerOpen;
+    if (!listHidden) return;
+    const hadFocus = sidebarHadFocusRef.current;
+    sidebarHadFocusRef.current = false;
+    // The drawer's own dismissal restores its invoker.
+    if (!hadFocus || drawerJustClosed) return;
+    const active = document.activeElement;
+    const nav = sidebarNavRef.current;
+    if (active !== null && active !== document.body && nav?.contains(active) !== true) return;
+    document.querySelector<HTMLElement>('.toolbar .toolbar__sidebar-toggle')?.focus();
+  }, [drawerOpen, listHidden]);
 
   /**
    * The coarse summary the native menu bar runs on. Recomputed only from the
@@ -1016,7 +1111,7 @@ export function WorkspaceShell({
     return {
       activeFeatureId,
       runtimeReady,
-      sidebarCollapsed: effectiveSidebarCollapsed,
+      sidebarCollapsed: listHidden,
       inspectorOpen: cockpitMatches ? cockpitUi.inspectorOpen : false,
       // The Supervisor page has nothing to inspect, so there is no toggle to offer.
       inspectorAvailable: activeFeatureId !== null,
@@ -1029,7 +1124,7 @@ export function WorkspaceShell({
     };
   }, [
     cockpitUi,
-    effectiveSidebarCollapsed,
+    listHidden,
     liveSelectedFeatureId,
     modalOpen,
     navigation,
@@ -1100,13 +1195,12 @@ export function WorkspaceShell({
       if (featureId !== undefined) {
         const destination: Destination = { kind: 'feature', featureId };
         const serverKey = scopeKey;
-        openFromList(destination, () => {
-          // A search result opens with its own focus, like a step Back would.
-          restoreTokenRef.current += 1;
-          pendingRestoreRef.current = { serverKey, destination, token: restoreTokenRef.current };
-        });
+        // A search result opens with its own focus, like a step Back would.
+        openFromList(destination, () => scheduleDestinationFocus(destination, serverKey));
       }
     } else if (routeRequest.event.target === 'switch-server') {
+      // The switcher lives outside the drawer: put the drawer away first.
+      setDrawerOpen(false);
       setSwitcherRoute({ id: routeRequest.id });
     } else if (routeRequest.event.target === 'feature-command') {
       // The route carries only the command's identity; the funnel resolves the
@@ -1291,6 +1385,7 @@ export function WorkspaceShell({
     activeFeatureId !== null
       ? { kind: 'feature', featureId: activeFeatureId }
       : { kind: 'supervisor' };
+  selectionRef.current = selection;
 
   const listLoaded = list.phase === 'loaded' && list.serverKey === scopeKey;
   const features = listLoaded ? list.features : [];
@@ -1369,80 +1464,153 @@ export function WorkspaceShell({
     />
   ) : null;
 
+  // The saved preference, fitted to the window: docked within the dock's
+  // bounds, drawn within the half-window cap (and the window itself, zoomed).
+  const preferredWidth = sidebarPreviewWidth ?? shell?.sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH;
+  const listWidth =
+    dock !== null && !drawerOpen
+      ? clampWidth(preferredWidth, dock)
+      : Math.max(
+          Math.min(200, viewportWidth - 48),
+          Math.min(preferredWidth, SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth / 2)),
+        );
+
+  /** The drawer's own pinned controls: Search and a named close. */
+  const drawerHeader = (
+    <div className="sidebar__chrome-controls sidebar__drawer-controls">
+      <button
+        type="button"
+        className="toolbar__palette-search"
+        aria-label="Search features"
+        {...focusTip('Search features')}
+        // A pointer keeps the highlighted row focused, so cancelling Search
+        // returns to it.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onOpenPalette}
+      >
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="16"
+          viewBox="0 0 18 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        >
+          <circle cx="8.25" cy="7.25" r="4.5" />
+          <line x1="11.75" y1="10.75" x2="15" y2="14" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="toolbar__sidebar-toggle sidebar__drawer-close"
+        aria-label="Close feature list"
+        {...focusTip('Close feature list')}
+        onClick={closeDrawer}
+      >
+        <CloseIcon aria-hidden="true" />
+      </button>
+    </div>
+  );
+
   return (
     <section
       className="workspace"
-      style={
-        {
-          '--sidebar-width': `${sidebarPreviewWidth ?? shell?.sidebarWidth ?? 260}px`,
-        } as CSSProperties
-      }
+      style={{ '--sidebar-width': `${listWidth}px` } as CSSProperties}
       aria-label="Workspace"
       data-sidebar-collapsed={effectiveSidebarCollapsed}
     >
-      <nav
-        id="feature-sidebar"
-        className="sidebar"
-        aria-label="Feature sidebar"
-        data-collapsed={effectiveSidebarCollapsed}
+      {drawerOpen ? (
+        <div className="sidebar-drawer__backdrop" aria-hidden="true" onClick={closeDrawer} />
+      ) : null}
+      <div
+        ref={drawerRef}
+        id={DRAWER_ID}
+        className="sidebar-frame"
+        data-drawer={drawerOpen}
+        {...(drawerOpen
+          ? { role: 'dialog', 'aria-modal': true, 'aria-label': 'Feature list' }
+          : {})}
       >
-        <div className="sidebar__header">{effectiveSidebarCollapsed ? null : chromeControls}</div>
-        <FeatureSidebar
-          serverKey={scopeKey}
-          model={sidebarModel}
-          loaded={listLoaded}
-          selection={selection}
-          revealToken={revealToken}
-          stale={listLoaded && list.stale !== null}
-          onActivate={(destination) => {
-            // Explicit activation commits the scan where it stands.
-            navigation.endScan(scopeKey);
-            openFromList(destination);
+        <nav
+          ref={sidebarNavRef}
+          id="feature-sidebar"
+          className="sidebar"
+          aria-label="Feature sidebar"
+          data-collapsed={listHidden}
+          onFocus={() => {
+            sidebarHadFocusRef.current = true;
           }}
-          onPreview={(destination) => {
-            if (blockingModalOpen()) return;
-            previewDestination(destination);
-          }}
-          onEndScan={() => navigation.endScan(scopeKey)}
-          loadDetail={loadRowDetail}
-        />
-        {/* The list's own state stays local to navigation: the Supervisor
-         * page and the open feature stay usable beside it. */}
-        <ListStatus
-          failure={list.phase === 'error' ? list.error : null}
-          stale={listLoaded ? list.stale : null}
-          incomplete={listLoaded && list.incomplete}
-          check={openCheck}
-          onRetry={loadList}
-        />
-        <div className="sidebar__footer" data-tone={runtimeTone}>
-          {/* The runtime pill is the server control while connected; every
-           * non-ready state keeps the passive pill. */}
-          {!effectiveSidebarCollapsed && serverSwitcher !== null ? (
-            serverSwitcher
-          ) : (
-            <span className="sidebar__runtime" role="status">
-              <span aria-hidden="true">●</span> {runtimeLabel}
-            </span>
-          )}
-          {/* Indicator only, never a target: the toolbar button stays the one
-           * way into the update popover, and the footer keeps exactly one
-           * interactive element. */}
-          {updatePending ? (
-            <span className="sidebar__update-dot" role="img" aria-label="Update available" />
-          ) : null}
-        </div>
-        {!effectiveSidebarCollapsed && (
-          <SidebarResizeHandle
-            width={shell?.sidebarWidth ?? 260}
-            onPreview={setSidebarPreviewWidth}
-            onCommit={(sidebarWidth) => {
-              setSidebarPreviewWidth(null);
-              persistPatch({ sidebarWidth });
+        >
+          <div className="sidebar__header">
+            {drawerOpen ? drawerHeader : effectiveSidebarCollapsed ? null : chromeControls}
+          </div>
+          <FeatureSidebar
+            serverKey={scopeKey}
+            model={sidebarModel}
+            loaded={listLoaded}
+            selection={selection}
+            revealToken={revealToken}
+            stale={listLoaded && list.stale !== null}
+            onActivate={(destination) => {
+              // Explicit activation commits the scan where it stands.
+              navigation.endScan(scopeKey);
+              // From the drawer the destination takes focus as the drawer goes.
+              openFromList(
+                destination,
+                drawerOpen ? () => scheduleDestinationFocus(destination) : undefined,
+              );
             }}
+            onPreview={(destination) => {
+              if (blockingModalOpen()) return;
+              previewDestination(destination);
+            }}
+            onEndScan={() => navigation.endScan(scopeKey)}
+            loadDetail={loadRowDetail}
+            browsing={drawerOpen}
+            hidden={listHidden}
           />
-        )}
-      </nav>
+          {/* The list's own state stays local to navigation: the Supervisor
+           * page and the open feature stay usable beside it. */}
+          <ListStatus
+            failure={list.phase === 'error' ? list.error : null}
+            stale={listLoaded ? list.stale : null}
+            incomplete={listLoaded && list.incomplete}
+            check={openCheck}
+            onRetry={loadList}
+          />
+          <div className="sidebar__footer" data-tone={runtimeTone}>
+            {/* The runtime pill is the server control while connected; every
+             * non-ready state keeps the passive pill. */}
+            {!effectiveSidebarCollapsed && serverSwitcher !== null ? (
+              serverSwitcher
+            ) : (
+              <span className="sidebar__runtime" role="status">
+                <span aria-hidden="true">●</span> {runtimeLabel}
+              </span>
+            )}
+            {/* Indicator only, never a target: the toolbar button stays the one
+             * way into the update popover, and the footer keeps exactly one
+             * interactive element. */}
+            {updatePending ? (
+              <span className="sidebar__update-dot" role="img" aria-label="Update available" />
+            ) : null}
+          </div>
+          {!effectiveSidebarCollapsed && dock !== null && (
+            <SidebarResizeHandle
+              width={clampWidth(shell?.sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH, dock)}
+              minimum={SIDEBAR_MIN_WIDTH}
+              maximum={dock.max}
+              onPreview={setSidebarPreviewWidth}
+              onCommit={(sidebarWidth) => {
+                setSidebarPreviewWidth(null);
+                persistPatch({ sidebarWidth });
+              }}
+            />
+          )}
+        </nav>
+      </div>
 
       <div className="content-column">
         <Toolbar
@@ -1641,3 +1809,12 @@ function repoBranchSubline(feature: FeatureSnapshot | undefined): string | undef
 }
 
 export { supervisorRowView } from './sidebar/SupervisorRow';
+
+/** The drawer's element id: the one modal a list choice may come from. */
+const DRAWER_ID = 'feature-drawer';
+
+function modalOpenBesidesDrawer(): boolean {
+  return Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).some(
+    (element) => element.id !== DRAWER_ID,
+  );
+}

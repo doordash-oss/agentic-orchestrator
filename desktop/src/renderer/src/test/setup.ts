@@ -52,7 +52,7 @@ export function dispatchMediaChange(query: string, matches: boolean): void {
   if (query.includes('max-width: 900px')) {
     matchMediaState.narrowCockpit = matches;
   }
-  if (query.includes('max-width: 700px')) {
+  if (query.includes('max-width: 699.98px')) {
     matchMediaState.narrowShell = matches;
   }
   for (const listener of listeners.get(query) ?? []) {
@@ -64,7 +64,7 @@ function matchesFor(query: string): boolean {
   if (query.includes('prefers-color-scheme: dark')) return matchMediaState.darkScheme;
   if (query.includes('prefers-reduced-motion')) return matchMediaState.reducedMotion;
   if (query.includes('max-width: 900px')) return matchMediaState.narrowCockpit;
-  if (query.includes('max-width: 700px')) return matchMediaState.narrowShell;
+  if (query.includes('max-width: 699.98px')) return matchMediaState.narrowShell;
   return false;
 }
 

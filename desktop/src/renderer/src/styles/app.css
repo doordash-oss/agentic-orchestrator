@@ -4310,7 +4310,8 @@ body {
   min-height: 0;
   flex: 1;
   display: grid;
-  grid-template-columns: min(var(--sidebar-width, 260px), 50vw) minmax(0, 1fr);
+  /* The shell fits the saved width to the window (sidebarWidth.ts). */
+  grid-template-columns: var(--sidebar-width, 260px) minmax(0, 1fr);
   background: var(--content);
 }
 
@@ -4335,6 +4336,66 @@ body {
 
 .sidebar[data-collapsed='true'] {
   display: none;
+}
+
+/* The list's frame: invisible to layout while the list docks, the modal
+ * drawer once there is no room to dock (below 700 px) or the toggle drew it.
+ * It slides over the work from the leading edge at the saved width within
+ * the half-window cap, under a scrim that dismisses it. */
+.sidebar-frame {
+  display: contents;
+}
+
+.sidebar-frame[data-drawer='true'] {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 70;
+  display: flex;
+  width: var(--sidebar-width, 260px);
+  max-width: calc(100vw - 48px);
+  box-shadow: var(--shadow);
+  animation: sidebar-drawer-in 160ms ease-out;
+}
+
+.sidebar-frame[data-drawer='true'] > .sidebar {
+  flex: 1;
+  width: 100%;
+}
+
+.sidebar-drawer__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 69;
+  background: var(--color-scrim);
+}
+
+/* The drawer's own Search and close sit where the docked list keeps its
+ * chrome cluster; close holds the trailing edge. */
+.sidebar__drawer-controls {
+  flex: 1;
+}
+
+.sidebar__drawer-close {
+  margin-inline-start: auto;
+}
+
+@keyframes sidebar-drawer-in {
+  from {
+    transform: translateX(-16px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-frame[data-drawer='true'] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .sidebar-frame[data-drawer='true'] {
+    border-inline-end: 1px solid CanvasText;
+  }
 }
 
 /* A drag strip the same height as the toolbar, so the top of the window —

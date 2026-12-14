@@ -2006,12 +2006,12 @@ describe('WorkspaceShell auto-collapse at narrow viewports', () => {
     mock.api.updateSettings.mockClear();
 
     matchMediaState.narrowShell = true;
-    dispatchMediaChange('(max-width: 700px)', true);
+    dispatchMediaChange('(max-width: 699.98px)', true);
     await waitFor(() => expectSidebarCollapsed(true));
     expect(mock.api.updateSettings).not.toHaveBeenCalled();
 
     matchMediaState.narrowShell = false;
-    dispatchMediaChange('(max-width: 700px)', false);
+    dispatchMediaChange('(max-width: 699.98px)', false);
     await waitFor(() => expectSidebarCollapsed(false));
     expect(mock.api.updateSettings).not.toHaveBeenCalled();
   });
@@ -2029,7 +2029,162 @@ describe('WorkspaceShell auto-collapse at narrow viewports', () => {
     expectSidebarCollapsed(true);
 
     matchMediaState.narrowShell = false;
-    dispatchMediaChange('(max-width: 700px)', false);
+    dispatchMediaChange('(max-width: 699.98px)', false);
+    expectSidebarCollapsed(true);
+  });
+});
+
+describe('WorkspaceShell list drawer and dock width', () => {
+  const originalWidth = window.innerWidth;
+
+  function setViewport(width: number): void {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: width,
+    });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+  }
+
+  function narrow(on: boolean): void {
+    matchMediaState.narrowShell = on;
+    act(() => dispatchMediaChange('(max-width: 699.98px)', on));
+  }
+
+  afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: originalWidth,
+    });
+    matchMediaState.narrowShell = false;
+  });
+
+  function drawerFixture(shell: Record<string, unknown> = {}) {
+    const features = ['Alpha', 'Bravo', 'Charlie'].map((name, index) =>
+      featureSnapshot({ id: `drawer-${index}`, name, status: 'Created' }),
+    );
+    const mock = installAgenticoMock({
+      settings: {
+        ...defaultSettings(),
+        shell: { featureByServer: {}, sidebarCollapsed: false, ...shell },
+      },
+      features: features.map(summaryOf),
+    });
+    mock.api.getFeature.mockImplementation((featureId: string) =>
+      Promise.resolve(features.find((feature) => feature.id === featureId) ?? features[0]!),
+    );
+    return { mock, features };
+  }
+
+  it('fits a 350 px preference to a 700 px window as 300 px, then restores it on widening', async () => {
+    const { mock } = drawerFixture({ sidebarWidth: 350 });
+    setViewport(700);
+    const { container } = render(<WorkspaceShell />);
+    await screen.findByRole('option', { name: 'Supervisor' });
+    const workspace = container.querySelector<HTMLElement>('.workspace')!;
+    expect(workspace.style.getPropertyValue('--sidebar-width')).toBe('300px');
+    const separator = screen.getByRole('separator', { name: 'Resize sidebar' });
+    expect(separator).toHaveAttribute('aria-valuemax', '300');
+    expect(separator).toHaveAttribute('aria-valuenow', '300');
+
+    setViewport(1080);
+    expect(workspace.style.getPropertyValue('--sidebar-width')).toBe('350px');
+    expect(screen.getByRole('separator', { name: 'Resize sidebar' })).toHaveAttribute(
+      'aria-valuemax',
+      '520',
+    );
+    // Only deliberate resizes write the preference.
+    expect(mock.api.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it('opens the drawer from the toggle below 700 px and browses without opening anything', async () => {
+    const { mock } = drawerFixture();
+    narrow(true);
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await screen.findByRole('option', { name: 'Supervisor', hidden: true });
+    const toggle = screen.getByRole('button', { name: 'Show sidebar' });
+    mock.api.updateSettings.mockClear();
+
+    await user.click(toggle);
+    const drawer = screen.getByRole('dialog', { name: 'Feature list' });
+    // Browsing starts at the current destination.
+    const supervisor = within(drawer).getByRole('option', { name: 'Supervisor' });
+    await waitFor(() => expect(supervisor).toHaveFocus());
+
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(within(drawer).getByRole('option', { name: 'Bravo' })).toHaveFocus();
+    // A provisional highlight: no pane opened, no selection written, no history.
+    expect(supervisor).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('region', { name: /^Feature / })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back' })).toHaveAttribute(
+      'title',
+      'Nothing to go back to',
+    );
+
+    // Innermost first: the highlighted row's details, then the drawer.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Feature list' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Feature list' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Show sidebar' })).toHaveFocus());
+    expect(mock.api.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it('opens the activated row once and closes the drawer', async () => {
+    const { mock } = drawerFixture();
+    narrow(true);
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await user.click(await screen.findByRole('button', { name: 'Show sidebar' }));
+    const drawer = screen.getByRole('dialog', { name: 'Feature list' });
+    await waitFor(() =>
+      expect(within(drawer).getByRole('option', { name: 'Supervisor' })).toHaveFocus(),
+    );
+    await user.keyboard('{ArrowDown}{Enter}');
+
+    expect(screen.queryByRole('dialog', { name: 'Feature list' })).toBeNull();
+    expect(await screen.findByRole('region', { name: 'Feature Alpha' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toHaveAttribute(
+      'title',
+      'Back to Supervisor',
+    );
+    // One visit: the selection is written once.
+    await waitFor(() =>
+      expect(JSON.stringify(mock.api.updateSettings.mock.calls)).toContain('drawer-0'),
+    );
+  });
+
+  it('keeps the drawer through a widening until dismissed, then docks per the preference', async () => {
+    drawerFixture();
+    narrow(true);
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    await user.click(await screen.findByRole('button', { name: 'Show sidebar' }));
+    expect(screen.getByRole('dialog', { name: 'Feature list' })).toBeInTheDocument();
+
+    narrow(false);
+    expect(screen.getByRole('dialog', { name: 'Feature list' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Close feature list' }));
+    expect(screen.queryByRole('dialog', { name: 'Feature list' })).toBeNull();
+    expectSidebarCollapsed(false);
+  });
+
+  it('hands focus to the toggle when the docked list hides with focus inside it', async () => {
+    drawerFixture();
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    const row = await screen.findByRole('option', { name: 'Supervisor' });
+    row.focus();
+    narrow(true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Show sidebar' })).toHaveFocus());
+    narrow(false);
+    await user.click(screen.getByRole('button', { name: 'Hide sidebar' }));
     expectSidebarCollapsed(true);
   });
 });
@@ -2511,7 +2666,7 @@ describe('WorkspaceShell routed server switcher', () => {
     // Crossing into the narrow layout remounts the control in the toolbar;
     // the consumed route must not replay there.
     matchMediaState.narrowShell = true;
-    dispatchMediaChange('(max-width: 700px)', true);
+    dispatchMediaChange('(max-width: 699.98px)', true);
     await waitFor(() => expectSidebarCollapsed(true));
     const sidebar = screen.getByRole('navigation', { name: 'Feature sidebar' });
     expect(within(sidebar).queryByRole('button', { name: 'alpha — switch server' })).toBeNull();

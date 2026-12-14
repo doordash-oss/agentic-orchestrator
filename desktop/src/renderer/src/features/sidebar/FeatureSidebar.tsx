@@ -93,6 +93,14 @@ export interface FeatureSidebarProps {
    * opening waits for a fresh check (the owner's onActivate does it).
    */
   stale?: boolean;
+  /**
+   * The drawer's provisional browsing: arrows, Home and End move a highlight
+   * only — nothing opens, no read state changes, history is untouched — until
+   * Enter, Space or a click activates a destination.
+   */
+  browsing?: boolean;
+  /** The list is out of view (hidden dock): row details close. */
+  hidden?: boolean;
 }
 
 export function FeatureSidebar({
@@ -106,6 +114,8 @@ export function FeatureSidebar({
   onEndScan,
   loadDetail,
   stale = false,
+  browsing = false,
+  hidden = false,
 }: FeatureSidebarProps) {
   const disclosure = useSidebarDisclosure();
   const listRef = useRef<HTMLDivElement>(null);
@@ -154,6 +164,10 @@ export function FeatureSidebar({
   }, []);
 
   useEffect(() => closeDetails, [closeDetails]);
+  // A displaced popover is dismissed, never reopened where it no longer fits.
+  useEffect(() => {
+    if (hidden) closeDetails();
+  }, [closeDetails, hidden]);
 
   const hoverRow = (featureId: string, anchor: HTMLElement): void => {
     if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
@@ -299,7 +313,8 @@ export function FeatureSidebar({
     focusedKeyRef.current = next.dataset['key'] ?? null;
     next.focus();
     // An out-of-date list only moves focus: scanning never checks or opens.
-    if (stale) return;
+    // The drawer's highlight is provisional in the same way.
+    if (stale || browsing) return;
     const destination = destinationOf(next.dataset['key'] ?? '');
     if (destination !== null) onPreview(destination);
   };

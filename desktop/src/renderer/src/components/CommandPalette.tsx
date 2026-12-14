@@ -95,7 +95,16 @@ export function CommandPalette({
   const close = useCallback(() => {
     setOpen(false);
     setQuery('');
-    requestAnimationFrame(() => returnFocus.current?.focus());
+    // Return focus to the opener only if nothing claimed it meanwhile: a
+    // routed command that focuses its own control (Switch Server…) keeps it.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const unclaimed =
+        active === null ||
+        active === document.body ||
+        (dialogRef.current?.contains(active) ?? false);
+      if (unclaimed) returnFocus.current?.focus();
+    });
   }, []);
 
   const openPalette = useCallback(() => {

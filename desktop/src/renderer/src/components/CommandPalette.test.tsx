@@ -397,6 +397,59 @@ describe('CommandPalette global entries', () => {
     expect(onRoute).toHaveBeenCalledWith({ target: 'new-feature' });
   });
 
+  it('leaves focus where a routed command put it instead of returning it to the opener', async () => {
+    installAgenticoMock({
+      settings: { ...defaultSettings(), shell: { featureByServer: {}, sidebarCollapsed: false } },
+    });
+    // Switch Server… focuses the switcher control; closing the palette must
+    // not hand focus back to the composer it was opened from.
+    const onRoute = vi.fn(() => document.getElementById('switcher')?.focus());
+    render(
+      <>
+        <textarea aria-label="Composer" />
+        <button id="switcher" type="button">
+          beta — switch server
+        </button>
+      </>,
+    );
+    screen.getByRole('textbox', { name: 'Composer' }).focus();
+    render(
+      <CommandPalette
+        ready
+        routeRequest={{ id: 1, event: { target: 'palette' } }}
+        onRoute={onRoute}
+      />,
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    await userEvent.click(within(dialog).getByRole('option', { name: /^Switch Server/ }));
+    expect(onRoute).toHaveBeenCalledWith({ target: 'switch-server' });
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    expect(screen.getByRole('button', { name: 'beta — switch server' })).toHaveFocus();
+  });
+
+  it('returns focus to the opener when the palette closes without a command moving it', async () => {
+    installAgenticoMock({
+      settings: { ...defaultSettings(), shell: { featureByServer: {}, sidebarCollapsed: false } },
+    });
+    render(<textarea aria-label="Composer" />);
+    const opener = screen.getByRole('textbox', { name: 'Composer' });
+    opener.focus();
+    render(
+      <CommandPalette
+        ready
+        routeRequest={{ id: 1, event: { target: 'palette' } }}
+        onRoute={() => undefined}
+      />,
+    );
+    await screen.findByRole('dialog', { name: 'Command palette' });
+    await waitFor(() =>
+      expect(screen.getByLabelText('Search features and commands')).toHaveFocus(),
+    );
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it('lists New conversation under the assistant group and routes its target', async () => {
     installAgenticoMock({
       settings: { ...defaultSettings(), shell: { featureByServer: {}, sidebarCollapsed: false } },

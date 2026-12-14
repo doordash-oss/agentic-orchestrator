@@ -38,7 +38,8 @@ limitations under the License.
  * while the request is still the latest one.
  */
 import { createContext, useCallback, useContext, useRef, useSyncExternalStore } from 'react';
-import type { SessionHandoff } from '../../../shared/ipc';
+import { SESSION_VIEW_SLOT_SCHEMAS } from '../../../shared/ipc';
+import type { SessionHandoff, SessionViewSlot } from '../../../shared/ipc';
 
 export type Destination = { kind: 'supervisor' } | { kind: 'feature'; featureId: string };
 
@@ -46,7 +47,15 @@ export type Destination = { kind: 'supervisor' } | { kind: 'feature'; featureId:
 export type SessionHandoffServer = SessionHandoff['servers'][number];
 
 /** The remembered-view slot holding a destination's last pane focus. */
-export const PANE_FOCUS_VIEW_SLOT = 'pane-focus';
+export const PANE_FOCUS_VIEW_SLOT: SessionViewSlot = 'paneFocus';
+
+const HANDOFF_SLOTS = Object.keys(SESSION_VIEW_SLOT_SCHEMAS) as SessionViewSlot[];
+
+/** The slot's value when it is a valid handoff value for that slot, else undefined. */
+function handoffSlotValue(slot: SessionViewSlot, value: unknown): unknown {
+  const parsed = SESSION_VIEW_SLOT_SCHEMAS[slot].safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
 
 export const SUPERVISOR_DESTINATION: Destination = Object.freeze({ kind: 'supervisor' });
 
@@ -301,8 +310,9 @@ export class SessionNavigation {
 
   /**
    * The text-free state a reload or recreated window resumes: each server's
-   * history and position, and the pane-focus position of each remembered
-   * destination still in that history. An open scan is committed as it
+   * history and position, and the registered view slots (see
+   * SESSION_VIEW_SLOT_SCHEMAS) of each remembered destination still in that
+   * history. An open scan is committed as it
    * stands.
    */
   exportHandoff(): SessionHandoffServer[] {
@@ -314,13 +324,17 @@ export class SessionNavigation {
         if (record.serverKey !== serverKey || !keys.has(destinationKey(record.destination))) {
           continue;
         }
-        const paneFocus = record.slots.get(PANE_FOCUS_VIEW_SLOT);
-        if (paneFocus !== undefined) {
-          views.push({
-            destination: record.destination,
-            paneFocus: paneFocus as SessionHandoffServer['views'][number]['paneFocus'],
-          });
+        const view: SessionHandoffServer['views'][number] = { destination: record.destination };
+        let any = false;
+        for (const slot of HANDOFF_SLOTS) {
+          // An invalid or oversized slot is left behind rather than failing
+          // the whole handoff.
+          const value = handoffSlotValue(slot, record.slots.get(slot));
+          if (value === undefined) continue;
+          (view as Record<string, unknown>)[slot] = value;
+          any = true;
         }
+        if (any) views.push(view);
       }
       servers.push({ serverKey, entries: [...history.entries], index: history.index, views });
     }
@@ -343,7 +357,11 @@ export class SessionNavigation {
       if (entries.length === 0) continue;
       this.histories.set(server.serverKey, { entries, index });
       for (const view of server.views) {
-        this.rememberView(server.serverKey, view.destination, PANE_FOCUS_VIEW_SLOT, view.paneFocus);
+        for (const slot of HANDOFF_SLOTS) {
+          const value = handoffSlotValue(slot, (view as Record<string, unknown>)[slot]);
+          if (value !== undefined)
+            this.rememberView(server.serverKey, view.destination, slot, value);
+        }
       }
     }
     this.changed();

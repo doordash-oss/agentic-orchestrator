@@ -3791,19 +3791,34 @@ const PaneFocusSnapshotSchema = z.strictObject({
 /** Session history bound per server; mirrors the renderer's MAX_SESSION_HISTORY. */
 export const SESSION_HISTORY_LIMIT = 50;
 
+/**
+ * The remembered-view slots a reload hands off, one typed, bounded,
+ * text-free schema per slot. A surface that remembers part of a destination's
+ * view registers its slot here; the renderer's navigation store hands off
+ * exactly these keys and drops a value that does not validate. Slots never
+ * carry transcript pages, draft text or other content — only identities and
+ * positions.
+ */
+export const SESSION_VIEW_SLOT_SCHEMAS = {
+  paneFocus: PaneFocusSnapshotSchema,
+} as const;
+export type SessionViewSlot = keyof typeof SESSION_VIEW_SLOT_SCHEMAS;
+
+const SessionViewSchema = z.strictObject({
+  destination: SessionDestinationSchema,
+  ...(Object.fromEntries(
+    Object.entries(SESSION_VIEW_SLOT_SCHEMAS).map(([slot, schema]) => [slot, schema.optional()]),
+  ) as {
+    [Slot in SessionViewSlot]: z.ZodOptional<(typeof SESSION_VIEW_SLOT_SCHEMAS)[Slot]>;
+  }),
+});
+
 const SessionServerHistorySchema = z
   .strictObject({
     serverKey: z.string().min(1).max(200),
     entries: z.array(SessionDestinationSchema).min(1).max(SESSION_HISTORY_LIMIT),
     index: z.number().int().nonnegative(),
-    views: z
-      .array(
-        z.strictObject({
-          destination: SessionDestinationSchema,
-          paneFocus: PaneFocusSnapshotSchema,
-        }),
-      )
-      .max(SESSION_HISTORY_LIMIT * 2),
+    views: z.array(SessionViewSchema).max(SESSION_HISTORY_LIMIT * 2),
   })
   .refine((history) => history.index < history.entries.length, {
     message: 'index must point at an entry',

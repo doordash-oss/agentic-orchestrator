@@ -135,6 +135,65 @@ export default function App() {
   if (sessionNavigation.current === null) {
     sessionNavigation.current = new SessionNavigation();
   }
+  /**
+   * A reload or a recreated window resumes the session the main process holds
+   * for it. The workspace waits for that read, so no default seed can land
+   * first; a failed read starts this load fresh. Every later change is handed
+   * back with this load's generation, which outranks any older window's.
+   */
+  const [sessionRestored, setSessionRestored] = useState(false);
+  const handoffGeneration = useRef(0);
+  useEffect(() => {
+    let alive = true;
+    const navigation = sessionNavigation.current!;
+    void window.agentico
+      .getSessionHandoff()
+      .then(({ handoff }) => {
+        if (!alive) return;
+        handoffGeneration.current = (handoff?.generation ?? 0) + 1;
+        if (handoff !== null) navigation.importHandoff(handoff.servers);
+      })
+      .catch(() => {
+        handoffGeneration.current = 1;
+      })
+      .finally(() => {
+        if (alive) setSessionRestored(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!sessionRestored) return;
+    const navigation = sessionNavigation.current!;
+    let scheduled = false;
+    const push = (): void => {
+      scheduled = false;
+      void window.agentico
+        .replaceSessionHandoff({
+          generation: handoffGeneration.current,
+          servers: navigation.exportHandoff(),
+        })
+        .catch(() => {
+          // Losing the handoff only costs resuming position after a reload.
+        });
+    };
+    // Coalesced per task: a burst of keystrokes or a scan is one message.
+    const schedule = (): void => {
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(push);
+    };
+    const unsubscribe = navigation.subscribe(schedule);
+    const unsubscribeViews = navigation.subscribeViews(schedule);
+    // A reload tears the page down without another task: hand off now.
+    window.addEventListener('pagehide', push);
+    return () => {
+      unsubscribe();
+      unsubscribeViews();
+      window.removeEventListener('pagehide', push);
+    };
+  }, [sessionRestored]);
 
   /**
    * Settings lives in its own window, so a settings route is an ask to the
@@ -261,7 +320,7 @@ export default function App() {
               serverKey={runtimeReady ? (serverKey ?? DEFAULT_RUNTIME_ID) : null}
             >
               <div className="app-frame">
-                {runtimeReady ? (
+                {runtimeReady && sessionRestored ? (
                   <ReadinessGate
                     key={serverKey}
                     attentionItems={attentionItems}

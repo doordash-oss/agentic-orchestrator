@@ -77,6 +77,7 @@ import { ServerUpdateService } from './serverUpdates';
 import { UploadService } from './uploads';
 import { randomUUID } from 'node:crypto';
 import { registerIpcHandlers, type IpcServices } from './ipcHandlers';
+import { SessionHandoffStore } from './sessionHandoff';
 import {
   installSecurityPolicies,
   mainWindowWebPreferences,
@@ -1481,6 +1482,14 @@ if (!hasSingleInstanceLock) {
       void quitCoordinator.requestQuitDecision();
     });
 
+    // The main window's session history and view positions, handed across
+    // reloads and window recreation; in memory only, main window only.
+    const sessionHandoff = new SessionHandoffStore({
+      isMainWindowSender: (senderId) => {
+        const main = windows.peek('main');
+        return main !== null && !main.isDestroyed() && main.webContents.id === senderId;
+      },
+    });
     const services: IpcServices = {
       getConnectionStatus: () => gateway.getState(),
       retryConnection,
@@ -1689,6 +1698,8 @@ if (!hasSingleInstanceLock) {
         }
         return { accepted: true };
       },
+      getSessionHandoff: (senderId) => sessionHandoff.read(senderId),
+      replaceSessionHandoff: (senderId, handoff) => sessionHandoff.replace(senderId, handoff),
     };
     registerIpcHandlers(ipcMain, trusted, services);
 

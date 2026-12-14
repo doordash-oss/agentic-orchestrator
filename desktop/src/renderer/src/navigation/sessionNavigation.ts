@@ -38,8 +38,15 @@ limitations under the License.
  * while the request is still the latest one.
  */
 import { createContext, useCallback, useContext, useRef, useSyncExternalStore } from 'react';
+import type { SessionHandoff } from '../../../shared/ipc';
 
 export type Destination = { kind: 'supervisor' } | { kind: 'feature'; featureId: string };
+
+/** One server's slice of the main-process session handoff. */
+export type SessionHandoffServer = SessionHandoff['servers'][number];
+
+/** The remembered-view slot holding a destination's last pane focus. */
+export const PANE_FOCUS_VIEW_SLOT = 'pane-focus';
 
 export const SUPERVISOR_DESTINATION: Destination = Object.freeze({ kind: 'supervisor' });
 
@@ -102,7 +109,11 @@ export class SessionNavigation {
    */
   private readonly scans = new Map<string, ServerHistory>();
   /** The latest usable view of each destination, keyed by server and destination. */
-  private readonly views = new Map<string, Map<string, unknown>>();
+  private readonly views = new Map<
+    string,
+    { serverKey: string; destination: Destination; slots: Map<string, unknown> }
+  >();
+  private readonly viewListeners = new Set<() => void>();
   private readonly claimedRoutes = new WeakSet<object>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
@@ -262,21 +273,80 @@ export class SessionNavigation {
   /** Records the latest usable view of one part (`slot`) of a destination. */
   rememberView(serverKey: string, destination: Destination, slot: string, view: unknown): void {
     const key = `${serverKey}\u0000${destinationKey(destination)}`;
-    let slots = this.views.get(key);
-    if (slots === undefined) {
-      slots = new Map();
-      this.views.set(key, slots);
+    let record = this.views.get(key);
+    if (record === undefined) {
+      record = { serverKey, destination, slots: new Map() };
+      this.views.set(key, record);
     }
-    slots.set(slot, view);
+    record.slots.set(slot, view);
+    for (const listener of this.viewListeners) listener();
   }
 
   recallView(serverKey: string, destination: Destination, slot: string): unknown {
-    return this.views.get(`${serverKey}\u0000${destinationKey(destination)}`)?.get(slot);
+    return this.views.get(`${serverKey}\u0000${destinationKey(destination)}`)?.slots.get(slot);
   }
 
   /** Forgets every remembered view of a destination; true when one existed. */
   forgetViews(serverKey: string, destination: Destination): boolean {
     return this.views.delete(`${serverKey}\u0000${destinationKey(destination)}`);
+  }
+
+  /** Notified whenever a remembered view changes (positions, not history). */
+  subscribeViews(listener: () => void): () => void {
+    this.viewListeners.add(listener);
+    return () => {
+      this.viewListeners.delete(listener);
+    };
+  }
+
+  /**
+   * The text-free state a reload or recreated window resumes: each server's
+   * history and position, and the pane-focus position of each remembered
+   * destination still in that history. An open scan is committed as it
+   * stands.
+   */
+  exportHandoff(): SessionHandoffServer[] {
+    const servers: SessionHandoffServer[] = [];
+    for (const [serverKey, history] of this.histories) {
+      const keys = new Set(history.entries.map(destinationKey));
+      const views: SessionHandoffServer['views'] = [];
+      for (const record of this.views.values()) {
+        if (record.serverKey !== serverKey || !keys.has(destinationKey(record.destination))) {
+          continue;
+        }
+        const paneFocus = record.slots.get(PANE_FOCUS_VIEW_SLOT);
+        if (paneFocus !== undefined) {
+          views.push({
+            destination: record.destination,
+            paneFocus: paneFocus as SessionHandoffServer['views'][number]['paneFocus'],
+          });
+        }
+      }
+      servers.push({ serverKey, entries: [...history.entries], index: history.index, views });
+    }
+    return servers;
+  }
+
+  /**
+   * Resumes a handed-off session before anything seeds: every server's
+   * history, position and remembered positions. Servers already visited in
+   * this renderer keep their own state.
+   */
+  importHandoff(servers: readonly SessionHandoffServer[]): void {
+    for (const server of servers) {
+      if (this.histories.has(server.serverKey)) continue;
+      const entries = server.entries.slice(-MAX_SESSION_HISTORY);
+      const index = Math.min(
+        Math.max(0, server.index - (server.entries.length - entries.length)),
+        entries.length - 1,
+      );
+      if (entries.length === 0) continue;
+      this.histories.set(server.serverKey, { entries, index });
+      for (const view of server.views) {
+        this.rememberView(server.serverKey, view.destination, PANE_FOCUS_VIEW_SLOT, view.paneFocus);
+      }
+    }
+    this.changed();
   }
 
   /** True the first time a routed request is seen; false on every replay. */

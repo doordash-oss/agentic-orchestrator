@@ -1734,6 +1734,8 @@ function makeMockApi(
         },
       }),
     publishUiState: () => Promise.resolve({ accepted: true }),
+    getSessionHandoff: () => Promise.resolve({ handoff: null }),
+    replaceSessionHandoff: () => Promise.resolve({ accepted: true }),
     preflightCompletion: () => {
       if (scene === 'aftercare-unpublished') {
         return Promise.resolve({

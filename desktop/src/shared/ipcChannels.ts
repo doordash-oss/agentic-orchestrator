@@ -114,6 +114,8 @@ export const IPC_CHANNELS = {
   revealPath: 'agentico:open:reveal',
   writeClipboardText: 'agentico:clipboard:write-text',
   publishUiState: 'agentico:ui-state:publish',
+  getSessionHandoff: 'agentico:session-handoff:get',
+  replaceSessionHandoff: 'agentico:session-handoff:replace',
   launchRebaseChild: 'agentico:features:rebase',
   launchRefactorChild: 'agentico:features:refactor',
   discardRefactorChild: 'agentico:features:refactor:discard',

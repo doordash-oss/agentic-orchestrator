@@ -591,6 +591,54 @@ describe('App session navigation above readiness', () => {
     return calls[calls.length - 1]![0] as MainWindowUiState;
   }
 
+  it('resumes the handed-off history after a reload, and hands changes back under a newer generation', async () => {
+    const user = userEvent.setup();
+    const mock = installWithFeature();
+    mock.api.getSessionHandoff.mockResolvedValue({
+      handoff: {
+        generation: 4,
+        servers: [
+          {
+            serverKey: 'key-alpha',
+            entries: [{ kind: 'supervisor' }, { kind: 'feature', featureId }],
+            index: 1,
+            views: [],
+          },
+          // A colliding id on another server stays with that server.
+          {
+            serverKey: 'key-beta',
+            entries: [{ kind: 'supervisor' }],
+            index: 0,
+            views: [],
+          },
+        ],
+      },
+    });
+    render(<App />);
+
+    // Main's session map is empty (a write behind); the handoff wins.
+    expect(await screen.findByRole('region', { name: 'Feature Search revamp' })).toBeVisible();
+    const back = screen.getByRole('button', { name: 'Back' });
+    expect(back.getAttribute('title')).toBe('Back to Supervisor');
+
+    await user.click(back);
+    await waitFor(() => {
+      const calls = mock.api.replaceSessionHandoff.mock.calls;
+      const latest = calls[calls.length - 1]?.[0] as
+        { generation: number; servers: { serverKey: string; index: number }[] } | undefined;
+      expect(latest?.generation).toBe(5);
+      expect(latest?.servers.find((server) => server.serverKey === 'key-alpha')?.index).toBe(0);
+    });
+  });
+
+  it('starts fresh when the handoff cannot be read', async () => {
+    const mock = installWithFeature();
+    mock.api.getSessionHandoff.mockRejectedValue(new Error('gone'));
+    render(<App />);
+    expect(await screen.findByRole('region', { name: 'Supervisor' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Back' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('keeps the destination through a failed connection and clears commands while down', async () => {
     const user = userEvent.setup();
     const mock = installWithFeature();

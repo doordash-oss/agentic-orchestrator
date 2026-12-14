@@ -37,9 +37,27 @@ import {
 } from '../shared/ipc';
 import { isTrustedSender, type SenderLikeEvent, type TrustedSender } from './security';
 
+/**
+ * Channels whose service needs to know which window asked: the session
+ * handoff belongs to the main window alone, so its services receive the
+ * sender's webContents id ahead of the validated arguments.
+ */
+type SenderScopedMethod = 'getSessionHandoff' | 'replaceSessionHandoff';
+const SENDER_SCOPED_METHODS: ReadonlySet<IpcMethod> = new Set<SenderScopedMethod>([
+  'getSessionHandoff',
+  'replaceSessionHandoff',
+]);
+
 /** Service signatures derive from the validated request and response schemas. */
 export type IpcServices = {
-  [Method in Exclude<IpcMethod, 'openSessionOutput'>]: (
+  [Method in Exclude<IpcMethod, 'openSessionOutput' | SenderScopedMethod>]: (
+    ...args: z.output<(typeof ipcContracts)[Method]['request']>
+  ) =>
+    | z.input<(typeof ipcContracts)[Method]['response']>
+    | Promise<z.input<(typeof ipcContracts)[Method]['response']>>;
+} & {
+  [Method in SenderScopedMethod]: (
+    senderId: number,
     ...args: z.output<(typeof ipcContracts)[Method]['request']>
   ) =>
     | z.input<(typeof ipcContracts)[Method]['response']>
@@ -113,6 +131,12 @@ export function registerIpcHandlers(
             }
           }),
         };
+      }
+      if (SENDER_SCOPED_METHODS.has(method)) {
+        return (services[method] as (senderId: number, ...parsedArgs: unknown[]) => unknown)(
+          event.sender.id,
+          ...args,
+        );
       }
       // The contract validates args before this call; the mapped type validates each service.
       return (services[method] as (...parsedArgs: unknown[]) => unknown)(...args);

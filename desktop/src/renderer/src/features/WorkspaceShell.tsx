@@ -134,6 +134,7 @@ import {
   blockingModalOpen,
   destinationFeatureId,
   destinationFromFeatureId,
+  PANE_FOCUS_VIEW_SLOT,
   historyKeyDirection,
   useSessionNavigation,
   useSessionNavigationVersion,
@@ -146,8 +147,6 @@ import {
   type PaneFocusSnapshot,
 } from '../navigation/paneFocus';
 
-/** The remembered-view slot holding a destination's last pane focus. */
-const PANE_FOCUS_SLOT = 'pane-focus';
 /** How long a restore waits for lazily loaded content before giving up (frames). */
 const PANE_FOCUS_RESTORE_FRAMES = 60;
 
@@ -1089,7 +1088,7 @@ export function WorkspaceShell({
       if (pane === null || shown === null) return;
       const snapshot = capturePaneFocus(pane, element);
       if (snapshot === null) return;
-      navigation.rememberView(shown.serverKey, shown.destination, PANE_FOCUS_SLOT, snapshot);
+      navigation.rememberView(shown.serverKey, shown.destination, PANE_FOCUS_VIEW_SLOT, snapshot);
     };
     const onActive = (): void => record(document.activeElement);
     const onFocusOut = (event: FocusEvent): void =>
@@ -1130,7 +1129,7 @@ export function WorkspaceShell({
     const snapshot = navigation.recallView(
       pending.serverKey,
       pending.destination,
-      PANE_FOCUS_SLOT,
+      PANE_FOCUS_VIEW_SLOT,
     ) as PaneFocusSnapshot | undefined;
     cancelRestoreRef.current();
     let frames = 0;

@@ -305,6 +305,8 @@ function makeServices(overrides: Partial<IpcServices> = {}): IpcServices {
     revealPath: vi.fn(() => Promise.reject(new Error('unused'))),
     writeClipboardText: vi.fn(() => Promise.reject(new Error('unused'))),
     publishUiState: vi.fn(() => ({ accepted: true })),
+    getSessionHandoff: vi.fn(() => ({ handoff: null })),
+    replaceSessionHandoff: vi.fn(() => ({ accepted: true })),
     ...overrides,
     pickCreationFiles: overrides.pickCreationFiles ?? vi.fn(() => Promise.resolve({ paths: [] })),
     readClipboardImage: overrides.readClipboardImage ?? vi.fn(() => Promise.resolve({ paths: [] })),

@@ -3766,6 +3766,62 @@ export function applyShellPatch(current: ShellPrefs, patch: ShellPatch): ShellPr
  * presentation-only: no feature names, statuses, or other server-domain data
  * cross this channel.
  */
+/** One session-history stop: the Supervisor page or one feature. */
+const SessionDestinationSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('supervisor') }),
+  z.strictObject({ kind: z.literal('feature'), featureId: FeatureIdSchema }),
+]);
+
+/**
+ * A destination's last pane focus: an element id and, for a text control,
+ * its selection and internal scroll. Positions only — never text.
+ */
+const PaneFocusSnapshotSchema = z.strictObject({
+  key: z.string().min(1).max(200),
+  selection: z
+    .strictObject({
+      start: z.number().int().nonnegative().max(1_000_000),
+      end: z.number().int().nonnegative().max(1_000_000),
+      direction: z.enum(['forward', 'backward', 'none']),
+    })
+    .optional(),
+  scrollTop: z.number().nonnegative().max(10_000_000).optional(),
+});
+
+/** Session history bound per server; mirrors the renderer's MAX_SESSION_HISTORY. */
+export const SESSION_HISTORY_LIMIT = 50;
+
+const SessionServerHistorySchema = z
+  .strictObject({
+    serverKey: z.string().min(1).max(200),
+    entries: z.array(SessionDestinationSchema).min(1).max(SESSION_HISTORY_LIMIT),
+    index: z.number().int().nonnegative(),
+    views: z
+      .array(
+        z.strictObject({
+          destination: SessionDestinationSchema,
+          paneFocus: PaneFocusSnapshotSchema,
+        }),
+      )
+      .max(SESSION_HISTORY_LIMIT * 2),
+  })
+  .refine((history) => history.index < history.entries.length, {
+    message: 'index must point at an entry',
+  });
+
+/**
+ * The main window's session state handed to the main process so a reload or
+ * a recreated window resumes it: per server, the history with its position
+ * and the destinations' last pane positions. In memory only, for the life of
+ * the app process. `generation` orders writes: a stale window's late write
+ * carrying an older generation is rejected.
+ */
+export const SessionHandoffSchema = z.strictObject({
+  generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  servers: z.array(SessionServerHistorySchema).max(32),
+});
+export type SessionHandoff = z.output<typeof SessionHandoffSchema>;
+
 const MainWindowUiStateSchema = z.strictObject({
   activeFeatureId: FeatureIdSchema.nullable(),
   runtimeReady: z.boolean(),
@@ -4475,6 +4531,14 @@ export const ipcContracts = {
     request: z.tuple([MainWindowUiStateSchema]),
     response: z.strictObject({ accepted: z.boolean() }),
   },
+  getSessionHandoff: {
+    request: z.tuple([]),
+    response: z.strictObject({ handoff: SessionHandoffSchema.nullable() }),
+  },
+  replaceSessionHandoff: {
+    request: z.tuple([SessionHandoffSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
   launchRebaseChild: {
     request: z.tuple([LaunchRebaseChildRequestSchema]),
     response: LaunchRebaseChildResultSchema,
@@ -4769,6 +4833,10 @@ export interface AgenticoApi {
    * bar's enablement and Show/Hide labels. The renderer never reads the ack.
    */
   publishUiState(state: MainWindowUiState): Promise<{ accepted: boolean }>;
+  /** Main window only: the session state an earlier load of this window handed off. */
+  getSessionHandoff(): Promise<{ handoff: SessionHandoff | null }>;
+  /** Main window only: replaces the handed-off session state; stale generations are refused. */
+  replaceSessionHandoff(handoff: SessionHandoff): Promise<{ accepted: boolean }>;
   launchRebaseChild(request: LaunchRebaseChildRequest): Promise<LaunchRebaseChildResult>;
   launchRefactorChild(request: LaunchRefactorChildRequest): Promise<LaunchRefactorChildResult>;
   discardRefactorChild(request: DiscardRefactorChildRequest): Promise<DiscardRefactorChildResult>;

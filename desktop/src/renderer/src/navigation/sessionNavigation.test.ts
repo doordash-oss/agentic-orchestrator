@@ -20,6 +20,7 @@ import {
   destinationFromFeatureId,
   historyKeyDirection,
   MAX_SESSION_HISTORY,
+  PANE_FOCUS_VIEW_SLOT,
   sameDestination,
   SessionNavigation,
   SUPERVISOR_DESTINATION,
@@ -320,5 +321,66 @@ describe('historyKeyDirection', () => {
     expect(
       historyKeyDirection(key({ altKey: true, key: 'ArrowLeft', defaultPrevented: true }), false),
     ).toBeNull();
+  });
+});
+
+describe('SessionNavigation handoff', () => {
+  const focus = {
+    key: 'supervisor-composer',
+    selection: { start: 3, end: 15, direction: 'backward' as const },
+  };
+
+  it('round-trips each server history, position and pane positions, never other slots', () => {
+    const before = new SessionNavigation();
+    before.visit('a', SUPERVISOR_DESTINATION);
+    before.visit('a', feature('f1'));
+    before.visit('a', feature('f2'));
+    before.back('a');
+    before.visit('b', feature('f1'));
+    before.rememberView('a', SUPERVISOR_DESTINATION, PANE_FOCUS_VIEW_SLOT, focus);
+    before.rememberView('a', feature('f1'), 'some-other-slot', { text: 'never handed off' });
+
+    const handoff = before.exportHandoff();
+    expect(JSON.stringify(handoff)).not.toContain('never handed off');
+
+    const after = new SessionNavigation();
+    after.importHandoff(handoff);
+    expect(after.history('a')).toEqual([SUPERVISOR_DESTINATION, feature('f1'), feature('f2')]);
+    expect(after.current('a')).toEqual(feature('f1'));
+    expect(after.forwardTarget('a')).toEqual(feature('f2'));
+    expect(after.current('b')).toEqual(feature('f1'));
+    expect(after.recallView('a', SUPERVISOR_DESTINATION, PANE_FOCUS_VIEW_SLOT)).toEqual(focus);
+    // Identical ids on two servers stay apart.
+    expect(after.recallView('b', feature('f1'), PANE_FOCUS_VIEW_SLOT)).toBeUndefined();
+    // A seed after the import keeps the resumed position.
+    expect(after.seed('a', SUPERVISOR_DESTINATION)).toEqual(feature('f1'));
+  });
+
+  it('drops positions of destinations no longer in the history', () => {
+    const navigation = new SessionNavigation();
+    navigation.visit('a', SUPERVISOR_DESTINATION);
+    navigation.visit('a', feature('gone'));
+    navigation.rememberView('a', feature('gone'), PANE_FOCUS_VIEW_SLOT, { key: 'x' });
+    navigation.removeFeature('a', 'gone');
+    expect(navigation.exportHandoff()[0]?.views).toEqual([]);
+  });
+
+  it('never overwrites a server this renderer already visited', () => {
+    const navigation = new SessionNavigation();
+    navigation.visit('a', feature('mine'));
+    navigation.importHandoff([{ serverKey: 'a', entries: [feature('old')], index: 0, views: [] }]);
+    expect(navigation.current('a')).toEqual(feature('mine'));
+  });
+
+  it('notifies view subscribers on every remembered position', () => {
+    const navigation = new SessionNavigation();
+    let calls = 0;
+    const unsubscribe = navigation.subscribeViews(() => {
+      calls += 1;
+    });
+    navigation.rememberView('a', SUPERVISOR_DESTINATION, PANE_FOCUS_VIEW_SLOT, focus);
+    unsubscribe();
+    navigation.rememberView('a', SUPERVISOR_DESTINATION, PANE_FOCUS_VIEW_SLOT, focus);
+    expect(calls).toBe(1);
   });
 });

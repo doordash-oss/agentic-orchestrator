@@ -412,6 +412,8 @@ function makeServices(): IpcServices {
     revealPath: vi.fn(() => Promise.reject(new Error('unused'))),
     writeClipboardText: vi.fn(() => Promise.reject(new Error('unused'))),
     publishUiState: vi.fn(() => ({ accepted: true })),
+    getSessionHandoff: vi.fn(() => ({ handoff: null })),
+    replaceSessionHandoff: vi.fn(() => ({ accepted: true })),
   };
 }
 
@@ -539,6 +541,72 @@ describe('registerIpcHandlers', () => {
     expect(malformed.error?.code).toBe('E_SCHEMA_MISMATCH');
     // Neither rejected payload reached the service.
     expect(vi.mocked(services.publishUiState).mock.calls.length).toBe(acceptedCalls);
+  });
+
+  it('session handoff: passes the sender id, validates the shape and bounds, never reaches the service otherwise', async () => {
+    const { handlers, services } = register();
+    const handoff = {
+      generation: 2,
+      servers: [
+        {
+          serverKey: 'default-runtime',
+          entries: [{ kind: 'supervisor' }, { kind: 'feature', featureId: 'abcd1234ef567890' }],
+          index: 1,
+          views: [
+            {
+              destination: { kind: 'supervisor' },
+              paneFocus: {
+                key: 'supervisor-composer',
+                selection: { start: 3, end: 15, direction: 'backward' },
+                scrollTop: 40,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const read = (await handlers.get(IPC_CHANNELS.getSessionHandoff)!(goodEvent)) as {
+      ok: boolean;
+    };
+    expect(read.ok).toBe(true);
+    expect(services.getSessionHandoff).toHaveBeenCalledWith(goodEvent.sender.id);
+
+    const replaced = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+      goodEvent,
+      handoff,
+    )) as { ok: boolean };
+    expect(replaced.ok).toBe(true);
+    expect(services.replaceSessionHandoff).toHaveBeenCalledWith(goodEvent.sender.id, handoff);
+
+    const calls = vi.mocked(services.replaceSessionHandoff).mock.calls.length;
+    const rejected = [
+      // Text never rides along with a position.
+      { ...handoff, servers: [{ ...handoff.servers[0], draft: 'secret text' }] },
+      // The position must point at an entry.
+      { ...handoff, servers: [{ ...handoff.servers[0], index: 2 }] },
+      // Bounded history.
+      {
+        ...handoff,
+        servers: [
+          { ...handoff.servers[0], entries: Array(51).fill({ kind: 'supervisor' }), index: 0 },
+        ],
+      },
+      { ...handoff, generation: -1 },
+    ];
+    for (const payload of rejected) {
+      const result = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+        goodEvent,
+        payload,
+      )) as { ok: boolean; error?: { code: string } };
+      expect(result.ok).toBe(false);
+      expect(result.error?.code).toBe('E_SCHEMA_MISMATCH');
+    }
+    const untrusted = (await handlers.get(IPC_CHANNELS.getSessionHandoff)!(foreignEvent)) as {
+      ok: boolean;
+      error?: { code: string };
+    };
+    expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
+    expect(vi.mocked(services.replaceSessionHandoff).mock.calls.length).toBe(calls);
   });
 
   it('remoteServerAdd: rejects extra request fields and token-shaped response fields', async () => {

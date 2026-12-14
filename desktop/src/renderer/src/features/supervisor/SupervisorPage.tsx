@@ -1212,6 +1212,18 @@ export function SupervisorPage({
   const entryStartFocus = useRef<Element | null>(
     typeof document === 'undefined' ? null : document.activeElement,
   );
+  // Identity alone misses focus that leaves and returns to the same control
+  // (a palette handing focus back to the shell switcher), so any focus change
+  // while the entry is pending counts as the person having moved.
+  const entryFocusMoved = useRef(false);
+  useEffect(() => {
+    if (!entryPending.current) return;
+    const onFocusIn = () => {
+      entryFocusMoved.current = true;
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
   const entryTarget = entryFocusTarget({
     stateLoaded: state !== null,
     historySettled: historyReady || transcriptError !== null,
@@ -1228,7 +1240,9 @@ export function SupervisorPage({
     if (entryTarget === null) return;
     entryPending.current = false;
     const active = document.activeElement;
-    const moved = active !== null && active !== document.body && active !== entryStartFocus.current;
+    const moved =
+      entryFocusMoved.current ||
+      (active !== null && active !== document.body && active !== entryStartFocus.current);
     if (moved || document.querySelector('[aria-modal="true"]') !== null) return;
     const page = pageRef.current;
     if (entryTarget === 'request') {

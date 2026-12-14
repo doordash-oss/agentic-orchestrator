@@ -2392,6 +2392,41 @@ describe('SupervisorPage first ordinary entry', () => {
     expect(composer()).not.toHaveFocus();
   });
 
+  it('leaves focus alone when the person moves it before history settles, even back to where it started', async () => {
+    // A shell control (the narrow-dock server switcher) holds focus as the
+    // page mounts; a palette then routes focus away and back to it.
+    const outside = document.createElement('button');
+    outside.textContent = 'beta — switch server';
+    const elsewhere = document.createElement('button');
+    elsewhere.textContent = 'Palette search';
+    document.body.append(outside, elsewhere);
+    try {
+      outside.focus();
+      const mock = installAgenticoMock({ supervisorState: supervisorState({ settings: CHOSEN }) });
+      mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
+      let releaseHistory: () => void = () => undefined;
+      const emptyPage = supervisorTranscriptPage();
+      mock.api.getSupervisorTranscript.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            releaseHistory = () => resolve(emptyPage);
+          }),
+      );
+      render(<Harness entryFocus serverKey="server-a" />);
+      await screen.findByTestId('supervisor-model-chip');
+      elsewhere.focus();
+      outside.focus();
+      await act(async () => releaseHistory());
+      await waitFor(() => expect(screen.queryByText('Loading the supervisor…')).toBeNull());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(outside).toHaveFocus();
+      expect(composer()).not.toHaveFocus();
+    } finally {
+      outside.remove();
+      elsewhere.remove();
+    }
+  });
+
   it('never moves focus for a later stream update', async () => {
     const mock = await renderEntry({ supervisorState: supervisorState({ settings: CHOSEN }) });
     await waitFor(() => expect(composer()).toHaveFocus());

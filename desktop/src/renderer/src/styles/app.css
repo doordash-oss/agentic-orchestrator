@@ -3394,113 +3394,62 @@ body {
   color: var(--muted);
 }
 
-.attention-split {
-  position: relative;
-  display: inline-flex;
-}
-
-/* Scoped to the split so the halves outrank the button family's own
- * metrics (controls.css loads after this file). */
-.attention-split .attention-split__main {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.attention-split .attention-split__toggle {
-  list-style: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  min-width: 30px;
-  padding: 0 var(--space-2);
-  border-left: 0;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-  color: var(--muted);
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.attention-split .attention-split__toggle:hover,
-.attention-split__more[open] > .attention-split__toggle {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.attention-split__toggle::-webkit-details-marker {
-  display: none;
-}
-
-.attention-split__chevron {
-  width: 14px;
-  height: 14px;
-  transition: transform 140ms ease;
-}
-
-.attention-split__more[open] .attention-split__chevron {
-  transform: rotate(180deg);
-}
-
-/* Opens upward, spanning the whole control: the actions row is pinned to the
-   bottom of its pane. */
-.attention-split__menu {
-  position: absolute;
-  left: 0;
-  min-width: 100%;
-  bottom: calc(100% + var(--space-1));
-  z-index: 30;
-  padding: var(--space-1);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--raised);
-  box-shadow:
-    0 1px 2px color-mix(in srgb, var(--content) 40%, transparent),
-    0 12px 32px color-mix(in srgb, var(--content) 55%, transparent);
-  animation: attention-split-reveal 140ms ease-out;
-}
-
-@keyframes attention-split-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.attention-split__item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  text-align: left;
+.attention-auto {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
   border: 0;
-  background: transparent;
-  padding: var(--space-2) var(--space-3);
-  border-radius: calc(var(--radius) - 2px);
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+  padding: var(--space-3) 0 0;
+  min-width: 0;
+}
+
+.attention-auto__legend {
+  padding: 0;
   color: var(--text);
-  font: 700 13px var(--bench-font-text);
+  font: 600 13px var(--bench-font-text);
+}
+
+.attention-auto__why,
+.attention-auto__how,
+.attention-auto__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 72ch;
+}
+
+.attention-auto__choices {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.attention-auto__choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: 24px;
   cursor: pointer;
 }
 
-.attention-split__item > small {
+.attention-auto__choice > input {
+  margin-top: 3px;
+}
+
+.attention-auto__label {
+  display: block;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.attention-auto__detail {
+  display: block;
   color: var(--muted);
-  font-weight: 500;
   font-size: 12px;
-  white-space: nowrap;
 }
 
-.attention-split__item:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
-.attention-split__item:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
+.attention-auto > .attention-button {
+  justify-self: start;
 }
 
 .attention-detail__tasks {
@@ -3681,6 +3630,15 @@ body {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+
+/* A supplied confidence: compact, tabular, and secondary to the label. */
+.attention-option__confidence {
+  align-self: center;
+  margin-left: auto;
+  color: var(--muted);
+  font: 11px var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .attention-option__description {

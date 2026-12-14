@@ -185,15 +185,15 @@ function PermissionDetailHarness({
   );
 }
 
-describe('permission auto mode split button', () => {
+describe('permission auto mode choice', () => {
   it('stays hidden when the server made no offer', () => {
     installAgenticoMock();
     render(<PermissionDetailHarness item={permissionItem} />);
-    expect(screen.queryByRole('group', { name: 'Enable auto mode' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Also turn on auto mode' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible();
   });
 
-  it('allows and turns auto mode on for this feature, with all features behind the chevron', async () => {
+  it('starts unselected and grants only through the separate labeled action', async () => {
     const mock = installAgenticoMock();
     const user = userEvent.setup();
     render(
@@ -201,13 +201,19 @@ describe('permission auto mode split button', () => {
         item={{ ...permissionItem, autoApprove: { wouldFastPath: true } }}
       />,
     );
-    const split = screen.getByRole('group', { name: 'Enable auto mode' });
-    const main = within(split).getByRole('button', {
-      name: 'Enable auto mode (this feature only)',
-    });
-    expect(main).toHaveAttribute('title', expect.stringContaining('safe build and test fast path'));
+    const choice = screen.getByRole('group', { name: 'Also turn on auto mode' });
+    expect(choice).toHaveTextContent('safe build and test commands');
+    const allow = within(choice).getByRole('button', { name: 'Allow and turn on auto mode' });
+    const feature = within(choice).getByRole('radio', { name: /This feature only/ });
+    const all = within(choice).getByRole('radio', { name: /All features/ });
+    expect(feature).not.toBeChecked();
+    expect(all).not.toBeChecked();
+    expect(allow).toBeDisabled();
 
-    await user.click(main);
+    // Choosing a scope grants nothing on its own.
+    await user.click(feature);
+    expect(mock.api.answerPermission).not.toHaveBeenCalled();
+    await user.click(allow);
     expect(mock.api.answerPermission).toHaveBeenLastCalledWith({
       requestId: 'perm-1',
       sessionId: 'session-1',
@@ -215,11 +221,8 @@ describe('permission auto mode split button', () => {
       autoApproveScope: 'feature',
     });
 
-    const all = within(split).getByRole('menuitem', { name: /Enable auto mode \(all features\)/ });
-    expect(all).not.toBeVisible();
-    await user.click(within(split).getByLabelText('More auto mode options'));
-    expect(all).toBeVisible();
     await user.click(all);
+    await user.click(allow);
     expect(mock.api.answerPermission).toHaveBeenLastCalledWith({
       requestId: 'perm-1',
       sessionId: 'session-1',
@@ -228,7 +231,7 @@ describe('permission auto mode split button', () => {
     });
   });
 
-  it('offers only the all-features choice for a request without a feature', () => {
+  it('offers only the all-features scope for a request without a feature, still unselected', () => {
     installAgenticoMock();
     const { featureId: _omit, ...ownerless } = permissionItem as Extract<
       AttentionItem,
@@ -237,13 +240,14 @@ describe('permission auto mode split button', () => {
     render(
       <PermissionDetailHarness item={{ ...ownerless, autoApprove: { wouldFastPath: false } }} />,
     );
-    const split = screen.getByRole('group', { name: 'Enable auto mode' });
-    const main = within(split).getByRole('button', { name: 'Enable auto mode (all features)' });
-    expect(main).toHaveAttribute(
-      'title',
-      expect.stringContaining('sent this command to a reviewer model'),
-    );
-    expect(within(split).queryByLabelText('More auto mode options')).toBeNull();
+    const choice = screen.getByRole('group', { name: 'Also turn on auto mode' });
+    expect(choice).toHaveTextContent('reviewer model');
+    const radios = within(choice).getAllByRole('radio');
+    expect(radios).toHaveLength(1);
+    expect(radios[0]).not.toBeChecked();
+    expect(
+      within(choice).getByRole('button', { name: 'Allow and turn on auto mode' }),
+    ).toBeDisabled();
   });
 });
 
@@ -676,11 +680,82 @@ describe('AttentionInbox question detail', () => {
     expect(recommended).toHaveAccessibleName(expect.stringContaining('Recommended'));
     expect(recommended).not.toHaveAccessibleName(expect.stringContaining('(Recommended)'));
     expect(screen.getAllByText('Recommended')).toHaveLength(1);
-    expect(screen.queryByText('86%')).not.toBeInTheDocument();
+    // Supplied confidences show as compact percentages with an accessible reading.
+    expect(screen.getByText('86%')).toBeVisible();
+    expect(screen.getByText('62%')).toBeVisible();
+    expect(screen.getByText('45%')).toBeVisible();
+    expect(recommended).toHaveAccessibleName(expect.stringContaining('86 percent confidence'));
     expect(screen.getByText('1')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByPlaceholderText('Type your own answer here')).toBeVisible();
     expect(screen.getByText('4')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+  });
+
+  it('shows a zero confidence, omits a missing one, and recommends nothing for multi-select', () => {
+    installAgenticoMock();
+    render(
+      <QuestionDetailHarness
+        item={{
+          ...questionsItem,
+          questions: [
+            {
+              ...questionsItem.questions[0]!,
+              options: [{ label: 'Zero', confidence: 0 }, { label: 'Unscored' }],
+            },
+            {
+              index: 2,
+              question: 'Which areas?',
+              header: 'Areas',
+              multiSelect: true,
+              options: [
+                { label: 'Docs', confidence: 0.9 },
+                { label: 'Tests', confidence: 0.4 },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText('0%')).toBeVisible();
+    expect(screen.getByRole('radio', { name: /^Unscored/ })).not.toHaveAccessibleName(
+      expect.stringContaining('percent'),
+    );
+    // Only the single-choice question carries a recommendation.
+    expect(screen.getAllByText('Recommended')).toHaveLength(1);
+    expect(screen.getByRole('radio', { name: /^Zero/ })).toHaveAccessibleName(
+      expect.stringContaining('Recommended'),
+    );
+  });
+
+  it('sends on Enter only after an edit here, never from a restored draft or a repeat', async () => {
+    const mock = installAgenticoMock();
+    const user = userEvent.setup();
+    function Restored() {
+      const [drafts, setDrafts] = useState<AttentionDrafts>({
+        questions: { [`questions:${questionsItem.id}`]: { 1: { selected: [2], freeText: '' } } },
+        help: {},
+      });
+      return (
+        <AttentionDetail
+          item={questionsItem}
+          busy={false}
+          submit={(action) => void action()}
+          drafts={drafts}
+          setDrafts={setDrafts}
+        />
+      );
+    }
+    render(<Restored />);
+    const restored = screen.getByRole('radio', { name: /^Build user-facing features/ });
+    expect(restored).toBeChecked();
+    restored.focus();
+    await user.keyboard('{Enter}');
+    expect(mock.api.answerQuestions).not.toHaveBeenCalled();
+
+    // A held Enter's repeats never send.
+    await user.click(screen.getByRole('radio', { name: /^Improve documentation/ }));
+    await user.keyboard('{Enter>3/}');
+    expect(mock.api.answerQuestions).toHaveBeenCalledTimes(1);
   });
 
   it('preserves single-select and free-text answer payload behavior', async () => {

@@ -42,16 +42,21 @@ import {
   type AutoApproveScope,
   type CanonicalError,
 } from '../../../shared/ipc';
-import { BellIcon, ChevronDownIcon } from '../components/icons';
+import { BellIcon } from '../components/icons';
 import { parseIpcError } from '../wizard/ipcError';
 import { ErrorSurface } from '../components/ErrorSurface';
 import { useRegisteredErrorCard } from '../components/errorCardRegistry';
 import { ToolbarPopover, ToolbarPopoverAnchor } from '../components/ToolbarPopover';
-import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { formatWaitingDuration } from './phaseRail';
 import { defined } from '../../../shared/defined';
 import { focusTip } from '../components/focusTip';
 import { attentionSubmissionGate, busyReason, useSubmissionGate } from './attention/submissionGate';
+import {
+  ConfidenceValue,
+  isDeliberateKey,
+  isTextEntryTarget,
+  recommendedOptionIndex,
+} from './attention/questionKeys';
 import {
   AttentionReadContext,
   type AttentionRefreshResult,
@@ -452,7 +457,9 @@ export function AttentionInbox({
     if (hasActiveModalDialog()) return;
     const key = attentionKey(item);
     if (latest.state === 'current' && !latest.items.some((other) => attentionKey(other) === key)) {
-      setNotice(`${attentionKindLabel(item)} no longer waiting: ${attentionIdentifyingLine(item)}.`);
+      setNotice(
+        `${attentionKindLabel(item)} no longer waiting: ${attentionIdentifyingLine(item)}.`,
+      );
       const remaining = inboxItems(latest.items).map((other) => other.id);
       setPendingFocus(nextRowAfterRemoval(rowOrder.current, remaining, item.id) ?? EMPTY_RESULT);
       return;
@@ -656,12 +663,13 @@ function formatConfirmedAt(confirmedAt: number | null): string {
 }
 
 /**
- * Split button offered on a Bash prompt when auto mode is off but would have
- * handled the request. The main action allows the command and turns auto mode
- * on for this feature; the chevron menu offers the workspace-wide choice.
- * Running sessions pick the change up on their next command.
+ * Auto mode, offered on a Bash prompt when it is off but would have handled
+ * the request. It is a separate, deliberate grant: the scope starts
+ * unselected even with one choice, and only the labeled action allows this
+ * command and turns auto mode on for the chosen scope. Allow once and Deny
+ * stay apart from it; cancelling or moving on grants nothing.
  */
-function AutoModeSplitButton({
+function AutoModeChoice({
   item,
   busy,
   submit,
@@ -670,67 +678,86 @@ function AutoModeSplitButton({
   busy: boolean;
   submit(action: AttentionAction, options?: AttentionSubmitOptions): void;
 }) {
-  const menuRef = useRef<HTMLDetailsElement>(null);
-  useDetailsDismiss(menuRef, '.attention-split__toggle');
+  const [scope, setScope] = useState<AutoApproveScope | null>(null);
   const offer = item.autoApprove;
   if (offer === undefined) return null;
-  const answer = (scope: AutoApproveScope) => {
-    if (menuRef.current !== null) menuRef.current.open = false;
-    submit(
-      () =>
-        window.agentico.answerPermission({
-          requestId: item.id,
-          ...defined('sessionId', item.sessionId),
-          decision: 'allow_once',
-          autoApproveScope: scope,
-        }),
-      {
-        successNotice:
-          scope === 'feature'
-            ? 'Allowed. Auto mode is on for this feature.'
-            : 'Allowed. Auto mode is on for all features.',
-      },
-    );
-  };
-  const why = offer.wouldFastPath
-    ? 'Auto mode would have approved this command on its own: it matches the safe build and test fast path.'
-    : 'Auto mode would have sent this command to a reviewer model, which approves it or hands it back to you.';
   const featureScoped = item.featureId !== undefined;
+  const choices: { scope: AutoApproveScope; label: string; detail: string }[] = [
+    ...(featureScoped
+      ? [
+          {
+            scope: 'feature' as const,
+            label: 'This feature only',
+            detail: 'Applies to commands this feature runs from now on.',
+          },
+        ]
+      : []),
+    {
+      scope: 'workspace',
+      label: 'All features',
+      detail: 'Applies to commands every feature in this workspace runs from now on.',
+    },
+  ];
+  const why = offer.wouldFastPath
+    ? 'Auto mode would have allowed this command on its own: it matches the safe build and test commands.'
+    : 'Auto mode would have sent this command to a reviewer model, which allows it or hands it back to you.';
+  const name = `${attentionKey(item)}:auto-mode`;
   return (
-    <div className="attention-split" role="group" aria-label="Enable auto mode">
-      <button
-        className="attention-button attention-split__main"
-        disabled={busy}
-        title={`${why} Allows this command now and turns auto mode on${featureScoped ? ' for this feature' : ' for all features'}.`}
-        onClick={() => answer(featureScoped ? 'feature' : 'workspace')}
-      >
-        {featureScoped ? 'Enable auto mode (this feature only)' : 'Enable auto mode (all features)'}
-      </button>
-      {featureScoped ? (
-        <details ref={menuRef} className="attention-split__more">
-          <summary
-            className="attention-button attention-split__toggle"
-            aria-label="More auto mode options"
-            aria-disabled={busy}
-          >
-            <ChevronDownIcon className="attention-split__chevron" aria-hidden="true" />
-          </summary>
-          <div className="attention-split__menu" role="menu" aria-label="Auto mode scope">
-            <button
-              type="button"
-              role="menuitem"
-              className="attention-split__item"
+    <fieldset className="attention-auto" aria-describedby={`${name}:how`}>
+      <legend className="attention-auto__legend">Also turn on auto mode</legend>
+      <p className="attention-auto__why">{why}</p>
+      <p id={`${name}:how`} className="attention-auto__how">
+        With auto mode on, safe build and test commands run without asking, and other commands go to
+        a reviewer model first. Running sessions pick the change up on their next command.
+      </p>
+      <div className="attention-auto__choices" role="radiogroup" aria-label="Auto mode scope">
+        {choices.map((choice) => (
+          <label key={choice.scope} className="attention-auto__choice">
+            <input
+              type="radio"
+              name={name}
+              value={choice.scope}
+              checked={scope === choice.scope}
               disabled={busy}
-              title={`${why} Allows this command now and turns auto mode on for all features.`}
-              onClick={() => answer('workspace')}
-            >
-              Enable auto mode (all features)
-              <small>Safe commands run; a reviewer model screens the rest</small>
-            </button>
-          </div>
-        </details>
+              onChange={() => setScope(choice.scope)}
+            />
+            <span>
+              <span className="attention-auto__label">{choice.label}</span>
+              <span className="attention-auto__detail">{choice.detail}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="attention-button"
+        disabled={busy || scope === null}
+        title={scope === null ? 'Choose where auto mode applies first.' : undefined}
+        onClick={() => {
+          if (scope === null) return;
+          submit(
+            () =>
+              window.agentico.answerPermission({
+                requestId: item.id,
+                ...defined('sessionId', item.sessionId),
+                decision: 'allow_once',
+                autoApproveScope: scope,
+              }),
+            {
+              successNotice:
+                scope === 'feature'
+                  ? 'Allowed. Auto mode is on for this feature.'
+                  : 'Allowed. Auto mode is on for all features.',
+            },
+          );
+        }}
+      >
+        Allow and turn on auto mode
+      </button>
+      {scope === null ? (
+        <p className="attention-auto__hint">Choose where auto mode applies to continue.</p>
       ) : null}
-    </div>
+    </fieldset>
   );
 }
 
@@ -870,6 +897,8 @@ function AttentionDetailBody({
   setDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
 }) {
   const detailKey = `${item.kind}:${item.id}`;
+  /** Set by the reader's own edits in this form; Enter never sends a restored draft. */
+  const edited = useRef(false);
   const helpText = drafts.help[detailKey] ?? '';
   const questionDraft = drafts.questions[detailKey] ?? {};
 
@@ -961,9 +990,7 @@ function AttentionDetailBody({
               Retry automatic review
             </button>
           ) : null}
-          {item.autoApprove !== undefined ? (
-            <AutoModeSplitButton item={item} busy={busy} submit={submit} />
-          ) : null}
+
           {item.remember !== undefined ? (
             <button
               className="attention-button"
@@ -985,6 +1012,9 @@ function AttentionDetailBody({
           ) : null}
           <AttentionJumpAction item={item} onJump={onJump} />
         </div>
+        {item.autoApprove !== undefined ? (
+          <AutoModeChoice item={item} busy={busy} submit={submit} />
+        ) : null}
       </div>
     );
 
@@ -1010,18 +1040,10 @@ function AttentionDetailBody({
         <AttentionContextMeta item={item} />
         {item.questions.map((question, questionIndex) => {
           const draft = questionDraft[question.index] ?? { selected: [], freeText: '' };
-          let recommendedIndex = -1;
-          let highestConfidence = Number.NEGATIVE_INFINITY;
-          if (!question.multiSelect) {
-            question.options.forEach((option, optionIndex) => {
-              if (option.confidence !== undefined && option.confidence > highestConfidence) {
-                highestConfidence = option.confidence;
-                recommendedIndex = optionIndex;
-              }
-            });
-          }
+          const recommendedIndex = recommendedOptionIndex(question);
           const freeTextHintId = `${detailKey}:${questionIndex}:free-text-hint`;
-          const chooseOption = (index: number, checked: boolean) =>
+          const chooseOption = (index: number, checked: boolean) => {
+            edited.current = true;
             setQuestionDraft(setDrafts, detailKey, question.index, {
               selected: question.multiSelect
                 ? checked
@@ -1030,13 +1052,17 @@ function AttentionDetailBody({
                 : [index],
               freeText: '',
             });
+          };
           const handleKeys = (event: ReactKeyboardEvent<HTMLFieldSetElement>) => {
-            if (event.metaKey || event.ctrlKey || event.altKey) return;
-            const target = event.target as HTMLElement;
-            const typing = target instanceof HTMLInputElement && target.type === 'text';
+            if (!isDeliberateKey(event)) return;
+            const typing = isTextEntryTarget(event.target);
             if (event.key === 'Enter') {
-              if (!complete || busy) return;
+              // Only a form the reader edited here sends on Enter; a restored
+              // draft, a heading or a recommendation needs the Submit button.
+              if (!complete || busy || !edited.current) return;
+              if (!(event.target instanceof HTMLInputElement)) return;
               event.preventDefault();
+              edited.current = false;
               submitAnswers();
               return;
             }
@@ -1101,6 +1127,7 @@ function AttentionDetailBody({
                         {recommended ? (
                           <span className="attention-option__recommended">Recommended</span>
                         ) : null}
+                        <ConfidenceValue confidence={option.confidence} />
                       </span>
                       {option.description === undefined ? null : (
                         <span className="attention-option__description">{option.description}</span>
@@ -1124,11 +1151,12 @@ function AttentionDetailBody({
                     aria-describedby={freeTextHintId}
                     placeholder="Type your own answer here"
                     value={draft.freeText}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      edited.current = true;
                       setQuestionDraft(setDrafts, detailKey, question.index, {
                         freeText: event.target.value,
-                      })
-                    }
+                      });
+                    }}
                   />
                   <span id={freeTextHintId} className="attention-free-text__hint">
                     Typing here replaces your selection.

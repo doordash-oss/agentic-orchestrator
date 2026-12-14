@@ -14,7 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, SetStateAction } from 'react';
+import {
+  useRef,
+  type Dispatch,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SetStateAction,
+} from 'react';
 import {
   isSubagentAttentionItem,
   type AskUserAnswerRequest,
@@ -28,6 +33,12 @@ import {
   type AttentionDrafts,
 } from './AttentionInbox';
 import { defined } from '../../../shared/defined';
+import {
+  ConfidenceValue,
+  isDeliberateKey,
+  isTextEntryTarget,
+  recommendedOptionIndex,
+} from './attention/questionKeys';
 
 export type QuestionsAttentionItem = Extract<AttentionItem, { kind: 'questions' }>;
 
@@ -74,6 +85,8 @@ export function QuestionConversationTurn({
   onSubmit,
 }: QuestionTurnProps) {
   const detailKey = `${item.kind}:${item.id}`;
+  /** Set by the reader's own edits in this turn; Enter never sends a restored draft. */
+  const edited = useRef(false);
   const questionDraft = drafts.questions[detailKey] ?? {};
   const complete = questionsComplete(item, drafts);
   const single = item.questions.length === 1;
@@ -84,17 +97,9 @@ export function QuestionConversationTurn({
       <div className="question-turn" role="group" aria-label="Agent question">
         {item.questions.map((question, questionIndex) => {
           const draft = questionDraft[question.index] ?? { selected: [], freeText: '' };
-          let recommendedIndex = -1;
-          let highestConfidence = Number.NEGATIVE_INFINITY;
-          if (!question.multiSelect) {
-            question.options.forEach((option, optionIndex) => {
-              if (option.confidence !== undefined && option.confidence > highestConfidence) {
-                highestConfidence = option.confidence;
-                recommendedIndex = optionIndex;
-              }
-            });
-          }
-          const chooseOption = (index: number, checked: boolean) =>
+          const recommendedIndex = recommendedOptionIndex(question);
+          const chooseOption = (index: number, checked: boolean) => {
+            edited.current = true;
             setQuestionDraft(setDrafts, detailKey, question.index, {
               selected: question.multiSelect
                 ? checked
@@ -103,13 +108,17 @@ export function QuestionConversationTurn({
                 : [index],
               freeText: '',
             });
+          };
           const handleKeys = (event: ReactKeyboardEvent<HTMLFieldSetElement>) => {
-            if (event.metaKey || event.ctrlKey || event.altKey) return;
-            const target = event.target as HTMLElement;
-            const typing = target instanceof HTMLInputElement && target.type === 'text';
+            if (!isDeliberateKey(event)) return;
+            const typing = isTextEntryTarget(event.target);
             if (event.key === 'Enter') {
-              if (!complete || busy) return;
+              // Only a form the reader edited here sends on Enter; a restored
+              // draft, a heading or a recommendation needs Send.
+              if (!complete || busy || !edited.current) return;
+              if (!(event.target instanceof HTMLInputElement)) return;
               event.preventDefault();
+              edited.current = false;
               onSubmit();
               return;
             }
@@ -183,6 +192,7 @@ export function QuestionConversationTurn({
                         {optionIndex === recommendedIndex ? (
                           <span className="attention-option__recommended">Recommended</span>
                         ) : null}
+                        <ConfidenceValue confidence={option.confidence} />
                       </span>
                       {option.description === undefined ? null : (
                         <span className="attention-option__description">{option.description}</span>
@@ -209,11 +219,12 @@ export function QuestionConversationTurn({
                         : 'Type your own answer here'
                     }
                     value={draft.freeText}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      edited.current = true;
                       setQuestionDraft(setDrafts, detailKey, question.index, {
                         freeText: event.target.value,
-                      })
-                    }
+                      });
+                    }}
                   />
                 </span>
               </label>

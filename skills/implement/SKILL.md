@@ -49,7 +49,7 @@ When your prompt has a Handoff to the User section, the phase review stopped con
 
 Parallelize independent non-trivial Tasks. Give each worker the exact Task and acceptance criteria, its repo/file boundary, dependencies, and the focused development test it should use. Sequentialize shared migrations, API decisions, and overlapping edits. Review returned diffs and integrate them before unlocking dependents.
 
-Workers validate the code they change. Before reporting success, follow the plan's `## Verification` section yourself: run its commands from the root of the repository each belongs to, and look at what it asks you to look at. Success asserts that the verification passes. An older plan without `## Verification` keeps its checks under `## Success Criteria`; treat that section as the verification. Save any screenshots, logs, or recordings you produce under `{iteration_dir}`.
+You and your workers verify each change with focused checks as you go. Save broader checks for when the phase is implemented unless required earlier or needed to proceed. After fixes, rerun affected checks and any required final gates. Before reporting success, complete the plan's `## Verification` yourself, running commands from each repo's root and inspecting the requested behavior. An older plan without `## Verification` keeps its checks under `## Success Criteria`; treat that section as the verification. Save any screenshots, logs, or recordings you produce under `{iteration_dir}`.
 
 Never report a result you did not observe. If verification needs authorization, hardware, or an environment this session lacks, call the formal AskUserQuestion control, or say in your notes exactly what you could not check and why.
 
@@ -60,6 +60,6 @@ At iteration end, write `{phase_dir}/progress.md`: short notes a fresh session c
 Then finish the root response with exactly one structured outcome from the system prompt. The harness writes `phase_complete`.
 
 - `success`: implementation, acceptance criteria, development tests, and the plan's verification are complete.
-- `retry`: implementation is incomplete, the current session cannot reasonably continue, and a fresh session can make progress in the same environment. Explain in the outcome summary why a fresh session is necessary. If only unfinished work remains, keep working.
+- `retry`: summarize the harness handoff request or explain which step is blocked and why a fresh session would unblock it. Keep working while you can make progress unless the harness requests a handoff.
 
 Never ask for `retry` because of a blocker you cannot act on in this environment (missing credentials, absent hardware): the harness re-dispatches retry iterations unchanged. Call the formal AskUserQuestion control for a human decision and resume the same iteration after the answer.

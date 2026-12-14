@@ -283,6 +283,8 @@ test('failed child review shows diagnostics and focuses its error card', async (
     setFeatureStatus(world.stateDir, parentId, 'Published');
 
     handle = await launchApp(world, testInfo);
+    // A cold launch opens Supervisor; reopen the parent from the list.
+    await openFeatureFromSupervisor(handle, 'Review parent');
     await expect(handle.page.getByLabel('Feature Review parent')).toBeVisible({ timeout: 60_000 });
     const { childId } = await handle.page.evaluate(
       (id) =>
@@ -332,6 +334,7 @@ test('failed child review shows diagnostics and focuses its error card', async (
     );
 
     handle = await launchApp(world, testInfo);
+    await openFeatureFromSupervisor(handle, 'Review parent');
     const cockpit = handle.page.getByLabel('Feature Review parent');
     await expect(cockpit).toBeVisible({ timeout: 60_000 });
     const card = cockpit.getByRole('alert').filter({ hasText: 'safety_rail_tripped' });
@@ -355,3 +358,14 @@ test('failed child review shows diagnostics and focuses its error card', async (
     destroyWorld(world);
   }
 });
+
+/** After a cold launch (which opens Supervisor), select a feature by name. */
+async function openFeatureFromSupervisor(handle: AppHandle, name: string): Promise<void> {
+  await expect(
+    handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
+  await handle.page
+    .getByRole('option', { name: new RegExp(name) })
+    .first()
+    .click();
+}

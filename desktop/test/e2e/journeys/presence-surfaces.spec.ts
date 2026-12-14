@@ -97,6 +97,14 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
 
     transcript.section('Relaunch; the sidebar groups the failure under Failed');
     handle = await launchApp(world, testInfo, { traceName: 'presence-relaunch' });
+    // A cold launch opens Supervisor; the person reopens the failed feature.
+    await expect(
+      handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
+    ).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
+    await handle.page
+      .getByRole('option', { name: new RegExp(featureName) })
+      .first()
+      .click();
     const cockpit = handle.page.getByLabel(`Feature ${featureName}`);
     await expect(cockpit).toBeVisible({ timeout: 60_000 });
     // The notification assertions below need a deterministically focused

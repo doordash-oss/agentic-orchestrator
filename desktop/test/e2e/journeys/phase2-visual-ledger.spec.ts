@@ -297,12 +297,22 @@ function auditInPage(selectors: string[]): Audit {
     while (scroller !== null && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) {
       scroller = scroller.parentElement;
     }
+    let portTop = -Infinity;
+    let portBottom = Infinity;
     if (scroller !== null) {
       const port = scroller.getBoundingClientRect();
       if (rect.bottom <= port.top || rect.top >= port.bottom) continue;
+      portTop = port.top;
+      portBottom = port.bottom;
     }
     const x = Math.min(rect.left + 8, window.innerWidth - 1);
-    const y = Math.min(rect.top + Math.min(8, rect.height / 2), window.innerHeight - 1);
+    // Sample the first line where its own scroller shows it: a row whose top
+    // edge sits in the port's last few pixels is clipped there, not covered.
+    const y = Math.min(
+      Math.max(rect.top, portTop) + Math.min(8, rect.height / 2),
+      portBottom - 1,
+      window.innerHeight - 1,
+    );
     if (x < 0 || y < 0 || rect.top >= window.innerHeight) {
       occluded.push({ subject: describe(subject), hit: 'outside the viewport' });
       continue;

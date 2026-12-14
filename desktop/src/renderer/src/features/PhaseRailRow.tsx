@@ -14,7 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { HandoffMark } from '../components/HandoffMark';
+import { usePrefersReducedMotion } from '../hooks';
 import type { RailHold, RailSegment, TrioEntry } from './phaseRail';
 import { formatWaitingDuration } from './phaseRail';
 
@@ -36,6 +38,11 @@ interface PhaseRailTrackProps {
    * itself never invents a held dot, it only has a slot for one.
    */
   dot?: ReactNode;
+  /**
+   * Id of the segment the run just arrived at during this mount; its
+   * handoff mark draws once. Only `PhaseRail` passes it.
+   */
+  arrivedId?: string | null;
 }
 
 /**
@@ -50,11 +57,18 @@ export function PhaseRailTrack({
   label = 'Run phases',
   tone = 'progress',
   dot,
+  arrivedId = null,
 }: PhaseRailTrackProps): React.ReactElement {
   return (
     <ol className="phase-rail__track" role="group" aria-label={label}>
-      {segments.map((segment) => {
+      {segments.map((segment, index) => {
         const isCurrent = segment.state === 'current';
+        // Sealed history stays still and unmarked whatever it carries; bare
+        // step lists never carry a cue in the first place.
+        const cue = tone === 'sealed' ? undefined : segment.cue;
+        const arrived = segment.id === arrivedId ? 'true' : undefined;
+        // The strokes meet where the previous phase handed over to this one.
+        const meets = cue !== undefined && isCurrent && index > 0;
         return (
           <li
             key={segment.id}
@@ -66,8 +80,21 @@ export function PhaseRailTrack({
             {...(isCurrent ? { 'aria-current': 'step' as const } : {})}
           >
             {isCurrent ? dot : null}
+            {meets ? (
+              <span className="phase-rail__handoff" data-arrived={arrived}>
+                <HandoffMark kind="meet" />
+              </span>
+            ) : null}
             <span className="phase-rail__bar" aria-hidden="true" />
             <span className="phase-rail__label" aria-hidden="true">
+              {cue === undefined ? null : (
+                <span
+                  className="phase-rail__cue"
+                  data-arrived={cue === 'complete' ? arrived : undefined}
+                >
+                  <HandoffMark kind={cue} />
+                </span>
+              )}
               {segment.label}
             </span>
           </li>
@@ -75,6 +102,58 @@ export function PhaseRailTrack({
       })}
     </ol>
   );
+}
+
+/** Where the live run stands: its current phase, or the phase it completed through. */
+function runPosition(segments: readonly RailSegment[]): RailSegment | null {
+  return (
+    segments.find((segment) => segment.state === 'current') ??
+    segments.find((segment) => segment.cue === 'complete') ??
+    null
+  );
+}
+
+function positionKey(segment: RailSegment | null): string | null {
+  if (segment === null) return null;
+  return segment.state === 'current' ? `current:${segment.id}` : `complete:${segment.id}`;
+}
+
+/**
+ * Tracks the run's position across renders of one mount. Only a real move
+ * — to a new current phase, or to a confirmed completion — yields an
+ * arrival (drawn once, unless reduced motion is on) and one announcement.
+ * The position a rail mounts on, or a refresh carrying the same snapshot,
+ * yields neither, so remounts and polling never replay the handoff.
+ */
+function usePhaseArrival(
+  segments: readonly RailSegment[],
+  sealed: boolean,
+): { arrivedId: string | null; announcement: string } {
+  const reducedMotion = usePrefersReducedMotion();
+  const position = sealed ? null : runPosition(segments);
+  const key = positionKey(position);
+  const [seenKey, setSeenKey] = useState(key);
+  const [arrival, setArrival] = useState<{ id: string; announcement: string } | null>(null);
+  if (seenKey !== key) {
+    // Adjusting state during render (React's documented pattern for
+    // reacting to a prop change) keeps the arrival in the same commit.
+    setSeenKey(key);
+    setArrival(
+      position === null
+        ? null
+        : {
+            id: position.id,
+            announcement:
+              position.state === 'current'
+                ? `Now in ${position.label}`
+                : `Completed through ${position.label}`,
+          },
+    );
+  }
+  return {
+    arrivedId: arrival === null || reducedMotion ? null : arrival.id,
+    announcement: arrival?.announcement ?? '',
+  };
 }
 
 /** Native-tooltip copy for the held dot; omits the duration when unknown. */
@@ -105,13 +184,27 @@ export function PhaseRail({
   tone = 'progress',
   label = 'Run phases',
 }: PhaseRailProps): React.ReactElement {
+  const { arrivedId, announcement } = usePhaseArrival(segments, tone === 'sealed');
   const dot =
     hold === null ? undefined : (
       <span className="phase-rail__dot" aria-hidden="true" title={heldTooltip(hold)} />
     );
   return (
     <div className="phase-rail">
-      <PhaseRailTrack segments={segments} label={label} tone={tone} dot={dot} />
+      <PhaseRailTrack
+        segments={segments}
+        label={label}
+        tone={tone}
+        dot={dot}
+        arrivedId={arrivedId}
+      />
+      {tone === 'sealed' ? null : (
+        // Not role="status": the cockpit already owns those. Polite, and
+        // only ever set by a real transition, so a refresh stays silent.
+        <span className="phase-rail__announcement sr-only" aria-live="polite">
+          {announcement}
+        </span>
+      )}
       {trio.length > 0 ? (
         <dl className="phase-rail__trio">
           {trio.map((entry) => (

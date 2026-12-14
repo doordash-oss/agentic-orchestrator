@@ -18,10 +18,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '../../../shared/ipc';
 import { ACTIVE_STATUSES } from './featureView';
 import {
+  archiveRailSegments,
   classifyHold,
   formatWaitingDuration,
   railSegments,
   railTrio,
+  stepSegments,
   type RailHold,
 } from './phaseRail';
 import { featureSnapshot } from '../test/agenticoMock';
@@ -236,6 +238,53 @@ describe('railSegments', () => {
     const segments = railSegments(snapshot, null);
     const implement = segments.find((segment) => segment.id === 'implement');
     expect(implement?.state).toBe('completed');
+  });
+});
+
+describe('railSegments handoff cue', () => {
+  function cues(status: string, hold: RailHold | null = null) {
+    const snapshot = featureSnapshot({
+      status,
+      currentPhase: 'Implement',
+      pipeline: 'medium',
+      setup: undefined,
+    });
+    return railSegments(snapshot, hold).map((segment) => segment.cue);
+  }
+
+  it('cues only the current segment as active while the run executes', () => {
+    expect(cues('Implementing')).toEqual([undefined, undefined, 'active', undefined, undefined]);
+  });
+
+  it('cues a waiting hold with the waiting stroke and a checkpoint with the pause', () => {
+    expect(cues('Implementing', { kind: 'waiting' })[2]).toBe('waiting');
+    expect(cues('PlanNeedsReview', { kind: 'paused' })[2]).toBe('paused');
+    expect(cues('Interrupted', { kind: 'paused' })[2]).toBe('paused');
+  });
+
+  it('cues failure distinctly and never as complete', () => {
+    const failed = cues('Failed');
+    expect(failed[2]).toBe('failed');
+    expect(failed).not.toContain('complete');
+  });
+
+  it('settles to complete only on the reached segment of a run at rest', () => {
+    for (const status of ['CodeReady', 'Published', 'Done']) {
+      expect(cues(status)).toEqual([undefined, undefined, 'complete', undefined, undefined]);
+    }
+  });
+
+  it('leaves a run between phases (not executing, not held) without a cue', () => {
+    expect(cues('ImplementReady')).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it('never cues sealed archive segments or bare step lists', () => {
+    const stages = [
+      { id: 'setup', label: 'Setup' },
+      { id: 'plan', label: 'Plan' },
+    ];
+    expect(archiveRailSegments(stages, 1).every((segment) => segment.cue === undefined)).toBe(true);
+    expect(stepSegments(stages, 1).every((segment) => segment.cue === undefined)).toBe(true);
   });
 });
 

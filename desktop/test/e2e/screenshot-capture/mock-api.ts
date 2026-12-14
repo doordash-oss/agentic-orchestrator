@@ -50,7 +50,9 @@ import type {
   ThemeInfo,
   UpdateState,
   DiagnosticsSnapshot,
+  SupervisorRecord,
   SupervisorState,
+  SupervisorTranscriptPage,
 } from '../../../src/shared/ipc';
 import {
   applyServersPatch,
@@ -959,17 +961,166 @@ const SUPERVISOR_STATE: SupervisorState = {
 };
 
 /**
- * `?supervisor=chosen` gives the empty conversation a chosen harness and
- * model, so the welcome asks its question instead of naming the setup step.
+ * `?supervisor=` picks the Supervisor scene: `unset` (the default) names the
+ * setup step; `chosen` asks the welcome's question; `returning` is a
+ * finished conversation with the margin's paired strokes; `waiting` holds a
+ * permission request; `sending` never settles a send, so the first-send
+ * handoff can be captured in motion; `reject` keeps a send open until the
+ * spec calls `window.__rejectSupervisorSend()`.
  */
+type CaptureSupervisorScene = 'unset' | 'chosen' | 'returning' | 'waiting' | 'sending' | 'reject';
+
+function captureSupervisorScene(): CaptureSupervisorScene {
+  const value = new URLSearchParams(window.location.search).get('supervisor');
+  return value === 'chosen' ||
+    value === 'returning' ||
+    value === 'waiting' ||
+    value === 'sending' ||
+    value === 'reject'
+    ? value
+    : 'unset';
+}
+
+const CAPTURE_SESSION_ID = '__supervisor__.supervisor-conversation-1.1';
+
+const CAPTURE_PERMISSION = {
+  kind: 'permission',
+  id: 'perm-capture-1',
+  sessionId: CAPTURE_SESSION_ID,
+  target: 'supervisor',
+  toolName: 'Bash',
+  summary: 'make test-fast',
+  input: { command: 'make test-fast' },
+  phase: 'research',
+  waitingSince: '2026-10-08T13:58:00.000Z',
+} satisfies SupervisorState['pendingRequests'][number];
+
+function captureRecord(
+  seq: number,
+  role: 'user' | 'assistant',
+  text: string,
+  extra: Partial<SupervisorRecord> = {},
+): SupervisorRecord {
+  return {
+    seq,
+    id: `capture-record-${String(seq)}`,
+    conversationId: SUPERVISOR_STATE.conversationId,
+    generation: 1,
+    turnId: `capture-turn-${String(Math.ceil(seq / 2))}`,
+    kind: role,
+    visibility: 'content',
+    createdAt: '2026-10-08T13:50:00Z',
+    messages: [{ index: seq, role, type: 'text', text }],
+    ...extra,
+  };
+}
+
+const RETURNING_RECORDS: SupervisorRecord[] = [
+  captureRecord(1, 'user', 'Which features are blocked on review right now?'),
+  captureRecord(
+    2,
+    'assistant',
+    'Two features are waiting on you:\n\n- **Sidebar density** — review feedback has 3 unresolved comments.\n- **Release notes** — the delivery plan needs your approval.\n\nEverything else is running or done.',
+  ),
+  captureRecord(3, 'user', 'Show me the failing check on Sidebar density.'),
+  captureRecord(
+    4,
+    'assistant',
+    'The lint step fails on one rule:\n\n```\ndesktop/src/renderer/src/features/WorkspaceShell.tsx:1173:15  error  Unsafe member access .featureByServer on an `any` value  @typescript-eslint/no-unsafe-member-access\n```\n\nI can open a fix as a follow-up once you approve.',
+  ),
+];
+
 function captureSupervisorState(): SupervisorState {
-  const chosen = new URLSearchParams(window.location.search).get('supervisor') === 'chosen';
-  return chosen
-    ? {
-        ...SUPERVISOR_STATE,
-        settings: { harness: 'demo', model: 'demo:builder', effort: 'medium' },
-      }
-    : SUPERVISOR_STATE;
+  const scene = captureSupervisorScene();
+  if (scene === 'unset') return SUPERVISOR_STATE;
+  const chosen: SupervisorState = {
+    ...SUPERVISOR_STATE,
+    settings: { harness: 'demo', model: 'demo:builder', effort: 'medium' },
+  };
+  if (scene === 'returning') {
+    return {
+      ...chosen,
+      generation: 1,
+      sessionId: CAPTURE_SESSION_ID,
+      lifecycle: 'idle',
+      lastTurnOutcome: 'completed',
+      headSeq: RETURNING_RECORDS.length,
+    };
+  }
+  if (scene === 'waiting') {
+    return {
+      ...chosen,
+      generation: 1,
+      sessionId: CAPTURE_SESSION_ID,
+      lifecycle: 'waiting_permission',
+      pendingRequests: [CAPTURE_PERMISSION],
+      headSeq: 2,
+    };
+  }
+  return chosen;
+}
+
+function captureSupervisorTranscript(): SupervisorTranscriptPage {
+  const scene = captureSupervisorScene();
+  const items =
+    scene === 'returning'
+      ? RETURNING_RECORDS
+      : scene === 'waiting'
+        ? [
+            captureRecord(1, 'user', 'Run the fast suite before I hand this off.'),
+            captureRecord(2, 'assistant', '', {
+              kind: 'permission',
+              visibility: 'display_only',
+              messages: [
+                {
+                  index: 2,
+                  role: 'system',
+                  type: 'control_request',
+                  tool: 'Bash',
+                  status: 'pending',
+                  redacted: true,
+                },
+              ],
+              request: {
+                requestId: CAPTURE_PERMISSION.id,
+                toolName: 'Bash',
+                stage: 'requested',
+                outcome: 'pending',
+                summary: 'make test-fast',
+              },
+            }),
+          ]
+        : [];
+  const lastSeq = items.at(-1)?.seq ?? 0;
+  return {
+    conversationId: SUPERVISOR_STATE.conversationId,
+    items,
+    firstSeq: items[0]?.seq ?? 0,
+    lastSeq,
+    hasMoreBefore: false,
+    hasMoreAfter: false,
+    headSeq: lastSeq,
+  };
+}
+
+const CAPTURE_SEND_REJECTION = {
+  code: 'supervisor_launch_failed',
+  class: 'blocking',
+  title: 'Supervisor launch failed',
+  summary:
+    'The supervisor process could not start. Check the harness installation, then send again.',
+} as const;
+
+function captureSendSupervisorMessage(): Promise<never> {
+  const scene = captureSupervisorScene();
+  if (scene === 'sending') return new Promise<never>(() => undefined);
+  if (scene === 'reject') {
+    return new Promise<never>((_resolve, reject) => {
+      (window as unknown as { __rejectSupervisorSend?: () => void }).__rejectSupervisorSend = () =>
+        reject(new Error(CANONICAL_ERROR_MESSAGE_PREFIX + JSON.stringify(CAPTURE_SEND_REJECTION)));
+    });
+  }
+  return Promise.reject(new Error('unavailable in screenshot capture'));
 }
 
 function makeMockApi(
@@ -1153,17 +1304,8 @@ function makeMockApi(
       }),
     cancelSupervisorPendingChange: () => Promise.resolve(SUPERVISOR_STATE),
     dismissSupervisorPersistFailure: () => Promise.resolve(SUPERVISOR_STATE),
-    getSupervisorTranscript: () =>
-      Promise.resolve({
-        conversationId: SUPERVISOR_STATE.conversationId,
-        items: [],
-        firstSeq: 0,
-        lastSeq: 0,
-        hasMoreBefore: false,
-        hasMoreAfter: false,
-        headSeq: 0,
-      }),
-    sendSupervisorMessage: () => Promise.reject(new Error('unavailable in screenshot capture')),
+    getSupervisorTranscript: () => Promise.resolve(captureSupervisorTranscript()),
+    sendSupervisorMessage: captureSendSupervisorMessage,
     interruptSupervisor: () => Promise.resolve({ result: 'not_active', state: SUPERVISOR_STATE }),
     endSupervisor: () => Promise.resolve({ result: 'not_active', state: SUPERVISOR_STATE }),
     resetSupervisor: () =>

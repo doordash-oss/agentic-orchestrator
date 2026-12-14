@@ -1,0 +1,100 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * The live margin's handoff at a phase transition (PhaseRailRow.tsx): the
+ * graphite and cobalt strokes meet at the boundary where the previous phase
+ * handed over to the current one, and the current phase carries the same
+ * active / waiting / paused / failed cue as the conversation margin. Only a
+ * confirmed completion settles to the check. The marks come from
+ * HandoffMark and its colors from supervisor-margin.css; this file only
+ * sizes and places them on the slim track. Sealed and bare step tracks
+ * never render a mark.
+ */
+
+/* The meeting point straddles the 3px gap before the current segment and
+ * centres on its 4px bar. */
+.phase-rail__handoff {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-start: -6.5px;
+  pointer-events: none;
+}
+
+.phase-rail__handoff .handoff-mark {
+  width: 10px;
+  height: 12px;
+}
+
+/* The current phase's cue sits inline before its label text. */
+.phase-rail__cue {
+  display: inline-block;
+  margin-inline-end: 3px;
+  vertical-align: -2px;
+}
+
+.phase-rail__cue .handoff-mark {
+  width: 9px;
+  height: 11px;
+}
+
+/* A real transition during this mount draws the meeting once; the mount
+ * itself and every refresh after it render the strokes already met. */
+.phase-rail__handoff[data-arrived='true'] .handoff-mark__leg {
+  stroke-dasharray: 1;
+  animation: handoff-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* A confirmed completion settles in place — a fade, no movement. */
+.phase-rail__cue[data-arrived='true'] .handoff-mark {
+  animation: phase-handoff-settle var(--motion-panel, 180ms) ease-out both;
+}
+
+@keyframes phase-handoff-settle {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phase-rail__handoff .handoff-mark path,
+  .phase-rail__cue .handoff-mark,
+  .phase-rail__cue .handoff-mark path {
+    animation: none !important;
+  }
+}
+
+/* Forced colors drop background fills, so the track keeps its states as
+ * system-colored bars; the label words and accessible names carry them too. */
+@media (forced-colors: active) {
+  .phase-rail__segment .phase-rail__bar {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
+  .phase-rail__segment[data-state='completed'] .phase-rail__bar {
+    background: CanvasText;
+  }
+
+  .phase-rail__segment[data-state='current'] .phase-rail__bar {
+    background: Highlight;
+    outline: 1px solid CanvasText;
+    outline-offset: 1px;
+  }
+}

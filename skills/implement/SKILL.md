@@ -60,6 +60,6 @@ At iteration end, write `{phase_dir}/progress.md`: short notes a fresh session c
 Then finish the root response with exactly one structured outcome from the system prompt. The harness writes `phase_complete`.
 
 - `success`: implementation, acceptance criteria, development tests, and the plan's verification are complete.
-- `retry`: useful implementation progress landed and a concrete in-scope next action is possible in the current environment.
+- `retry`: implementation is incomplete, the current session cannot reasonably continue, and a fresh session can make progress in the same environment. Explain in the outcome summary why a fresh session is necessary. If only unfinished work remains, keep working.
 
 Never ask for `retry` because of a blocker you cannot act on in this environment (missing credentials, absent hardware): the harness re-dispatches retry iterations unchanged. Call the formal AskUserQuestion control for a human decision and resume the same iteration after the answer.

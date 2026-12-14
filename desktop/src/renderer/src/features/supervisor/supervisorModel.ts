@@ -91,6 +91,13 @@ export const SUPERVISOR_COPY = {
   requestArriving: 'The request details are still arriving. Try again in a moment.',
   backToReading: 'Back to where you were',
   stopFailed: "Couldn't stop the turn. Your draft and queue are kept.",
+  queuePaused: 'Queued messages wait while the confirmation is open.',
+  queueHeldFailure:
+    "Queued messages wait until the supervisor starts. Retry, or use Send now on one when it's ready.",
+  queueMissed:
+    'A turn may have ended while this window was disconnected, so the queue is waiting. Use Send now to continue.',
+  queueHeldStopped:
+    "The last turn didn't finish, so the queue is held. Send a message, or use Send now on a queued one.",
   waitingPermission: 'Waiting for your permission',
   waitingAnswer: 'Waiting for your answer',
   alternateLabel: 'Unsent message',

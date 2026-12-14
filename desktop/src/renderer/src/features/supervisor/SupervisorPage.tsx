@@ -108,17 +108,21 @@ import {
 } from './supervisorWelcome';
 import { SupervisorWelcome, WelcomePanorama } from './SupervisorWelcome';
 import { claimSupervisorEntry, entryFocusTarget } from './supervisorEntry';
-import {
-  isBlockingStagedItem,
-  STAGED_ITEMS_BLOCK_SUBMIT,
-  submittableReferences,
-} from '../stagedItems';
+import { isBlockingStagedItem, STAGED_ITEMS_BLOCK_SUBMIT } from '../stagedItems';
 import { SupervisorModelChip } from './SupervisorModelChip';
 import { SupervisorContextRing } from './SupervisorContextRing';
 import { SupervisorSwitchDialog, type SupervisorSwitchChoice } from './SupervisorSwitchDialog';
 import { SupervisorOrphanedStrip, SupervisorQueueStrip } from './SupervisorQueueStrip';
-import { SupervisorBackgroundWork, backgroundWorkSummary } from './SupervisorBackgroundWork';
-import { SupervisorResetDialog } from './SupervisorResetDialog';
+import {
+  backgroundTaskActive,
+  SupervisorBackgroundWork,
+  backgroundWorkSummary,
+} from './SupervisorBackgroundWork';
+import {
+  SupervisorResetDialog,
+  resetNeedsConfirmation,
+  type SupervisorResetImpact,
+} from './SupervisorResetDialog';
 import {
   draftItemCount,
   draftItemsEmpty,
@@ -126,15 +130,15 @@ import {
   useSupervisorDraftEntry,
   useSupervisorDrafts,
   type SupervisorDraftItems,
+  type SupervisorEditRefusal,
   type SupervisorQueuedMessage,
   type SupervisorQueueRefusal,
 } from './supervisorDrafts';
 import {
-  TURN_ACTIVE,
   connectDelivery,
   useDeliverySnapshot,
   useSupervisorDelivery,
-  type OutgoingMessage,
+  type SendNowRefusal,
 } from './supervisorDelivery';
 import {
   findCatalogueModel,
@@ -218,6 +222,27 @@ function askToStopText(task: SupervisorBackgroundTask): string {
   const noun = task.kind === 'scheduled' ? 'schedule' : 'task';
   return `Stop ${JSON.stringify(task.title)} (background ${noun} ${task.providerId}). Confirm when it has stopped.`;
 }
+
+/** What a refused Send now says, by reason. */
+const SEND_NOW_REFUSALS: Record<SendNowRefusal, string> = {
+  loading: 'The supervisor is still loading. Try Send now again in a moment.',
+  decision: 'Answer the pending request first. The message keeps its place.',
+  unresolved: 'An earlier message is still being delivered. Send now waits until it is confirmed.',
+  'switch-pending':
+    'A harness switch is pending. Cancel it, or use Stop turn & apply, before sending a queued message now.',
+  busy: 'Another message is already being sent first.',
+};
+
+/** What a refused Edit says: both messages stay where they are. */
+const EDIT_REFUSALS: Record<SupervisorEditRefusal, string> = {
+  text: 'Editing would make the draft longer than 100,000 characters. Shorten or send the draft first; both messages are kept.',
+  images:
+    'Editing would put more than 12 images in the draft. Remove some first; both messages are kept.',
+  files:
+    'Editing would put more than 24 files in the draft. Remove some first; both messages are kept.',
+  reference:
+    'The draft and the queued message explain different errors. Send or clear the draft first; both messages are kept.',
+};
 
 /** A one-line preview of a held draft: its first line and attachment count. */
 function draftPreview(text: string, items: SupervisorDraftItems): string {
@@ -314,12 +339,23 @@ export function SupervisorPage({
   serverKeyRef.current = serverKey;
   const handledComposeRequest = useRef<number | null>(null);
   const handledNewConversationRequest = useRef<number | null>(null);
-  const [resetConfirm, setResetConfirm] = useState<{ draft?: string } | null>(null);
+  // An open New conversation confirmation: the conversation it was asked
+  // for, the /new argument to draft afterwards and the full command to give
+  // back if it is cancelled or fails.
+  const [resetConfirm, setResetConfirm] = useState<{
+    conversationId: string;
+    draft?: string;
+    command?: string;
+  } | null>(null);
   const pageRef = useRef<HTMLElement | null>(null);
   const [stopping, setStopping] = useState(false);
   const [inlineError, setInlineError] = useState<CanonicalError | null>(null);
   // Why the last Queue or Edit could not go through without losing work.
   const [queueRefusal, setQueueRefusal] = useState<SupervisorQueueRefusal | null>(null);
+  // Why the last Edit left a queued message where it was.
+  const [editRefusal, setEditRefusal] = useState<SupervisorEditRefusal | null>(null);
+  // Why the last Send now could not go.
+  const [sendNowNote, setSendNowNote] = useState<string | null>(null);
   // The passage an explicit decision jump left from older history, kept for
   // one return; a conversation replacement or reset invalidates it.
   const [decisionReturn, setDecisionReturn] = useState<{
@@ -861,6 +897,31 @@ export function SupervisorPage({
       : uploadsBlocking || (composerFilled && submitBlockedReason !== null)
         ? submitBlockedReason
         : null;
+  /** Why Send now is unavailable on every queued row; null when it is available. */
+  const sendNowBlocked =
+    queue.length === 0
+      ? null
+      : decisionWaiting
+        ? SUPERVISOR_COPY.blockedDecision
+        : state?.pendingChange?.kind === 'harness'
+          ? SEND_NOW_REFUSALS['switch-pending']
+          : inFlight !== null
+            ? SEND_NOW_REFUSALS.unresolved
+            : null;
+  /** Why the queue's head is not moving on its own, when nothing else explains it. */
+  const queueHeldNote =
+    queue.length === 0 || inFlight !== null || turnActive || decisionWaiting || state === null
+      ? null
+      : deliveryState.paused
+        ? SUPERVISOR_COPY.queuePaused
+        : state.failure !== undefined
+          ? SUPERVISOR_COPY.queueHeldFailure
+          : deliveryState.missed
+            ? SUPERVISOR_COPY.queueMissed
+            : !deliveryState.ready &&
+                (state.lastTurnOutcome === 'failed' || state.lastTurnOutcome === 'interrupted')
+              ? SUPERVISOR_COPY.queueHeldStopped
+              : null;
   const placeholderOverride = decisionWaiting
     ? SUPERVISOR_COPY.pendingPlaceholder
     : state !== null && !chosen
@@ -1009,11 +1070,12 @@ export function SupervisorPage({
     setFocusToken((token) => token + 1);
   };
 
-  const lastTurnOutcome = state?.lastTurnOutcome ?? 'none';
 
   const editQueued = (id: string): void => {
-    drafts.editQueued(serverKey, id);
-    setFocusToken((token) => token + 1);
+    const refusal = drafts.editQueued(serverKey, id);
+    setEditRefusal(refusal);
+    // Edit never sends: the item waits in the focused composer.
+    if (refusal === null) setFocusToken((token) => token + 1);
   };
 
   const removeQueued = (id: string): void => {
@@ -1102,7 +1164,14 @@ export function SupervisorPage({
    * attachments carry over (or become `nextDraft` from `/new <text>`), and
    * the page swaps to the empty conversation the server returns.
    */
-  const performReset = async (nextDraft?: string): Promise<void> => {
+  /** Gives a cancelled or failed /new its command back, beside any newer typing. */
+  const restoreCommand = (command: string | undefined): void => {
+    if (command === undefined) return;
+    const current = drafts.entry(serverKey).text;
+    drafts.setText(serverKey, current.trim() === '' ? command : `${current}\n\n${command}`);
+  };
+
+  const performReset = async (nextDraft?: string, command?: string): Promise<void> => {
     try {
       const result = await window.agentico.resetSupervisor();
       // The person confirmed discarding this conversation's queue.
@@ -1130,17 +1199,64 @@ export function SupervisorPage({
       void load(true);
     } catch (error) {
       setResetConfirm(null);
+      restoreCommand(command);
       setInlineError(parseIpcError(error));
     }
   };
 
+  /** What starting over would end or discard right now. */
+  const resetImpact: SupervisorResetImpact = {
+    turnActive,
+    queued: queue.length,
+    unresolved: inFlight !== null,
+    background: (state?.backgroundTasks ?? [])
+      .filter(backgroundTaskActive)
+      .map((task) => task.title),
+    pendingSettings:
+      state?.pendingChange === undefined
+        ? null
+        : state.pendingChange.kind === 'harness'
+          ? harnessLabel(state.pendingChange.target.harness)
+          : state.pendingChange.kind === 'model'
+            ? state.pendingChange.target.model
+            : `${state.pendingChange.target.effort || 'Default'} effort`,
+  };
+
   /** The one "New conversation" handler: confirms only when work would be lost. */
-  const requestReset = (nextDraft?: string): void => {
-    if (turnActive || queue.length > 0 || entry.inFlight !== null) {
-      setResetConfirm(defined('draft', nextDraft));
+  const requestReset = (nextDraft?: string, command?: string): void => {
+    if (state !== null && resetNeedsConfirmation(resetImpact)) {
+      setResetConfirm({
+        conversationId: state.conversationId,
+        ...defined('draft', nextDraft),
+        ...defined('command', command),
+      });
       return;
     }
-    void performReset(nextDraft);
+    void performReset(nextDraft, command);
+  };
+
+  /** Confirmed: recheck it is still the conversation the person saw, then reset once. */
+  const confirmReset = async (): Promise<void> => {
+    const pending = resetConfirm;
+    if (pending === null) return;
+    if (state?.conversationId !== pending.conversationId) {
+      setResetConfirm(null);
+      restoreCommand(pending.command);
+      setInlineError({
+        code: 'conversation_changed',
+        class: 'blocking',
+        title: 'Conversation changed',
+        summary:
+          'This conversation was replaced before the new one started. Nothing was discarded; check it and try again.',
+      });
+      return;
+    }
+    await performReset(pending.draft, pending.command);
+  };
+
+  const cancelReset = (): void => {
+    restoreCommand(resetConfirm?.command);
+    setResetConfirm(null);
   };
 
   // Each routed "New conversation" (toolbar, palette, Navigate menu) is
@@ -1163,8 +1279,25 @@ export function SupervisorPage({
     // Send now follows at the click; the stop-first delivery that comes
     // later never overrides a scroll choice made meanwhile.
     setPinToBottom((token) => token + 1);
-    void delivery.sendNow(serverKey, id, destination);
+    setSendNowNote(null);
+    void delivery.sendNow(serverKey, id, destination).then((refusal) => {
+      if (refusal !== null) setSendNowNote(SEND_NOW_REFUSALS[refusal]);
+    });
   };
+
+  /** Resume queue: rows queued for the former harness go to the current one, in order. */
+  const resumeQueue = (): void => {
+    if (!settingsChosen(settings)) return;
+    delivery.resumeQueue(serverKey, settings.harness);
+  };
+
+  // Automatic delivery pauses while a switch or reset confirmation is open;
+  // a turn completing meanwhile is kept and rechecked on Cancel.
+  const confirming = resetConfirm !== null || switchChoice !== null;
+  useEffect(() => {
+    if (!confirming) return;
+    return delivery.pause(serverKey);
+  }, [confirming, delivery, serverKey]);
 
   const commitSettings = async (
     target: Pick<SupervisorSettingsRequest, 'harness' | 'model' | 'effort'>,
@@ -1268,7 +1401,10 @@ export function SupervisorPage({
         // The composer clears after a command runs; `<text>` becomes the new
         // conversation's draft once the reset lands, unsent.
         const nextDraft = argument.trim();
-        requestReset(nextDraft === '' ? undefined : nextDraft);
+        requestReset(
+          nextDraft === '' ? undefined : nextDraft,
+          nextDraft === '' ? '/new' : `/new ${nextDraft}`,
+        );
       },
     },
   ];
@@ -1691,8 +1827,39 @@ export function SupervisorPage({
             </button>
           </div>
         ) : null}
+        {deliveryState.notice !== null ? (
+          <p className="conversation__notice" data-tone="neutral" role="status">
+            <span className="conversation__notice-mark" aria-hidden="true">
+              •
+            </span>
+            <span className="conversation__notice-text">
+              {deliveryState.notice.kind === 'task-finished'
+                ? `${JSON.stringify(deliveryState.notice.title)} had already finished, so its stop request was skipped.`
+                : `${SUPERVISOR_COPY.stopFailed} ${deliveryState.notice.error.summary}`}
+            </span>
+            <button
+              type="button"
+              className="conversation__notice-toggle"
+              onClick={() => delivery.dismissNotice(serverKey, deliveryState.notice!.id)}
+            >
+              {SUPERVISOR_COPY.dismiss}
+            </button>
+          </p>
+        ) : null}
+        {editRefusal !== null ? (
+          <p className="supervisor-composer__blocked" role="status">
+            {EDIT_REFUSALS[editRefusal]}
+          </p>
+        ) : null}
         <SupervisorQueueStrip
           queue={queue}
+          harness={settings.harness}
+          turnActive={turnActive}
+          sendNowBlocked={sendNowBlocked}
+          stopFirst={deliveryState.stopFirst}
+          note={sendNowNote ?? queueHeldNote}
+          onResumeQueue={resumeQueue}
+          onEmptied={() => composerRef.current?.focus()}
           unconfirmed={
             entry.inFlight?.status === 'unconfirmed' &&
             entry.inFlight.conversationId === entry.conversationId
@@ -1928,10 +2095,9 @@ export function SupervisorPage({
       </div>
       {resetConfirm !== null ? (
         <SupervisorResetDialog
-          turnActive={turnActive}
-          queued={queue.length}
-          onCancel={() => setResetConfirm(null)}
-          onConfirm={() => performReset(resetConfirm.draft)}
+          impact={resetImpact}
+          onCancel={cancelReset}
+          onConfirm={confirmReset}
         />
       ) : null}
       {switchChoice !== null ? (
@@ -1940,6 +2106,7 @@ export function SupervisorPage({
           choice={switchChoice}
           catalogue={catalogue}
           lifecycle={lifecycle}
+          queued={queue.length}
           onCancel={() => setSwitchChoice(null)}
           onSwitch={async (request) => {
             await commitSettings(request);

@@ -2864,3 +2864,113 @@ describe('SupervisorPage rejected first message', () => {
     expect(mock.api.sendSupervisorMessage).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('SupervisorPage directing an active turn', () => {
+  it('shows Queue beside a separate Stop and never interrupts when queueing', async () => {
+    const mock = await renderShellPage({ supervisorState: RUNNING });
+    const user = userEvent.setup();
+    const stopButton = screen.getByRole('button', { name: 'Stop' });
+    expect(stopButton).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+    await user.type(composer(), 'Follow up');
+    await user.click(screen.getByRole('button', { name: 'Queue' }));
+    expect(within(queueStrip()).getByText('Follow up')).toBeVisible();
+    expect(composer()).toHaveValue('');
+    expect(composer()).toHaveFocus();
+    // Shift+Enter is a newline, not a second queue.
+    await user.type(composer(), 'Line one{Shift>}{Enter}{/Shift}Line two');
+    expect(composer()).toHaveValue('Line one\nLine two');
+    expect(within(queueStrip()).getAllByRole('listitem')).toHaveLength(1);
+    expect(mock.api.interruptSupervisor).not.toHaveBeenCalled();
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+    // Stop stays its own control even with an empty draft.
+    await user.clear(composer());
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
+
+  it('keeps a draft and offers a jump to the decision; Stop stays explicit', async () => {
+    const waiting = supervisorState({
+      settings: CHOSEN,
+      lifecycle: 'waiting_permission',
+      sessionId: SESSION_ID,
+      pendingRequests: [permissionRequest],
+    });
+    const mock = await renderShellPage({ supervisorState: waiting });
+    const user = userEvent.setup();
+    await user.type(composer(), 'Draft hides the placeholder{Enter}');
+    expect(composer()).toHaveValue('Draft hides the placeholder');
+    expect(screen.getByRole('button', { name: 'Queue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Queue' })).toHaveAccessibleDescription(
+      'Answer the pending request first. Your draft is kept.',
+    );
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    await user.keyboard('{Escape}');
+    expect(mock.api.interruptSupervisor).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Go to request' }));
+    expect(screen.getByRole('heading', { name: 'Waiting for your permission' })).toHaveFocus();
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue('Draft hides the placeholder');
+  });
+
+  it('gives a cancelled /new its command back', async () => {
+    const mock = await renderShellPage({ supervisorState: RUNNING });
+    const user = userEvent.setup();
+    await user.type(composer(), '/new fresh start{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: 'Start a new conversation' });
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(composer()).toHaveValue('/new fresh start');
+    expect(mock.api.resetSupervisor).not.toHaveBeenCalled();
+  });
+
+  it('confirms New conversation for running background work while idle', async () => {
+    const mock = await renderShellPage({
+      supervisorState: supervisorState({
+        settings: CHOSEN,
+        lifecycle: 'idle',
+        sessionId: SESSION_ID,
+        backgroundTasks: [
+          {
+            id: 'task-1',
+            providerId: 'shell-1',
+            generation: 0,
+            title: 'Watch CI',
+            kind: 'monitor',
+            state: 'running',
+          } as never,
+        ],
+      }),
+    });
+    mock.update({ newConversationRequest: { id: 1 } });
+    const dialog = await screen.findByRole('dialog', { name: 'Start a new conversation' });
+    expect(dialog).toHaveTextContent('Background work will end: Watch CI.');
+    expect(mock.api.resetSupervisor).not.toHaveBeenCalled();
+  });
+
+  it('leaves the draft intact when the queue is full', async () => {
+    const store = new SupervisorDraftsStore();
+    store.update('server-full', (entry) => ({
+      ...entry,
+      conversationId: RUNNING.conversationId,
+      queue: Array.from({ length: 50 }, (_, index) => ({
+        id: `q${String(index)}`,
+        text: `Queued ${String(index)}`,
+        items: entry.items,
+        errorReference: null,
+      })),
+    }));
+    const mock = await renderShellPage(
+      { supervisorState: RUNNING },
+      { store, serverKey: 'server-full' },
+    );
+    const user = userEvent.setup();
+    await user.type(composer(), 'One too many{Enter}');
+    expect(composer()).toHaveValue('One too many');
+    expect(screen.getByRole('button', { name: 'Queue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Queue' })).toHaveAccessibleDescription(
+      /The queue is full \(50 messages\)/,
+    );
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+  });
+});

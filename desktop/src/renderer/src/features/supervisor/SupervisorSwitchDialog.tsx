@@ -43,12 +43,15 @@ export function SupervisorSwitchDialog({
   choice,
   catalogue,
   lifecycle,
+  queued = 0,
   onCancel,
   onSwitch,
 }: {
   choice: SupervisorSwitchChoice;
   catalogue: ModelCatalogue | null;
   lifecycle: SupervisorLifecycle;
+  /** Messages waiting in the queue: they stay, held until released to the new harness. */
+  queued?: number;
   onCancel(): void;
   onSwitch(request: Pick<SupervisorSettingsRequest, 'harness' | 'model' | 'effort'>): Promise<void>;
 }) {
@@ -88,6 +91,13 @@ export function SupervisorSwitchDialog({
         <p>This conversation will be rebuilt for {label} at the next message.</p>
         {processExists(lifecycle) ? (
           <p>Sub-agents and background shells from the current harness will not carry over.</p>
+        ) : null}
+        {queued > 0 ? (
+          <p>
+            {queued === 1
+              ? `The queued message stays and waits until you release it to ${label}.`
+              : `The ${String(queued)} queued messages stay and wait until you release them to ${label}.`}
+          </p>
         ) : null}
         <div className="supervisor-switch-dialog__field">
           <span>Model</span>
@@ -136,7 +146,7 @@ export function SupervisorSwitchDialog({
         </label>
         {error !== null ? <ErrorSurface error={error} variant="compact" /> : null}
         <div className="supervisor-switch-dialog__actions">
-          <button type="button" onClick={close} disabled={busy}>
+          <button type="button" onClick={close} disabled={busy} data-autofocus>
             Cancel
           </button>
           <button

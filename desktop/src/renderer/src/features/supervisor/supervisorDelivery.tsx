@@ -114,12 +114,19 @@ interface ServerDelivery {
   /** The turn this session saw begin and has not seen end. */
   tracked: { conversationId: string; generation: number } | null;
   ready: boolean;
+  /**
+   * Resume queue released held work while nothing was running: the head may
+   * go without a watched completion, once, under every other rule.
+   */
+  released: boolean;
   missed: boolean;
   stopFirst: DeliverySnapshot['stopFirst'];
   pauses: number;
   notice: DeliveryNotice | null;
   /** Counts streamed states, so an acknowledgment that raced one is not applied. */
   streamTick: number;
+  /** The newest streamed state showed no turn running. */
+  streamedAtRest: boolean;
   snapshot: DeliverySnapshot;
 }
 
@@ -255,13 +262,14 @@ export class SupervisorDeliveryController {
   /** A server's watched turn can no longer be followed: forget it, noting a possible miss. */
   private interrupt(serverKey: string): void {
     this.write(serverKey, (server) =>
-      server.tracked === null && !server.ready && server.stopFirst === null
+      server.tracked === null && !server.ready && !server.released && server.stopFirst === null
         ? server
         : {
             ...server,
             missed: server.missed || server.tracked !== null,
             tracked: null,
             ready: false,
+            released: false,
             stopFirst: null,
           },
     );
@@ -335,9 +343,11 @@ export class SupervisorDeliveryController {
         ready = false;
       }
       if (previous !== null && previous.conversationId !== state.conversationId) ready = false;
+      let { released } = server;
       if (isTurnActive(state.lifecycle)) {
         tracked = { conversationId: state.conversationId, generation: state.generation };
         ready = false;
+        released = false;
       } else if (tracked !== null) {
         if (
           state.lifecycle === 'idle' &&
@@ -360,8 +370,10 @@ export class SupervisorDeliveryController {
           : [],
         tracked,
         ready,
+        released,
         missed,
         streamTick: server.streamTick + 1,
+        streamedAtRest: atRest(state),
       };
     });
     this.drafts.adoptConversation(serverKey, state.conversationId);
@@ -410,6 +422,20 @@ export class SupervisorDeliveryController {
     };
   }
 
+  /**
+   * Resume queue: rows held for another harness are re-targeted at `harness`
+   * in order. With nothing running the head may go now; during a turn it
+   * waits for that turn's natural end. Every other check still applies.
+   */
+  resumeQueue(serverKey: string, harness: string): void {
+    this.drafts.releaseDestination(serverKey, harness);
+    const state = this.servers.get(serverKey)?.state ?? null;
+    if (state !== null && atRest(state) && state.lifecycle !== 'failed') {
+      this.write(serverKey, (server) => ({ ...server, released: true }));
+    }
+    this.schedule();
+  }
+
   /** Forgets a notice the page has shown. */
   dismissNotice(serverKey: string, id: number): void {
     this.write(serverKey, (server) =>
@@ -454,16 +480,15 @@ export class SupervisorDeliveryController {
       return null;
     }
     this.write(serverKey, (current) => ({ ...current, stopFirst: { id, phase: 'stopping' } }));
-    const tick = server.streamTick;
     try {
-      const result = await this.bridge().interruptSupervisor();
+      // The acknowledgment alone never confirms the turn ended: the row goes
+      // on the streamed state that shows it at rest.
+      await this.bridge().interruptSupervisor();
       this.write(serverKey, (current) =>
         current.stopFirst?.id === id
           ? { ...current, stopFirst: { id, phase: 'awaiting-idle' } }
           : current,
       );
-      // The acknowledgment's state counts only when no streamed state is newer.
-      this.observeSnapshot(serverKey, result.state, tick);
     } catch (error) {
       const parsed = parseIpcError(error);
       if (this.servers.get(serverKey)?.stopFirst?.id === id) {
@@ -497,7 +522,9 @@ export class SupervisorDeliveryController {
     }
     // Each delivery waits for its own turn before the queue moves again.
     this.write(serverKey, (server) =>
-      server.ready || server.missed ? { ...server, ready: false, missed: false } : server,
+      server.ready || server.missed || server.released
+        ? { ...server, ready: false, missed: false, released: false }
+        : server,
     );
     const inFlight = this.drafts.entry(serverKey).inFlight!;
     const held = inFlight.message;
@@ -542,17 +569,30 @@ export class SupervisorDeliveryController {
     if (head.next === true) {
       if (server.stopFirst?.phase === 'stopping') return;
       if (!atRest(state) || state.pendingChange?.kind === 'harness') return;
+      // After a stop-first interrupt only a streamed state confirms the end.
+      if (server.stopFirst !== null && !server.streamedAtRest) return;
       if (server.stopFirst !== null) {
         this.write(serverKey, (current) => ({ ...current, stopFirst: null }));
       }
       void this.deliver(serverKey, head, 'queue');
       return;
     }
-    if (!server.ready) return;
-    if (state.lifecycle !== 'idle' || state.lastTurnOutcome !== 'completed') return;
+    if (server.released) {
+      if (!atRest(state) || state.lifecycle === 'failed') return;
+    } else {
+      if (!server.ready) return;
+      if (state.lifecycle !== 'idle' || state.lastTurnOutcome !== 'completed') return;
+    }
     if (state.pendingChange !== undefined || state.failure !== undefined) return;
-    if (head.failure !== undefined || head.hold !== undefined) return;
-    if (isProviderHeld(head, state.settings.harness)) return;
+    if (
+      head.failure !== undefined ||
+      head.hold !== undefined ||
+      isProviderHeld(head, state.settings.harness)
+    ) {
+      // An explicit release covers the head it was given for, not a later one.
+      if (server.released) this.write(serverKey, (current) => ({ ...current, released: false }));
+      return;
+    }
     if (head.task !== undefined) {
       const verdict = taskVerdict(head.task, state);
       if (verdict === 'finished') {
@@ -582,8 +622,15 @@ export class SupervisorDeliveryController {
     if (!decisionPending(state, server.requests)) return;
     const marked = this.drafts.entry(serverKey).queue.find((item) => item.next === true);
     if (marked !== undefined) this.drafts.clearNext(serverKey, marked.id);
-    if (server.stopFirst !== null) {
-      this.write(serverKey, (current) => ({ ...current, stopFirst: null }));
+    // Answering a decision alone never releases the queue: only a turn
+    // completing after it does.
+    if (server.stopFirst !== null || server.ready || server.released) {
+      this.write(serverKey, (current) => ({
+        ...current,
+        stopFirst: null,
+        ready: false,
+        released: false,
+      }));
     }
   }
 
@@ -593,11 +640,13 @@ export class SupervisorDeliveryController {
       requests: [],
       tracked: null,
       ready: false,
+      released: false,
       missed: false,
       stopFirst: null,
       pauses: 0,
       notice: null,
       streamTick: 0,
+      streamedAtRest: false,
       snapshot: EMPTY_SNAPSHOT,
     };
     const next = fn(current);

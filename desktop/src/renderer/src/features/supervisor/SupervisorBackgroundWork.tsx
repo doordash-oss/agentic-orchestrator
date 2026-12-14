@@ -21,7 +21,7 @@ import { ToolbarPopover, ToolbarPopoverAnchor } from '../../components/ToolbarPo
 
 type BackgroundState = SupervisorBackgroundTask['state'];
 
-function backgroundTaskActive(task: SupervisorBackgroundTask): boolean {
+export function backgroundTaskActive(task: SupervisorBackgroundTask): boolean {
   return task.state === 'watching' || task.state === 'running';
 }
 

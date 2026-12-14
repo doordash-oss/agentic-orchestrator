@@ -1,0 +1,173 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * Directing an active turn (SupervisorPage.tsx, SupervisorQueueStrip.tsx):
+ * the queue's header and held slips, the amber jump to a waiting decision
+ * and the one-shot way back to the passage it left. Everything speaks in
+ * the meta voice so the draft stays the loudest thing in the dock; amber
+ * appears only where Supervisor waits on the person, always with words.
+ */
+
+/* --- the queue's header -------------------------------------------------- */
+
+/* Total first, then the Send now warning, then the release and the toggle,
+ * on one hairline-ruled line above the slips. */
+.supervisor-queue__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: 4px var(--space-3);
+  border-bottom: var(--bench-hairline-width) dashed var(--hairline);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.supervisor-queue__total {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.supervisor-queue__hint {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:is(.supervisor-queue__resume, .supervisor-queue__toggle) {
+  min-height: var(--hit-target-min);
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: transparent;
+  padding: 0 var(--space-2);
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+:is(.supervisor-queue__resume, .supervisor-queue__toggle):hover:not(:disabled) {
+  background: var(--control-hover-fill);
+}
+
+.supervisor-queue__resume:disabled,
+.supervisor-queue__actions button:disabled {
+  color: var(--control-disabled-ink);
+  cursor: not-allowed;
+}
+
+/* A long queue scrolls inside its own bounds; the draft keeps its rows. */
+.supervisor-queue__list {
+  max-height: min(40vh, 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* A held slip keeps its place with a thin amber notch and its reason in
+ * words beneath; colour is never the only signal. */
+.supervisor-queue__item[data-held='true'] {
+  box-shadow: inset 2px 0 0 var(--attention);
+}
+
+.supervisor-queue__item > p.supervisor-queue__error {
+  grid-column: 2 / -1;
+  margin: 0;
+}
+
+/* --- the jump to a waiting decision -------------------------------------- */
+
+/* Beside the composer controls whenever Supervisor waits on an answer, even
+ * when a filled draft hides the waiting placeholder. */
+.supervisor-composer__decision {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--hit-target);
+  border: var(--bench-hairline-width) solid
+    color-mix(in srgb, var(--attention) 55%, var(--hairline));
+  border-radius: 999px;
+  background: transparent;
+  padding: 0 var(--space-3);
+  color: var(--text);
+  font: var(--type-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.supervisor-composer__decision:hover {
+  background: var(--control-hover-fill);
+}
+
+.supervisor-composer__decision .handoff-mark {
+  width: 16px;
+  height: 16px;
+}
+
+/* --- back to the passage ------------------------------------------------- */
+
+/* One compact line at the dock's top edge, like the jump to latest, but on
+ * the reading side: it never covers history and goes after one use. */
+.supervisor-return {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0;
+}
+
+.supervisor-return__link {
+  min-height: var(--hit-target);
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: transparent;
+  padding: 0 var(--space-2);
+  color: var(--accent);
+  font: var(--type-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.supervisor-return__link::before {
+  content: '↑ ';
+}
+
+.supervisor-return__link:hover {
+  background: var(--control-hover-fill);
+}
+
+/* The background popover's reason Ask to stop is unavailable. */
+.supervisor-background__blocked {
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+@media (max-width: 520px) {
+  .supervisor-composer__footer .supervisor-composer__decision {
+    order: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  .supervisor-queue__item[data-held='true'] {
+    box-shadow: none;
+    border-inline-start: 2px solid CanvasText;
+  }
+
+  .supervisor-composer__decision {
+    border-color: CanvasText;
+  }
+}

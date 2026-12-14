@@ -33,9 +33,13 @@ export function SettingsConfirmationDialog({
   useLayoutEffect(() => {
     const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const firstControl = dialogRef.current?.querySelector<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
-    );
+    // A control marked `data-autofocus` (a safe Cancel) takes focus first;
+    // otherwise the first enabled control does.
+    const firstControl =
+      dialogRef.current?.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)') ??
+      dialogRef.current?.querySelector<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
+      );
     firstControl?.focus();
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {

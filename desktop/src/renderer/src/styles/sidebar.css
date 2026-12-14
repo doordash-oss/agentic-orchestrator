@@ -1,0 +1,387 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/* The feature list: Supervisor pinned above three scrolling status groups,
+ * the server identity pinned below. Rows are 32 px (44 px with a second
+ * line); selection is a 2 px cobalt edge on the selected fill — the one
+ * accent in the list, echoing the brand's path stroke. */
+
+.sidebar__list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar__pinned {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+}
+
+/* The only scrolling region. The list keeps its own reading position, so the
+ * browser's anchoring stays out of it; the side padding keeps focus rings
+ * inside the clip. */
+.sidebar__groups {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding: 0 var(--space-2) var(--space-2);
+  scroll-padding-block: var(--space-1);
+}
+
+.sidebar__group + .sidebar__group {
+  margin-top: var(--space-1);
+}
+
+/* A group heading: a full-width disclosure button with the count at the far
+ * edge. Closed over the selection, it names the selected feature. */
+.sidebar__group-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: var(--hit-target);
+  margin-top: var(--space-2);
+  padding: 0 var(--space-2) 0 6px;
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: none;
+  color: var(--muted);
+  font: var(--type-meta);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.sidebar__group-heading:hover {
+  background: var(--control-hover-fill);
+  color: var(--text);
+}
+
+.sidebar__group-chevron {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  transition: transform 120ms ease;
+}
+
+.sidebar__group-chevron[data-open='false'] {
+  transform: rotate(-90deg);
+}
+
+.sidebar__group-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.sidebar__group-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--text);
+}
+
+.sidebar__group-hint::before {
+  content: '· ';
+  color: var(--muted);
+}
+
+.sidebar__group-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar__group-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* --- rows ------------------------------------------------------------------ */
+
+.sidebar__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  height: 32px;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--bench-radius-control);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.sidebar__row[data-two-line='true'] {
+  height: 44px;
+}
+
+.sidebar__row:hover {
+  background: var(--control-hover-fill);
+}
+
+.sidebar__row[aria-selected='true'] {
+  background: var(--control-selected-fill);
+}
+
+/* The selection edge: a 2 px stroke inside the row's leading edge. */
+.sidebar__row[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--brand);
+}
+
+.sidebar__row[aria-selected='true'] .sidebar__row-name {
+  color: var(--control-selected-ink);
+  font-weight: 600;
+}
+
+.sidebar__state-glyph {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.sidebar__state-glyph[data-state='failed'] {
+  color: var(--bad);
+}
+
+.sidebar__state-glyph[data-state='waiting'],
+.sidebar__state-glyph[data-state='paused'] {
+  color: var(--attention);
+}
+
+.sidebar__state-glyph[data-state='running'],
+.sidebar__state-glyph[data-state='coordinating'] {
+  color: var(--brand);
+}
+
+.sidebar__state-glyph[data-state='published'],
+.sidebar__state-glyph[data-state='done'] {
+  color: var(--ok);
+}
+
+.sidebar__row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar__row-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sidebar__row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: var(--type-control);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The compact state or phase never pushes past the edge: it keeps its own
+ * width up to a cap and ellipsizes after that. */
+.sidebar__row-state {
+  flex: 0 1 auto;
+  max-width: 45%;
+  font: var(--type-meta);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__row-subline {
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__row[data-state='failed'] .sidebar__row-subline {
+  color: var(--bad);
+}
+
+.sidebar__row[data-state='waiting'] .sidebar__row-subline,
+.sidebar__row[data-state='paused'] .sidebar__row-subline {
+  color: var(--attention);
+}
+
+/* --- Supervisor ------------------------------------------------------------ */
+
+.sidebar__row-glyph--supervisor {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.sidebar__row-glyph--supervisor svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sidebar__row-glyph--supervisor[data-tone='attention'] {
+  color: var(--attention);
+}
+
+.sidebar__row-glyph--supervisor[data-tone='danger'] {
+  color: var(--bad);
+}
+
+.sidebar__row-glyph--supervisor[data-tone='progress'] {
+  color: var(--brand);
+}
+
+/* Unread: a finished turn nobody has seen, a quiet dot off the bubble. */
+.sidebar__row-unread {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--brand);
+}
+
+/* --- empty list ------------------------------------------------------------ */
+
+.sidebar__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-2);
+}
+
+.sidebar__empty-text {
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--muted);
+}
+
+/* --- row details ----------------------------------------------------------- */
+
+.row-details {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: var(--space-2) var(--space-3);
+  border: var(--bench-hairline-width) solid var(--material-edge);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+  box-shadow: var(--menu-shadow);
+  color: var(--text);
+  pointer-events: none;
+}
+
+.row-details p {
+  margin: 0;
+}
+
+.row-details__name {
+  font: var(--type-control);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.row-details__state,
+.row-details__detail {
+  margin-top: 2px;
+  font: var(--type-meta);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.row-details__repos {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row-details__repos li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
+}
+
+.row-details__branch {
+  color: var(--muted);
+}
+
+.row-details__pipeline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font: var(--type-meta);
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar__row,
+  .sidebar__group-heading,
+  .sidebar__group-chevron {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .sidebar__row[aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .sidebar__row[aria-selected='true']::before {
+    background: Highlight;
+  }
+
+  .row-details {
+    border-color: CanvasText;
+  }
+}

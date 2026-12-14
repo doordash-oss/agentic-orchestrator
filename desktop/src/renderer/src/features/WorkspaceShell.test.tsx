@@ -147,7 +147,7 @@ describe('WorkspaceShell sidebar', () => {
     expect(await screen.findByRole('form', { name: /create a feature/i })).toBeInTheDocument();
   });
 
-  it('groups features into lane sections with correct counts and hides empty lanes', async () => {
+  it('groups features under Needs you, Running and Ready & past with counts, hiding empty groups', async () => {
     const blocked = featureSnapshot({
       id: 'blocked1ef567890ab',
       name: 'Broken feature',
@@ -184,21 +184,44 @@ describe('WorkspaceShell sidebar', () => {
     render(<WorkspaceShell />);
 
     await screen.findByRole('option', { name: 'Supervisor' });
-    // Populated lanes render with their count and members.
-    const failedGroup = await screen.findByRole('group', { name: 'Failed' });
-    expect(within(failedGroup).getByText('Broken feature')).toBeInTheDocument();
-    const waitingGroup = screen.getByRole('group', { name: 'Waiting on you' });
-    expect(within(waitingGroup).getByText('Needs a decision')).toBeInTheDocument();
+    // Needs you lists the failure before the waiting work.
+    const needsYou = await screen.findByRole('group', { name: 'Needs you' });
+    expect(
+      within(needsYou)
+        .getAllByRole('option')
+        .map((row) => row.getAttribute('aria-label')),
+    ).toStrictEqual(['Broken feature', 'Needs a decision']);
+    expect(within(needsYou).getByRole('button', { name: 'Needs you, 2 features' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     const runningGroup = screen.getByRole('group', { name: 'Running' });
     expect(within(runningGroup).getByText('Mid-flight feature')).toBeInTheDocument();
-    const publishedGroup = screen.getByRole('group', { name: 'Published' });
-    expect(within(publishedGroup).getByText('Shipped feature')).toBeInTheDocument();
-    // Lanes with no members never render a section.
-    expect(screen.queryByRole('group', { name: 'Done' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('group', { name: 'At rest' })).not.toBeInTheDocument();
+    const ready = screen.getByRole('group', { name: 'Ready & past' });
+    const shipped = within(ready).getByRole('option', { name: 'Shipped feature' });
+    expect(within(shipped).getByText('Published')).toBeVisible();
+    expect(
+      within(screen.getByRole('listbox', { name: 'Features' })).getAllByRole('group'),
+    ).toHaveLength(3);
   });
 
-  it("renders a running row's phase, roadmap position and iteration as its sub-line", async () => {
+  it('hides a group with no members', async () => {
+    const running = featureSnapshot({
+      id: FEATURE_ID,
+      name: 'Mid-flight feature',
+      status: 'Implementing',
+      setup: { status: 'done', attempt: 1, tasks: [] },
+      actions: [],
+    });
+    const mock = installAgenticoMock({ features: [summaryOf(running)] });
+    mock.api.getFeature.mockResolvedValue(running);
+    render(<WorkspaceShell />);
+    await screen.findByRole('group', { name: 'Running' });
+    expect(screen.queryByRole('group', { name: 'Needs you' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Ready & past' })).not.toBeInTheDocument();
+  });
+
+  it("shows a running row's phase in the row and its roadmap position and iteration in its details", async () => {
     const running = featureSnapshot({
       id: FEATURE_ID,
       name: 'Mid-flight feature',
@@ -214,8 +237,13 @@ describe('WorkspaceShell sidebar', () => {
     mock.api.getFeature.mockResolvedValue(running);
     render(<WorkspaceShell />);
 
-    const row = await screen.findByRole('option', { name: /Mid-flight feature/ });
-    expect(await within(row).findByText('Implement · phase 2/5 · iteration 3')).toBeVisible();
+    const row = await screen.findByRole('option', { name: 'Mid-flight feature' });
+    expect(within(row).getByText('Implement')).toBeVisible();
+    expect(row).toHaveAttribute('data-two-line', 'false');
+    act(() => row.focus());
+    const details = await screen.findByRole('tooltip');
+    expect(details).toHaveTextContent('Running · Implement · phase 2/5 · iteration 3');
+    expect(row.getAttribute('aria-describedby')).toContain(details.id);
   });
 
   it("renders the blocking error's catalog title as a Failed row's sub-line", async () => {
@@ -230,12 +258,14 @@ describe('WorkspaceShell sidebar', () => {
     mock.api.getFeature.mockResolvedValue(broken);
     render(<WorkspaceShell />);
 
-    const failedGroup = await screen.findByRole('group', { name: 'Failed' });
-    const row = within(failedGroup).getByRole('option', { name: /Broken feature/ });
+    const needsYou = await screen.findByRole('group', { name: 'Needs you' });
+    const row = within(needsYou).getByRole('option', { name: /Broken feature/ });
+    expect(within(row).getByText('Failed')).toBeVisible();
     expect(within(row).getByText('Iteration budget exhausted')).toBeVisible();
+    expect(row).toHaveAttribute('data-two-line', 'true');
   });
 
-  it('renders a parked child pass under Waiting on you with the attention record title', async () => {
+  it('renders a parked child pass under Needs you with the attention record title', async () => {
     const parent = featureSnapshot({
       id: FEATURE_ID,
       name: 'Parent feature',
@@ -267,7 +297,7 @@ describe('WorkspaceShell sidebar', () => {
     mock.api.getFeature.mockResolvedValue(parent);
     render(<WorkspaceShell />);
 
-    const waitingGroup = await screen.findByRole('group', { name: 'Waiting on you' });
+    const waitingGroup = await screen.findByRole('group', { name: 'Needs you' });
     const row = within(waitingGroup).getByRole('option', { name: /Parent feature/ });
     expect(within(row).getByText('Parent worktree is dirty')).toBeVisible();
   });
@@ -385,7 +415,7 @@ describe('WorkspaceShell sidebar', () => {
     );
   });
 
-  it('collapses the Done lane by default while other lanes start expanded', async () => {
+  it('starts a done-only Ready & past closed, keeping its count and the selected hint', async () => {
     const done = featureSnapshot({
       id: FEATURE_ID,
       name: 'Finished feature',
@@ -401,17 +431,53 @@ describe('WorkspaceShell sidebar', () => {
       actions: [],
     });
     const snapshots = [done, waiting];
-    const mock = installAgenticoMock({ features: snapshots.map(summaryOf) });
+    const mock = installAgenticoMock({
+      features: snapshots.map(summaryOf),
+      settings: settingsWithActive(FEATURE_ID),
+    });
     mock.api.getFeature.mockImplementation((featureId: string) =>
       Promise.resolve(snapshots.find((snapshot) => snapshot.id === featureId) ?? snapshots[0]!),
     );
     render(<WorkspaceShell />);
 
-    const doneGroup = await screen.findByRole('group', { name: 'Done' });
-    expect(within(doneGroup).getByRole('option', { name: /Finished feature/ })).not.toBeVisible();
-
-    const waitingGroup = screen.getByRole('group', { name: 'Waiting on you' });
+    const ready = await screen.findByRole('group', { name: 'Ready & past' });
+    const heading = within(ready).getByRole('button', {
+      name: 'Ready & past, 1 feature, includes selected Finished feature',
+    });
+    expect(heading).toHaveAttribute('aria-expanded', 'false');
+    expect(within(ready).queryByRole('option')).not.toBeInTheDocument();
+    // The destination stays open beneath the closed group.
+    expect(await screen.findByRole('region', { name: 'Feature Finished feature' })).toBeVisible();
+    const waitingGroup = screen.getByRole('group', { name: 'Needs you' });
     expect(within(waitingGroup).getByRole('option', { name: /Blocked feature/ })).toBeVisible();
+
+    // Opening it exposes the selected row; toggling never navigates or writes.
+    mock.api.updateSettings.mockClear();
+    await userEvent.click(heading);
+    expect(heading).toHaveAttribute('aria-expanded', 'true');
+    expect(within(ready).getByRole('option', { name: 'Finished feature' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await userEvent.click(heading);
+    expect(heading).toHaveAttribute('aria-expanded', 'false');
+    expect(mock.api.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it('opens Ready & past for resting or published work', async () => {
+    const resting = featureSnapshot({
+      id: FEATURE_ID,
+      name: 'Resting feature',
+      status: 'CodeReady',
+      setup: { status: 'done', attempt: 1, tasks: [] },
+      actions: [],
+    });
+    const mock = installAgenticoMock({ features: [summaryOf(resting)] });
+    mock.api.getFeature.mockResolvedValue(resting);
+    render(<WorkspaceShell />);
+    const ready = await screen.findByRole('group', { name: 'Ready & past' });
+    expect(within(ready).getByRole('option', { name: 'Resting feature' })).toBeVisible();
+    expect(within(ready).getByText('Code ready')).toBeVisible();
   });
 
   it('removes a deleted feature from the sidebar and returns to Supervisor', async () => {
@@ -990,9 +1056,9 @@ describe('WorkspaceShell feature list loading', () => {
     );
     render(<WorkspaceShell />);
 
-    // Every row renders from its list summary.
+    // Every row renders from its list summary (the done-only group starts closed).
     expect(await screen.findByRole('option', { name: /Mid-flight feature/ })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /Finished feature 0/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ready & past, 3 features' })).toBeInTheDocument();
     await waitFor(() => expect(mock.api.getFeature).toHaveBeenCalledWith(FEATURE_ID));
     expect(mock.api.getFeature).toHaveBeenCalledTimes(1);
   });
@@ -1271,7 +1337,7 @@ function waitingAndDoneFixture() {
   const waiting = featureSnapshot({
     id: FEATURE_ID,
     name: 'Needs a decision',
-    status: 'Failed',
+    status: 'PlanNeedsReview',
     actions: [],
   });
   const done = featureSnapshot({
@@ -1293,15 +1359,15 @@ function installWaitingAndDoneMock() {
 }
 
 describe('WorkspaceShell keyboard shortcuts', () => {
-  it('moves focus and selection together through visible rows with Arrow/Home/End, skipping the collapsed Done row', async () => {
+  it('moves focus and selection together through visible rows with Arrow/Home/End, skipping a closed group', async () => {
     installWaitingAndDoneMock();
     render(<WorkspaceShell />);
 
     const supervisorRow = await screen.findByRole('option', { name: 'Supervisor' });
     const waitingRow = await screen.findByRole('option', { name: /Needs a decision/ });
-    // The Done lane starts collapsed; its rows stay in the DOM (⌘2-9 can
-    // still reach them below) but are not visible.
-    expect(screen.getByRole('option', { name: /Finished feature/ })).not.toBeVisible();
+    // A done-only Ready & past starts closed; its rows are not offered
+    // (⌘2-9 still reaches them below).
+    expect(screen.queryByRole('option', { name: /Finished feature/ })).not.toBeInTheDocument();
 
     // The pinned Supervisor row is first and takes part in the roving focus
     // like any other row.
@@ -1330,7 +1396,7 @@ describe('WorkspaceShell keyboard shortcuts', () => {
     expect(supervisorRow).toHaveAttribute('aria-selected', 'false');
   });
 
-  it('selects a feature by absolute sidebar position with ⌘2-9, including one inside a collapsed lane', async () => {
+  it('selects a feature by absolute sidebar position with ⌘2-9, including one inside a closed group', async () => {
     installWaitingAndDoneMock();
     render(<WorkspaceShell />);
     await screen.findByRole('option', { name: 'Supervisor' });
@@ -1342,12 +1408,15 @@ describe('WorkspaceShell keyboard shortcuts', () => {
       'true',
     );
 
-    // ⌘3 → the 2nd feature, which sits inside the still-collapsed Done lane.
+    // ⌘3 → the 2nd feature, inside the still-closed Ready & past: it opens
+    // without reopening the group, whose heading names it.
     fireEvent.keyDown(window, { key: '3', metaKey: true });
-    expect(await screen.findByRole('option', { name: /Finished feature/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    expect(
+      await screen.findByRole('button', {
+        name: 'Ready & past, 1 feature, includes selected Finished feature',
+      }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    expect(await screen.findByRole('region', { name: 'Feature Finished feature' })).toBeVisible();
   });
 
   it('bails on ⌘2-9 and ⌘⌃S when a text input is focused, letting the keystroke through untouched', async () => {
@@ -1404,12 +1473,10 @@ describe('WorkspaceShell session history', () => {
     expect(back).toHaveAttribute('aria-disabled', 'true');
     expect(back).toHaveAttribute('title', 'Nothing to go back to');
 
-    // Supervisor → waiting → done (inside the collapsed lane, by ⌘3).
+    // Supervisor → waiting → done (inside the closed group, by ⌘3).
     await user.click(selected(/Needs a decision/));
     fireEvent.keyDown(window, { key: '3', metaKey: true });
-    await waitFor(() =>
-      expect(selected(/Finished feature/)).toHaveAttribute('aria-selected', 'true'),
-    );
+    expect(await screen.findByRole('region', { name: 'Feature Finished feature' })).toBeVisible();
     expect(back).not.toHaveAttribute('aria-disabled');
     expect(back.getAttribute('title')).toMatch(/^Back to Needs a decision/);
 
@@ -1866,7 +1933,7 @@ describe('WorkspaceShell ambient notices', () => {
     expect(screen.queryByRole('region', { name: 'Available update' })).not.toBeInTheDocument();
   });
 
-  it('agrees across the bell badge, the sidebar rows and lane count, and the tray count', async () => {
+  it('agrees across the bell badge, the sidebar rows and group count, and the tray count', async () => {
     const questioned = featureSnapshot({
       id: FEATURE_ID,
       name: 'Needs answers',
@@ -1934,8 +2001,10 @@ describe('WorkspaceShell ambient notices', () => {
     expect(actionableAttentionCount(attentionItems)).toBe(3);
 
     const sidebar = screen.getByRole('navigation', { name: 'Feature sidebar' });
-    const waitingLane = within(sidebar).getByRole('group', { name: 'Waiting on you' });
-    expect(within(waitingLane).getAllByRole('option')).toHaveLength(2);
+    // Two owners, three requests: each parent counts once.
+    const needsYou = within(sidebar).getByRole('group', { name: 'Needs you' });
+    expect(within(needsYou).getAllByRole('option')).toHaveLength(2);
+    expect(within(needsYou).getByRole('button', { name: 'Needs you, 2 features' })).toBeVisible();
     expect(within(sidebar).getByText('Answer 2 questions')).toBeVisible();
     expect(within(sidebar).getByText('Approve 1 request')).toBeVisible();
 

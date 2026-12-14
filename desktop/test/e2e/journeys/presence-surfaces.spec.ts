@@ -120,13 +120,13 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     });
 
     const sidebar = handle.page.getByRole('navigation', { name: 'Feature sidebar' });
-    const failedGroup = sidebar.getByRole('group', { name: 'Failed' });
+    const failedGroup = sidebar.getByRole('group', { name: 'Needs you' });
     const failedRow = failedGroup.getByRole('option', { name: new RegExp(featureName) });
     await expect(failedRow).toBeVisible({ timeout: 60_000 });
     await expect(failedRow.locator('.sidebar__row-subline')).toHaveText(
       'Iteration budget exhausted',
     );
-    transcript.step('the Failed lane carries the feature with the catalog title as its sub-line');
+    transcript.step('Needs you carries the failed feature with the catalog title as its sub-line');
 
     // The sidebar row is the one per-feature summary there is: it reads the
     // same away from the feature, on the Supervisor page.
@@ -236,8 +236,8 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     await expect(
       handle.page.getByRole('button', { name: 'Attention inbox, 0 pending' }),
     ).toBeVisible({ timeout: 30_000 });
-    await expect(handle.page.getByRole('group', { name: 'Failed' })).toHaveCount(0);
-    transcript.step('the bell and the Failed lane entry cleared with it');
+    await expect(handle.page.getByRole('group', { name: 'Needs you' })).toHaveCount(0);
+    transcript.step('the bell and the Needs you entry cleared with it');
 
     persistAppLogs(handle, 'presence-surfaces-app-server');
   } finally {

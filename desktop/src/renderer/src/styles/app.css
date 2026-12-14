@@ -4286,8 +4286,8 @@ body {
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* The translucent Bench source list: the pinned Supervisor row above five
- * disclosable lane sections. Built on the Bench material/hairline token set. */
+/* The feature list on the sidebar material, separated from the content by
+ * tone and one rule. Its inner layout lives in sidebar.css. */
 .sidebar {
   position: relative;
   display: flex;
@@ -4295,7 +4295,7 @@ body {
   min-height: 0;
   min-width: 0;
   background: var(--material);
-  border-right: var(--bench-hairline-width) solid var(--material-edge);
+  border-right: var(--bench-hairline-width) solid var(--hairline);
 }
 
 .sidebar[data-collapsed='true'] {
@@ -4322,13 +4322,6 @@ body {
   /* Clears the traffic lights (x:18 + ~54px cluster), matching the 80px the
    * collapsed toolbar carries. Non-darwin has a native frame, so no inset. */
   padding-left: 80px;
-}
-
-.sidebar__list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-2);
 }
 
 /* A failed feature-list load: one compact surface pinned above the footer. */
@@ -4596,180 +4589,6 @@ body {
 
 .shell-card__picker-state[data-health='unreachable'] {
   color: var(--bad);
-}
-
-.sidebar__lane {
-  margin-top: var(--space-2);
-}
-
-.sidebar__lane-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: var(--hit-target-min);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--bench-radius-control);
-  cursor: pointer;
-  list-style: none;
-  color: var(--muted);
-  font: var(--type-meta);
-  font-weight: 600;
-}
-
-.sidebar__lane-summary::-webkit-details-marker {
-  display: none;
-}
-
-.sidebar__lane-count {
-  font: var(--type-meta);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-
-.sidebar__lane-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-/* A source-list row: the shared hover and selected treatments (the
- * selected-row tone, never the accent fill, so its tone dots, pips and
- * sublines keep their own readable ink), on a 28px hit area. */
-.sidebar__row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--hit-target);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--bench-radius-control);
-  cursor: pointer;
-  min-width: 0;
-  transition: background-color 120ms ease;
-}
-
-.sidebar__row:hover {
-  background: var(--control-hover-fill);
-}
-
-.sidebar__row[aria-selected='true'] {
-  background: var(--control-selected-fill);
-}
-
-.sidebar__row[aria-selected='true'] .sidebar__row-name {
-  color: var(--control-selected-ink);
-  font-weight: 600;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sidebar__row {
-    transition: none;
-  }
-}
-
-.sidebar__row-glyph {
-  flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--faint);
-}
-
-.sidebar__row-glyph[data-tone='attention'] {
-  background: var(--attention);
-}
-
-.sidebar__row-glyph[data-tone='danger'] {
-  background: var(--bad);
-}
-
-.sidebar__row-glyph[data-tone='progress'] {
-  background: var(--accent);
-}
-
-.sidebar__row-glyph[data-tone='ok'] {
-  background: var(--ok);
-}
-
-/* The Supervisor row's leading mark: a caption-weight outline text bubble on
- * the dot's grid, so the row's text still starts on the same optical line as
- * every other. */
-.sidebar__row-glyph--supervisor {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  margin-inline: -3px;
-  border-radius: 0;
-  background: none;
-  color: var(--muted);
-}
-
-.sidebar__row-glyph--supervisor svg {
-  width: 14px;
-  height: 14px;
-  stroke-width: 1.7;
-}
-
-/* The Supervisor row's status marker is its glyph's ink, in the feature
- * dots' tones; the bubble itself never gains a fill. */
-.sidebar__row-glyph--supervisor[data-tone] {
-  background: none;
-}
-
-.sidebar__row-glyph--supervisor[data-tone='attention'] {
-  color: var(--attention);
-}
-
-.sidebar__row-glyph--supervisor[data-tone='danger'] {
-  color: var(--bad);
-}
-
-.sidebar__row-glyph--supervisor[data-tone='progress'] {
-  color: var(--accent);
-}
-
-/* Unread: a finished turn nobody has seen. A quiet accent dot just off the
- * bubble's shoulder, in the sidebar update dot's metrics. */
-.sidebar__row-glyph--supervisor {
-  position: relative;
-}
-
-.sidebar__row-unread {
-  position: absolute;
-  top: -2px;
-  right: -4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent);
-}
-
-.sidebar__row-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.sidebar__row-name {
-  font: var(--type-control);
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sidebar__row-subline {
-  font: var(--type-meta-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Row-scale progress pip strip: a compact stand-in for the cockpit's fuller

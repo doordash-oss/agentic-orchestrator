@@ -46,7 +46,6 @@ limitations under the License.
  * switches with no recorded selection, feature close and feature delete all
  * land on the Supervisor page.
  */
-import { backgroundWorkSummary } from './supervisor/SupervisorBackgroundWork';
 import {
   useCallback,
   useEffect,
@@ -87,8 +86,7 @@ import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { CreateFeatureForm } from './CreateFeatureForm';
 import { useCreationDrafts, useCreationDraftEntry } from './creationDrafts';
 import { FeatureCockpit } from './FeatureCockpit';
-import { PipRail } from '../components/Pip';
-import { NewConversationIcon, SupervisorIcon } from '../components/icons';
+import { NewConversationIcon } from '../components/icons';
 import { updateNoticePending } from '../components/UpdatePopover';
 import {
   emptyAttentionDrafts,
@@ -100,31 +98,14 @@ import {
   type SupervisorComposeRequest,
   type SupervisorNewConversationRequest,
 } from './supervisor/SupervisorPage';
-import {
-  useReportSupervisorPageSelected,
-  useSupervisorStatus,
-  type SupervisorStatus,
-} from './supervisor/supervisorStatus';
+import { useReportSupervisorPageSelected } from './supervisor/supervisorStatus';
 import { SidebarChromeControls } from './SidebarChromeControls';
 import { ServerSwitcher } from '../components/ServerSwitcher';
 import { Toolbar } from './Toolbar';
-import {
-  childStatusSpineIndex,
-  displayStatusLabel,
-  highestSeverityError,
-  isRunAtRest,
-  orderDashboardFeatures,
-  runningPhaseSubline,
-  spineActiveIndex,
-  spineStages,
-} from './featureView';
-import {
-  LANES,
-  classifyFeaturesByLaneWithAttention,
-  classifyLane,
-  laneLabel,
-  type Lane,
-} from './laneClassification';
+import { orderDashboardFeatures } from './featureView';
+import { classifyLane } from './laneClassification';
+import { FeatureSidebar } from './sidebar/FeatureSidebar';
+import { buildSidebarModel } from './sidebar/sidebarGroups';
 import { RecoverySheet } from './RecoverySheet';
 import { SetupWizard } from '../components/wizard/SetupWizard';
 import { setupBannerIssue } from '../wizard/deriveWizardState';
@@ -465,14 +446,9 @@ export function WorkspaceShell({
   const [creationWarnings, setCreationWarnings] = useState<
     Record<string, readonly CanonicalError[]>
   >({});
-  const [expandedLanes, setExpandedLanes] = useState<Record<Lane, boolean>>({
-    failed: true,
-    waiting: true,
-    running: true,
-    published: true,
-    done: false,
-    'at-rest': true,
-  });
+  // Bumped by each deliberate navigation, so the list reveals the selection
+  // then and never for a background update.
+  const [revealToken, setRevealToken] = useState(0);
 
   // Read by the ⌘2-9/⌘⌃S global listener below, which is registered exactly
   // once on mount: the listener itself must stay referentially stable across
@@ -710,6 +686,7 @@ export function WorkspaceShell({
   const visit = useCallback(
     (destination: Destination) => {
       if (navigation.visit(scopeKey, destination)) setHistoryNotice(null);
+      setRevealToken((token) => token + 1);
       markCurrentKnown();
       const featureId = destinationFeatureId(destination);
       if ((shellStateRef.current?.featureByServer[scopeKey] ?? null) === featureId) return;
@@ -742,6 +719,7 @@ export function WorkspaceShell({
         direction === 'back' ? navigation.back(scopeKey) : navigation.forward(scopeKey);
       if (target === null) return;
       setHistoryNotice(null);
+      setRevealToken((token) => token + 1);
       markCurrentKnown();
       restoreTokenRef.current += 1;
       pendingRestoreRef.current = {
@@ -855,37 +833,6 @@ export function WorkspaceShell({
     [confirmDeletion, loadList, scopeKey],
   );
 
-  const attentionByFeature = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of attentionItems) {
-      // A refactor pass's prompts count against the parent it owns.
-      const owner = attentionOwnerFeatureId(item);
-      if (owner === undefined) continue;
-      counts.set(owner, (counts.get(owner) ?? 0) + 1);
-    }
-    return counts;
-  }, [attentionItems]);
-  const attentionKindsByFeature = useMemo(() => {
-    const kinds = new Map<string, Record<AttentionItem['kind'], number>>();
-    for (const item of attentionItems) {
-      const owner = attentionOwnerFeatureId(item);
-      if (owner === undefined) continue;
-      const entry =
-        kinds.get(owner) ??
-        ({
-          permission: 0,
-          questions: 0,
-          help: 0,
-          gate: 0,
-          review: 0,
-          recovery: 0,
-          error: 0,
-        } as Record<AttentionItem['kind'], number>);
-      entry[item.kind] += 1;
-      kinds.set(owner, entry);
-    }
-    return kinds;
-  }, [attentionItems]);
   const featureLabel = useCallback(
     (featureId: string | undefined): string => {
       if (featureId === undefined) return 'Runtime';
@@ -899,6 +846,19 @@ export function WorkspaceShell({
   );
   const featureLabelRef = useRef(featureLabel);
   featureLabelRef.current = featureLabel;
+
+  const sidebarModel = useMemo(
+    () =>
+      buildSidebarModel(
+        list.phase === 'loaded' && list.serverKey === scopeKey ? list.features : [],
+        attentionItems,
+      ),
+    [attentionItems, list, scopeKey],
+  );
+  const loadRowDetail = useCallback(
+    (featureId: string) => window.agentico.getFeature(featureId),
+    [],
+  );
 
   useEffect(() => {
     if (attentionJump === null) {
@@ -1243,23 +1203,13 @@ export function WorkspaceShell({
       ? { kind: 'feature', featureId: activeFeatureId }
       : { kind: 'supervisor' };
 
-  const toggleLane = (lane: Lane, expanded: boolean) => {
-    setExpandedLanes((current) => ({ ...current, [lane]: expanded }));
-  };
+  const listLoaded = list.phase === 'loaded' && list.serverKey === scopeKey;
+  const features = listLoaded ? list.features : [];
 
-  const features = list.phase === 'loaded' && list.serverKey === scopeKey ? list.features : [];
-  const laneGroups = classifyFeaturesByLaneWithAttention(features, attentionByFeature);
-  const counts = Object.fromEntries(LANES.map((lane) => [lane, laneGroups[lane].length])) as Record<
-    Lane,
-    number
-  >;
-
-  // The absolute feature order ⌘2-9 count by: every lane in display order,
-  // every feature within it — regardless of which lanes are currently
-  // expanded. (Arrow/Home/End instead walk the DOM directly, at click time,
-  // so they only ever land on what a `<details>` disclosure state is
-  // actually showing, the Supervisor row included.)
-  const featureOrder = LANES.flatMap((lane) => laneGroups[lane].map((feature) => feature.id));
+  // The absolute feature order ⌘2-9 count by: every group in display order,
+  // every feature within it, whichever groups are open. (Arrow/Home/End
+  // walk only the rows an open group shows, the Supervisor row included.)
+  const featureOrder = sidebarModel.order;
 
   const selectedFeature =
     selection.kind === 'feature'
@@ -1297,58 +1247,6 @@ export function WorkspaceShell({
       ...defined('blockedReason', modalOpen ? HISTORY_BLOCKED_REASON : undefined),
       onMove: () => traverse('forward'),
     },
-  };
-
-  /**
-   * Roving tabindex: ArrowUp/ArrowDown/Home/End move focus AND selection
-   * together ("selection follows focus") through every row the DOM
-   * currently exposes as `role="option"` — rows inside a collapsed
-   * `<details>` lane stay in the DOM (so ⌘2-9 above can still reach them)
-   * but are excluded here by checking each row's nearest `<details>`
-   * ancestor, matching the disclosure-aware roving-focus pattern already
-   * used for the run-cohort roster in CurrentRunInspection.
-   */
-  const onSidebarListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      // Explicit activation commits the scan where it stands.
-      navigation.endScan(scopeKey);
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-    const rows = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]'),
-    ).filter((row) => {
-      const details = row.closest('details');
-      return details === null || details.open;
-    });
-    if (rows.length === 0) return;
-    const current = rows.findIndex((row) => row === document.activeElement);
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? rows.length - 1
-          : event.key === 'ArrowDown'
-            ? (current + 1) % rows.length
-            : (Math.max(current, 0) - 1 + rows.length) % rows.length;
-    const target = rows[next];
-    if (target === undefined) return;
-    event.preventDefault();
-    if (blockingModalOpen()) return;
-    target.focus();
-    previewDestination(
-      target.id === 'sidebar-supervisor'
-        ? { kind: 'supervisor' }
-        : { kind: 'feature', featureId: target.id.slice('sidebar-row-'.length) },
-    );
-  };
-
-  // Leaving the list (into the pane, the toolbar, anywhere) ends a scan.
-  const onSidebarListBlur = (event: React.FocusEvent<HTMLDivElement>): void => {
-    const next = event.relatedTarget;
-    if (next instanceof Node && event.currentTarget.contains(next)) return;
-    navigation.endScan(scopeKey);
   };
 
   // The Claude-Desktop-style window-chrome cluster: exactly one instance,
@@ -1400,49 +1298,24 @@ export function WorkspaceShell({
         data-collapsed={effectiveSidebarCollapsed}
       >
         <div className="sidebar__header">{effectiveSidebarCollapsed ? null : chromeControls}</div>
-        <div
-          className="sidebar__list"
-          role="listbox"
-          aria-label="Features"
-          onKeyDown={onSidebarListKeyDown}
-          onBlur={onSidebarListBlur}
-        >
-          <SidebarSupervisorRow
-            selected={selection.kind === 'supervisor'}
-            onSelect={() => selectFromChrome({ kind: 'supervisor' })}
-          />
-          {LANES.map((lane) => {
-            const laneFeatures = laneGroups[lane];
-            if (laneFeatures.length === 0) return null;
-            return (
-              <details
-                key={lane}
-                className="sidebar__lane"
-                open={expandedLanes[lane]}
-                onToggle={(event) => toggleLane(lane, event.currentTarget.open)}
-              >
-                <summary className="sidebar__lane-summary">
-                  <span>{laneLabel(lane)}</span>
-                  <span className="sidebar__lane-count" aria-hidden="true">
-                    {counts[lane]}
-                  </span>
-                </summary>
-                <div role="group" aria-label={laneLabel(lane)} className="sidebar__lane-rows">
-                  {laneFeatures.map((feature) => (
-                    <SidebarFeatureRow
-                      key={feature.id}
-                      lane={lane}
-                      feature={feature}
-                      attentionKinds={attentionKindsByFeature.get(feature.id)}
-                      selected={selection.kind === 'feature' && selection.featureId === feature.id}
-                      onSelect={() => selectFromChrome({ kind: 'feature', featureId: feature.id })}
-                    />
-                  ))}
-                </div>
-              </details>
-            );
-          })}
-        </div>
+        <FeatureSidebar
+          serverKey={scopeKey}
+          model={sidebarModel}
+          loaded={listLoaded}
+          selection={selection}
+          revealToken={revealToken}
+          onActivate={(destination) => {
+            // Explicit activation commits the scan where it stands.
+            navigation.endScan(scopeKey);
+            selectFromChrome(destination);
+          }}
+          onPreview={(destination) => {
+            if (blockingModalOpen()) return;
+            previewDestination(destination);
+          }}
+          onEndScan={() => navigation.endScan(scopeKey)}
+          loadDetail={loadRowDetail}
+        />
         {/* Only a failed LIST is surfaced: the Supervisor page stays usable
          * beneath it, and Retry reloads the list in place. */}
         {list.phase === 'error' ? (
@@ -1691,294 +1564,4 @@ function repoBranchSubline(feature: FeatureSnapshot | undefined): string | undef
   return restRepos.length > 0 ? `${base} +${restRepos.length}` : base;
 }
 
-type SupervisorRowMarker = 'needs-response' | 'working' | 'error' | 'none';
-
-/** What the pinned Supervisor row shows for the current server's status. */
-interface SupervisorRowView {
-  marker: SupervisorRowMarker;
-  tone?: 'attention' | 'progress' | 'danger';
-  subline?: string;
-  /** The unread dot: only at rest, never beside another marker. */
-  unread: boolean;
-}
-
-/**
- * The Supervisor row by priority: needs response (a pending permission or
- * question), working, error, then unread. Idle, stopped and paused rest
- * show nothing.
- */
-export function supervisorRowView(status: SupervisorStatus): SupervisorRowView {
-  const { state } = status;
-  const plural = (count: number) => (count === 1 ? '' : 's');
-  const pending = (kind: 'permission' | 'questions') =>
-    Math.max(1, state?.pendingRequests.filter((request) => request.kind === kind).length ?? 0);
-  switch (state?.lifecycle) {
-    case 'waiting_permission': {
-      const count = pending('permission');
-      return {
-        marker: 'needs-response',
-        tone: 'attention',
-        subline: `Approve ${count} request${plural(count)}`,
-        unread: false,
-      };
-    }
-    case 'waiting_question': {
-      const count = pending('questions');
-      return {
-        marker: 'needs-response',
-        tone: 'attention',
-        subline: `Answer ${count} question${plural(count)}`,
-        unread: false,
-      };
-    }
-    case 'starting':
-    case 'running':
-      return {
-        marker: 'working',
-        tone: 'progress',
-        subline: ['Working', backgroundWorkSummary(state.backgroundTasks)]
-          .filter(Boolean)
-          .join(' · '),
-        unread: false,
-      };
-    case 'failed':
-      return {
-        marker: 'error',
-        tone: 'danger',
-        ...defined('subline', state.failure === undefined ? undefined : state.failure.title),
-        unread: false,
-      };
-    default:
-      return {
-        marker: 'none',
-        unread: status.unread,
-        ...(backgroundWorkSummary(state?.backgroundTasks) === ''
-          ? {}
-          : {
-              subline: backgroundWorkSummary(state?.backgroundTasks),
-              tone: state?.backgroundTasks?.some(
-                (task) => task.state === 'interrupted' || task.state === 'failed',
-              )
-                ? 'attention'
-                : 'progress',
-            }),
-      };
-  }
-}
-
-/**
- * The pinned Supervisor row. Its accessible name stays exactly
- * "Supervisor" whatever the state; the sub-line is its description, and the
- * state rides data attributes for tests and journeys.
- */
-function SidebarSupervisorRow({ selected, onSelect }: { selected: boolean; onSelect(): void }) {
-  const view = supervisorRowView(useSupervisorStatus());
-  return (
-    <div
-      id="sidebar-supervisor"
-      role="option"
-      aria-label="Supervisor"
-      aria-describedby={view.subline !== undefined ? 'sidebar-supervisor-subline' : undefined}
-      aria-selected={selected}
-      tabIndex={selected ? 0 : -1}
-      className="sidebar__row"
-      data-selected={selected}
-      data-supervisor-state={view.marker}
-      data-unread={view.unread}
-      onClick={onSelect}
-    >
-      <span
-        className="sidebar__row-glyph sidebar__row-glyph--supervisor"
-        data-tone={view.tone}
-        aria-hidden="true"
-      >
-        <SupervisorIcon />
-        {view.unread ? <span className="sidebar__row-unread" /> : null}
-      </span>
-      <span className="sidebar__row-body">
-        <span className="sidebar__row-name">Supervisor</span>
-        {view.subline !== undefined ? (
-          <span id="sidebar-supervisor-subline" className="sidebar__row-subline">
-            {view.subline}
-          </span>
-        ) : null}
-      </span>
-    </div>
-  );
-}
-
-/** A single row in the Bench sidebar's listbox: a lane member. */
-function SidebarRow({
-  id,
-  label,
-  subline,
-  glyphTone,
-  pip,
-  selected,
-  onSelect,
-}: {
-  id: string;
-  label: string;
-  subline?: string;
-  /** The status dot's tone; decorative — the row's name is the label and sub-line. */
-  glyphTone?: 'danger' | 'attention' | 'progress' | 'ok' | 'quiet';
-  pip?: {
-    stageCount: number;
-    activeIndex: number;
-    atRest: boolean;
-    tone: 'progress' | 'attention' | 'danger';
-  };
-  selected: boolean;
-  onSelect(): void;
-}) {
-  return (
-    <div
-      id={id}
-      role="option"
-      aria-selected={selected}
-      tabIndex={selected ? 0 : -1}
-      className="sidebar__row"
-      data-selected={selected}
-      onClick={onSelect}
-    >
-      <span className="sidebar__row-glyph" data-tone={glyphTone ?? 'quiet'} aria-hidden="true" />
-      <span className="sidebar__row-body">
-        <span className="sidebar__row-name">{label}</span>
-        {subline !== undefined ? <span className="sidebar__row-subline">{subline}</span> : null}
-      </span>
-      {pip !== undefined ? (
-        <PipRail
-          stageCount={pip.stageCount}
-          activeIndex={pip.activeIndex}
-          atRest={pip.atRest}
-          tone={pip.tone}
-          label={`${label} progress`}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-const LANE_GLYPH_TONE: Readonly<
-  Record<Lane, 'danger' | 'attention' | 'progress' | 'ok' | 'quiet'>
-> = {
-  failed: 'danger',
-  waiting: 'attention',
-  running: 'progress',
-  published: 'ok',
-  done: 'ok',
-  'at-rest': 'quiet',
-};
-
-/** Renders a feature row's mono sub-line and progress pip strictly from lane rules. */
-function SidebarFeatureRow({
-  lane,
-  feature,
-  attentionKinds,
-  selected,
-  onSelect,
-}: {
-  lane: Lane;
-  feature: FeatureSnapshot;
-  attentionKinds: Record<AttentionItem['kind'], number> | undefined;
-  selected: boolean;
-  onSelect(): void;
-}) {
-  const subline = laneSubline(lane, feature, attentionKinds);
-  const pipInfo =
-    lane === 'waiting' || lane === 'failed' || lane === 'running' ? pipRailFor(feature) : null;
-  return (
-    <SidebarRow
-      id={`sidebar-row-${feature.id}`}
-      label={feature.name}
-      subline={subline}
-      glyphTone={LANE_GLYPH_TONE[lane]}
-      selected={selected}
-      onSelect={onSelect}
-      pip={
-        pipInfo === null
-          ? undefined
-          : {
-              ...pipInfo,
-              tone: lane === 'running' ? 'progress' : lane === 'failed' ? 'danger' : 'attention',
-            }
-      }
-    />
-  );
-}
-
-/** The pipeline position backing a sidebar row's pip strip, from the active child pass
- * when there is one, otherwise the parent's own pipeline. Returns null when the
- * status names no phase the rail can place a needle on. */
-function pipRailFor(
-  feature: FeatureSnapshot,
-): { stageCount: number; activeIndex: number; atRest: boolean } | null {
-  const child = feature.activeChild;
-  if (child !== undefined) {
-    const stages = spineStages(child.pipeline);
-    const index = childStatusSpineIndex(child.status, stages);
-    if (index === null) return null;
-    return { stageCount: stages.length, activeIndex: index, atRest: false };
-  }
-  const stages = spineStages(feature.pipeline);
-  return {
-    stageCount: stages.length,
-    activeIndex: spineActiveIndex(feature, stages),
-    atRest: isRunAtRest(feature.status),
-  };
-}
-
-/** One pending-attention summary counter, ordered by how a person should triage them. */
-function attentionSummary(
-  counts: Record<AttentionItem['kind'], number> | undefined,
-): string | undefined {
-  if (counts === undefined) return undefined;
-  const plural = (count: number) => (count === 1 ? '' : 's');
-  if (counts.questions > 0) return `Answer ${counts.questions} question${plural(counts.questions)}`;
-  if (counts.permission > 0)
-    return `Approve ${counts.permission} request${plural(counts.permission)}`;
-  if (counts.help > 0) return `Respond to ${counts.help} prompt${plural(counts.help)}`;
-  if (counts.review > 0) return `Review ${counts.review} item${plural(counts.review)}`;
-  return undefined;
-}
-
-/**
- * The row sub-line, entirely lane-scoped: failed rows carry the blocking
- * error's catalog title, waiting rows summarize what needs a person (the
- * prompt cascade first, then the highest-severity error's catalog title,
- * then the status text), running rows name the active pass or the phase and
- * iteration, at-rest rows show the plain status text, and published/done
- * rows carry no sub-line at all — only the name and the status glyph, per
- * the mock. Any part the snapshot has no data for is omitted rather than
- * rendered as "undefined".
- */
-function laneSubline(
-  lane: Lane,
-  feature: FeatureSnapshot,
-  attentionKinds: Record<AttentionItem['kind'], number> | undefined,
-): string | undefined {
-  if (lane === 'failed') {
-    return highestSeverityError(feature.errors)?.error.title;
-  }
-  if (lane === 'waiting') {
-    return (
-      attentionSummary(attentionKinds) ??
-      highestSeverityError(feature.errors)?.error.title ??
-      displayStatusLabel(feature.status)
-    );
-  }
-  if (lane === 'running') {
-    if (feature.activeChild !== undefined) return feature.activeChild.name;
-    return runningPhaseSubline(
-      feature.currentPhase,
-      feature.currentRoadmapPhase,
-      feature.totalRoadmapPhases,
-      feature.currentIteration,
-    );
-  }
-  if (lane === 'at-rest') {
-    return displayStatusLabel(feature.status);
-  }
-  // published / done: name + glyph only, no sub-line.
-  return undefined;
-}
+export { supervisorRowView } from './sidebar/SupervisorRow';

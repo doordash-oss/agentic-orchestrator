@@ -17,8 +17,8 @@ limitations under the License.
 /**
  * Bench sidebar shell mechanics against the packaged app: pointer
  * selection, the roving-tabindex Arrow/Home/End keyboard model (scoped to
- * whatever a lane's `<details>` disclosure currently shows), ⌘2-9 absolute
- * sidebar-position selection (reachable even inside a collapsed lane, unlike
+ * whatever a group's disclosure currently shows), ⌘2-9 absolute
+ * sidebar-position selection (reachable even inside a closed group, unlike
  * Arrow/Home/End) that never counts the pinned Supervisor row (the first
  * row, selected on launch), the sidebar-toggle button and ⌘⌃S collapse
  * paths, and the ~700px auto-collapse breakpoint.
@@ -99,7 +99,7 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
       )
       .toBe(270);
 
-    transcript.section('Create three features — they land together in the At rest lane');
+    transcript.section('Create three features — they land together in Ready & past');
     const names = ['Sidebar Alpha', 'Sidebar Beta', 'Sidebar Gamma'];
     for (const name of names) {
       // Wait for setup so every feature settles into the stable CodeReady
@@ -114,12 +114,16 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
       // so the next creation starts from right here.
       await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible();
     }
-    const atRestGroup = handle.page.getByRole('group', { name: 'At rest' });
-    await expect(atRestGroup).toBeVisible();
+    const atRestGroup = handle.page.getByRole('group', { name: 'Ready & past' });
+    const atRestHeading = atRestGroup.getByRole('button', { name: /^Ready & past, 3 features/ });
+    await expect(atRestHeading).toHaveAttribute('aria-expanded', 'true');
     for (const name of names) {
-      await expect(atRestGroup.getByText(name, { exact: true })).toBeVisible();
+      await expect(atRestGroup.getByRole('option', { name, exact: true })).toBeVisible();
+      await expect(
+        atRestGroup.getByRole('option', { name, exact: true }).locator('.sidebar__row-state'),
+      ).toHaveText('Code ready');
     }
-    transcript.step('three features created, all grouped under At rest');
+    transcript.step('three features created, all grouped under Ready & past as Code ready');
 
     transcript.section('Pointer selection switches the mounted content');
     // The pinned Supervisor row + the three created features — no Overview.
@@ -129,7 +133,7 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     // would otherwise glue onto the name.
     const rowNames = await listbox.locator('.sidebar__row-name').allTextContents();
     // Visual/DOM order: the pinned Supervisor row, then the three features in
-    // lane order.
+    // group order.
     expect(rowNames[0]).toBe('Supervisor');
     const [, firstName, secondName, thirdName] = rowNames as [string, string, string, string];
 
@@ -177,24 +181,30 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     );
 
     transcript.section(
-      '⌘2-9 select by absolute sidebar position — reachable even inside a collapsed lane',
+      '⌘2-9 select by absolute sidebar position — reachable even inside a closed group',
     );
-    await handle.page.locator('summary.sidebar__lane-summary', { hasText: 'At rest' }).click();
-    await expect(atRestGroup).toBeHidden();
+    await atRestHeading.click();
+    await expect(atRestHeading).toHaveAttribute('aria-expanded', 'false');
+    await expect(atRestGroup.getByRole('option')).toHaveCount(0);
 
     // ⌘2 → the 1st feature in absolute order, ⌘4 → the 3rd — both still
-    // inside the now-collapsed At rest lane. The pinned Supervisor row is not
+    // inside the now-closed Ready & past. The pinned Supervisor row is not
     // numbered, so it never shifts the feature shortcuts.
     await handle.page.keyboard.press('ControlOrMeta+2');
     await expect(handle.page.getByLabel(`Feature ${firstName}`)).toBeVisible({ timeout: 15_000 });
     await handle.page.keyboard.press('ControlOrMeta+4');
     await expect(handle.page.getByLabel(`Feature ${thirdName}`)).toBeVisible({ timeout: 15_000 });
+    // The closed heading names the selection it hides.
+    await expect(atRestHeading).toHaveAccessibleName(
+      `Ready & past, 3 features, includes selected ${thirdName}`,
+    );
+    await expect(atRestHeading).toHaveAttribute('aria-expanded', 'false');
     transcript.step(
-      `⌘2 and ⌘4 selected "${firstName}" and "${thirdName}" while their lane stayed collapsed`,
+      `⌘2 and ⌘4 selected "${firstName}" and "${thirdName}" while their group stayed closed`,
     );
 
-    await handle.page.locator('summary.sidebar__lane-summary', { hasText: 'At rest' }).click();
-    await expect(atRestGroup).toBeVisible();
+    await atRestHeading.click();
+    await expect(atRestGroup.getByRole('option')).toHaveCount(3);
 
     transcript.section('The toolbar sidebar-toggle button collapses and persists the choice');
     // A raw CSS locator, not getByRole: a collapsed sidebar is `display: none`

@@ -4251,6 +4251,20 @@ const SessionDraftsSchema = z.strictObject({
 export type SessionDrafts = z.output<typeof SessionDraftsSchema>;
 
 /**
+ * How one server's feature-list groups were left: the person's own open or
+ * closed choices, and whether unfinished work has ever reached Ready & past
+ * (which keeps that group open once it has). Session memory only.
+ */
+const SessionSidebarDisclosureSchema = z.strictObject({
+  serverKey: SessionServerKeySchema,
+  manual: z
+    .array(z.strictObject({ group: z.enum(['needs-you', 'running', 'ready']), open: z.boolean() }))
+    .max(3),
+  readyUnfinishedSeen: z.boolean(),
+});
+export type SessionSidebarDisclosure = z.output<typeof SessionSidebarDisclosureSchema>;
+
+/**
  * The main window's session state handed to the main process so a reload or
  * a recreated window resumes it: per server, the history with its position
  * and the destinations' last pane positions, and the draft sessions. In
@@ -4261,6 +4275,7 @@ export const SessionHandoffSchema = z.strictObject({
   generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   servers: z.array(SessionServerHistorySchema).max(32),
   drafts: SessionDraftsSchema.optional(),
+  sidebar: z.array(SessionSidebarDisclosureSchema).max(32).refine(uniqueServers).optional(),
 });
 export type SessionHandoff = z.output<typeof SessionHandoffSchema>;
 

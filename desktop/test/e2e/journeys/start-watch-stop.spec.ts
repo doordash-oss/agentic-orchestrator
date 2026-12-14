@@ -79,9 +79,9 @@ test('packaged real-server start, semantic watch, history, and authoritative sto
     // durably ready, unstarted feature sits At rest with its status as the
     // sub-line.
     const featureRow = handle.page
-      .getByRole('group', { name: 'At rest' })
+      .getByRole('group', { name: 'Ready & past' })
       .getByRole('option', { name: /Packaged Signal Journey/ });
-    await expect(featureRow.locator('.sidebar__row-subline')).toHaveText('Created', {
+    await expect(featureRow.locator('.sidebar__row-state')).toHaveText('Created', {
       timeout: 30_000,
     });
     await evidenceShot(handle, 'cockpit-intervention-dashboard-light-wide');

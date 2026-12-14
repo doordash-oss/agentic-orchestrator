@@ -43,6 +43,10 @@ import {
 } from './features/supervisor/supervisorStatus';
 import { defined } from '../../shared/defined';
 import { SessionNavigation, SessionNavigationContext } from './navigation/sessionNavigation';
+import {
+  SidebarDisclosureContext,
+  SidebarDisclosureStore,
+} from './features/sidebar/sidebarDisclosure';
 import { exportSessionDrafts, importSessionDrafts } from './sessionDrafts';
 import { subscribeReviewEditsHandoff } from './features/reviewDraft/reviewEditSession';
 
@@ -146,6 +150,11 @@ export default function App() {
    * first; a failed read starts this load fresh. Every later change is handed
    * back with this load's generation, which outranks any older window's.
    */
+  /** How each server's list groups were left; session memory beside navigation. */
+  const sidebarDisclosure = useRef<SidebarDisclosureStore | null>(null);
+  if (sidebarDisclosure.current === null) {
+    sidebarDisclosure.current = new SidebarDisclosureStore();
+  }
   const [sessionRestored, setSessionRestored] = useState(false);
   const handoffGeneration = useRef(0);
   const scheduleHandoff = useRef<(() => void) | null>(null);
@@ -159,6 +168,8 @@ export default function App() {
         handoffGeneration.current = (handoff?.generation ?? 0) + 1;
         if (handoff === null) return;
         navigation.importHandoff(handoff.servers);
+        if (handoff.sidebar !== undefined)
+          sidebarDisclosure.current!.importHandoff(handoff.sidebar);
         // Drafts land in their owners before any surface mounts, so no
         // default can overwrite them; each stays with its own server.
         if (handoff.drafts !== undefined) {
@@ -196,6 +207,7 @@ export default function App() {
           generation: handoffGeneration.current,
           servers: navigation.exportHandoff(),
           ...defined('drafts', drafts),
+          sidebar: sidebarDisclosure.current!.exportHandoff(),
         })
         .catch(() => {
           // Losing the handoff only costs resuming position after a reload.
@@ -212,6 +224,7 @@ export default function App() {
     const unsubscribeSupervisor = supervisorDraftsStore.current!.subscribe(schedule);
     const unsubscribeCreation = creationDraftsStore.current!.subscribeHandoff(schedule);
     const unsubscribeReviewEdits = subscribeReviewEditsHandoff(schedule);
+    const unsubscribeSidebar = sidebarDisclosure.current!.subscribe(schedule);
     scheduleHandoff.current = schedule;
     // A reload tears the page down without another task: hand off now.
     window.addEventListener('pagehide', push);
@@ -221,6 +234,7 @@ export default function App() {
       unsubscribeSupervisor();
       unsubscribeCreation();
       unsubscribeReviewEdits();
+      unsubscribeSidebar();
       scheduleHandoff.current = null;
       window.removeEventListener('pagehide', push);
     };
@@ -348,63 +362,65 @@ export default function App() {
     // drilling the root requester through panels.
     <ExplainChatProvider requestRoute={runtimeReady ? requestRoute : null}>
       <SessionNavigationContext.Provider value={sessionNavigation.current}>
-        <CreationDraftsContext.Provider value={creationDraftsStore.current}>
-          <SupervisorDraftsContext.Provider value={supervisorDraftsStore.current}>
-            <SupervisorStatusProvider
-              store={supervisorStatusStore.current}
-              serverKey={runtimeReady ? (serverKey ?? DEFAULT_RUNTIME_ID) : null}
-            >
-              <div className="app-frame">
-                {runtimeReady && sessionRestored ? (
-                  <ReadinessGate
-                    key={serverKey}
-                    attentionItems={attentionItems}
-                    refreshAttention={refreshAttention}
-                    attentionDrafts={attentionDrafts}
-                    setAttentionDrafts={setAttentionDrafts}
-                    attentionJump={attentionJump}
-                    onAttentionJumpHandled={() => setAttentionJump(null)}
-                    routeRequest={routeRequest}
-                    onAttentionJump={(featureId, attentionId) => {
-                      routeSequence.current += 1;
-                      setAttentionJump({
-                        requestId: routeSequence.current,
-                        featureId,
-                        ...defined('attentionId', attentionId),
-                      });
-                    }}
-                    updateState={updateState}
-                    updateDismissedVersion={updateDismissedVersion}
-                    schedulingUpdate={schedulingUpdate}
-                    onDismissUpdate={(version) => setUpdateDismissedVersion(version)}
-                    onOpenUpdatesSettings={() =>
-                      requestRoute({ target: 'settings', settingsSection: 'updates' })
-                    }
-                    onOpenPalette={() => requestRoute({ target: 'palette' })}
-                    onSetupIncompleteChange={setSetupIncomplete}
-                    onInstallUpdateWhenIdle={async () => {
-                      try {
-                        setSchedulingUpdate(true);
-                        setUpdateState(await window.agentico.installUpdateWhenIdle());
-                      } finally {
-                        setSchedulingUpdate(false);
+        <SidebarDisclosureContext.Provider value={sidebarDisclosure.current}>
+          <CreationDraftsContext.Provider value={creationDraftsStore.current}>
+            <SupervisorDraftsContext.Provider value={supervisorDraftsStore.current}>
+              <SupervisorStatusProvider
+                store={supervisorStatusStore.current}
+                serverKey={runtimeReady ? (serverKey ?? DEFAULT_RUNTIME_ID) : null}
+              >
+                <div className="app-frame">
+                  {runtimeReady && sessionRestored ? (
+                    <ReadinessGate
+                      key={serverKey}
+                      attentionItems={attentionItems}
+                      refreshAttention={refreshAttention}
+                      attentionDrafts={attentionDrafts}
+                      setAttentionDrafts={setAttentionDrafts}
+                      attentionJump={attentionJump}
+                      onAttentionJumpHandled={() => setAttentionJump(null)}
+                      routeRequest={routeRequest}
+                      onAttentionJump={(featureId, attentionId) => {
+                        routeSequence.current += 1;
+                        setAttentionJump({
+                          requestId: routeSequence.current,
+                          featureId,
+                          ...defined('attentionId', attentionId),
+                        });
+                      }}
+                      updateState={updateState}
+                      updateDismissedVersion={updateDismissedVersion}
+                      schedulingUpdate={schedulingUpdate}
+                      onDismissUpdate={(version) => setUpdateDismissedVersion(version)}
+                      onOpenUpdatesSettings={() =>
+                        requestRoute({ target: 'settings', settingsSection: 'updates' })
                       }
-                    }}
+                      onOpenPalette={() => requestRoute({ target: 'palette' })}
+                      onSetupIncompleteChange={setSetupIncomplete}
+                      onInstallUpdateWhenIdle={async () => {
+                        try {
+                          setSchedulingUpdate(true);
+                          setUpdateState(await window.agentico.installUpdateWhenIdle());
+                        } finally {
+                          setSchedulingUpdate(false);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <ConnectionShell />
+                  )}
+                  <CommandPalette
+                    ready={runtimeReady}
+                    setupIncomplete={runtimeReady && setupIncomplete}
+                    routeRequest={routeRequest}
+                    onRoute={requestRoute}
                   />
-                ) : (
-                  <ConnectionShell />
-                )}
-                <CommandPalette
-                  ready={runtimeReady}
-                  setupIncomplete={runtimeReady && setupIncomplete}
-                  routeRequest={routeRequest}
-                  onRoute={requestRoute}
-                />
-                <HelpOverlay routeRequest={routeRequest} />
-              </div>
-            </SupervisorStatusProvider>
-          </SupervisorDraftsContext.Provider>
-        </CreationDraftsContext.Provider>
+                  <HelpOverlay routeRequest={routeRequest} />
+                </div>
+              </SupervisorStatusProvider>
+            </SupervisorDraftsContext.Provider>
+          </CreationDraftsContext.Provider>
+        </SidebarDisclosureContext.Provider>
       </SessionNavigationContext.Provider>
     </ExplainChatProvider>
   );

@@ -48,8 +48,12 @@ import {
   type SupervisorNewConversationRequest,
 } from './SupervisorPage';
 import { SupervisorDraftsContext, SupervisorDraftsStore } from './supervisorDrafts';
+import { resetSupervisorEntriesForTest } from './supervisorEntry';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetSupervisorEntriesForTest();
+});
 
 const CATALOGUE: ModelCatalogue = {
   providerOrder: ['claude', 'codex'],
@@ -148,7 +152,9 @@ function Harness({
   serverKey,
   store,
   newConversationRequest = null,
+  entryFocus = false,
 }: {
+  entryFocus?: boolean;
   refreshAttention?: () => Promise<AttentionItem[]>;
   composeRequest?: SupervisorComposeRequest | null;
   onComposeRequestHandled?: () => void;
@@ -166,6 +172,7 @@ function Harness({
       composeRequest={composeRequest}
       onComposeRequestHandled={onComposeRequestHandled}
       newConversationRequest={newConversationRequest}
+      entryFocus={entryFocus}
     />
   );
   return store === undefined ? (
@@ -2308,5 +2315,230 @@ describe('SupervisorPage welcome', () => {
     await act(async () => page.resolve(supervisorTranscriptPage()));
     expect(within(transcript()).getByText('Hello supervisor')).toBeVisible();
     expect(greeting()).toBeNull();
+  });
+});
+
+describe('SupervisorPage first ordinary entry', () => {
+  async function renderEntry(
+    overrides: Parameters<typeof installAgenticoMock>[0],
+    serverKey = 'server-a',
+  ) {
+    const mock = installAgenticoMock(overrides);
+    mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
+    const view = render(<Harness entryFocus serverKey={serverKey} />);
+    await screen.findByTestId('supervisor-model-chip');
+    await waitFor(() => expect(screen.queryByText('Loading the supervisor…')).toBeNull());
+    return Object.assign(mock, { view });
+  }
+
+  const RETURNING = supervisorTranscriptPage({
+    items: [supervisorRecord({ seq: 1 })],
+    firstSeq: 1,
+    lastSeq: 1,
+    headSeq: 1,
+  });
+
+  it('puts the first keystroke in the composer of a ready empty chat', async () => {
+    await renderEntry({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    await waitFor(() => expect(composer()).toHaveFocus());
+  });
+
+  it('focuses the conversation for returning history, not the composer', async () => {
+    await renderEntry({
+      supervisorState: supervisorState({ settings: CHOSEN }),
+      supervisorTranscript: RETURNING,
+    });
+    await waitFor(() => expect(transcript()).toHaveFocus());
+  });
+
+  it('focuses the model chip when no harness and model are chosen, keeping the composer editable', async () => {
+    await renderEntry({ supervisorState: supervisorState() });
+    await waitFor(() => expect(screen.getByTestId('supervisor-model-chip')).toHaveFocus());
+    const user = userEvent.setup();
+    await user.click(composer());
+    await user.keyboard('Draft before setup');
+    expect(composer()).toHaveValue('Draft before setup');
+    expect(screen.getByRole('button', { name: /^Send/ })).toBeDisabled();
+  });
+
+  it('reveals a pending request heading without choosing an answer', async () => {
+    const mock = await renderEntry({
+      supervisorState: supervisorState({
+        settings: CHOSEN,
+        lifecycle: 'waiting_permission',
+        sessionId: SESSION_ID,
+        pendingRequests: [permissionRequest],
+      }),
+      supervisorTranscript: supervisorTranscriptPage({
+        items: [requestRecord(1, 'permission', permissionRequest.id, 'requested', 'pending')],
+        firstSeq: 1,
+        lastSeq: 1,
+        headSeq: 1,
+      }),
+    });
+    const heading = await screen.findByRole('heading', { name: 'Waiting for your permission' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(heading.querySelector('.handoff-mark[data-kind="waiting"]')).not.toBeNull();
+    expect(mock.api.answerPermission).not.toHaveBeenCalled();
+  });
+
+  it('places focus once per server: a second mount leaves focus alone', async () => {
+    const { view } = await renderEntry({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    await waitFor(() => expect(composer()).toHaveFocus());
+    view.unmount();
+    render(<Harness entryFocus serverKey="server-a" />);
+    await screen.findByTestId('supervisor-model-chip');
+    await waitFor(() => expect(screen.queryByText('Loading the supervisor…')).toBeNull());
+    expect(composer()).not.toHaveFocus();
+  });
+
+  it('never moves focus for a later stream update', async () => {
+    const mock = await renderEntry({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    await waitFor(() => expect(composer()).toHaveFocus());
+    const chip = screen.getByTestId('supervisor-model-chip');
+    chip.focus();
+    emit(mock, {
+      type: 'record',
+      ...envelope(),
+      record: supervisorRecord({ seq: 1 }),
+    } as SupervisorEvent);
+    await screen.findByText('Hello supervisor');
+    expect(chip).toHaveFocus();
+  });
+});
+
+describe('SupervisorPage first-send handoff', () => {
+  function handoffArt(): Element | null {
+    return document.querySelector('.supervisor-handoff');
+  }
+
+  it('shows the outgoing message at once, hands the landscape over once and keeps typing focus', async () => {
+    const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    let release: () => void = () => undefined;
+    mock.api.sendSupervisorMessage.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(undefined);
+        }),
+    );
+    const user = userEvent.setup();
+    await user.type(composer(), 'Plan the release{Enter}');
+    expect(within(transcript()).getByText('Plan the release')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: /^Good / })).toBeNull();
+    expect(handoffArt()).not.toBeNull();
+    expect(composer()).toHaveFocus();
+    const you = messageRow('Plan the release').querySelector('.handoff-mark');
+    expect(you).toHaveAttribute('data-kind', 'you');
+    await act(async () => release());
+  });
+
+  it('keeps focus in the composer when Send is activated by button', async () => {
+    await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    const user = userEvent.setup();
+    await user.type(composer(), 'By button');
+    await user.click(screen.getByRole('button', { name: /^Send/ }));
+    expect(composer()).toHaveFocus();
+  });
+
+  it('inserts a line on Shift+Enter instead of sending', async () => {
+    const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    const user = userEvent.setup();
+    await user.type(composer(), 'One{Shift>}{Enter}{/Shift}Two');
+    expect(composer()).toHaveValue('One\nTwo');
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+    expect(handoffArt()).toBeNull();
+  });
+
+  it('plays no handoff for a slash action or a returning conversation', async () => {
+    await renderPage({
+      supervisorState: supervisorState({ settings: CHOSEN }),
+      supervisorTranscript: supervisorTranscriptPage({
+        items: [supervisorRecord({ seq: 1 })],
+        firstSeq: 1,
+        lastSeq: 1,
+        headSeq: 1,
+      }),
+    });
+    const user = userEvent.setup();
+    await user.type(composer(), 'Follow-up{Enter}');
+    expect(handoffArt()).toBeNull();
+  });
+
+  it('marks the reply that takes the turn with the meeting strokes', async () => {
+    await renderPage({
+      supervisorState: supervisorState({ settings: CHOSEN }),
+      supervisorTranscript: supervisorTranscriptPage({
+        items: [
+          supervisorRecord({ seq: 1 }),
+          supervisorRecord({
+            seq: 2,
+            kind: 'assistant',
+            messages: [{ index: 2, role: 'assistant', type: 'text', text: 'Hello, I am ready.' }],
+          }),
+        ],
+        firstSeq: 1,
+        lastSeq: 2,
+        headSeq: 2,
+      }),
+    });
+    expect(transcript()).toHaveClass('conversation--margin');
+    expect(messageRow('Hello supervisor').querySelector('.handoff-mark')).toHaveAttribute(
+      'data-kind',
+      'you',
+    );
+    expect(messageRow('Hello, I am ready.').querySelector('.handoff-mark')).toHaveAttribute(
+      'data-kind',
+      'meet',
+    );
+  });
+});
+
+describe('SupervisorPage rejected first message', () => {
+  function rejectNext(mock: ReturnType<typeof installAgenticoMock>) {
+    let reject: (reason: unknown) => void = () => undefined;
+    mock.api.sendSupervisorMessage.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, rej) => {
+          reject = rej;
+        }),
+    );
+    return (error = ipcError('E_INTERNAL', 'The supervisor could not take the message.')) =>
+      act(async () => reject(error));
+  }
+
+  it('stays in chat and restores the failed draft into an empty composer', async () => {
+    const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    const reject = rejectNext(mock);
+    const user = userEvent.setup();
+    await user.type(composer(), 'First message{Enter}');
+    await reject();
+    expect(composer()).toHaveValue('First message');
+    expect(within(transcript()).queryByText('First message')).toBeNull();
+    expect(screen.queryByRole('heading', { name: /^Good / })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Unsent message' })).toBeNull();
+  });
+
+  it('keeps new typing and holds the failed draft beside the error, swapping both ways without sending', async () => {
+    const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    const reject = rejectNext(mock);
+    const user = userEvent.setup();
+    await user.type(composer(), 'First message{Enter}');
+    await user.type(composer(), 'Second thought');
+    await reject();
+
+    expect(composer()).toHaveValue('Second thought');
+    expect(composer()).toHaveFocus();
+    const held = screen.getByRole('region', { name: 'Unsent message' });
+    expect(within(held).getByText('Not sent')).toBeVisible();
+    expect(within(held).getByText('First message')).toBeVisible();
+
+    await user.click(within(held).getByRole('button', { name: 'Swap drafts' }));
+    expect(composer()).toHaveValue('First message');
+    const swapped = screen.getByRole('region', { name: 'Unsent message' });
+    expect(within(swapped).getByText('Second thought')).toBeVisible();
+
+    await user.click(within(swapped).getByRole('button', { name: 'Swap drafts' }));
+    expect(composer()).toHaveValue('Second thought');
+    expect(mock.api.sendSupervisorMessage).toHaveBeenCalledTimes(1);
   });
 });

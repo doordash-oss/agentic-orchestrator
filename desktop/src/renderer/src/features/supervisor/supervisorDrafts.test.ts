@@ -376,6 +376,33 @@ describe('SupervisorDraftsStore deliveries in flight', () => {
     expect(entry.queue).toEqual([]);
     expect(entry.orphaned.map((item) => item.id)).toEqual(['q1']);
   });
+
+  it('discards only the acknowledged retiring queue, keeping later work apart', () => {
+    const store = withQueue(queued('q1', 'Counted'), queued('q2', 'Also counted'));
+    // Queued after the confirmation counted two messages.
+    store.enqueue('a', queued('q3', 'Late'));
+    store.applyLocalReset(
+      'a',
+      { previousConversationId: 'c1', conversationId: 'c2' },
+      new Set(['q1', 'q2']),
+    );
+    const entry = store.entry('a');
+    expect(entry.conversationId).toBe('c2');
+    expect(entry.queue).toEqual([]);
+    expect(entry.orphaned.map((item) => [item.id, item.conversationId])).toEqual([['q3', 'c1']]);
+    expect(entry.text).toBe('');
+  });
+
+  it('keeps the same state when the replacement arrived first, discarding only what was counted', () => {
+    const store = withQueue(queued('q1', 'Counted'), queued('q2', 'Late'));
+    store.adoptConversation('a', 'c2');
+    store.applyLocalReset(
+      'a',
+      { previousConversationId: 'c1', conversationId: 'c2' },
+      new Set(['q1']),
+    );
+    expect(store.entry('a').orphaned.map((item) => item.id)).toEqual(['q2']);
+  });
 });
 
 describe('isUncertainSendError', () => {

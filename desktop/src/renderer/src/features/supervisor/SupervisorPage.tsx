@@ -127,6 +127,7 @@ import {
   draftItemCount,
   draftItemsEmpty,
   isProviderHeld,
+  isUncertainSendError,
   useSupervisorDraftEntry,
   useSupervisorDrafts,
   type SupervisorDraftItems,
@@ -347,6 +348,8 @@ export function SupervisorPage({
     draft?: string;
     command?: string;
   } | null>(null);
+  // A New conversation request is on its way; another waits for its outcome.
+  const [resetting, setResetting] = useState(false);
   const pageRef = useRef<HTMLElement | null>(null);
   const [stopping, setStopping] = useState(false);
   const [inlineError, setInlineError] = useState<CanonicalError | null>(null);
@@ -1170,36 +1173,98 @@ export function SupervisorPage({
     drafts.setText(serverKey, current.trim() === '' ? command : `${current}\n\n${command}`);
   };
 
-  const performReset = async (nextDraft?: string, command?: string): Promise<void> => {
+  /**
+   * Swaps the page to the conversation a reset produced. Only the messages
+   * the person saw counted (`acknowledged`) are discarded with the old one.
+   */
+  const adoptReset = (
+    previousConversationId: string,
+    next: SupervisorState,
+    noop: boolean,
+    acknowledged: ReadonlySet<string>,
+    nextDraft?: string,
+  ): void => {
+    drafts.applyLocalReset(
+      serverKey,
+      { previousConversationId, conversationId: next.conversationId },
+      acknowledged,
+    );
+    if (nextDraft !== undefined) drafts.setText(serverKey, nextDraft);
+    // Both unsent drafts stay; the old send errors no longer apply.
+    drafts.clearSendErrors(serverKey);
+    setResetConfirm(null);
+    if (noop) {
+      setState(next);
+      return;
+    }
+    conversationIdRef.current = next.conversationId;
+    generationRef.current = next.generation;
+    committedStreams.current = { generation: -1, ids: new Set() };
+    setState(next);
+    setRecords([]);
+    setProvisional(new Map());
+    setAnswered(new Set());
+    setHasMoreBefore(false);
+    setInlineError(null);
+    void load(true);
+  };
+
+  /** The queued and unresolved messages a reset confirmed now would discard. */
+  const acknowledgedLoss = (): ReadonlySet<string> =>
+    new Set([...queue.map((item) => item.id), ...(inFlight === null ? [] : [inFlight.message.id])]);
+
+  const performReset = async (
+    acknowledged: ReadonlySet<string>,
+    nextDraft?: string,
+    command?: string,
+  ): Promise<void> => {
+    const previousConversationId = state?.conversationId ?? null;
+    setResetting(true);
     try {
       const result = await window.agentico.resetSupervisor();
-      // The person confirmed discarding this conversation's queue.
-      drafts.applyLocalReset(serverKey, {
-        previousConversationId: result.previousConversationId,
-        conversationId: result.state.conversationId,
-      });
-      if (nextDraft !== undefined) drafts.setText(serverKey, nextDraft);
-      // Both unsent drafts stay; the old send errors no longer apply.
-      drafts.clearSendErrors(serverKey);
+      adoptReset(
+        result.previousConversationId,
+        result.state,
+        result.result === 'noop',
+        acknowledged,
+        nextDraft,
+      );
+    } catch (error) {
+      const parsed = parseIpcError(error);
       setResetConfirm(null);
-      if (result.result === 'noop') {
-        setState(result.state);
+      // The reply was lost, not refused: the server may have started the new
+      // conversation anyway. Settle that before offering another attempt.
+      if (isUncertainSendError(parsed) && previousConversationId !== null) {
+        let current: SupervisorState | null = null;
+        try {
+          current = await window.agentico.getSupervisorState();
+        } catch {
+          current = null;
+        }
+        if (current !== null && current.conversationId !== previousConversationId) {
+          adoptReset(previousConversationId, current, false, acknowledged, nextDraft);
+          return;
+        }
+        restoreCommand(command);
+        setInlineError(
+          current === null
+            ? {
+                ...parsed,
+                summary:
+                  'The new conversation may or may not have started. Nothing was discarded; reconnect and check before trying again.',
+              }
+            : {
+                ...parsed,
+                summary: 'The new conversation did not start. Nothing was discarded; try again.',
+              },
+        );
+        if (current !== null) setState(current);
         return;
       }
-      conversationIdRef.current = result.state.conversationId;
-      generationRef.current = result.state.generation;
-      committedStreams.current = { generation: -1, ids: new Set() };
-      setState(result.state);
-      setRecords([]);
-      setProvisional(new Map());
-      setAnswered(new Set());
-      setHasMoreBefore(false);
-      setInlineError(null);
-      void load(true);
-    } catch (error) {
-      setResetConfirm(null);
       restoreCommand(command);
-      setInlineError(parseIpcError(error));
+      setInlineError(parsed);
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -1223,6 +1288,10 @@ export function SupervisorPage({
 
   /** The one "New conversation" handler: confirms only when work would be lost. */
   const requestReset = (nextDraft?: string, command?: string): void => {
+    if (resetting) {
+      restoreCommand(command);
+      return;
+    }
     if (state !== null && resetNeedsConfirmation(resetImpact)) {
       setResetConfirm({
         conversationId: state.conversationId,
@@ -1231,13 +1300,13 @@ export function SupervisorPage({
       });
       return;
     }
-    void performReset(nextDraft, command);
+    void performReset(acknowledgedLoss(), nextDraft, command);
   };
 
   /** Confirmed: recheck it is still the conversation the person saw, then reset once. */
   const confirmReset = async (): Promise<void> => {
     const pending = resetConfirm;
-    if (pending === null) return;
+    if (pending === null || resetting) return;
     if (state?.conversationId !== pending.conversationId) {
       setResetConfirm(null);
       restoreCommand(pending.command);
@@ -1250,7 +1319,7 @@ export function SupervisorPage({
       });
       return;
     }
-    await performReset(pending.draft, pending.command);
+    await performReset(acknowledgedLoss(), pending.draft, pending.command);
   };
 
   const cancelReset = (): void => {

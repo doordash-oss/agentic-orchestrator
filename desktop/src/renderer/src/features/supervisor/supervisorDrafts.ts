@@ -765,24 +765,41 @@ export class SupervisorDraftsStore {
    * conversation's queue and unconfirmed delivery are discarded, including
    * any its replacement's state already orphaned; orphans of conversations
    * replaced elsewhere stay.
+   *
+   * With `acknowledged`, only the messages the person saw counted in the
+   * confirmation are discarded: anything queued for the old conversation
+   * after it is kept apart as orphaned (Copy or Remove only), never lost and
+   * never sent into the new conversation.
    */
   applyLocalReset(
     serverKey: string,
     reset: { previousConversationId: string; conversationId: string },
+    acknowledged?: ReadonlySet<string>,
   ): void {
-    this.update(serverKey, (entry) => ({
-      ...entry,
-      conversationId: reset.conversationId,
-      queue: EMPTY_SUPERVISOR_DRAFT.queue,
-      inFlight:
+    const discarded = (id: string): boolean => acknowledged === undefined || acknowledged.has(id);
+    this.update(serverKey, (entry) => {
+      const retiring = entry.conversationId === reset.previousConversationId;
+      const unconfirmed =
         entry.inFlight?.status === 'unconfirmed' &&
         entry.inFlight.conversationId === reset.previousConversationId
-          ? null
-          : entry.inFlight,
-      orphaned: entry.orphaned.filter(
-        (item) => item.conversationId !== reset.previousConversationId,
-      ),
-    }));
+          ? entry.inFlight
+          : null;
+      const keptQueue = retiring ? entry.queue.filter((item) => !discarded(item.id)) : [];
+      const keptInFlight =
+        unconfirmed !== null && !discarded(unconfirmed.message.id) ? [unconfirmed.message] : [];
+      return {
+        ...entry,
+        conversationId: reset.conversationId,
+        queue: EMPTY_SUPERVISOR_DRAFT.queue,
+        inFlight: unconfirmed === null ? entry.inFlight : null,
+        orphaned: [
+          ...entry.orphaned.filter(
+            (item) => item.conversationId !== reset.previousConversationId || !discarded(item.id),
+          ),
+          ...orphansOf(reset.previousConversationId, [...keptInFlight, ...keptQueue]),
+        ],
+      };
+    });
   }
 
   /** Drops one orphaned message; unknown ids change nothing. */

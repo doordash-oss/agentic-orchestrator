@@ -2405,6 +2405,89 @@ describe('SupervisorPage new conversation', () => {
     expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
   });
 
+  it('settles an uncertain reset that took effect instead of offering another attempt', async () => {
+    const mock = await renderShellPage({
+      supervisorState: IDLE_WITH_HISTORY,
+      supervisorTranscript: HISTORY,
+    });
+    const user = userEvent.setup();
+    const replaced = {
+      ...IDLE_WITH_HISTORY,
+      conversationId: 'supervisor-conversation-next',
+      lifecycle: 'stopped' as const,
+      lastTurnOutcome: 'none' as const,
+      headSeq: 0,
+    };
+    mock.api.resetSupervisor.mockRejectedValueOnce(
+      ipcError('E_REQUEST_TIMEOUT', 'The request timed out.'),
+    );
+    mock.api.getSupervisorState.mockResolvedValue(replaced);
+    mock.api.getSupervisorTranscript.mockResolvedValue(
+      supervisorTranscriptPage({ conversationId: replaced.conversationId }),
+    );
+    await user.type(composer(), '/new after the timeout{Enter}');
+    await waitFor(() => expect(within(transcript()).queryByText('Old question')).toBeNull());
+    expect(mock.api.resetSupervisor).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(composer()).toHaveValue('after the timeout'));
+    expect(screen.queryByText(/timed out/)).toBeNull();
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+  });
+
+  it('explains an uncertain reset that did not take effect and gives /new back', async () => {
+    const mock = await renderShellPage({
+      supervisorState: IDLE_WITH_HISTORY,
+      supervisorTranscript: HISTORY,
+    });
+    const user = userEvent.setup();
+    mock.api.resetSupervisor.mockRejectedValueOnce(
+      ipcError('E_REQUEST_TIMEOUT', 'The request timed out.'),
+    );
+    await user.type(composer(), '/new again{Enter}');
+    expect(
+      await screen.findByText(
+        'The new conversation did not start. Nothing was discarded; try again.',
+      ),
+    ).toBeVisible();
+    expect(mock.api.getSupervisorState).toHaveBeenCalled();
+    expect(within(transcript()).getByText('Old question')).toBeVisible();
+    expect(composer()).toHaveValue('/new again');
+  });
+
+  it('discards only the queue the confirmation counted, keeping later messages apart', async () => {
+    const store = new SupervisorDraftsStore();
+    const mock = await renderShellPage({ supervisorState: RUNNING }, { store, serverKey: 'srv' });
+    const user = userEvent.setup();
+    await user.type(composer(), 'Counted{Enter}');
+    let finish: (() => void) | undefined;
+    const original = mock.api.resetSupervisor.getMockImplementation()!;
+    mock.api.resetSupervisor.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(original());
+        }),
+    );
+    mock.update({ newConversationRequest: { id: 1 } });
+    const dialog = await screen.findByRole('dialog', { name: 'Start a new conversation' });
+    expect(dialog).toHaveTextContent('The queued message will be discarded.');
+    await user.click(within(dialog).getByRole('button', { name: 'New conversation' }));
+    await waitFor(() => expect(finish).toBeDefined());
+    // Another window queues for the old conversation while the reset is on its way.
+    store.enqueue('srv', {
+      id: 'late',
+      text: 'Queued after the confirmation',
+      items: store.entry('srv').items,
+      errorReference: null,
+    });
+    finish!();
+    const kept = await screen.findByRole('region', {
+      name: 'Messages from a replaced conversation',
+    });
+    expect(within(kept).getByText('Queued after the confirmation')).toBeVisible();
+    expect(within(kept).queryByText('Counted')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+  });
+
   it('swaps to the newest page of a conversation another client started, ignoring late old records', async () => {
     const mock = await renderShellPage({
       supervisorState: IDLE_WITH_HISTORY,

@@ -1483,11 +1483,36 @@ func (d *atomicDuration) get() time.Duration { return time.Duration(d.v.Load()) 
 // monitors with the process group — and commits the outcome. Var for tests.
 var backgroundTaskStallGrace = newAtomicDuration(10 * time.Minute)
 
-// backgroundTaskDeferralCeiling bounds how long a turn may be deferred for live
-// background tasks, however chatty they are. Past it the tasks are killed with
-// the session and any present outcome is committed, so a never-true poll loop
-// cannot hold a finished phase open indefinitely. Var for tests.
+// backgroundTaskDeferralCeiling bounds a single wait for background tasks.
 var backgroundTaskDeferralCeiling = newAtomicDuration(25 * time.Minute)
+
+// The provider may resume the root and yield again without draining every
+// background task. Only a distinct terminal Result renews the wait. Neither
+// task output nor duplicate status delivery proves the root ran another turn.
+type backgroundTaskWait struct {
+	first, latest time.Time
+	seq           uint64
+}
+
+func (w *backgroundTaskWait) yield(sess ports.SessionView, now time.Time) {
+	seq, _ := resultSequence(sess)
+	if w.first.IsZero() {
+		w.first = now
+	} else if seq <= w.seq {
+		return
+	}
+	w.latest, w.seq = now, seq
+}
+
+func (w backgroundTaskWait) expired(now time.Time, hasOutcome bool) bool {
+	limit := backgroundTaskDeferralCeiling.get()
+	// Keep the original cleanup deadline once an outcome exists. Even a
+	// loop that yields new results cannot buy more than one extra window.
+	if hasOutcome {
+		return now.Sub(w.first) >= limit
+	}
+	return now.Sub(w.latest) >= limit || now.Sub(w.first) >= 2*limit
+}
 
 // phaseOutcomeReclassifyInterval paces the fallback re-classification tick:
 // a session whose terminal Result status was coalesced away or mis-delivered
@@ -1945,14 +1970,8 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 		ThresholdPct: defaultContextHandoffThresholdPct,
 	}
 
-	// awaitingBackgroundTasks is set when the agent ended its turn while its
-	// background subagents were still running. The waiter then defers: the CLI
-	// re-invokes the agent when the tasks complete, so no nudge is sent and no
-	// budget is consumed. The bgTicker below provides the fallback paths.
-	awaitingBackgroundTasks := false
-	// awaitingSince stamps when the deferral started so the absolute ceiling is
-	// measured from the yield, not from the last (possibly repeated) output.
-	var awaitingSince time.Time
+	// A provider can wake the root on task completion without a harness nudge.
+	var taskWait backgroundTaskWait
 	bgTicker := time.NewTicker(backgroundTaskPollInterval)
 	defer bgTicker.Stop()
 
@@ -2069,6 +2088,7 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 		})
 		switch disposition {
 		case llm.TurnAwaitingUser:
+			taskWait = backgroundTaskWait{}
 			if sessionDone {
 				return PhaseOutcomeWaitResult{
 					Status:  agentStatusFailed,
@@ -2089,14 +2109,11 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 					}},
 				}, true
 			}
-			if !awaitingBackgroundTasks {
-				awaitingSince = time.Now()
-			}
-			awaitingBackgroundTasks = true
+			taskWait.yield(sess, time.Now())
 			return PhaseOutcomeWaitResult{}, false
 
 		case llm.TurnTruncated:
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
 				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {
@@ -2115,12 +2132,12 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			}, true
 
 		case llm.TurnCommitSuccess, llm.TurnCommitRetry:
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			autoResumeAttempts = 0
 			return commitIntent(intent, sessionDone)
 
 		case llm.TurnProtocolViolation:
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			autoResumeAttempts = 0
 			violations := completionIntentViolations(intent, opts.MissingArtifacts)
 			if len(pendingCommitViolations) > 0 {
@@ -2226,7 +2243,7 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			// On send error, leave handoffSent=false so a later tick retries.
 
 		case <-bgTicker.C:
-			if !awaitingBackgroundTasks {
+			if taskWait.first.IsZero() {
 				continue
 			}
 			if liveBackgroundTasks(sess) > 0 {
@@ -2236,9 +2253,8 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 				// chatty case, where output keeps arriving but says nothing
 				// new. Stop kills the process group, taking the monitors
 				// with it; the outcome is committed as normal.
-				ceilingExpired := !awaitingSince.IsZero() &&
-					time.Since(awaitingSince) >= backgroundTaskDeferralCeiling.get()
 				intent := rootCompletionIntent(sess)
+				ceilingExpired := taskWait.expired(time.Now(), intent.Found)
 				if intent.Found && !hasPendingRootQuestion(sess) &&
 					(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
 					_ = sess.Stop()
@@ -2268,7 +2284,7 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			if quiet < backgroundTaskQuietGrace {
 				continue
 			}
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
 				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {
@@ -2298,7 +2314,7 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			if !intent.Valid() || hasPendingRootQuestion(sess) || liveBackgroundTasks(sess) > 0 {
 				continue
 			}
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if result, done := commitIntent(intent, false); done {
 				return result
 			}

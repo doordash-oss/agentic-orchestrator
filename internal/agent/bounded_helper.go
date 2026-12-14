@@ -415,12 +415,8 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 		return result, err, retryable
 	}
 
-	// awaitingBackgroundTasks is set when the helper ended its turn while its
-	// background subagents were still running. The waiter then defers: the CLI
-	// re-invokes the agent when the tasks complete, so no nudge is sent and no
-	// budget is consumed. The bgTicker below provides the fallback paths.
-	awaitingBackgroundTasks := false
-	var awaitingSince time.Time
+	// A provider can wake the root on task completion without a harness nudge.
+	var taskWait backgroundTaskWait
 	silence := novelActivitySilence(sess)
 	autoResumeAttempts := 0
 	bgTicker := time.NewTicker(backgroundTaskPollInterval)
@@ -458,15 +454,15 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 			return finish(result, fmt.Errorf("running %s: %w", label, ctx.Err()))
 
 		case <-bgTicker.C:
-			if !awaitingBackgroundTasks {
+			if taskWait.first.IsZero() {
 				continue
 			}
 			if liveBackgroundTasks(sess) > 0 {
 				// Same stall grace and ceiling as the implementation waiter: a
 				// never-true poll loop must not hold a finished helper open.
-				ceilingExpired := !awaitingSince.IsZero() &&
-					time.Since(awaitingSince) >= backgroundTaskDeferralCeiling.get()
-				if rootCompletionIntent(sess).Found && !hasPendingRootQuestion(sess) &&
+				intent := rootCompletionIntent(sess)
+				ceilingExpired := taskWait.expired(time.Now(), intent.Found)
+				if intent.Found && !hasPendingRootQuestion(sess) &&
 					(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
 					// Stop kills the process group, taking the tasks with it.
 					stopped := tasksStoppedSession{SessionHandle: sess, result: sess.Cost()}
@@ -491,7 +487,7 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 			if quiet < backgroundTaskQuietGrace {
 				continue
 			}
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
 				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {
@@ -519,13 +515,10 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 		case <-statusCh:
 			disposition := boundedHelperTurnDisposition(sess, cfg.completionDir != "")
 			if disposition == llm.TurnAwaitingTasks {
-				if !awaitingBackgroundTasks {
-					awaitingSince = time.Now()
-				}
-				awaitingBackgroundTasks = true
+				taskWait.yield(sess, time.Now())
 				continue
 			}
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if cfg.completionDir != "" && disposition == llm.TurnTruncated && autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
 				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {

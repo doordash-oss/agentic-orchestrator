@@ -2258,6 +2258,40 @@ func TestWaitForPhaseOutcome_RepeatedTaskOutputCountsAsSilent(t *testing.T) {
 	}
 }
 
+func TestBackgroundTaskWait(t *testing.T) {
+	sess := newOutcomeSignalSession()
+	start := time.Unix(1000, 0)
+	limit := backgroundTaskDeferralCeiling.get()
+	var wait backgroundTaskWait
+	sess.emitResult(newEndedAfterTextResult())
+	wait.yield(sess, start)
+	wait.yield(sess, start.Add(limit/2)) // duplicate delivery
+	if !wait.expired(start.Add(limit), false) {
+		t.Fatal("duplicate status extended the wait")
+	}
+
+	// The root resumed and yielded again while earlier tasks were still live.
+	sess.emitResult(newEndedAfterTextResult())
+	wait.yield(sess, start.Add(limit/2))
+	if wait.expired(start.Add(limit), false) {
+		t.Fatal("a fresh turn inherited the first turn's deadline")
+	}
+	if !wait.expired(start.Add(limit), true) {
+		t.Fatal("a completed phase waited longer for background cleanup")
+	}
+	if !wait.expired(start.Add(limit+limit/2), false) {
+		t.Fatal("a stalled turn outlived its own deadline")
+	}
+
+	for _, offset := range []time.Duration{limit, limit + limit/2} {
+		sess.emitResult(newEndedAfterTextResult())
+		wait.yield(sess, start.Add(offset))
+	}
+	if !wait.expired(start.Add(2*limit), false) {
+		t.Fatal("repeated turns extended the wait indefinitely")
+	}
+}
+
 // TestWaitForPhaseOutcome_DeferralCeilingCommitsChattyPollLoop proves the
 // absolute ceiling ends the deferral even when the tasks keep producing novel
 // output forever.

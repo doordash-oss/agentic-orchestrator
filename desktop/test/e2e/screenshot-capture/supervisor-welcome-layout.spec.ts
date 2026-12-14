@@ -127,7 +127,7 @@ for (const theme of ['light', 'dark'] as const) {
     await openWelcome(page, DAYPARTS[2].at, theme, { width: 1080, height: 720 }, 'unset');
     await expect(page.getByRole('heading', { name: 'Good evening.' })).toBeVisible();
     await expect(
-      page.locator('.supervisor-welcome__prompt', { hasText: 'Choose a harness and model' }),
+      page.locator('.supervisor-welcome__prompt', { hasText: 'Choose the harness and model' }),
     ).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath(`supervisor-welcome-unset-${theme}.png`),

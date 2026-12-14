@@ -77,6 +77,13 @@ export const SUPERVISOR_COPY = {
   errorMarker: 'Supervisor error',
   send: 'Send',
   stop: 'Stop',
+  waitingPermission: 'Waiting for your permission',
+  waitingAnswer: 'Waiting for your answer',
+  alternateLabel: 'Unsent message',
+  alternateFailed: 'Not sent',
+  alternateHeld: 'Other draft',
+  swapDrafts: 'Swap drafts',
+  discardAlternate: 'Discard',
 } as const;
 
 /** "Rebuilding history for <Harness>…" while a launch rebuilds the native session. */

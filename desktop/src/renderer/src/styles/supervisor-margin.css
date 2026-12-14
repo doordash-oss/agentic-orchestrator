@@ -1,0 +1,304 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * The live margin (HandoffMark.tsx, conversationMargin.ts): after the first
+ * send the panorama gives way to a 20 px gutter beside one continuous
+ * reading column. Graphite is you, cobalt the agent; they meet at a
+ * translucent summit where a turn changes hands. Amber notches a waiting
+ * decision, one stroke moves while work is active, and only a confirmed
+ * success settles to a check.
+ */
+:root {
+  --margin-gutter: 20px;
+  --margin-gap: 12px;
+  --margin-you: var(--muted);
+  --margin-agent: var(--brand);
+  --motion-control: 120ms;
+  --motion-panel: 180ms;
+}
+
+/* --- the mark ---------------------------------------------------------- */
+.handoff-mark {
+  display: block;
+  flex: none;
+  width: var(--margin-gutter);
+  height: 24px;
+  overflow: visible;
+}
+
+.handoff-mark path {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.handoff-mark__leg--you {
+  stroke: var(--margin-you);
+}
+
+/* Drawn second and translucent, so the summit reads as an exact overlap. */
+.handoff-mark__leg--agent {
+  stroke: var(--margin-agent);
+  stroke-opacity: 0.86;
+}
+
+.handoff-mark[data-interrupted='true'] .handoff-mark__leg--agent {
+  stroke-dasharray: 0.28 0.16;
+}
+
+.handoff-mark__notch {
+  stroke: var(--attention);
+  stroke-width: 3;
+}
+
+.handoff-mark__check {
+  stroke: var(--ok);
+}
+
+.handoff-mark__cross {
+  stroke: var(--bad);
+}
+
+.handoff-mark__pause {
+  stroke: var(--attention);
+}
+
+/* Active work: one short highlight travels up the cobalt stroke. */
+.handoff-mark[data-kind='active'] .handoff-mark__leg--agent {
+  stroke-dasharray: 0.34 0.66;
+  animation: handoff-travel 1600ms linear infinite;
+}
+
+@keyframes handoff-travel {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* The first send: both strokes draw together into the summit, then the
+ * cobalt one lets go and your stroke stays. */
+.handoff-mark[data-echo='true'] .handoff-mark__leg {
+  stroke-dasharray: 1;
+  animation: handoff-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--handoff-echo-delay, 0ms);
+}
+
+.handoff-mark[data-echo='true'] .handoff-mark__leg--echo {
+  animation:
+    handoff-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    handoff-release 480ms ease-in 420ms both;
+  animation-delay: var(--handoff-echo-delay, 0ms), calc(var(--handoff-echo-delay, 0ms) + 420ms);
+}
+
+@keyframes handoff-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes handoff-release {
+  to {
+    stroke-opacity: 0;
+  }
+}
+
+/* --- the margin layout -------------------------------------------------- */
+.conversation--margin .conversation__message {
+  padding-inline-start: calc(var(--margin-gutter) + var(--margin-gap));
+}
+
+.conversation--margin .conversation__margin {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 0;
+}
+
+/* One continuous reading column: your words sit in it as plain prose,
+ * told apart by the graphite stroke and weight, not by a bubble. */
+.conversation--margin .conversation__message[data-role='user'] {
+  align-items: flex-start;
+}
+
+.conversation--margin .conversation__message[data-role='user'] p {
+  max-width: 68ch;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 560;
+  line-height: 24px;
+}
+
+.conversation--margin .conversation__message[data-role='assistant'] {
+  max-width: calc(68ch + var(--margin-gutter) + var(--margin-gap));
+}
+
+/* The live activity line keeps its mark in the gutter, beside the column. */
+.conversation--margin .conversation__activity-line > .agentico-activity-mark {
+  flex-basis: var(--margin-gutter);
+  width: var(--margin-gutter);
+  height: var(--margin-gutter);
+  margin-inline-end: calc(var(--margin-gap) - 8px);
+}
+
+/* A waiting decision: the amber notch and its words beside the request. */
+.supervisor-request__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--margin-gap);
+  margin: 0 0 var(--space-2);
+  color: var(--attention);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.supervisor-request__heading:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* --- the first-send handoff --------------------------------------------- */
+.supervisor-page {
+  position: relative;
+}
+
+/* The panorama's ridges fade where they stood while the composer stays put
+ * at the foot of the transcript. */
+.supervisor-handoff {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  animation: handoff-fade 420ms ease-out both;
+}
+
+.supervisor-handoff .supervisor-welcome__art--strip {
+  display: none;
+}
+
+@keyframes handoff-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* --- a draft held beside the composer after a failed send --------------- */
+.supervisor-alternate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--boundary);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.supervisor-alternate__body {
+  display: grid;
+  flex: 1 1 16rem;
+  gap: 2px;
+  min-width: 0;
+}
+
+.supervisor-alternate__title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.supervisor-alternate__preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.supervisor-alternate__error {
+  color: var(--bad);
+}
+
+.supervisor-alternate__actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.supervisor-alternate__actions button {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--boundary);
+  border-radius: 6px;
+  background: var(--content);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  transition: background-color var(--motion-control) ease;
+}
+
+.supervisor-alternate__actions button:hover {
+  background: var(--selected);
+}
+
+.supervisor-alternate__actions button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .handoff-mark path,
+  .supervisor-handoff {
+    animation: none !important;
+  }
+
+  .supervisor-handoff {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .handoff-mark__leg--you,
+  .handoff-mark__leg--agent {
+    stroke: CanvasText;
+    stroke-opacity: 1;
+  }
+
+  .handoff-mark__notch,
+  .handoff-mark__pause,
+  .handoff-mark__check,
+  .handoff-mark__cross {
+    stroke: Highlight;
+  }
+
+  .supervisor-alternate,
+  .supervisor-alternate__actions button {
+    border-color: CanvasText;
+  }
+}

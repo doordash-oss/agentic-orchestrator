@@ -30,7 +30,9 @@ import {
   AgenticoActivityMark,
   type AgenticoActivityState,
 } from '../../components/AgenticoActivityMark';
+import { HandoffMark } from '../../components/HandoffMark';
 import { ConversationMarkdown } from './ConversationMarkdown';
+import type { MarginMark } from './conversationMargin';
 import {
   friendlyToolName,
   type ConversationItem,
@@ -446,6 +448,18 @@ interface ConversationTranscriptProps {
   lastActivityAt?: string;
   /** A stable per-turn mark; only an explicit successful outcome becomes a check. */
   liveActivity?: { key: string; state: AgenticoActivityState };
+  /**
+   * The live margin's marks by item key. When given, the rows read as one
+   * column beside a 20 px gutter instead of chat bubbles.
+   */
+  margin?: ReadonlyMap<string, MarginMark>;
+  /** The row whose mark draws the first-send summit, and when that began. */
+  marginEcho?: { key: string; startedAt: number } | null;
+  /**
+   * Work is streaming: the live region holds its announcements until the
+   * reply settles, so it is read once rather than chunk by chunk.
+   */
+  busy?: boolean;
 }
 
 interface PrependAnchor {
@@ -643,6 +657,19 @@ export function FileChangeCard({ change }: { change: FileChange }): React.ReactE
   );
 }
 
+/** One row's stroke in the live margin, or nothing when the row has none. */
+function MarginSlot({ mark, echoStartedAt }: { mark?: MarginMark; echoStartedAt?: number }) {
+  if (mark === undefined) return null;
+  return (
+    <HandoffMark
+      className="conversation__margin"
+      kind={mark.meet ? 'meet' : mark.voice}
+      interrupted={mark.state === 'interrupted'}
+      {...(echoStartedAt === undefined ? {} : { echoStartedAt })}
+    />
+  );
+}
+
 /** Shared conversational renderer for the supervisor and the current-run live preview. */
 export function ConversationTranscript({
   items,
@@ -661,6 +688,9 @@ export function ConversationTranscript({
   activityStartedAt,
   lastActivityAt,
   liveActivity,
+  margin,
+  marginEcho = null,
+  busy = false,
 }: ConversationTranscriptProps) {
   const scrollRef = useRef<HTMLElement>(null);
   const rowsStartRef = useRef<HTMLSpanElement>(null);
@@ -699,11 +729,16 @@ export function ConversationTranscript({
   return (
     <section
       ref={scrollRef}
-      className={
-        className === undefined ? 'conversation__scroll' : `conversation__scroll ${className}`
-      }
+      className={[
+        'conversation__scroll',
+        margin === undefined ? undefined : 'conversation--margin',
+        className,
+      ]
+        .filter((name) => name !== undefined)
+        .join(' ')}
       aria-label={ariaLabel}
       aria-live="polite"
+      aria-busy={busy ? true : undefined}
       tabIndex={0}
       onScroll={(event) => {
         const element = event.currentTarget;
@@ -725,6 +760,10 @@ export function ConversationTranscript({
             data-role={item.role}
             aria-label={item.role === 'user' ? 'You' : assistantName}
           >
+            <MarginSlot
+              mark={margin?.get(item.key)}
+              echoStartedAt={marginEcho?.key === item.key ? marginEcho.startedAt : undefined}
+            />
             {item.role === 'assistant' ? (
               <>
                 <div className="conversation__markdown">

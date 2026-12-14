@@ -1,0 +1,427 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * Shared controls: buttons, text fields, chips and menus. Loaded after
+ * tokens.css and before app.css, so a surface rule in app.css can still
+ * adjust a control's layout without restating its states.
+ *
+ * Every family draws its look from the `--control-*` / `--field-*` state
+ * tokens in tokens.css. A family (or one control) re-points the resting,
+ * hover and pressed slots on its own element — a primary action points
+ * them at the accent, a quiet one drops the edge — while the selected,
+ * busy, unavailable, warning and error treatments are shared by all.
+ * Focus is the app-wide backed ring from app.css; no control restyles it,
+ * except menu items, whose ring sits inside the menu's clipped scroller.
+ *
+ * Each family is one `:is()` list (one class of weight) with its states
+ * nested beneath it, conditions wrapped in `:where()`, so every state rule
+ * weighs exactly one class plus one pseudo-class: source order decides
+ * between states (hover < pressed < selected < busy < unavailable), and a
+ * surface rule of the same weight in app.css still wins by coming later.
+ */
+
+/* --- Buttons --------------------------------------------------------------- */
+
+:is(
+  .attention-button,
+  .setup-wizard__action,
+  .creation-sheet__button,
+  .update-popover__action,
+  .config-editor__btn,
+  .settings-panel__clone-action,
+  .settings-panel__root-btn,
+  .error-surface__action,
+  .error-surface__secondary-action,
+  .cockpit__delete-button,
+  .create-form__submit,
+  .completion-workspace__action,
+  .live-preview__icon-button,
+  .composer__attach-button,
+  .supervisor-composer__send,
+  .supervisor-composer__stop,
+  .toolbar__sidebar-toggle,
+  .toolbar__palette-search,
+  .toolbar__page-action
+) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--bench-radius-control);
+  background: var(--control-fill);
+  color: var(--control-ink);
+  font: var(--type-control);
+  font-weight: 600;
+  /* Counts inside a label ("Retry (2)") hold their width as they change. */
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+
+  &:hover:where(:not(:disabled, [aria-disabled='true'])) {
+    background: var(--control-hover-fill);
+    border-color: var(--control-hover-edge);
+    color: var(--control-hover-ink);
+  }
+
+  &:active:where(:not(:disabled, [aria-disabled='true'])) {
+    background: var(--control-pressed-fill);
+  }
+
+  &:is(
+    [aria-pressed='true'],
+    [aria-selected='true'],
+    [aria-expanded='true'],
+    [data-selected='true']
+  ) {
+    background: var(--control-selected-fill);
+    border-color: var(--control-selected-edge);
+    color: var(--control-selected-ink);
+  }
+
+  /* Busy: the label never changes or fades while work runs; the pointer
+   * says it is in flight. */
+  &[aria-busy='true'] {
+    cursor: progress;
+  }
+
+  /* Unavailable: a flat, edgeless tint with a label that stays readable
+   * (--muted, 4.5:1) — never alpha alone. */
+  &:is(:disabled, [aria-disabled='true']) {
+    background: var(--control-disabled-fill);
+    border-color: var(--control-disabled-edge);
+    color: var(--control-disabled-ink);
+    cursor: not-allowed;
+    opacity: 1;
+    filter: none;
+  }
+
+  /* Tones re-point the resting and hover slots, so they compose with every
+   * state above. */
+  &[data-tone='warning'] {
+    --control-fill: var(--control-warning-fill);
+    --control-ink: var(--control-warning-ink);
+    --control-edge: var(--control-warning-ink);
+    --control-hover-fill: var(--control-warning-fill);
+    --control-hover-ink: var(--control-warning-ink);
+    --control-hover-edge: var(--control-warning-ink);
+    --control-pressed-fill: var(--control-warning-fill);
+  }
+
+  &:is([data-tone='error'], [data-tone='danger']) {
+    --control-fill: var(--control-error-fill);
+    --control-ink: var(--control-error-ink);
+    --control-edge: var(--control-error-ink);
+    --control-hover-fill: var(--control-error-fill);
+    --control-hover-ink: var(--control-error-ink);
+    --control-hover-edge: var(--control-error-ink);
+    --control-pressed-fill: var(--control-error-fill);
+  }
+}
+
+/* Primary: the one filled action on a surface, in the accent. */
+:is(
+  .attention-button--primary,
+  .setup-wizard__action--primary,
+  .update-popover__action--primary,
+  .config-editor__btn--primary,
+  .create-form__submit,
+  .completion-workspace__action,
+  .error-surface__action,
+  .supervisor-composer__send
+) {
+  --control-fill: var(--control-primary-fill);
+  --control-ink: var(--control-primary-ink);
+  --control-edge: var(--control-primary-fill);
+  --control-hover-fill: var(--control-primary-hover);
+  --control-hover-ink: var(--control-primary-ink);
+  --control-hover-edge: var(--control-primary-hover);
+  --control-pressed-fill: var(--control-primary-pressed);
+}
+
+/* Quiet: chrome icon and text buttons — no edge, muted until hovered. */
+:is(
+  .toolbar__sidebar-toggle,
+  .toolbar__palette-search,
+  .toolbar__page-action,
+  .live-preview__icon-button
+) {
+  --control-edge: transparent;
+  --control-ink: var(--muted);
+  --control-hover-edge: transparent;
+}
+
+/* Error tone at rest: destructive verbs. */
+.cockpit__delete-button {
+  --control-ink: var(--control-error-ink);
+  --control-edge: var(--control-error-ink);
+  --control-hover-fill: var(--control-error-fill);
+  --control-hover-ink: var(--control-error-ink);
+  --control-hover-edge: var(--control-error-ink);
+}
+
+/* Error tone on approach only: quiet until the pointer commits to it. */
+:is(.settings-panel__root-btn--danger, .error-surface__secondary-action) {
+  --control-hover-ink: var(--control-error-ink);
+  --control-hover-edge: var(--control-error-ink);
+}
+
+/* Stop is Send's slot in ink rather than accent: a different verb, not an
+ * alarm. A pressed Stop waits on the run — in flight, not refused. */
+.supervisor-composer__stop {
+  --control-fill: var(--text);
+  --control-ink: var(--content);
+  --control-edge: var(--text);
+  --control-hover-fill: color-mix(in srgb, var(--text) 86%, var(--content));
+  --control-hover-ink: var(--content);
+  --control-hover-edge: transparent;
+  --control-pressed-fill: color-mix(in srgb, var(--text) 76%, var(--content));
+
+  &:disabled {
+    cursor: progress;
+  }
+}
+
+/* Per-control metrics: a view's own actions get the roomy 32px target. */
+:is(
+  .setup-wizard__action,
+  .attention-button,
+  .config-editor__btn,
+  .cockpit__delete-button,
+  .create-form__submit,
+  .completion-workspace__action
+) {
+  --control-height: var(--hit-target-roomy);
+}
+
+:is(
+  .setup-wizard__action,
+  .config-editor__btn,
+  .cockpit__delete-button,
+  .completion-workspace__action
+) {
+  padding-inline: var(--space-4);
+}
+
+:is(.setup-wizard__action, .create-form__submit, .completion-workspace__action) {
+  align-self: flex-start;
+}
+
+.create-form__submit {
+  padding-inline: var(--space-5);
+}
+
+/* The clone flow's lead action sits on the canvas tone so its ghosted
+ * sibling (--secondary) reads as the lesser choice. */
+.settings-panel__clone-action {
+  --control-fill: var(--content);
+}
+
+.settings-panel__clone-action--secondary {
+  --control-fill: transparent;
+}
+
+/* A repository row's compact verbs: the 24px floor at row weight. */
+.settings-panel__root-btn {
+  --control-height: var(--hit-target-min);
+  --control-ink: var(--muted);
+  padding-inline: var(--space-2);
+  font-weight: 500;
+}
+
+.live-preview__icon-button {
+  --control-fill: var(--raised);
+  --control-edge: var(--hairline);
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.composer__attach-button {
+  --control-fill: var(--raised);
+  width: var(--hit-target-roomy);
+  height: var(--hit-target-roomy);
+  padding: 0;
+  border-radius: 50%;
+  font-size: 18px;
+  line-height: 1;
+}
+
+:is(.supervisor-composer__send, .supervisor-composer__stop) {
+  flex: none;
+  gap: 6px;
+}
+
+:is(.toolbar__sidebar-toggle, .toolbar__palette-search) {
+  width: var(--hit-target);
+  height: var(--hit-target);
+  padding: 0;
+}
+
+/* A page's own text action in the toolbar (the Supervisor's "New
+ * conversation"): the "New feature" button's metrics with the quiet
+ * treatment of the icon buttons beside it, so the accent stays unique. */
+.toolbar__page-action {
+  flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.settings-panel__clone-action, .settings-panel__root-btn) {
+    transition: none;
+  }
+}
+
+/* --- Text fields ----------------------------------------------------------- */
+
+:is(.form-field__input, .creation-sheet__input, .creation-sheet__select) {
+  min-height: var(--hit-target-roomy);
+  padding: 5px var(--space-3);
+  border: 1px solid var(--field-edge);
+  border-radius: var(--bench-radius-control);
+  background: var(--field-fill);
+  color: var(--text);
+  font: var(--type-control);
+  font-weight: 400;
+
+  &::placeholder {
+    color: var(--field-placeholder);
+  }
+
+  &:hover:where(:not(:disabled, :focus-visible)) {
+    border-color: var(--muted);
+  }
+
+  &:focus-visible {
+    border-color: var(--accent);
+  }
+
+  &[aria-invalid='true'] {
+    border-color: var(--control-error-ink);
+  }
+
+  &:is(:disabled, [aria-disabled='true']) {
+    background: var(--control-disabled-fill);
+    border-color: var(--hairline);
+    color: var(--control-disabled-ink);
+    cursor: not-allowed;
+  }
+}
+
+/* Inside the creation sheet the fields sit on the sheet's raised ground. */
+:is(.creation-sheet__input, .creation-sheet__select) {
+  --field-fill: var(--raised);
+}
+
+/* A draft is prose: it is written at the size it will be read. */
+:is(.form-field__input--multiline, .creation-sheet__input--multiline) {
+  min-height: 72px;
+  resize: vertical;
+  font-size: var(--type-prose-size);
+  line-height: var(--type-prose-line);
+}
+
+/* --- Chips ----------------------------------------------------------------- */
+
+/* An attachment or reference staged on a draft: a pill holding a name and
+ * its remove control. Upload state rides `data-state`. */
+.composer__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  min-height: var(--hit-target-min);
+  padding: 2px var(--space-1) 2px var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &[data-kind='reference'] {
+    font-family: var(--bench-font-mono);
+  }
+
+  & button {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  & button:hover {
+    background: var(--control-hover-fill);
+    color: var(--text);
+  }
+
+  /* Uploading is busy: the name stays put and readable. */
+  &[data-state='uploading'] {
+    color: var(--muted);
+    cursor: progress;
+  }
+
+  &[data-state='failed'] {
+    border-color: var(--control-error-ink);
+    flex-wrap: wrap;
+  }
+}
+
+.composer__chip-state {
+  color: var(--muted);
+}
+
+.composer__chip-badge {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  color: var(--muted);
+  font-style: normal;
+  line-height: 14px;
+}
+
+/* Failure remediation is actionable copy: wrap it onto its own row so the
+   full message stays readable instead of being ellipsized mid-sentence. */
+.composer__chip-message {
+  flex-basis: 100%;
+  max-width: 22rem;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  color: var(--control-error-ink);
+}
+
+/* MENUS */

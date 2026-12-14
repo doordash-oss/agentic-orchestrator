@@ -68,7 +68,7 @@ const APEX = { x: 1200, y: 20 };
 const LEFT_FOOT = { x: 1142, y: 196 };
 const RIGHT_FOOT = { x: 1258, y: 196 };
 
-function WelcomePanorama({ daypart }: { daypart: WelcomeDaypart }) {
+export function WelcomePanorama({ daypart }: { daypart: WelcomeDaypart }) {
   return (
     <svg
       className="supervisor-welcome__art supervisor-welcome__art--panorama"

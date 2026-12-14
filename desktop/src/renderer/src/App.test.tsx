@@ -22,10 +22,12 @@ import {
   defaultSettings,
   type AttentionItem,
   type ConnectionState,
+  type MainWindowUiState,
 } from '../../shared/ipc';
 import App from './App';
 import {
   defaultUpdateState,
+  featureSnapshot,
   installAgenticoMock,
   ipcError,
   readySnapshot,
@@ -538,5 +540,105 @@ describe('App per-server attention drafts', () => {
     act(() => mock.emitConnection(readyAt('key-beta', 'beta')));
     await screen.findByRole('option', { name: 'Supervisor' });
     expect(await draftOnCurrentServer('')).toHaveValue('beta says hi');
+  });
+});
+
+describe('App session navigation above readiness', () => {
+  const featureId = 'abcd1234ef567890';
+
+  function readyAt(serverKey: string): ConnectionState {
+    return connection({
+      status: 'ready',
+      stage: 'ready',
+      ownership: 'external',
+      serverKey,
+      serverName: serverKey,
+    });
+  }
+
+  function installWithFeature() {
+    const feature = featureSnapshot({
+      id: featureId,
+      name: 'Search revamp',
+      status: 'Created',
+      actions: [{ id: 'start', enabled: true, disabledReasons: [] }],
+    });
+    return installAgenticoMock({
+      connection: readyAt('key-alpha'),
+      readiness: readySnapshot(),
+      // Main's session map: as a fresh process, empty.
+      settings: { ...defaultSettings(), shell: { featureByServer: {}, sidebarCollapsed: false } },
+      feature,
+      features: [
+        {
+          id: featureId,
+          name: 'Search revamp',
+          status: 'Created',
+          currentPhase: 'Plan',
+          repos: ['repo-a'],
+          createdAt: '2026-07-14T10:00:00Z',
+          activeRun: 1,
+          runCount: 1,
+          warnings: [],
+          errors: [],
+        },
+      ],
+    });
+  }
+
+  function lastPush(mock: ReturnType<typeof installAgenticoMock>): MainWindowUiState {
+    const calls = mock.api.publishUiState.mock.calls;
+    return calls[calls.length - 1]![0] as MainWindowUiState;
+  }
+
+  it('keeps the destination through a failed connection and clears commands while down', async () => {
+    const user = userEvent.setup();
+    const mock = installWithFeature();
+    render(<App />);
+    await user.click(await screen.findByRole('option', { name: /Search revamp/ }));
+    await screen.findByRole('region', { name: 'Feature Search revamp' });
+    await waitFor(() => expect(lastPush(mock).featureCommands['feature.start']).toBe(true));
+
+    act(() =>
+      mock.emitConnection(
+        connection({
+          status: 'error',
+          stage: 'connect',
+          detail: 'Could not connect.',
+          error: { code: 'E_GATEWAY', class: 'blocking', title: 'Connection failed', summary: 'x' },
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Feature Search revamp' })).toBeNull(),
+    );
+    await waitFor(() => expect(lastPush(mock).runtimeReady).toBe(false));
+    expect(Object.values(lastPush(mock).featureCommands).some(Boolean)).toBe(false);
+
+    act(() => mock.emitConnection(readyAt('key-alpha')));
+    // The settings read is a write behind (still empty); the session wins.
+    expect(await screen.findByRole('region', { name: 'Feature Search revamp' })).toBeVisible();
+    expect(screen.getByRole('option', { name: /Search revamp/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('consumes a routed new conversation once across a server switch and return', async () => {
+    const mock = installWithFeature();
+    render(<App />);
+    await screen.findByRole('option', { name: 'Supervisor' });
+
+    act(() => mock.emitRouteRequest({ target: 'new-conversation' }));
+    await waitFor(() => expect(mock.api.resetSupervisor).toHaveBeenCalledTimes(1));
+
+    act(() => mock.emitConnection(connection({ status: 'attaching', stage: 'connect' })));
+    act(() => mock.emitConnection(readyAt('key-beta')));
+    await screen.findByRole('option', { name: 'Supervisor' });
+    act(() => mock.emitConnection(connection({ status: 'attaching', stage: 'connect' })));
+    act(() => mock.emitConnection(readyAt('key-alpha')));
+    await screen.findByRole('region', { name: 'Supervisor' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mock.api.resetSupervisor).toHaveBeenCalledTimes(1);
   });
 });

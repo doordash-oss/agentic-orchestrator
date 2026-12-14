@@ -36,13 +36,15 @@ limitations under the License.
  * Settings is not a state of this shell at all: it lives in its own window,
  * so every settings entry path is handled in the main process and nothing
  * here has a settings special case.
- * Local settings store ONLY the active feature id and sidebar collapse
- * state; every feature itself is always reloaded from the server, so
- * existing state survives app restarts without any local domain cache.
- * "Home" is "no feature selected": a null persisted feature for the server
- * renders the Supervisor page, so fresh installs, relaunches, server
+ * Local settings store ONLY presentation preferences (sidebar collapse and
+ * width); the current destination per server is session state owned by the
+ * session navigation store above readiness (`navigation/sessionNavigation`)
+ * and mirrored to the main process's in-memory session map, so reconnects,
+ * switches, reloads and a recreated window return to it while a new app
+ * process starts on Supervisor. Every feature itself is always reloaded from
+ * the server. "Home" is "no feature selected": fresh launches, server
  * switches with no recorded selection, feature close and feature delete all
- * land there, and choosing Supervisor clears the persisted feature.
+ * land on the Supervisor page.
  */
 import { backgroundWorkSummary } from './supervisor/SupervisorBackgroundWork';
 import {
@@ -128,10 +130,21 @@ import { SetupWizard } from '../components/wizard/SetupWizard';
 import { setupBannerIssue } from '../wizard/deriveWizardState';
 import { retryAction, useConnectionState, useMediaQuery, type LoadState } from '../hooks';
 import { defined } from '../../../shared/defined';
+import {
+  destinationFeatureId,
+  destinationFromFeatureId,
+  useSessionNavigation,
+  type Destination,
+} from '../navigation/sessionNavigation';
 
-type ListState = LoadState<{ phase: 'loaded'; features: FeatureSnapshot[] }>;
+/**
+ * The loaded list remembers which server it was read from, so a late result
+ * or a render between a server change and its reload never shows (or makes
+ * actionable) another server's rows — feature ids are only unique per server.
+ */
+type ListState = LoadState<{ phase: 'loaded'; features: FeatureSnapshot[]; serverKey: string }>;
 
-type Selection = { kind: 'supervisor' } | { kind: 'feature'; featureId: string };
+type Selection = Destination;
 
 /**
  * How many features one list load may fetch detail for. Detail responses cost
@@ -264,6 +277,7 @@ export function WorkspaceShell({
   const scopeKey = connection.serverKey ?? DEFAULT_RUNTIME_ID;
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
+  const navigation = useSessionNavigation();
   // A named server introduces itself by name; a name-less (older) server
   // keeps the generic ready label. Display-only — the footer row still owns
   // exactly one interactive element.
@@ -339,6 +353,7 @@ export function WorkspaceShell({
   // catalogue behind every feature verb, and the unpersisted inspector state
   // behind the View menu's Show/Hide label.
   const [cockpitUi, setCockpitUi] = useState<{
+    serverKey: string;
     featureId: string;
     actions: readonly FeatureActionView[] | null;
     inspectorOpen: boolean;
@@ -435,29 +450,51 @@ export function WorkspaceShell({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  /**
+   * Seeds the server's session destination once and reflects whatever the
+   * session store holds as current into the shell state: a remount (reconnect,
+   * failed switch and return) keeps this session's choice even when the main
+   * process's copy is a write behind, and a server seen for the first time
+   * starts from the main process's session map — empty on a fresh launch.
+   */
+  const withSessionDestination = useCallback(
+    (prefs: ShellPrefs, serverKey: string): ShellPrefs => {
+      const stored = destinationFromFeatureId(prefs.featureByServer[serverKey] ?? null);
+      const featureId = destinationFeatureId(navigation.seed(serverKey, stored));
+      if ((prefs.featureByServer[serverKey] ?? null) === featureId) return prefs;
+      return applyShellPatch(prefs, { setActiveFeature: { serverKey, featureId } });
+    },
+    [navigation],
+  );
+
   // Restore ONLY identity/presentation state locally; corrupt or missing
   // settings fall back to an empty selection.
   useEffect(() => {
     let alive = true;
+    const restore = (prefs: ShellPrefs): void => {
+      if (!alive) return;
+      const next = withSessionDestination(prefs, scopeKeyRef.current);
+      shellStateRef.current = next;
+      setShell(next);
+    };
     window.agentico
       .getSettings()
-      .then((settings) => {
-        if (alive) {
-          shellStateRef.current = settings.shell;
-          setShell(settings.shell);
-        }
-      })
-      .catch(() => {
-        if (alive) {
-          const fallback = defaultShellPrefs();
-          shellStateRef.current = fallback;
-          setShell(fallback);
-        }
-      });
+      .then((settings) => restore(settings.shell))
+      .catch(() => restore(defaultShellPrefs()));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [withSessionDestination]);
+
+  // A server change inside one mount seeds that server's destination too.
+  useEffect(() => {
+    const current = shellStateRef.current;
+    if (current === null) return;
+    const next = withSessionDestination(current, scopeKey);
+    if (next === current) return;
+    shellStateRef.current = next;
+    setShell(next);
+  }, [scopeKey, withSessionDestination]);
 
   /**
    * Refines a bounded few sidebar rows with their server detail — the
@@ -485,7 +522,7 @@ export function WorkspaceShell({
         current.phase !== 'loaded'
           ? current
           : {
-              phase: 'loaded',
+              ...current,
               features: orderDashboardFeatures(
                 current.features.map((feature) => details.get(feature.id) ?? feature),
               ),
@@ -501,12 +538,15 @@ export function WorkspaceShell({
    */
   const loadList = useCallback(() => {
     const request = ++listRequestRef.current;
-    const isCurrent = () => request === listRequestRef.current;
+    // Fenced by server as well as by request: a read issued for one server
+    // never lands after the shell moved to another.
+    const serverKey = scopeKeyRef.current;
+    const isCurrent = () => request === listRequestRef.current && serverKey === scopeKeyRef.current;
     window.agentico.listFeatures().then(
       (list) => {
         if (!isCurrent()) return;
         const rows = orderDashboardFeatures(list.features.map(snapshotFromSummary));
-        setList({ phase: 'loaded', features: rows });
+        setList({ phase: 'loaded', features: rows, serverKey });
         void refineDetails(rows, isCurrent).catch(() => {
           // Refinement is additive; the summary-derived rows already render.
         });
@@ -519,8 +559,10 @@ export function WorkspaceShell({
   }, [refineDetails]);
 
   // The sidebar's feature list follows the authoritative server state: fetch
-  // on mount and refetch on any feature-scoped invalidation or full resync.
+  // on mount (and for each server) and refetch on any feature-scoped
+  // invalidation or full resync.
   useEffect(() => {
+    setList({ phase: 'loading' });
     loadList();
     return window.agentico.onAppEvent((event) => {
       if (event.type !== 'invalidated') {
@@ -536,7 +578,7 @@ export function WorkspaceShell({
         loadList();
       }
     });
-  }, [loadList]);
+  }, [loadList, scopeKey]);
 
   /** Persist failures never block the UI — the shell selection is presentation only. */
   const persistPatch = useCallback((patch: ShellPatch) => {
@@ -554,11 +596,24 @@ export function WorkspaceShell({
     shellPersistenceRef.current = shellPersistenceRef.current.then(write, write);
   }, []);
 
-  const selectFeature = useCallback(
-    (featureId: string) => {
+  /**
+   * The one way the current destination changes: the session store records a
+   * new entry (a same-destination visit is a no-op), and the shell state and
+   * the main process's session map follow it.
+   */
+  const visit = useCallback(
+    (destination: Destination) => {
+      navigation.visit(scopeKey, destination);
+      const featureId = destinationFeatureId(destination);
+      if ((shellStateRef.current?.featureByServer[scopeKey] ?? null) === featureId) return;
       persistPatch({ setActiveFeature: { serverKey: scopeKey, featureId } });
     },
-    [persistPatch, scopeKey],
+    [navigation, persistPatch, scopeKey],
+  );
+
+  const selectFeature = useCallback(
+    (featureId: string) => visit({ kind: 'feature', featureId }),
+    [visit],
   );
 
   /**
@@ -577,11 +632,7 @@ export function WorkspaceShell({
    * Goes home: the Supervisor page is "no feature selected", so selecting it
    * is clearing the persisted feature — written only when one is recorded.
    */
-  const selectSupervisor = useCallback(() => {
-    if ((shellStateRef.current?.featureByServer[scopeKey] ?? null) !== null) {
-      persistPatch({ setActiveFeature: { serverKey: scopeKey, featureId: null } });
-    }
-  }, [persistPatch, scopeKey]);
+  const selectSupervisor = useCallback(() => visit({ kind: 'supervisor' }), [visit]);
 
   const requestNewConversation = useCallback(() => {
     selectSupervisor();
@@ -694,10 +745,28 @@ export function WorkspaceShell({
    * things it names — selection, readiness, the two chrome toggles, and the
    * selected feature's live action catalogue.
    */
+  /**
+   * The selected feature, but only once this server's live list carries it:
+   * the sole feature that may enable feature commands. Null on the
+   * Supervisor page, while the list is loading or failed, and for a selection
+   * the server no longer lists.
+   */
+  const liveSelectedFeatureId = useMemo(() => {
+    const featureId = shell?.featureByServer[scopeKey] ?? null;
+    if (featureId === null || list.phase !== 'loaded' || list.serverKey !== scopeKey) return null;
+    return list.features.some((feature) => feature.id === featureId) ? featureId : null;
+  }, [list, scopeKey, shell]);
+  const liveSelectedFeatureIdRef = useRef(liveSelectedFeatureId);
+  liveSelectedFeatureIdRef.current = liveSelectedFeatureId;
+
   const uiStateSummary: MainWindowUiState | null = useMemo(() => {
     if (shell === null) return null;
     const activeFeatureId = shell.featureByServer[scopeKey] ?? null;
-    const cockpitMatches = cockpitUi !== null && cockpitUi.featureId === activeFeatureId;
+    const cockpitMatches =
+      cockpitUi !== null &&
+      cockpitUi.serverKey === scopeKey &&
+      liveSelectedFeatureId !== null &&
+      cockpitUi.featureId === liveSelectedFeatureId;
     return {
       activeFeatureId,
       runtimeReady,
@@ -707,10 +776,18 @@ export function WorkspaceShell({
       inspectorAvailable: activeFeatureId !== null,
       setupIncomplete,
       featureCommands: featureCommandEnablement(cockpitMatches ? cockpitUi.actions : null, {
-        hasSelection: activeFeatureId !== null,
+        hasSelection: liveSelectedFeatureId !== null,
       }),
     };
-  }, [cockpitUi, effectiveSidebarCollapsed, runtimeReady, scopeKey, setupIncomplete, shell]);
+  }, [
+    cockpitUi,
+    effectiveSidebarCollapsed,
+    liveSelectedFeatureId,
+    runtimeReady,
+    scopeKey,
+    setupIncomplete,
+    shell,
+  ]);
 
   // Push on change only: an identical summary — an unchanged snapshot refresh,
   // a re-render, a repeated readiness event — never reaches the main process.
@@ -729,6 +806,9 @@ export function WorkspaceShell({
     if (shell === null || routeRequest === null) return;
     if (handledRouteRequest.current === routeRequest.id) return;
     handledRouteRequest.current = routeRequest.id;
+    // The session store outlives this shell: a request already consumed by an
+    // earlier mount (before a reconnect or a server switch) is never replayed.
+    if (!navigation.claimRoute(routeRequest)) return;
     // Routed navigation acts on the pane beneath an open creation sheet: it
     // never closes the sheet or touches the draft.
     if (routeRequest.event.target === 'home') {
@@ -768,11 +848,13 @@ export function WorkspaceShell({
       // target from the live selection and re-checks its live enablement, so a
       // click that raced a selection change is a no-op.
       const command = routeRequest.event.command;
-      if (command !== undefined && isFeatureCommandId(command)) {
-        runFeatureCommand(command);
+      const featureId = liveSelectedFeatureIdRef.current;
+      if (command !== undefined && isFeatureCommandId(command) && featureId !== null) {
+        runFeatureCommand(command, { featureId });
       }
     }
   }, [
+    navigation,
     openRecoverySheet,
     openSetupSheet,
     requestNewConversation,
@@ -813,7 +895,7 @@ export function WorkspaceShell({
     setExpandedLanes((current) => ({ ...current, [lane]: expanded }));
   };
 
-  const features = list.phase === 'loaded' ? list.features : [];
+  const features = list.phase === 'loaded' && list.serverKey === scopeKey ? list.features : [];
   const laneGroups = classifyFeaturesByLaneWithAttention(features, attentionByFeature);
   const counts = Object.fromEntries(LANES.map((lane) => [lane, laneGroups[lane].length])) as Record<
     Lane,
@@ -1088,6 +1170,7 @@ export function WorkspaceShell({
             <SupervisorPage
               key={scopeKey}
               serverKey={scopeKey}
+              entryFocus
               attentionDrafts={activeAttentionDrafts}
               setAttentionDrafts={updateAttentionDrafts}
               refreshAttention={refreshAttention}
@@ -1098,7 +1181,9 @@ export function WorkspaceShell({
             />
           ) : (
             <FeatureCockpit
-              key={selection.featureId}
+              // Keyed by server too: an identical id on another server is
+              // another feature, never a re-render of this one.
+              key={`${scopeKey}\u0000${selection.featureId}`}
               active
               featureId={selection.featureId}
               creationWarnings={creationWarnings[selection.featureId] ?? []}
@@ -1127,7 +1212,7 @@ export function WorkspaceShell({
               actionsHost={actionsSlot}
               overflowMenuHost={overflowSlot}
               inspectorToggleHost={inspectorSlot}
-              onUiStateChange={setCockpitUi}
+              onUiStateChange={(state) => setCockpitUi({ ...state, serverKey: scopeKey })}
             />
           )}
         </div>

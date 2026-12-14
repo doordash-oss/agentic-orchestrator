@@ -2203,7 +2203,11 @@ describe('SupervisorPage welcome', () => {
   it('names the missing setup instead of asking while no model is chosen', async () => {
     await renderPage();
     expect(greeting()).toBeVisible();
-    expect(within(transcript()).getByText('Choose a harness and model to start')).toBeVisible();
+    expect(
+      within(transcript()).getByText(
+        'Choose the harness and model the supervisor runs on to start.',
+      ),
+    ).toBeVisible();
     expect(screen.queryByText('What would you like to work on?')).toBeNull();
   });
 

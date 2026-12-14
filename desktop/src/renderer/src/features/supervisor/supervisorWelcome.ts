@@ -89,3 +89,41 @@ export function welcomeEligible(input: WelcomeEligibilityInput): boolean {
     !input.awaitingAnswer
   );
 }
+
+/** The setup step the welcome names when the composer cannot send yet. */
+export interface WelcomeSetupCue {
+  text: string;
+  /** True when no choice can fix it here: nothing usable is installed. */
+  remedy: boolean;
+}
+
+/** What the welcome needs to know about the chat models on offer. */
+export interface WelcomeSetupInput {
+  harness: string;
+  model: string;
+  /** Display name of the chosen harness, '' when none is chosen. */
+  harnessLabel: string;
+  /** Harnesses with at least one usable chat model; null while the catalogue loads. */
+  usableHarnesses: readonly string[] | null;
+}
+
+/**
+ * Names the specific missing piece instead of repeating the composer's
+ * placeholder: the harness and model, just the model, or, when the server
+ * offers no usable chat model at all, the remedy.
+ */
+export function welcomeSetupCue(input: WelcomeSetupInput): WelcomeSetupCue {
+  if (input.usableHarnesses !== null && input.usableHarnesses.length === 0) {
+    return {
+      text: 'No chat models are available on this server. Install or sign in to a harness on the server, then choose a model here.',
+      remedy: true,
+    };
+  }
+  if (input.harness !== '' && input.model === '') {
+    return {
+      text: `Choose a ${input.harnessLabel} model for the supervisor to start.`,
+      remedy: false,
+    };
+  }
+  return { text: 'Choose the harness and model the supervisor runs on to start.', remedy: false };
+}

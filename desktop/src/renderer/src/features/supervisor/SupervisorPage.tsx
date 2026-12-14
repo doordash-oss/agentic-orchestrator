@@ -94,8 +94,18 @@ import {
 } from '../QuestionTurn';
 import { ConversationTranscript } from '../transcript/ConversationTranscript';
 import type { ConversationAttachment } from '../transcript/conversation';
-import { daypartFor, greetingFor, welcomeEligible, WELCOME_QUESTION } from './supervisorWelcome';
-import { SupervisorWelcome } from './SupervisorWelcome';
+import { conversationMargin } from '../transcript/conversationMargin';
+import { HANDOFF_ECHO_MS, HandoffMark } from '../../components/HandoffMark';
+import { usePrefersReducedMotion } from '../../hooks';
+import {
+  daypartFor,
+  greetingFor,
+  welcomeEligible,
+  welcomeSetupCue,
+  WELCOME_QUESTION,
+} from './supervisorWelcome';
+import { SupervisorWelcome, WelcomePanorama } from './SupervisorWelcome';
+import { claimSupervisorEntry, entryFocusTarget } from './supervisorEntry';
 import {
   isBlockingStagedItem,
   STAGED_ITEMS_BLOCK_SUBMIT,
@@ -108,7 +118,9 @@ import { SupervisorQueueStrip } from './SupervisorQueueStrip';
 import { SupervisorBackgroundWork, backgroundWorkSummary } from './SupervisorBackgroundWork';
 import { SupervisorResetDialog } from './SupervisorResetDialog';
 import {
+  draftItemCount,
   draftItemsEmpty,
+  isUncertainSendError,
   useSupervisorDraftEntry,
   useSupervisorDrafts,
   type SupervisorDraftItems,
@@ -117,6 +129,7 @@ import {
 import {
   findCatalogueModel,
   harnessLabel,
+  supervisorHarnessGroups,
   isPausedByRestart,
   isTurnActive,
   isWaitingOnRequest,
@@ -172,6 +185,24 @@ interface SupervisorPageProps {
    */
   newConversationRequest?: SupervisorNewConversationRequest | null;
   onNewConversationRequestHandled?(): void;
+  /**
+   * This mount is an ordinary entry: the first one per server in this app
+   * process places focus once its content is ready.
+   */
+  entryFocus?: boolean;
+}
+
+/** What a failed send that may have landed says instead of the bare error. */
+const UNCERTAIN_SEND_SUMMARY =
+  'This message may have reached the supervisor before the connection dropped. It is kept here; check the conversation before sending it again.';
+
+/** A one-line preview of a held draft: its first line and attachment count. */
+function draftPreview(text: string, items: SupervisorDraftItems): string {
+  const firstLine = text.trim().split('\n', 1)[0] ?? '';
+  const count = draftItemCount(items);
+  const attachments = count === 0 ? '' : `${String(count)} attachment${count === 1 ? '' : 's'}`;
+  if (firstLine === '') return attachments;
+  return attachments === '' ? firstLine : `${firstLine} · ${attachments}`;
 }
 
 /** One message on its way to the server: the composer's or a queued item's. */
@@ -230,6 +261,7 @@ export function SupervisorPage({
   onComposeRequestHandled,
   newConversationRequest = null,
   onNewConversationRequestHandled,
+  entryFocus = false,
 }: SupervisorPageProps) {
   const catalogue = useModelCatalogue();
   const [state, setState] = useState<SupervisorState | null>(null);
@@ -258,6 +290,16 @@ export function SupervisorPage({
   const connectionServerKey = connection.status === 'ready' ? (connection.serverKey ?? null) : null;
   const [focusToken, setFocusToken] = useState(0);
   const composerRef = useRef<DescriptionComposerHandle | null>(null);
+  const chipTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  // The first-send handoff on screen: the ridges fading and the summit
+  // drawing in the margin, for one conversation, once.
+  const [handoff, setHandoff] = useState<{ conversationId: string; startedAt: number } | null>(
+    null,
+  );
+  // A record handler outlives renders; it reconciles against the live key.
+  const serverKeyRef = useRef(serverKey);
+  serverKeyRef.current = serverKey;
   const handledComposeRequest = useRef<number | null>(null);
   const handledNewConversationRequest = useRef<number | null>(null);
   const [optimistic, setOptimistic] = useState<{
@@ -519,6 +561,9 @@ export function SupervisorPage({
         const text = userRecordText(record);
         if (text !== undefined) {
           setOptimistic((current) => (current?.text === text ? null : current));
+          // A send that failed uncertainly but committed after all: its held
+          // draft goes, once, so it is never sent twice.
+          drafts.reconcileCommitted(serverKeyRef.current, event.conversationId, text);
         }
       } else if (event.type === 'delta') {
         const { delta } = event;
@@ -571,7 +616,7 @@ export function SupervisorPage({
       loadRequest.current += 1;
       unsubscribe();
     };
-  }, [load, rememberCommitted]);
+  }, [drafts, load, rememberCommitted]);
 
   // Each routed compose request is handled once by its id, so a re-render
   // carrying the same request never replays its draft.
@@ -597,6 +642,13 @@ export function SupervisorPage({
     if (focusToken === 0) return;
     composerRef.current?.focus();
   }, [focusToken]);
+
+  // The handoff plays once and leaves; a reduced-motion reader never sees it.
+  useEffect(() => {
+    if (handoff === null) return;
+    const timer = window.setTimeout(() => setHandoff(null), HANDOFF_ECHO_MS);
+    return () => window.clearTimeout(timer);
+  }, [handoff]);
 
   // The folded committed history rebuilds only when the records change; a
   // delta recomputes just the provisional tail.
@@ -668,18 +720,23 @@ export function SupervisorPage({
   const transcriptWaiting =
     sending || (turnActive && !waitingOnRequest && !requestPending && provisional.size === 0);
   const latestUserRecord = records.findLast((record) => record.kind === 'user');
-  const showWelcome = welcomeEligible({
-    conversationId: state?.conversationId ?? null,
-    historyConversation,
-    historyReading,
-    historyFailed: transcriptError !== null,
-    records: records.length,
-    hasMoreBefore,
-    outgoing: sending || optimistic !== null || queue.length > 0,
-    liveText: provisional.size > 0,
-    turnActive,
-    awaitingAnswer: requestPending || waitingOnRequest,
-  });
+  // Once the first send handed off, the conversation stays in chat, even if
+  // that send was rejected and nothing committed.
+  const handedOff = state !== null && entry.handoffConversation === state.conversationId;
+  const showWelcome =
+    !handedOff &&
+    welcomeEligible({
+      conversationId: state?.conversationId ?? null,
+      historyConversation,
+      historyReading,
+      historyFailed: transcriptError !== null,
+      records: records.length,
+      hasMoreBefore,
+      outgoing: sending || optimistic !== null || queue.length > 0,
+      liveText: provisional.size > 0,
+      turnActive,
+      awaitingAnswer: requestPending || waitingOnRequest,
+    });
   const activityState =
     sending || (turnActive && !waitingOnRequest && !requestPending)
       ? 'working'
@@ -694,6 +751,43 @@ export function SupervisorPage({
     harness: settings.harness,
   } as const;
   const statusLine = supervisorStatusLine(statusInput, sending, requestPending);
+  const usableHarnesses = useMemo(
+    () =>
+      catalogue === null
+        ? null
+        : supervisorHarnessGroups(catalogue)
+            .filter((group) => group.models.length > 0)
+            .map((group) => group.harness),
+    [catalogue],
+  );
+  const setupCue = welcomeSetupCue({
+    harness: settings.harness,
+    model: settings.model,
+    harnessLabel: harnessLabel(settings.harness),
+    usableHarnesses,
+  });
+  // The margin's marks, and the first user row while the handoff draws.
+  const margin = useMemo(
+    () =>
+      conversationMargin(conversation, { interruptedFooter: SUPERVISOR_COPY.interruptedFooter }),
+    [conversation],
+  );
+  const marginEcho =
+    handoff !== null && handoff.conversationId === state?.conversationId
+      ? (() => {
+          const first = conversation.find(
+            (item) => item.kind === 'message' && item.role === 'user',
+          );
+          return first === undefined ? null : { key: first.key, startedAt: handoff.startedAt };
+        })()
+      : null;
+  const sendFailure = entry.failure;
+  const shownSendFailure =
+    sendFailure === null
+      ? null
+      : sendFailure.uncertain
+        ? { ...sendFailure.error, summary: UNCERTAIN_SEND_SUMMARY }
+        : sendFailure.error;
   const paused = !sending && isPausedByRestart(statusInput);
   // The launch failure lives in the read model, so its card survives a
   // reload and leaves with the `failed` lifecycle. The sender got the same
@@ -750,7 +844,7 @@ export function SupervisorPage({
     drafts.enqueue(serverKey, { id: crypto.randomUUID(), ...message });
   };
 
-  const send = async (): Promise<void> => {
+  const send = async (options: { fromButton?: boolean } = {}): Promise<void> => {
     if (runComposerSlashCommand(draft, slashCommands)) {
       drafts.setText(serverKey, '');
       return;
@@ -762,9 +856,23 @@ export function SupervisorPage({
       errorReference,
     };
     drafts.clearComposer(serverKey);
+    // Typing continues where it was: the Send button turns into Stop, so
+    // activating it hands focus back to the composer.
+    if (options.fromButton === true) composerRef.current?.focus();
     if (queues) {
       queueMessage(message);
       return;
+    }
+    // The first real send of an empty conversation hands the landscape over
+    // to the margin, once per conversation.
+    const sentIn = state?.conversationId ?? null;
+    if (
+      showWelcome &&
+      sentIn !== null &&
+      drafts.claimHandoff(serverKey, sentIn) &&
+      !reducedMotion
+    ) {
+      setHandoff({ conversationId: sentIn, startedAt: Date.now() });
     }
     // A manual send goes ahead of held items; the queue resumes after the
     // turn it starts completes, not on the idle state already showing.
@@ -779,20 +887,19 @@ export function SupervisorPage({
         drafts.requeueFront(serverKey, { id: crypto.randomUUID(), ...message });
         return;
       }
-      // Nothing was committed: the message goes back where it came from,
-      // unless the person has already started a new draft.
-      drafts.update(serverKey, (current) =>
-        current.text === '' && draftItemsEmpty(current.items)
-          ? {
-              ...current,
-              text: message.text,
-              items: message.items,
-              errorReference: current.errorReference ?? message.errorReference,
-            }
-          : current,
-      );
-      setInlineError(parsed);
+      // The message comes back intact: into an empty composer, or beside
+      // new typing, which keeps its text and caret. An uncertain failure
+      // may still commit; its record then reconciles the held draft.
+      drafts.recordSendFailure(serverKey, message, parsed, {
+        conversationId: sentIn,
+        uncertain: isUncertainSendError(parsed),
+      });
     }
+  };
+
+  const swapDrafts = (): void => {
+    drafts.swapAlternate(serverKey);
+    setFocusToken((token) => token + 1);
   };
 
   /** Sends one queued item, removing it on success and marking it failed otherwise. */
@@ -919,6 +1026,8 @@ export function SupervisorPage({
         queue: [],
         ...defined('text', nextDraft),
       }));
+      // Both unsent drafts stay; the old send errors no longer apply.
+      drafts.clearSendErrors(serverKey);
       setQueueFailures(new Map());
       setResetConfirm(null);
       if (result.result === 'noop') {
@@ -1094,6 +1203,49 @@ export function SupervisorPage({
     }
   };
 
+  // The first ordinary entry places focus once, when its content is ready:
+  // a pending request's heading, returning history, the setup control or
+  // the composer. An explicit compose request, a modal dialog, or the
+  // person moving focus first all win; nothing later moves it again.
+  const [entryClaimed] = useState(() => entryFocus && claimSupervisorEntry(serverKey));
+  const entryPending = useRef(entryClaimed);
+  const entryStartFocus = useRef<Element | null>(
+    typeof document === 'undefined' ? null : document.activeElement,
+  );
+  const entryTarget = entryFocusTarget({
+    stateLoaded: state !== null,
+    historySettled: historyReady || transcriptError !== null,
+    requestPending,
+    returning: records.length > 0 || hasMoreBefore,
+    chosen,
+  });
+  useEffect(() => {
+    if (!entryPending.current) return;
+    if (composeRequest !== null || focusToken > 0) {
+      entryPending.current = false;
+      return;
+    }
+    if (entryTarget === null) return;
+    entryPending.current = false;
+    const active = document.activeElement;
+    const moved = active !== null && active !== document.body && active !== entryStartFocus.current;
+    if (moved || document.querySelector('[aria-modal="true"]') !== null) return;
+    const page = pageRef.current;
+    if (entryTarget === 'request') {
+      const heading = page?.querySelector<HTMLElement>('.supervisor-request__heading');
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView?.({ block: 'nearest' });
+    } else if (entryTarget === 'history') {
+      page
+        ?.querySelector<HTMLElement>('.supervisor-page__transcript')
+        ?.focus({ preventScroll: true });
+    } else if (entryTarget === 'setup') {
+      chipTriggerRef.current?.focus();
+    } else {
+      composerRef.current?.focus();
+    }
+  }, [composeRequest, entryTarget, focusToken]);
+
   if (state === null && stateError !== null) {
     return (
       <section className="supervisor-page" aria-label={SUPERVISOR_COPY.title} ref={pageRef}>
@@ -1113,6 +1265,7 @@ export function SupervisorPage({
       {pendingRequests.map((item) =>
         item.kind === 'permission' ? (
           <div key={`${item.kind}:${item.id}`} className="supervisor-request">
+            <RequestHeading kind={item.kind} />
             <AttentionDetail
               item={item}
               busy={attentionBusy === item.id}
@@ -1126,6 +1279,7 @@ export function SupervisorPage({
             key={`${item.kind}:${item.id}`}
             className="supervisor-request supervisor-request--question"
           >
+            <RequestHeading kind={item.kind} />
             <QuestionConversationTurn
               item={item}
               busy={attentionBusy === item.id}
@@ -1156,6 +1310,11 @@ export function SupervisorPage({
 
   return (
     <section className="supervisor-page" aria-label={SUPERVISOR_COPY.title} ref={pageRef}>
+      {handoff !== null ? (
+        <div className="supervisor-handoff" aria-hidden="true">
+          <WelcomePanorama daypart={welcome.daypart} />
+        </div>
+      ) : null}
       <ConversationTranscript
         className={
           showWelcome
@@ -1173,6 +1332,9 @@ export function SupervisorPage({
         }}
         lastActivityAt={records.at(-1)?.createdAt}
         idleLabel="Working through your message"
+        margin={margin}
+        marginEcho={marginEcho}
+        busy={turnActive && !waitingOnRequest && !requestPending}
         pinToBottomToken={pinToBottom}
         trailing={trailing}
         anchorPrepend
@@ -1182,7 +1344,7 @@ export function SupervisorPage({
             <SupervisorWelcome
               greeting={welcome.greeting}
               daypart={welcome.daypart}
-              prompt={chosen ? WELCOME_QUESTION : SUPERVISOR_COPY.unsetPlaceholder}
+              prompt={chosen ? WELCOME_QUESTION : setupCue.text}
               setupCue={!chosen}
             />
           ) : null
@@ -1332,6 +1494,39 @@ export function SupervisorPage({
         {shownInlineError !== null ? (
           <ErrorSurface error={shownInlineError} variant="compact" />
         ) : null}
+        {shownSendFailure !== null &&
+        !(failure !== null && shownSendFailure.code === failure.code) ? (
+          <ErrorSurface error={shownSendFailure} variant="compact" />
+        ) : null}
+        {entry.alternate !== null ? (
+          <section className="supervisor-alternate" aria-label={SUPERVISOR_COPY.alternateLabel}>
+            <div className="supervisor-alternate__body">
+              <span className="supervisor-alternate__title">
+                {entry.alternate.failure === null
+                  ? SUPERVISOR_COPY.alternateHeld
+                  : SUPERVISOR_COPY.alternateFailed}
+              </span>
+              <span className="supervisor-alternate__preview" title={entry.alternate.text}>
+                {draftPreview(entry.alternate.text, entry.alternate.items)}
+              </span>
+              {entry.alternate.failure !== null ? (
+                <span className="supervisor-alternate__error">
+                  {entry.alternate.failure.uncertain
+                    ? UNCERTAIN_SEND_SUMMARY
+                    : entry.alternate.failure.error.summary}
+                </span>
+              ) : null}
+            </div>
+            <div className="supervisor-alternate__actions">
+              <button type="button" onClick={swapDrafts}>
+                {SUPERVISOR_COPY.swapDrafts}
+              </button>
+              <button type="button" onClick={() => drafts.discardAlternate(serverKey)}>
+                {SUPERVISOR_COPY.discardAlternate}
+              </button>
+            </div>
+          </section>
+        ) : null}
         <div className="supervisor-composer">
           <DescriptionComposer
             id="supervisor-composer"
@@ -1370,6 +1565,7 @@ export function SupervisorPage({
             footer={
               <div className="supervisor-composer__footer">
                 <SupervisorModelChip
+                  triggerRef={chipTriggerRef}
                   settings={settings}
                   catalogue={catalogue}
                   onCommit={commitSettings}
@@ -1453,7 +1649,7 @@ export function SupervisorPage({
                     type="button"
                     className="supervisor-composer__send"
                     disabled={!canSend}
-                    onClick={() => void send()}
+                    onClick={() => void send({ fromButton: true })}
                   >
                     {SUPERVISOR_COPY.send}
                     <span aria-hidden="true"> ↵</span>
@@ -1486,5 +1682,15 @@ export function SupervisorPage({
         />
       ) : null}
     </section>
+  );
+}
+
+/** A pending request's heading: the amber notch and who has the next move. */
+function RequestHeading({ kind }: { kind: SupervisorPendingRequest['kind'] }) {
+  return (
+    <h3 className="supervisor-request__heading" tabIndex={-1}>
+      <HandoffMark kind="waiting" />
+      {kind === 'permission' ? SUPERVISOR_COPY.waitingPermission : SUPERVISOR_COPY.waitingAnswer}
+    </h3>
   );
 }

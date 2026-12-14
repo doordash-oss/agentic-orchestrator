@@ -143,6 +143,107 @@ limitations under the License.
   --font-greeting-weight: 700;
 }
 
+/*
+ * Type scale. Two stacks only — the system UI face and the mono — on six
+ * steps, each a size/line-height pair on the 4px grid. The `--type-*`
+ * shorthands are for `font:`; the size/line pairs exist for rules that keep
+ * an inherited family. `font:` resets `font-variant-numeric`, so changing
+ * figures opt back into tabular-nums after it (see app.css "Changing
+ * figures" and the control families in controls.css).
+ *
+ *   prose    15/24  transcript replies and drafts, at --measure-prose
+ *   code     14/21  mono blocks and inline code
+ *   control  13/18  buttons, fields, chips, menus, rows
+ *   meta     12/16  captions, counts, timestamps, secondary lines
+ *   heading  20/26  a view's one heading
+ *   section  16/22  section and toolbar titles
+ */
+:root {
+  --type-prose-size: 15px;
+  --type-prose-line: 24px;
+  --type-code-size: 14px;
+  --type-code-line: 21px;
+  --type-control-size: 13px;
+  --type-control-line: 18px;
+  --type-meta-size: 12px;
+  --type-meta-line: 16px;
+  --type-heading-size: 20px;
+  --type-heading-line: 26px;
+  --type-section-size: 16px;
+  --type-section-line: 22px;
+
+  --type-prose: 400 var(--type-prose-size) / var(--type-prose-line) var(--bench-font-text);
+  --type-code: 400 var(--type-code-size) / var(--type-code-line) var(--bench-font-mono);
+  --type-control: 500 var(--type-control-size) / var(--type-control-line) var(--bench-font-text);
+  --type-meta: 400 var(--type-meta-size) / var(--type-meta-line) var(--bench-font-text);
+  --type-meta-mono: 400 var(--type-meta-size) / var(--type-meta-line) var(--bench-font-mono);
+  --type-heading: 600 var(--type-heading-size) / var(--type-heading-line) var(--bench-font-text);
+  --type-section: 600 var(--type-section-size) / var(--type-section-line) var(--bench-font-text);
+
+  /* A reading line of 64–72 characters where the column allows it. */
+  --measure-prose: 68ch;
+
+  /* Hit areas: 28px for controls in rows and cards, 32px for a view's
+   * primary actions, never under 24px for a standalone control. */
+  --hit-target: 28px;
+  --hit-target-roomy: 32px;
+  --hit-target-min: 24px;
+  --control-height: var(--hit-target);
+
+  /* Surface insets: 24–32px, 12–16px when compact. */
+  --inset: var(--space-5);
+  --inset-roomy: var(--space-6);
+  --inset-compact: var(--space-3);
+}
+
+/*
+ * Shared control states, defined once and consumed by the control families
+ * in controls.css: resting, hover, pressed, selected, focused (the backed
+ * ring above), busy, unavailable, warning and error. A family or a single
+ * control re-points the resting/hover/pressed slots (a primary action points
+ * them at the accent); the selected, unavailable, warning and error
+ * treatments are shared verbatim.
+ *
+ * Hover and pressed are translucent ink overlays so they read on any ground
+ * a control sits on — canvas, card or sheet. Unavailable never relies on
+ * alpha alone: the label keeps --muted (4.5:1 on every ground it lands on)
+ * and the control flattens to a tinted, edgeless fill.
+ */
+:root {
+  --control-fill: transparent;
+  --control-ink: var(--text);
+  --control-edge: color-mix(in srgb, var(--boundary) 55%, transparent);
+  --control-hover-fill: color-mix(in srgb, var(--text) 7%, transparent);
+  --control-hover-ink: var(--text);
+  --control-hover-edge: var(--boundary);
+  --control-pressed-fill: color-mix(in srgb, var(--text) 12%, transparent);
+
+  --control-selected-fill: var(--selected);
+  --control-selected-ink: var(--text);
+  --control-selected-edge: var(--accent);
+
+  --control-disabled-fill: color-mix(in srgb, var(--text) 5%, transparent);
+  --control-disabled-ink: var(--muted);
+  --control-disabled-edge: transparent;
+
+  --control-primary-fill: var(--accent);
+  --control-primary-ink: var(--accent-ink);
+  --control-primary-hover: color-mix(in srgb, var(--accent) 86%, var(--text));
+  --control-primary-pressed: color-mix(in srgb, var(--accent) 76%, var(--text));
+
+  --control-warning-fill: color-mix(in srgb, var(--attention) 12%, transparent);
+  --control-warning-ink: var(--attention);
+  --control-error-fill: color-mix(in srgb, var(--bad) 12%, transparent);
+  --control-error-ink: var(--bad);
+
+  /* Text fields: the edge is essential, so it is the 3:1 boundary. */
+  --field-fill: var(--content);
+  --field-edge: var(--boundary);
+  --field-placeholder: var(--muted);
+
+  --menu-shadow: 0 10px 30px rgb(0 0 0 / 22%);
+}
+
 @media (min-resolution: 2dppx) {
   :root {
     --bench-hairline-width: 0.5px;

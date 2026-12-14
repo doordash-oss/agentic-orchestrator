@@ -29,7 +29,7 @@ limitations under the License.
  * reference move to the new conversation and the queue is discarded.
  */
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react';
-import type { ErrorReference } from '../../../../shared/ipc';
+import type { CanonicalError, ErrorReference } from '../../../../shared/ipc';
 import type { ComposerUploadItem } from '../stagedItems';
 import { defined } from '../../../../shared/defined';
 
@@ -51,6 +51,32 @@ export interface SupervisorQueuedMessage {
   next?: boolean;
 }
 
+/** Why a draft is back with the person instead of in the conversation. */
+export interface SupervisorSendFailure {
+  error: CanonicalError;
+  /**
+   * The send may have reached the server (a timeout or a lost connection):
+   * a matching record arriving later reconciles it instead of a resend.
+   */
+  uncertain: boolean;
+  /** The conversation the send went to. */
+  conversationId: string | null;
+  /** The text that went out, to recognise a late commit. */
+  sentText: string;
+}
+
+/** A message the person can bring back into the composer. */
+export interface SupervisorDraftContent {
+  text: string;
+  items: SupervisorDraftItems;
+  errorReference: ErrorReference | null;
+}
+
+/** The draft beside the composer: intact, never merged, never sent by itself. */
+export interface SupervisorAlternateDraft extends SupervisorDraftContent {
+  failure: SupervisorSendFailure | null;
+}
+
 /** One server's composer draft. */
 interface SupervisorDraftEntry {
   /** The conversation the draft and queue belong to; null until a state loads. */
@@ -59,6 +85,34 @@ interface SupervisorDraftEntry {
   errorReference: ErrorReference | null;
   items: SupervisorDraftItems;
   queue: readonly SupervisorQueuedMessage[];
+  /** Set while the composer holds a message whose send failed. */
+  failure: SupervisorSendFailure | null;
+  /** The other unsent draft after a rejection that found new typing. */
+  alternate: SupervisorAlternateDraft | null;
+  /** The conversation whose first-send handoff already played. */
+  handoffConversation: string | null;
+}
+
+/**
+ * Failures after which the server may still have committed the message: the
+ * request timed out, or the connection or server went away mid-send.
+ */
+const UNCERTAIN_SEND_CODES: ReadonlySet<string> = new Set([
+  'E_REQUEST_TIMEOUT',
+  'E_IPC_UNREACHABLE',
+  'E_SERVER_CRASHED',
+  'E_SERVER_EXITED',
+  'E_SERVER_SWITCHED',
+  'E_GATEWAY',
+  'E_REMOTE_UNREACHABLE',
+  'E_REMOTE_SERVER_LOST_REPROBING',
+  'E_MALFORMED_RESPONSE',
+  'E_BAD_API_RESPONSE',
+]);
+
+/** True when a failed send may still have reached the conversation. */
+export function isUncertainSendError(error: CanonicalError): boolean {
+  return UNCERTAIN_SEND_CODES.has(error.code);
 }
 
 const EMPTY_SUPERVISOR_DRAFT_ITEMS: SupervisorDraftItems = Object.freeze({
@@ -74,6 +128,9 @@ const EMPTY_SUPERVISOR_DRAFT: SupervisorDraftEntry = Object.freeze({
   errorReference: null,
   items: EMPTY_SUPERVISOR_DRAFT_ITEMS,
   queue: Object.freeze([]) as readonly SupervisorQueuedMessage[],
+  failure: null,
+  alternate: null,
+  handoffConversation: null,
 });
 
 /** True when the items hold no image or file of either source. */
@@ -192,13 +249,147 @@ export class SupervisorDraftsStore {
     }));
   }
 
-  /** Empties the composer (text, reference and items); the queue stays. */
+  /** Empties the composer (text, reference, items and its send error); the queue stays. */
   clearComposer(serverKey: string): void {
     this.update(serverKey, (entry) =>
-      entry.text === '' && entry.errorReference === null && draftItemsEmpty(entry.items)
+      entry.text === '' &&
+      entry.errorReference === null &&
+      draftItemsEmpty(entry.items) &&
+      entry.failure === null
         ? entry
-        : { ...entry, text: '', errorReference: null, items: EMPTY_SUPERVISOR_DRAFT_ITEMS },
+        : {
+            ...entry,
+            text: '',
+            errorReference: null,
+            items: EMPTY_SUPERVISOR_DRAFT_ITEMS,
+            failure: null,
+          },
     );
+  }
+
+  /**
+   * Gives a message whose send failed back to the person. An empty composer
+   * takes it back with its error; one the person has started typing in keeps
+   * that text and caret, and the failed message waits intact beside it as
+   * the one alternate (the newest failure is the one worth keeping).
+   */
+  recordSendFailure(
+    serverKey: string,
+    message: SupervisorDraftContent,
+    error: CanonicalError,
+    context: { conversationId: string | null; uncertain: boolean },
+  ): void {
+    const failure: SupervisorSendFailure = {
+      error,
+      uncertain: context.uncertain,
+      conversationId: context.conversationId,
+      sentText: message.text,
+    };
+    this.update(serverKey, (entry) => {
+      if (entry.text === '' && draftItemsEmpty(entry.items)) {
+        return {
+          ...entry,
+          text: message.text,
+          items: message.items,
+          errorReference: entry.errorReference ?? message.errorReference,
+          failure,
+        };
+      }
+      return { ...entry, alternate: { ...message, failure } };
+    });
+  }
+
+  /**
+   * Exchanges the composer's draft and the alternate whole: text, items,
+   * reference and error context travel with their own draft. An empty
+   * composer simply takes the alternate back.
+   */
+  swapAlternate(serverKey: string): void {
+    this.update(serverKey, (entry) => {
+      const alternate = entry.alternate;
+      if (alternate === null) return entry;
+      const composerEmpty = entry.text === '' && draftItemsEmpty(entry.items);
+      return {
+        ...entry,
+        text: alternate.text,
+        items: alternate.items,
+        errorReference: alternate.errorReference,
+        failure: alternate.failure,
+        alternate: composerEmpty
+          ? null
+          : {
+              text: entry.text,
+              items: entry.items,
+              errorReference: entry.errorReference,
+              failure: entry.failure,
+            },
+      };
+    });
+  }
+
+  /** Drops the alternate draft; the composer is untouched. */
+  discardAlternate(serverKey: string): void {
+    this.update(serverKey, (entry) =>
+      entry.alternate === null ? entry : { ...entry, alternate: null },
+    );
+  }
+
+  /** Clears both drafts' send errors (a new conversation); the drafts stay. */
+  clearSendErrors(serverKey: string): void {
+    this.update(serverKey, (entry) =>
+      entry.failure === null && (entry.alternate?.failure ?? null) === null
+        ? entry
+        : {
+            ...entry,
+            failure: null,
+            alternate: entry.alternate === null ? null : { ...entry.alternate, failure: null },
+          },
+    );
+  }
+
+  /**
+   * A user record committed in `conversationId` with `text`: a failed send
+   * of that text to that conversation reached it after all. Its error
+   * clears, and a draft still holding exactly the sent message goes, so it
+   * is never sent twice. True when something was reconciled.
+   */
+  reconcileCommitted(serverKey: string, conversationId: string, text: string): boolean {
+    let reconciled = false;
+    const matches = (failure: SupervisorSendFailure | null): boolean =>
+      failure !== null && failure.conversationId === conversationId && failure.sentText === text;
+    this.update(serverKey, (entry) => {
+      let next = entry;
+      if (matches(entry.failure)) {
+        reconciled = true;
+        next =
+          entry.text === text
+            ? {
+                ...next,
+                text: '',
+                items: EMPTY_SUPERVISOR_DRAFT_ITEMS,
+                errorReference: null,
+                failure: null,
+              }
+            : { ...next, failure: null };
+      }
+      const alternate = entry.alternate;
+      if (alternate !== null && matches(alternate.failure)) {
+        reconciled = true;
+        next =
+          alternate.text === text
+            ? { ...next, alternate: null }
+            : { ...next, alternate: { ...alternate, failure: null } };
+      }
+      return next;
+    });
+    return reconciled;
+  }
+
+  /** True the first time a conversation's first-send handoff is claimed. */
+  claimHandoff(serverKey: string, conversationId: string): boolean {
+    if (this.entry(serverKey).handoffConversation === conversationId) return false;
+    this.update(serverKey, (entry) => ({ ...entry, handoffConversation: conversationId }));
+    return true;
   }
 
   /** Appends a message to the queue's tail. */

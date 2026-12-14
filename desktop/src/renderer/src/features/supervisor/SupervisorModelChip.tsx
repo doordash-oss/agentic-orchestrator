@@ -22,7 +22,7 @@ limitations under the License.
  * the checked radios always reflect what the server committed, with the
  * in-flight pick shown only while its commit is pending.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type {
   CanonicalError,
   EffortLevel,
@@ -50,6 +50,8 @@ interface SupervisorModelChipProps {
   onCommit(request: SupervisorSettings): Promise<void>;
   onSwitch(harness: string, model?: string): void;
   openSection?: { section: 'model' | 'effort'; filter: string; token: number } | null;
+  /** The trigger button, for the page's first-entry focus. */
+  triggerRef?: MutableRefObject<HTMLButtonElement | null>;
 }
 
 export function SupervisorModelChip({
@@ -58,8 +60,9 @@ export function SupervisorModelChip({
   onCommit,
   onSwitch,
   openSection,
+  triggerRef,
 }: SupervisorModelChipProps) {
-  const trigger = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<SupervisorSettings | null>(null);
   const [error, setError] = useState<CanonicalError | null>(null);
@@ -119,7 +122,10 @@ export function SupervisorModelChip({
   return (
     <ToolbarPopoverAnchor className="supervisor-chip">
       <button
-        ref={trigger}
+        ref={(element) => {
+          trigger.current = element;
+          if (triggerRef !== undefined) triggerRef.current = element;
+        }}
         type="button"
         className="supervisor-chip__trigger"
         data-testid="supervisor-model-chip"

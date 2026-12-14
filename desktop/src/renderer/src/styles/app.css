@@ -4457,6 +4457,12 @@ body {
   z-index: 30;
 }
 
+/* The dock floats over the pane's top edge: a restored focus target or a
+ * keyboard-scrolled control lands below it rather than beneath it. */
+.workspace[data-sidebar-collapsed='true'] .content-pane {
+  scroll-padding-top: calc(var(--space-2) * 2 + 28px);
+}
+
 .server-switcher-dock .sidebar__server-control {
   padding: 3px 10px;
   border: 1px solid var(--hairline);

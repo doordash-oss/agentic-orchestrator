@@ -40,7 +40,15 @@ export function capturePaneFocus(
   pane: HTMLElement,
   element: Element | null,
 ): PaneFocusSnapshot | null {
-  if (element === null || element.id === '' || !pane.contains(element)) return null;
+  if (element === null || !pane.contains(element)) return null;
+  if (element.id === '') {
+    // A composite widget (an editor's hidden input) is remembered as its
+    // identified host, which forwards focus back into the widget.
+    const host = element.parentElement?.closest('[data-focus-host]');
+    return host !== null && host !== undefined && host.id !== '' && pane.contains(host)
+      ? { key: host.id }
+      : null;
+  }
   if (!isTextControl(element)) return { key: element.id };
   return {
     key: element.id,
@@ -74,5 +82,36 @@ export function restorePaneFocus(
     element.setSelectionRange(start, end, snapshot.selection.direction);
   }
   if (snapshot.scrollTop !== undefined) element.scrollTop = snapshot.scrollTop;
+  if (options.focus) keepClear(pane, element);
   return 'restored';
+}
+
+/** The nearest scrolling ancestor of `element` inside `pane`, or the pane itself. */
+function scrollContainer(pane: HTMLElement, element: Element): HTMLElement {
+  for (
+    let node = element.parentElement;
+    node !== null && node !== pane;
+    node = node.parentElement
+  ) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === 'auto' || overflowY === 'scroll') return node;
+  }
+  return pane;
+}
+
+/**
+ * Focus was placed without scrolling so the restored geometry stands; only
+ * when that leaves the target under a pinned bar (the docked server control,
+ * a sticky action bar — both declared as the container's scroll-padding) or
+ * outside the visible area is it nudged the least distance into view.
+ */
+function keepClear(pane: HTMLElement, element: Element): void {
+  const container = scrollContainer(pane, element);
+  const style = getComputedStyle(container);
+  const padTop = Number.parseFloat(style.scrollPaddingTop) || 0;
+  const padBottom = Number.parseFloat(style.scrollPaddingBottom) || 0;
+  const view = container.getBoundingClientRect();
+  const target = element.getBoundingClientRect();
+  const hidden = target.top < view.top + padTop || target.bottom > view.bottom - padBottom;
+  if (hidden) element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }

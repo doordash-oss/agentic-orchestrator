@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { capturePaneFocus, restorePaneFocus } from './paneFocus';
 
 afterEach(() => {
@@ -58,6 +58,18 @@ describe('capturePaneFocus', () => {
     expect(capturePaneFocus(root, outside)).toBeNull();
     expect(capturePaneFocus(root, null)).toBeNull();
   });
+
+  it("records a composite widget's anonymous input as its identified focus host", () => {
+    const root = pane();
+    const host = document.createElement('div');
+    host.id = 'review-draft-editor';
+    host.setAttribute('data-focus-host', '');
+    host.innerHTML = '<div><textarea></textarea></div>';
+    root.appendChild(host);
+    expect(capturePaneFocus(root, host.querySelector('textarea'))).toEqual({
+      key: 'review-draft-editor',
+    });
+  });
 });
 
 describe('restorePaneFocus', () => {
@@ -100,5 +112,31 @@ describe('restorePaneFocus', () => {
     send.disabled = true;
     expect(restorePaneFocus(root, { key: 'send' }, { focus: true })).toBe('missing');
     expect(document.activeElement).toBe(document.body);
+  });
+
+  function rect(top: number, bottom: number): DOMRect {
+    return { top, bottom, left: 0, right: 100, width: 100, height: bottom - top } as DOMRect;
+  }
+
+  it('nudges a restored target into view when a bar or the edge would hide it', () => {
+    const root = pane();
+    root.style.overflow = 'auto';
+    root.style.scrollPaddingTop = '48px';
+    const send = root.querySelector<HTMLButtonElement>('#send')!;
+    root.getBoundingClientRect = () => rect(0, 400);
+    const scrollIntoView = vi.fn();
+    send.scrollIntoView = scrollIntoView;
+
+    // Under the 48 px docked control at the top.
+    send.getBoundingClientRect = () => rect(10, 34);
+    restorePaneFocus(root, { key: 'send' }, { focus: true });
+    expect(send).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+
+    // Clear of every bar: nothing moves.
+    scrollIntoView.mockClear();
+    send.getBoundingClientRect = () => rect(120, 144);
+    restorePaneFocus(root, { key: 'send' }, { focus: true });
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });

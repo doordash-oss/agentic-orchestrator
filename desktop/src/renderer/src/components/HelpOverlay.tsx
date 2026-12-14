@@ -88,7 +88,7 @@ export function HelpOverlay({ routeRequest }: { routeRequest: RoutedRequest | nu
             <p className="eyebrow-label">Command catalogue</p>
             <h2>Keyboard shortcuts</h2>
           </div>
-          <button ref={closeRef} type="button" onClick={close}>
+          <button ref={closeRef} type="button" className="help-overlay__close" onClick={close}>
             Close
           </button>
         </header>

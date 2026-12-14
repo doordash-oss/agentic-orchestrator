@@ -1484,11 +1484,6 @@ export function WorkspaceShell({
       </nav>
 
       <div className="content-column">
-        {/* The collapsed-sidebar home of the switcher above: out of flow so
-         * the column's toolbar/content-pane layout never shifts. */}
-        {effectiveSidebarCollapsed && serverSwitcher !== null ? (
-          <div className="server-switcher-dock">{serverSwitcher}</div>
-        ) : null}
         <Toolbar
           leading={effectiveSidebarCollapsed ? chromeControls : undefined}
           title={toolbarTitle}
@@ -1565,6 +1560,15 @@ export function WorkspaceShell({
               localAction={{ label: 'Open setup', onAction: openSetupSheet }}
             />
           </section>
+        ) : null}
+        {/* The collapsed-sidebar home of the switcher above: a zero-height
+         * anchor on the content pane's top edge, below the toolbar (one or two
+         * lines) and any notice line, so the pill never covers a control and
+         * the content pane never shifts. */}
+        {effectiveSidebarCollapsed && serverSwitcher !== null ? (
+          <div className="server-switcher-dock">
+            <div className="server-switcher-dock__anchor">{serverSwitcher}</div>
+          </div>
         ) : null}
         <div
           ref={contentPaneRef}

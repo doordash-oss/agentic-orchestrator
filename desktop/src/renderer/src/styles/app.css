@@ -62,9 +62,14 @@ body {
 .toolbar {
   min-height: 52px;
   display: flex;
+  /* Two compact lines when one cannot hold everything: the title yields
+   * first (its zero basis never forces a break), then the trailing actions
+   * take a line of their own and wrap within it, so a feature's status and
+   * verbs stay inside the window beside Back and Forward. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
-  padding: 0 var(--space-4);
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-4);
   border-bottom: var(--bench-hairline-width) solid var(--hairline);
   background: var(--material);
 }
@@ -136,7 +141,7 @@ body {
 }
 
 .toolbar__title {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -172,8 +177,12 @@ body {
 }
 
 .toolbar__trailing {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-start: auto;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--space-2);
 }
@@ -201,7 +210,7 @@ body {
  */
 @media (max-width: 520px) {
   .toolbar {
-    gap: var(--space-2);
+    column-gap: var(--space-2);
   }
 
   .toolbar__trailing {
@@ -4451,10 +4460,16 @@ body {
  * pill treatment so it reads as an actionable button rather than a passive
  * status dot. */
 .server-switcher-dock {
-  position: absolute;
-  top: calc(52px + var(--space-2));
-  right: var(--space-3);
+  position: relative;
+  flex: none;
+  height: 0;
   z-index: 30;
+}
+
+.server-switcher-dock__anchor {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-3);
 }
 
 /* The dock floats over the pane's top edge: a restored focus target or a

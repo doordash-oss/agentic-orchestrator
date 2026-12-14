@@ -15,9 +15,13 @@ limitations under the License.
 */
 
 /*
- * Shared controls: buttons, text fields, chips and menus. Loaded after
- * tokens.css and before app.css, so a surface rule in app.css can still
- * adjust a control's layout without restating its states.
+ * Shared controls: buttons, text fields, chips and menus. Loaded right after
+ * app.css, so these families are the one definition of each control's
+ * look: app.css keeps only placement (flex, margins, positioning) for them,
+ * and a surface that must adjust a control's metrics does so with a
+ * contextual selector (two classes or more) or by re-pointing the
+ * `--control-*` slots, never with a bare single-class rule that this file
+ * would silently override.
  *
  * Every family draws its look from the `--control-*` / `--field-*` state
  * tokens in tokens.css. A family (or one control) re-points the resting,
@@ -29,9 +33,8 @@ limitations under the License.
  *
  * Each family is one `:is()` list (one class of weight) with its states
  * nested beneath it, conditions wrapped in `:where()`, so every state rule
- * weighs exactly one class plus one pseudo-class: source order decides
- * between states (hover < pressed < selected < busy < unavailable), and a
- * surface rule of the same weight in app.css still wins by coming later.
+ * weighs exactly one class plus one pseudo-class and source order decides
+ * between states (hover < pressed < selected < busy < unavailable).
  */
 
 /* --- Buttons --------------------------------------------------------------- */
@@ -55,7 +58,11 @@ limitations under the License.
   .supervisor-composer__stop,
   .toolbar__sidebar-toggle,
   .toolbar__palette-search,
-  .toolbar__page-action
+  .toolbar__page-action,
+  .toolbar__inspector-toggle,
+  .toolbar__recovery,
+  .toolbar__new-feature,
+  .update-trigger
 ) {
   display: inline-flex;
   align-items: center;
@@ -148,7 +155,8 @@ limitations under the License.
   .create-form__submit,
   .completion-workspace__action,
   .error-surface__action,
-  .supervisor-composer__send
+  .supervisor-composer__send,
+  .toolbar__new-feature
 ) {
   --control-fill: var(--control-primary-fill);
   --control-ink: var(--control-primary-ink);
@@ -159,16 +167,28 @@ limitations under the License.
   --control-pressed-fill: var(--control-primary-pressed);
 }
 
-/* Quiet: chrome icon and text buttons — no edge, muted until hovered. */
+/* Quiet: chrome icon and text buttons — no edge, muted until hovered, and
+ * selected (a pressed inspector, an open popover) by tone alone. */
 :is(
   .toolbar__sidebar-toggle,
   .toolbar__palette-search,
   .toolbar__page-action,
+  .toolbar__inspector-toggle,
+  .toolbar__recovery,
+  .update-trigger,
   .live-preview__icon-button
 ) {
   --control-edge: transparent;
   --control-ink: var(--muted);
   --control-hover-edge: transparent;
+  --control-selected-edge: transparent;
+}
+
+/* The Recovery entry tints amber only while orphaned sessions wait; the
+ * tint is backed by the button's accessible name, never colour alone. */
+.toolbar__recovery[data-attention='true'] {
+  --control-ink: var(--attention);
+  --control-hover-ink: var(--attention);
 }
 
 /* Error tone at rest: destructive verbs. */
@@ -272,7 +292,13 @@ limitations under the License.
   gap: 6px;
 }
 
-:is(.toolbar__sidebar-toggle, .toolbar__palette-search) {
+:is(
+  .toolbar__sidebar-toggle,
+  .toolbar__palette-search,
+  .toolbar__inspector-toggle,
+  .toolbar__recovery,
+  .update-trigger
+) {
   width: var(--hit-target);
   height: var(--hit-target);
   padding: 0;
@@ -281,12 +307,49 @@ limitations under the License.
 /* A page's own text action in the toolbar (the Supervisor's "New
  * conversation"): the "New feature" button's metrics with the quiet
  * treatment of the icon buttons beside it, so the accent stays unique. */
-.toolbar__page-action {
+:is(.toolbar__page-action, .toolbar__new-feature) {
   flex: 0 0 auto;
 }
 
+/* The minimum window: the page action collapses to its icon (app.css hides
+ * the label), so it takes the icon buttons' square target. */
+@media (max-width: 520px) {
+  .toolbar__page-action {
+    width: var(--hit-target);
+    height: var(--hit-target);
+    padding: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  :is(.settings-panel__clone-action, .settings-panel__root-btn) {
+  :is(
+    .attention-button,
+    .setup-wizard__action,
+    .creation-sheet__button,
+    .update-popover__action,
+    .config-editor__btn,
+    .settings-panel__clone-action,
+    .settings-panel__root-btn,
+    .error-surface__action,
+    .error-surface__secondary-action,
+    .cockpit__delete-button,
+    .create-form__submit,
+    .completion-workspace__action,
+    .live-preview__icon-button,
+    .composer__attach-button,
+    .supervisor-composer__send,
+    .supervisor-composer__stop,
+    .toolbar__sidebar-toggle,
+    .toolbar__palette-search,
+    .toolbar__page-action,
+    .toolbar__inspector-toggle,
+    .toolbar__recovery,
+    .toolbar__new-feature,
+    .update-trigger,
+    .supervisor-chip__trigger,
+    .composer__attach-menu button,
+    .composer__mention-option
+  ) {
     transition: none;
   }
 }
@@ -424,4 +487,115 @@ limitations under the License.
   color: var(--control-error-ink);
 }
 
-/* MENUS */
+/* The Supervisor composer's chips (model, background work): an instrument
+ * readout — mono, pill-shaped, a popover trigger. Accent-tinted only while
+ * the model still asks to be set; selected while its popover is open. */
+.supervisor-chip__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: min(320px, 100%);
+  min-height: var(--hit-target-min);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--control-edge);
+  border-radius: 999px;
+  background: var(--content);
+  color: var(--text);
+  font: 500 var(--type-meta-size) / var(--type-meta-line) var(--bench-font-mono);
+  /* Background-work counts ("3 finished") hold their width as they change. */
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+
+  &:hover:where(:not([aria-disabled='true'])) {
+    background: color-mix(in srgb, var(--text) 7%, var(--content));
+    border-color: var(--control-hover-edge);
+  }
+
+  &[aria-expanded='true'] {
+    background: var(--control-selected-fill);
+    border-color: var(--control-selected-edge);
+  }
+
+  &[data-unset='true'] {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-family: var(--bench-font-text);
+  }
+
+  &[aria-disabled='true'] {
+    background: var(--control-disabled-fill);
+    border-color: var(--control-disabled-edge);
+    color: var(--control-disabled-ink);
+    cursor: not-allowed;
+  }
+}
+
+/* --- Menus ----------------------------------------------------------------- */
+
+/* A short list that hangs off a control (attach, @-mention, / command): the
+ * raised material with a fine outline and one soft elevation. Placement
+ * (anchor, z-index, max height) stays with the surface in app.css. */
+:is(.composer__attach-menu, .composer__mentions) {
+  display: grid;
+  min-width: 11rem;
+  padding: var(--space-1);
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+  box-shadow: var(--menu-shadow);
+}
+
+:is(.composer__attach-menu button, .composer__mention-option) {
+  min-height: var(--hit-target);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: transparent;
+  color: var(--text);
+  font: var(--type-control);
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+
+  &:hover {
+    background: var(--control-hover-fill);
+  }
+
+  &:is([aria-selected='true'], [data-active='true']) {
+    background: var(--control-selected-fill);
+    color: var(--control-selected-ink);
+  }
+
+  /* The menu clips its scroller, so the ring sits inside the item. */
+  &:focus-visible {
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+}
+
+.composer__mention-option {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) 1fr;
+  gap: var(--space-3);
+  width: 100%;
+
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+}
+
+.composer__mentions-hint {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--muted);
+  font: var(--type-meta);
+}

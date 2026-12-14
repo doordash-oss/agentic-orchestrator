@@ -1430,7 +1430,7 @@ function makeMockApi(
           ],
         },
         phaseDefaults: { planning: 'demo:planner' },
-        phaseProviderModels: {},
+        phaseProviderModels: { chat: { demo: ['demo:planner', 'demo:builder'] } },
       }),
     refreshProviderModels: () =>
       Promise.resolve({

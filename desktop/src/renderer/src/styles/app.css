@@ -116,24 +116,8 @@ body {
   -webkit-app-region: no-drag;
 }
 
-.toolbar__sidebar-toggle,
-.toolbar__palette-search {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  background: transparent;
-  border: none;
-  border-radius: var(--bench-radius-control);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.toolbar__sidebar-toggle:hover,
-.toolbar__palette-search:hover {
-  background: var(--raised);
-  color: var(--text);
-}
+/* The chrome buttons (sidebar toggle, palette, page action, inspector,
+ * recovery, update, New feature) are control families in controls.css. */
 
 .toolbar__title {
   flex: 1 1 auto;
@@ -155,7 +139,7 @@ body {
 
 .toolbar__title-name {
   margin: 0;
-  font: 500 17px var(--bench-font-serif);
+  font: var(--type-section);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -164,7 +148,7 @@ body {
 
 .toolbar__title-subline {
   margin: 0;
-  font: 11px var(--bench-font-mono);
+  font: var(--type-meta-mono);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -185,32 +169,8 @@ body {
   display: contents;
 }
 
-/* A page's own text action in the toolbar (the Supervisor's "New
- * conversation"): the "New feature" button's metrics with the quiet
- * treatment of the icon buttons beside it, so the accent stays unique. */
-.toolbar__page-action {
-  flex: 0 0 auto;
-  padding: 6px var(--space-3);
-  border: none;
-  border-radius: var(--bench-radius-control);
-  background: transparent;
-  color: var(--muted);
-  font: 600 12px var(--bench-font-text);
-  cursor: pointer;
-}
-
-.toolbar__page-action:hover {
-  background: var(--raised);
-  color: var(--text);
-}
-
-/* The page action's glyph only shows once the label collapses (below). */
-.toolbar__page-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
+/* The page action's glyph only shows once the label collapses (below; the
+ * button's own collapsed metrics live with it in controls.css). */
 .toolbar__page-action-icon {
   display: none;
   flex: none;
@@ -230,12 +190,6 @@ body {
 
   .toolbar__trailing {
     gap: var(--space-1);
-  }
-
-  .toolbar__page-action {
-    width: 28px;
-    height: 28px;
-    padding: 0;
   }
 
   .toolbar__page-action-icon {
@@ -260,72 +214,6 @@ body {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-}
-
-/* The cockpit portals its wide-layout inspector-toggle button into
- * .toolbar__inspector-slot; this class styles it wherever it
- * renders, portaled or inline. */
-.toolbar__inspector-toggle {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  background: transparent;
-  border: none;
-  border-radius: var(--bench-radius-control);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.toolbar__inspector-toggle:hover {
-  background: var(--raised);
-  color: var(--text);
-}
-
-.toolbar__inspector-toggle[aria-pressed='true'] {
-  background: var(--raised);
-  color: var(--accent);
-}
-
-/* The "New feature" entry point on every page: the one accent-filled control
- * in an otherwise quiet toolbar. */
-.toolbar__new-feature {
-  flex: 0 0 auto;
-  padding: 6px var(--space-3);
-  border: none;
-  border-radius: var(--bench-radius-control);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font: 600 12px var(--bench-font-text);
-  cursor: pointer;
-}
-
-.toolbar__new-feature:hover {
-  opacity: 0.9;
-}
-
-/* The Recovery sheet's entry point, on every page beside the bell: the same
- * quiet icon button, tinted amber only while the server reports orphaned
- * sessions (which the bell's count deliberately leaves out). */
-.toolbar__recovery {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: var(--bench-radius-control);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.toolbar__recovery:hover {
-  background: var(--raised);
-  color: var(--text);
-}
-
-.toolbar__recovery[data-attention='true'] {
-  color: var(--attention);
 }
 
 /* The content column: the toolbar and the scrollable content pane, stacked —
@@ -396,21 +284,6 @@ body {
  * pending, carrying the same small dot the sidebar footer shows. */
 .update-trigger {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: var(--bench-radius-control);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.update-trigger:hover,
-.update-trigger[aria-expanded='true'] {
-  background: var(--raised);
-  color: var(--text);
 }
 
 .update-trigger__dot {
@@ -430,7 +303,8 @@ body {
 
 .update-popover__headline {
   margin: 0;
-  font: 600 13px var(--bench-font-text);
+  font: var(--type-control);
+  font-weight: 600;
   color: var(--text);
 }
 
@@ -438,7 +312,7 @@ body {
 .update-popover__active-work {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font: var(--type-meta);
 }
 
 .update-popover__actions {
@@ -446,40 +320,6 @@ body {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-1);
-}
-
-.update-popover__action {
-  padding: 4px var(--space-3);
-  border: none;
-  border-radius: var(--bench-radius-control);
-  background: var(--content);
-  box-shadow: 0 0 0 var(--bench-hairline-width) var(--hairline);
-  color: var(--text);
-  font: 500 12px var(--bench-font-text);
-  cursor: pointer;
-}
-
-.update-popover__action:hover:not(:disabled) {
-  background: var(--raised);
-}
-
-.update-popover__action--primary {
-  background: var(--accent);
-  box-shadow: none;
-  color: var(--accent-ink);
-}
-
-.update-popover__action--primary:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.update-popover__action:disabled {
-  color: var(--faint);
-  cursor: default;
-}
-
-.update-popover__action--primary:disabled {
-  background: var(--raised);
 }
 
 /* --- Command palette ------------------------------------------------------- */
@@ -690,7 +530,7 @@ body {
   border-radius: 18px 18px 4px 18px;
   background: var(--raised);
   color: var(--text);
-  font: 14px/1.5 var(--bench-font-text);
+  font: var(--type-prose);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -701,8 +541,10 @@ body {
 }
 
 .conversation__message-footer {
-  color: var(--faint);
-  font: 500 11px var(--bench-font-text);
+  color: var(--muted);
+  font: var(--type-meta);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .conversation__message-footer::before {
@@ -712,13 +554,14 @@ body {
   font-weight: 700;
 }
 
-/* The reply as prose: a serif measure with ordinary paragraph rhythm, code
- * and tables in the bench's mono. The renderer is the sanitized subset, so
- * only these elements ever appear. */
+/* The reply as prose: 15/24 system text held to a 64–72 character measure,
+ * with ordinary paragraph rhythm and code in the mono at 14/21. The
+ * renderer is the sanitized subset, so only these elements ever appear. */
 .conversation__markdown {
   width: 100%;
+  max-width: var(--measure-prose);
   color: var(--text);
-  font: 15px/1.6 var(--bench-font-serif);
+  font: var(--type-prose);
   overflow-wrap: anywhere;
 }
 
@@ -740,17 +583,16 @@ body {
 .conversation__markdown h4,
 .conversation__markdown h5,
 .conversation__markdown h6 {
-  margin: var(--space-4) 0 var(--space-2);
-  font: 600 15px/1.35 var(--bench-font-serif);
-  letter-spacing: -0.005em;
+  margin: var(--space-5) 0 var(--space-2);
+  font: 600 var(--type-prose-size) / var(--type-prose-line) var(--bench-font-text);
 }
 
 .conversation__markdown h1 {
-  font-size: 19px;
+  font: var(--type-heading);
 }
 
 .conversation__markdown h2 {
-  font-size: 17px;
+  font: var(--type-section);
 }
 
 .conversation__markdown ul,
@@ -760,7 +602,7 @@ body {
 }
 
 .conversation__markdown li {
-  margin: 3px 0;
+  margin: var(--space-1) 0;
 }
 
 .conversation__markdown li::marker {
@@ -772,20 +614,21 @@ body {
 }
 
 .conversation__markdown code {
-  padding: 1px 5px;
+  padding: 1px var(--space-1);
   border-radius: 4px;
   background: color-mix(in srgb, var(--raised) 86%, var(--text));
-  font: 12.5px var(--bench-font-mono);
+  font-family: var(--bench-font-mono);
+  font-size: var(--type-code-size);
 }
 
 .conversation__markdown pre {
   margin: 0 0 var(--space-3);
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: var(--bench-hairline-width) solid var(--hairline);
   border-radius: var(--bench-radius-card);
   background: var(--raised);
   overflow-x: auto;
-  font: 12.5px/1.55 var(--bench-font-mono);
+  font: var(--type-code);
 }
 
 .conversation__markdown pre code {
@@ -798,12 +641,13 @@ body {
 .conversation__markdown table {
   margin: 0 0 var(--space-3);
   border-collapse: collapse;
-  font: 13px/1.45 var(--bench-font-text);
+  font: 400 var(--type-control-size) / var(--type-control-line) var(--bench-font-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .conversation__markdown th,
 .conversation__markdown td {
-  padding: 4px 10px 4px 0;
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
   border-bottom: var(--bench-hairline-width) solid var(--hairline);
   text-align: left;
   vertical-align: top;
@@ -823,17 +667,21 @@ body {
 .conversation__message-copy {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
+  min-height: var(--hit-target-min);
   margin-top: 2px;
   border: 0;
   border-radius: var(--bench-radius-control);
   background: transparent;
-  padding: 3px 6px;
+  padding: 0 var(--space-2);
   color: var(--muted);
-  font: 500 11px var(--bench-font-text);
+  font: var(--type-meta);
+  font-weight: 500;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
 }
 
 .conversation__message:hover .conversation__message-copy,
@@ -843,13 +691,8 @@ body {
 }
 
 .conversation__message-copy:hover {
-  background: var(--raised);
+  background: var(--control-hover-fill);
   color: var(--text);
-}
-
-.conversation__message-copy:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .conversation__message-copy svg {
@@ -890,7 +733,9 @@ body {
   border-radius: var(--bench-radius-card);
   color: var(--muted);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
-  font: 500 12px var(--bench-font-text);
+  font: var(--type-meta);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .conversation__status p {
@@ -907,7 +752,7 @@ body {
   max-width: min(100%, 760px);
   min-height: 22px;
   color: var(--muted);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
 }
 
 .conversation__activity-mark {
@@ -957,7 +802,8 @@ body {
   min-width: 0;
   max-width: min(100%, 880px);
   color: var(--muted);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
 }
 
 .conversation__tasks-summary {
@@ -973,11 +819,6 @@ body {
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.conversation__tasks-summary:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 3px;
 }
 
 .conversation__tasks-summary strong,
@@ -1076,13 +917,13 @@ body {
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-control-size);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .conversation__task-label[data-shell='true'] {
-  font: 12px var(--bench-font-mono);
+  font: var(--type-meta-mono);
 }
 
 /* A 30% basis keeps the live tool visible beside a long label. */
@@ -1109,7 +950,7 @@ body {
   flex: none;
   margin-left: auto;
   padding-left: var(--space-2);
-  font: 11px var(--bench-font-mono);
+  font: var(--type-meta-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1146,9 +987,10 @@ body {
   align-items: center;
   gap: var(--space-2);
   min-height: 38px;
-  padding: 7px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--hairline);
-  font: 12px var(--bench-font-mono);
+  font: var(--type-meta-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .conversation__file-change-path {
@@ -1163,7 +1005,6 @@ body {
 .conversation__file-change-status {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 11px;
   font-weight: 500;
 }
 
@@ -1188,7 +1029,7 @@ body {
   overflow: auto;
   padding: var(--space-1) 0;
   background: var(--content);
-  font: 12px/1.55 var(--bench-font-mono);
+  font: var(--type-code);
 }
 
 .conversation__diff-line {
@@ -2594,56 +2435,7 @@ body {
   font: 500 12px var(--bench-font-text);
 }
 
-.creation-sheet__input,
-.creation-sheet__select {
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: var(--bench-radius-control);
-  padding: 7px var(--space-3);
-  background: var(--raised);
-  color: var(--text);
-  font: 13px var(--bench-font-text);
-}
-
-.creation-sheet__input--multiline {
-  resize: vertical;
-  min-height: 72px;
-}
-
-.creation-sheet__input:focus-visible,
-.creation-sheet__select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
-  border-color: var(--accent);
-}
-
-.creation-sheet__input[aria-invalid='true'] {
-  border-color: var(--bad);
-}
-
-.creation-sheet__button {
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: var(--bench-radius-control);
-  padding: 5px var(--space-3);
-  background: var(--content);
-  color: var(--text);
-  font: 600 12px var(--bench-font-text);
-  cursor: pointer;
-}
-
-.creation-sheet__button:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.creation-sheet__button:disabled {
-  color: var(--faint);
-  cursor: default;
-}
-
-.creation-sheet__button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+/* The sheet's fields and buttons are control families in controls.css. */
 
 /* Grouped inset lists, the Bench shape shared with Aftercare:
  * a quiet label above a hairlined card whose rows are hairline-separated. */
@@ -2945,12 +2737,8 @@ body {
 }
 
 .creation-sheet .composer .form-field__input {
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: var(--bench-radius-control);
+  --field-fill: var(--raised);
   padding: var(--space-3);
-  background: var(--raised);
-  color: var(--text);
-  font: 13px var(--bench-font-text);
 }
 
 .creation-sheet .composer__hint {
@@ -2959,9 +2747,7 @@ body {
 }
 
 .creation-sheet .composer__chip {
-  border-color: var(--hairline);
   background: var(--content);
-  color: var(--text);
 }
 
 /* Both nested dialogs scope themselves to the sheet: the sheet's own
@@ -3304,12 +3090,14 @@ body {
   display: inline-flex;
 }
 
-.attention-split__main {
+/* Scoped to the split so the halves outrank the button family's own
+ * metrics (controls.css loads after this file). */
+.attention-split .attention-split__main {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
 
-.attention-split__toggle {
+.attention-split .attention-split__toggle {
   list-style: none;
   display: inline-flex;
   align-items: center;
@@ -3326,7 +3114,7 @@ body {
     color 120ms ease;
 }
 
-.attention-split__toggle:hover,
+.attention-split .attention-split__toggle:hover,
 .attention-split__more[open] > .attention-split__toggle {
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
@@ -3334,10 +3122,6 @@ body {
 
 .attention-split__toggle::-webkit-details-marker {
   display: none;
-}
-
-.attention-split__toggle:focus-visible {
-  outline: var(--focus-ring);
 }
 
 .attention-split__chevron {
@@ -3669,40 +3453,11 @@ body {
   justify-content: flex-end;
 }
 
-.attention-button {
-  color: var(--text);
-  background: transparent;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  padding: var(--space-2) var(--space-3);
-  font-family: var(--bench-font-text);
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.attention-button--primary {
-  color: var(--content);
-  background: var(--accent);
-  border-color: var(--accent);
-}
+/* .attention-button is a control family in controls.css. */
 
 .attention-detail:has(> .attention-question) .attention-button--jump {
-  color: var(--muted);
+  --control-ink: var(--muted);
   font-weight: 500;
-}
-
-.attention-button--primary[data-tone='warning'] {
-  color: var(--bad);
-  background: color-mix(in srgb, var(--bad) 10%, var(--raised));
-  border-color: var(--bad);
-}
-
-.attention-button:disabled {
-  color: var(--muted);
-  background: transparent;
-  border-color: var(--hairline);
-  cursor: default;
 }
 
 /* ─── The question turn ───────────────────────────────────────────────────
@@ -3953,22 +3708,14 @@ body {
 .question-composer__hint {
   flex: 1;
   color: var(--muted);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
 }
 
+/* The question composer's Send keeps the Supervisor Send's 28px metrics. */
 .question-composer .attention-button--primary {
+  --control-height: var(--hit-target);
   flex: none;
-  border: 0;
-  border-radius: var(--bench-radius-control);
-  padding: 6px var(--space-3);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font: 600 12px var(--bench-font-text);
-}
-
-.question-composer .attention-button--primary:disabled {
-  background: color-mix(in srgb, var(--text) 8%, transparent);
-  color: var(--faint);
+  padding-inline: var(--space-3);
 }
 
 .attention-detail textarea {
@@ -4222,37 +3969,7 @@ body {
   font-size: 13px;
 }
 
-.setup-wizard__action {
-  align-self: flex-start;
-  font-family: var(--bench-font-text);
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--text);
-  background: transparent;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-}
-
-.setup-wizard__action:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.setup-wizard__action:disabled {
-  color: var(--muted);
-  cursor: default;
-}
-
-.setup-wizard__action--primary {
-  color: var(--content);
-  background: var(--attention);
-  border-color: var(--attention);
-}
-
-.setup-wizard__action--primary:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
+/* .setup-wizard__action is a control family in controls.css. */
 
 /* --- Wizard steps -------------------------------------------------------------------- */
 
@@ -4487,53 +4204,12 @@ body {
 }
 
 .form-field__label {
-  font-family: var(--bench-font-text);
+  font: var(--type-control);
   font-weight: 700;
-  font-size: 13px;
-}
-.form-field__input {
-  font-family: var(--bench-font-text);
-  font-size: 14px;
-  color: var(--text);
-  background: var(--content);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  padding: var(--space-2) var(--space-3);
 }
 
-.form-field__input:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 0;
-  border-color: var(--accent);
-}
-
-.form-field__input[aria-invalid='true'] {
-  border-color: var(--bad);
-}
-
-.form-field__input--multiline {
-  resize: vertical;
-  min-height: 72px;
-}
-
-/* Primary intervention: the one filled signal control in the form. */
-.create-form__submit {
-  align-self: flex-start;
-  font-family: var(--bench-font-text);
-  font-weight: 700;
-  font-size: 14px;
-  color: var(--content);
-  background: var(--accent);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  padding: var(--space-2) var(--space-5);
-  cursor: pointer;
-}
-
-.create-form__submit:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
+/* .form-field__input and .create-form__submit are control families in
+ * controls.css. */
 
 .create-form input[type='radio'],
 .create-form input[type='checkbox'] {
@@ -4617,7 +4293,7 @@ body {
   padding: var(--space-2) var(--space-3);
   border-top: var(--bench-hairline-width) solid var(--material-edge);
   color: var(--muted);
-  font: 11px var(--bench-font-text);
+  font: var(--type-meta);
 }
 
 .sidebar__runtime {
@@ -4659,11 +4335,13 @@ body {
   align-items: center;
   gap: 6px;
   max-width: 100%;
+  min-height: var(--hit-target-min);
   padding: 0;
   background: transparent;
   border: none;
+  border-radius: var(--bench-radius-control);
   color: var(--muted);
-  font: 11px var(--bench-font-text);
+  font: var(--type-meta);
   cursor: pointer;
 }
 
@@ -4671,9 +4349,10 @@ body {
   color: var(--text);
 }
 
+/* Unavailable without alpha: the label keeps --muted and the pointer says
+ * it will not act. */
 .sidebar__server-control:disabled {
-  cursor: default;
-  opacity: 0.7;
+  cursor: not-allowed;
 }
 
 .sidebar__server-dot {
@@ -4864,11 +4543,14 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  min-height: var(--hit-target-min);
   padding: var(--space-1) var(--space-2);
+  border-radius: var(--bench-radius-control);
   cursor: pointer;
   list-style: none;
-  color: var(--faint);
-  font: 600 11px/1.4 var(--bench-font-text);
+  color: var(--muted);
+  font: var(--type-meta);
+  font-weight: 600;
 }
 
 .sidebar__lane-summary::-webkit-details-marker {
@@ -4876,8 +4558,10 @@ body {
 }
 
 .sidebar__lane-count {
-  font: 600 11px/1.4 var(--bench-font-text);
-  color: var(--faint);
+  font: var(--type-meta);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 
 .sidebar__lane-rows {
@@ -4886,49 +4570,38 @@ body {
   gap: 1px;
 }
 
+/* A source-list row: the shared hover and selected treatments (the
+ * selected-row tone, never the accent fill, so its tone dots, pips and
+ * sublines keep their own readable ink), on a 28px hit area. */
 .sidebar__row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: var(--hit-target);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--bench-radius-control);
   cursor: pointer;
   min-width: 0;
+  transition: background-color 120ms ease;
 }
 
 .sidebar__row:hover {
-  background: var(--raised);
+  background: var(--control-hover-fill);
 }
 
 .sidebar__row[aria-selected='true'] {
-  background: var(--accent);
+  background: var(--control-selected-fill);
 }
 
 .sidebar__row[aria-selected='true'] .sidebar__row-name {
-  color: var(--accent-ink);
+  color: var(--control-selected-ink);
+  font-weight: 600;
 }
 
-.sidebar__row[aria-selected='true'] .sidebar__row-subline {
-  color: rgb(255 255 255 / 78%);
-}
-
-.sidebar__row[aria-selected='true'] .sidebar__row-glyph {
-  background: rgb(255 255 255 / 78%);
-}
-
-/* The Supervisor mark is a glyph, not a dot: no fill of its own, and it
- * inherits the selected row's ink like the label beside it. */
-.sidebar__row[aria-selected='true'] .sidebar__row-glyph--supervisor {
-  background: none;
-  color: rgb(255 255 255 / 88%);
-}
-
-.sidebar__row[aria-selected='true'] .pip-rail__pip {
-  background: rgb(255 255 255 / 82%);
-}
-
-.sidebar__row[aria-selected='true'] .pip-rail__pip[data-state='upcoming'] {
-  background: rgb(255 255 255 / 30%);
+@media (prefers-reduced-motion: reduce) {
+  .sidebar__row {
+    transition: none;
+  }
 }
 
 .sidebar__row-glyph {
@@ -5010,14 +4683,6 @@ body {
   background: var(--accent);
 }
 
-.sidebar__row[aria-selected='true'] .sidebar__row-glyph--supervisor[data-tone] {
-  color: rgb(255 255 255 / 88%);
-}
-
-.sidebar__row[aria-selected='true'] .sidebar__row-unread {
-  background: #fff;
-}
-
 .sidebar__row-body {
   flex: 1;
   min-width: 0;
@@ -5027,7 +4692,7 @@ body {
 }
 
 .sidebar__row-name {
-  font: 500 13px var(--bench-font-text);
+  font: var(--type-control);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5035,7 +4700,8 @@ body {
 }
 
 .sidebar__row-subline {
-  font: 11px var(--bench-font-mono);
+  font: var(--type-meta-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5289,72 +4955,33 @@ body {
 .composer {
   position: relative;
   display: grid;
-  gap: 0.6rem;
+  gap: var(--space-2);
 }
 .composer__toolbar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 .composer__attach {
   position: relative;
   flex: 0 0 auto;
 }
-.composer__attach-button {
-  width: 2rem;
-  height: 2rem;
-  border: 1px solid var(--hairline);
-  border-radius: 50%;
-  background: var(--raised);
-  color: var(--text);
-  font-size: 1.1rem;
-  line-height: 1;
-  cursor: pointer;
-}
-.composer__attach-button:hover,
-.composer__attach-button[aria-expanded='true'] {
-  border-color: var(--attention);
-  color: var(--attention);
-}
-.composer__attach-button:disabled {
-  border-color: var(--hairline);
-  color: var(--muted);
-  cursor: not-allowed;
-  opacity: 0.6;
-}
+/* The attach button, its menu and the chips are control families in
+ * controls.css; only their placement lives here. */
 .composer__attach-menu {
   position: absolute;
-  bottom: calc(100% + 0.4rem);
+  bottom: calc(100% + var(--space-2));
   left: 0;
   z-index: 30;
-  display: grid;
-  min-width: 11rem;
-  padding: 0.3rem;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--raised);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-}
-.composer__attach-menu button {
-  padding: 0.55rem 0.7rem;
-  border: 0;
-  border-radius: calc(var(--radius) - 2px);
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-.composer__attach-menu button:hover {
-  background: var(--hairline);
 }
 .composer__hint {
   color: var(--muted);
-  font-size: 0.78rem;
+  font: var(--type-meta);
 }
 .composer__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -5371,79 +4998,6 @@ body {
 }
 .composer__chips--inline .composer__chip {
   flex: 0 0 auto;
-  gap: 0.25rem;
-  padding: 0.2rem 0.45rem;
-  font-variant-numeric: tabular-nums;
-}
-.composer__chips--inline .composer__chip button {
-  min-width: 1.25rem;
-  min-height: 1.25rem;
-}
-
-.composer__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  max-width: 100%;
-  padding: 0.3rem 0.55rem;
-  border: 1px solid var(--hairline);
-  border-radius: 999px;
-  background: var(--raised);
-  font-size: 0.78rem;
-}
-.composer__chip span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer__chip[data-kind='reference'] {
-  font-family: var(--bench-font-mono, monospace);
-}
-.composer__chip button {
-  padding: 0 0.2rem;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.9rem;
-  cursor: pointer;
-}
-.composer__chip button:hover {
-  color: var(--text);
-}
-
-/* Upload lifecycle affordances (remote connections): same chip language. */
-.composer__chip[data-state='uploading'] {
-  opacity: 0.7;
-}
-
-.composer__chip[data-state='failed'] {
-  border-color: var(--bad);
-  flex-wrap: wrap;
-}
-
-.composer__chip-state {
-  color: var(--muted);
-  font-size: 0.72rem;
-}
-
-.composer__chip-badge {
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-style: normal;
-  border: 1px solid var(--hairline);
-  border-radius: 999px;
-  padding: 0 0.4rem;
-}
-
-/* Failure remediation is actionable copy: wrap it onto its own row so the
-   full message stays readable instead of being ellipsized mid-sentence. */
-.composer__chip-message {
-  flex-basis: 100%;
-  max-width: 22rem;
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
-  color: var(--bad);
 }
 
 /* The blocked-submit explanation that replaces an enabled Launch/Create. */
@@ -5455,39 +5009,6 @@ body {
 .composer__mentions {
   z-index: 30;
   max-height: 14rem;
-  overflow: auto;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--raised);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-}
-.composer__mentions-hint {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-.composer__mention-option {
-  display: grid;
-  grid-template-columns: minmax(6rem, auto) 1fr;
-  gap: 0.6rem;
-  width: 100%;
-  padding: 0.45rem 0.75rem;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-.composer__mention-option[data-active='true'] {
-  background: var(--hairline);
-}
-.composer__mention-option span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
 }
 /* Contract knobs (Risk / Inquireness / Exit criteria) share one quiet panel;
    the two selects sit side by side and collapse to one column when narrow. */
@@ -6643,31 +6164,7 @@ body {
   cursor: default;
 }
 
-.cockpit__delete-button {
-  font-family: var(--bench-font-text);
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--bad);
-  background: transparent;
-  border: 1px solid var(--bad);
-  border-radius: var(--radius);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-}
-
-.cockpit__delete-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--bad) 12%, transparent);
-}
-
-.cockpit__delete-button:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 0;
-}
-
-.cockpit__delete-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
+/* .cockpit__delete-button is a control family in controls.css. */
 
 .cockpit__restart {
   font-family: var(--bench-font-text);
@@ -6972,8 +6469,7 @@ body {
 .completion-workspace__pr-link,
 .completion-workspace__reveal,
 .completion-workspace__file,
-.completion-workspace__secondary-action,
-.completion-workspace__action {
+.completion-workspace__secondary-action {
   font: inherit;
 }
 .completion-workspace__pr-link:hover,
@@ -6983,7 +6479,6 @@ body {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
-.completion-workspace__action:hover:not(:disabled),
 .completion-workspace__secondary-action:hover:not(:disabled) {
   filter: brightness(1.1);
 }
@@ -7973,24 +7468,7 @@ body {
   resize: vertical;
 }
 
-.completion-workspace__action {
-  align-self: flex-start;
-  min-height: 2.4rem;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  padding: var(--space-2) var(--space-4);
-  background: var(--accent);
-  color: var(--content);
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.completion-workspace__action:disabled {
-  border-color: var(--hairline);
-  background: transparent;
-  color: var(--muted);
-  cursor: default;
-}
+/* .completion-workspace__action is a control family in controls.css. */
 
 .completion-workspace__secondary-action {
   align-self: flex-start;
@@ -8636,39 +8114,7 @@ body {
   flex-shrink: 0;
 }
 
-.settings-panel__root-btn {
-  min-height: 24px;
-  padding: 2px var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--muted);
-  font: 500 0.6875rem/1.3 var(--bench-font-text);
-  cursor: pointer;
-  transition:
-    color 80ms,
-    border-color 80ms;
-}
-
-.settings-panel__root-btn:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--accent);
-}
-
-.settings-panel__root-btn:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 1px;
-}
-
-.settings-panel__root-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.settings-panel__root-btn--danger:hover:not(:disabled) {
-  color: var(--bad);
-  border-color: var(--bad);
-}
+/* .settings-panel__root-btn is a control family in controls.css. */
 
 .settings-panel__root-empty {
   color: var(--muted);
@@ -11571,29 +11017,7 @@ body {
 
 /* --- Live agent preview --------------------------------------------------- */
 
-.live-preview__icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--raised);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.live-preview__icon-button:hover:not(:disabled) {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-.live-preview__icon-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+/* .live-preview__icon-button is a control family in controls.css. */
 
 /* Hover hint for icon-only controls. The native `title` attribute is delayed
    ~1s by the OS with no way to tune it, which reads as an unresponsive button;
@@ -12791,34 +12215,7 @@ body {
   gap: var(--space-2);
 }
 
-.config-editor__btn {
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--content);
-  color: inherit;
-  font: inherit;
-  font-size: 0.88rem;
-  cursor: pointer;
-}
-
-.config-editor__btn--primary {
-  color: var(--content);
-  background: var(--attention);
-  border-color: var(--attention);
-  font-weight: 600;
-}
-
-.config-editor__btn--primary:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-
-.config-editor__btn:disabled {
-  background: var(--hairline);
-  border-color: var(--hairline);
-  color: var(--muted);
-  cursor: not-allowed;
-}
+/* .config-editor__btn is a control family in controls.css. */
 
 .config-editor__notice {
   margin: 0;
@@ -13064,16 +12461,6 @@ body {
   font-size: 12px;
 }
 
-.error-surface__action {
-  border: var(--bench-hairline-width) solid transparent;
-  border-radius: var(--bench-radius-control);
-  padding: 4px var(--space-3);
-  background: var(--accent);
-  color: var(--content);
-  font: 600 11.5px var(--bench-font-text);
-  cursor: pointer;
-}
-
 .error-surface__action-row {
   display: flex;
   flex-wrap: wrap;
@@ -13081,32 +12468,8 @@ body {
   gap: var(--space-2);
 }
 
-.error-surface__secondary-action {
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: var(--bench-radius-control);
-  padding: 4px var(--space-3);
-  background: transparent;
-  color: var(--text);
-  font: 600 11.5px var(--bench-font-text);
-  cursor: pointer;
-}
-
-.error-surface__secondary-action:hover {
-  border-color: var(--bad);
-  color: var(--bad);
-}
-
-.error-surface__secondary-action:focus-visible {
-  outline: var(--focus-ring);
-}
-
-.error-surface__action:hover {
-  filter: brightness(1.1);
-}
-
-.error-surface__action:focus-visible {
-  outline: var(--focus-ring);
-}
+/* .error-surface__action and __secondary-action are control families in
+ * controls.css. */
 
 /* The explain-in-chat follow-up: the same type treatment as the primary
  * action but ghosted — transparent ground, hairline frame, muted word — so
@@ -13133,7 +12496,7 @@ body {
 
 .error-surface__action-reason {
   color: var(--muted);
-  font-size: 12px;
+  font: var(--type-meta);
 }
 
 .error-surface__details,
@@ -13492,31 +12855,6 @@ body {
   gap: var(--space-2);
 }
 
-.settings-panel__clone-action {
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: var(--bench-radius-control);
-  padding: 5px var(--space-3);
-  background: var(--content);
-  color: var(--text);
-  font: 600 12px var(--bench-font-text);
-  cursor: pointer;
-}
-
-.settings-panel__clone-action:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.settings-panel__clone-action:disabled {
-  color: var(--faint);
-  cursor: default;
-}
-
-.settings-panel__clone-action:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .settings-panel__clone-help {
   margin-top: var(--space-4);
   color: var(--muted);
@@ -13548,10 +12886,6 @@ body {
 .settings-panel__clone-initialize-actions {
   display: flex;
   gap: var(--space-2);
-}
-
-.settings-panel__clone-action--secondary {
-  background: transparent;
 }
 
 .settings-panel__repositories {
@@ -13663,7 +12997,6 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .settings-panel__clone-operation,
-  .settings-panel__clone-action,
   .settings-panel__clone-initialize,
   .settings-panel__repository,
   .settings-panel__clone-choose {
@@ -13905,7 +13238,7 @@ body {
   gap: var(--space-2);
   padding: 6px var(--space-3);
   color: var(--muted);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
 }
 
 .supervisor-queue__item + .supervisor-queue__item {
@@ -13913,7 +13246,8 @@ body {
 }
 
 .supervisor-queue__order {
-  font: 600 11px var(--bench-font-mono);
+  font: var(--type-meta-mono);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
 }
@@ -13931,6 +13265,7 @@ body {
 
 .supervisor-queue__count {
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .supervisor-queue__actions {
@@ -13939,22 +13274,19 @@ body {
 }
 
 .supervisor-queue__actions button {
+  min-height: var(--hit-target-min);
   border: 0;
   border-radius: var(--bench-radius-control);
   background: transparent;
-  padding: 2px 6px;
+  padding: 0 var(--space-2);
   color: var(--muted);
   font: inherit;
   cursor: pointer;
 }
 
 .supervisor-queue__actions button:hover {
-  background: var(--raised);
+  background: var(--control-hover-fill);
   color: var(--text);
-}
-
-.supervisor-queue__actions button:focus-visible {
-  outline: 2px solid var(--accent);
 }
 
 .supervisor-queue__error {
@@ -13964,14 +13296,15 @@ body {
 .supervisor-composer__blocked {
   margin: 0;
   color: var(--muted);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
 }
 
+/* The composer is one 14px-cornered sheet on a compact 12px inset. */
 .supervisor-composer {
   border: var(--bench-hairline-width) solid var(--hairline);
   border-radius: var(--bench-radius-window);
   background: var(--raised);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--inset-compact);
   transition: border-color 120ms ease;
 }
 
@@ -13987,26 +13320,23 @@ body {
 }
 
 /* The textarea sheds its form-field box: the composer frame is the field,
- * and its focus-within border is the focus indication. */
+ * and its focus-within border is the focus indication. The draft keeps the
+ * shared field's 15/24 prose type (controls.css). */
 .supervisor-composer .form-field__input--multiline {
+  --field-fill: transparent;
   /* Let a draft grow before it scrolls; fixed rows clipped multi-line edits. */
   field-sizing: content;
   min-height: 64px;
   max-height: 240px;
   resize: none;
   border: 0;
-  background: transparent;
   padding: var(--space-1) 0;
-  font-size: 13.5px;
-  line-height: 1.5;
 }
 
-.supervisor-composer .form-field__input--multiline:focus-visible {
+.supervisor-composer .form-field__input--multiline:is(:focus-visible, :disabled) {
   outline: none;
-}
-
-.supervisor-composer .form-field__input--multiline::placeholder {
-  color: var(--faint);
+  box-shadow: none;
+  background: transparent;
 }
 
 .supervisor-composer__footer {
@@ -14038,6 +13368,12 @@ body {
     flex-wrap: wrap;
     row-gap: var(--space-1);
     column-gap: var(--space-2);
+  }
+
+  /* A zero basis lets the model chip ellipsize instead of wrapping Send
+   * onto a row of its own. */
+  .supervisor-composer__footer .supervisor-chip {
+    flex: 1 1 0;
   }
 
   .supervisor-composer__send,
@@ -14086,7 +13422,9 @@ body {
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
+  /* Elapsed time and counts in the status hold their width as they tick. */
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -14147,85 +13485,14 @@ body {
   }
 }
 
-.supervisor-composer__send,
-.supervisor-composer__stop {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  border-radius: var(--bench-radius-control);
-  padding: 5px var(--space-3);
-  font: 600 12px var(--bench-font-text);
-  cursor: pointer;
-}
-
-.supervisor-composer__send {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.supervisor-composer__send:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.supervisor-composer__send:disabled {
-  background: color-mix(in srgb, var(--text) 8%, transparent);
-  color: var(--faint);
-  cursor: default;
-}
-
-/* Stop is the same slot in ink rather than accent: a different verb, not an
- * alarm. */
-.supervisor-composer__stop {
-  background: var(--text);
-  color: var(--content);
-}
-
-.supervisor-composer__stop:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
+/* Send and Stop are control families in controls.css. */
 .supervisor-composer__stop-icon {
   width: 12px;
   height: 12px;
 }
 
-.supervisor-composer__send:focus-visible,
-.supervisor-composer__stop:focus-visible,
-.supervisor-chip__trigger:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
-}
-
-/* The harness chip reads as an instrument readout: mono, pill-shaped, and
- * accent-tinted only while it still asks to be set. */
-.supervisor-chip__trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: min(320px, 100%);
-  padding: 3px var(--space-2);
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: 999px;
-  background: var(--content);
-  color: var(--text);
-  font: 500 11.5px var(--bench-font-mono);
-  cursor: pointer;
-}
-
-.supervisor-chip__trigger[data-unset='true'] {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline));
-  color: var(--accent);
-  font-family: var(--bench-font-text);
-}
-
-.supervisor-chip__trigger[aria-disabled='true'] {
-  color: var(--muted);
-  cursor: default;
-}
+/* The composer chips (.supervisor-chip__trigger) are a control family in
+ * controls.css. */
 
 .supervisor-chip__label {
   min-width: 0;
@@ -14255,7 +13522,8 @@ body {
 .supervisor-chip__heading {
   margin: 0;
   color: var(--muted);
-  font: 600 12px var(--bench-font-text);
+  font: var(--type-meta);
+  font-weight: 600;
 }
 
 .supervisor-chip__popover input[aria-label='Filter models'],
@@ -14525,7 +13793,7 @@ body {
   min-width: 0;
   margin: 0;
   color: var(--muted);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
 }
 
 .conversation__verdict-mark {
@@ -14552,7 +13820,7 @@ body {
   min-width: 0;
   margin: 0;
   color: var(--muted);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
 }
 
 .conversation__notice-container {
@@ -14570,18 +13838,13 @@ body {
   cursor: pointer;
 }
 
-.conversation__notice-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
 .conversation__notice-summary {
   max-width: 66ch;
   margin: var(--space-2) 0 var(--space-3) var(--space-4);
   padding-left: var(--space-3);
   border-left: var(--bench-hairline-width) solid var(--hairline);
   color: var(--text);
-  font: 13px/1.55 var(--bench-font-text);
+  font: 400 var(--type-control-size) / var(--type-control-line) var(--bench-font-text);
   overflow-wrap: anywhere;
 }
 
@@ -14593,7 +13856,7 @@ body {
 }
 .conversation__notice-truncated {
   color: var(--muted);
-  font-size: 11px;
+  font: var(--type-meta);
 }
 
 .conversation__notice::after {
@@ -14668,21 +13931,17 @@ body {
 .conversation__activity-time {
   margin-left: 24px;
   color: var(--muted);
-  font: 11px var(--bench-font-mono);
+  font: var(--type-meta-mono);
   font-variant-numeric: tabular-nums;
 }
 .conversation__activity-history {
   margin-left: 24px;
-  font: 12px/1.5 var(--bench-font-text);
+  font: var(--type-meta);
 }
 .conversation__activity-history summary {
   cursor: pointer;
   width: fit-content;
   color: var(--muted);
-}
-.conversation__activity-history summary:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 3px;
 }
 .conversation__activity-history ol {
   max-height: 220px;
@@ -14703,7 +13962,7 @@ body {
   text-align: left;
   color: var(--muted);
   background: var(--raised);
-  font: 12px var(--bench-font-text);
+  font: var(--type-meta);
   cursor: pointer;
 }
 .conversation__diff-expand:hover {
@@ -14720,10 +13979,6 @@ body {
 .supervisor-background {
   flex: 0 1 auto;
   min-width: 0;
-}
-
-.supervisor-background__chip {
-  gap: 6px;
 }
 
 .supervisor-background__chip[data-quiet='true'] {

@@ -49,6 +49,7 @@ import { useRegisteredErrorCard } from '../components/errorCardRegistry';
 import { ToolbarPopover, ToolbarPopoverAnchor } from '../components/ToolbarPopover';
 import { formatWaitingDuration } from './phaseRail';
 import { defined } from '../../../shared/defined';
+import { buildCanonicalError, CanonicalErrorException } from '../../../shared/errors';
 import { focusTip } from '../components/focusTip';
 import { attentionSubmissionGate, busyReason, useSubmissionGate } from './attention/submissionGate';
 import {
@@ -67,6 +68,7 @@ import {
   attentionIdentifyingLine,
   attentionKey,
   attentionKindLabel,
+  attentionOccurrenceKey,
   attentionOwner,
   attentionOwnerLabel,
   attentionPhase,
@@ -134,6 +136,11 @@ interface AttentionInboxProps {
 export interface AttentionSubmitOptions {
   collapseOnSuccess?: boolean;
   successNotice?: string;
+  /**
+   * Recheck the exact occurrence on a fresh read before sending (default).
+   * Off only where the owner verifies against its own live state.
+   */
+  verify?: boolean;
 }
 
 export type AttentionAction = () => Promise<AttentionActionResult>;
@@ -149,10 +156,23 @@ export async function runAttentionSubmit(
   refresh: RefreshAttention,
   options: AttentionSubmitOptions = {},
 ): Promise<{ latest: AttentionRefreshResult; notice: string; result: AttentionActionResult }> {
-  const result = await attentionSubmissionGate.run(occurrence, action);
+  const result = await attentionSubmissionGate.run(occurrence, async () => {
+    if (options.verify !== false) {
+      // Immediately before dispatch: the exact occurrence must still wait.
+      // A failed read cannot confirm either way, so it does not block.
+      const before = await refresh();
+      if (
+        before.state === 'current' &&
+        !before.items.some((item) => attentionOccurrenceKey(item) === occurrence)
+      ) {
+        throw new CanonicalErrorException(buildCanonicalError('E_ATTENTION_REQUEST_CHANGED'));
+      }
+    }
+    return action();
+  });
   const latest = await refresh();
   if (latest.state === 'current') {
-    attentionSubmissionGate.prune(new Set(latest.items.map(attentionKey)));
+    attentionSubmissionGate.prune(new Set(latest.items.map(attentionOccurrenceKey)));
   }
   return {
     latest,
@@ -363,7 +383,7 @@ export function AttentionInbox({
     setNoticeError(null);
     try {
       const { latest, notice: nextNotice } = await runAttentionSubmit(
-        attentionKey(item),
+        attentionOccurrenceKey(item),
         action,
         refresh,
         options,
@@ -774,7 +794,7 @@ interface AttentionDetailProps {
 }
 
 export function AttentionDetail({ blockedReason, busy, ...props }: AttentionDetailProps) {
-  const occurrence = attentionKey(props.item);
+  const occurrence = attentionOccurrenceKey(props.item);
   const gate = useSubmissionGate();
   const held = gate.held.has(occurrence);
   // Another surface's send in flight: this one waits, and says why.
@@ -797,7 +817,7 @@ export function AttentionDetail({ blockedReason, busy, ...props }: AttentionDeta
 /** The reader's unsent text for a request, for Copy: never command input. */
 export function unsentAttentionText(item: AttentionItem, drafts: AttentionDrafts): string {
   const key = attentionKey(item);
-  if (item.kind === 'help') return drafts.help[key] ?? '';
+  if (item.kind === 'help') return drafts.help[attentionOccurrenceKey(item)] ?? '';
   if (item.kind === 'questions') {
     const draft = drafts.questions[key] ?? {};
     return item.questions
@@ -817,7 +837,7 @@ function HeldAnswerNotice({ item, drafts }: { item: AttentionItem; drafts: Atten
   const store = useContext(AttentionReadContext);
   const [checking, setChecking] = useState(false);
   const [status, setStatus] = useState('');
-  const occurrence = attentionKey(item);
+  const occurrence = attentionOccurrenceKey(item);
   const unsent = unsentAttentionText(item, drafts);
   const checkStatus = async () => {
     if (store === null || checking) return;
@@ -829,7 +849,7 @@ function HeldAnswerNotice({ item, drafts }: { item: AttentionItem; drafts: Atten
         setStatus('Status could not be checked. Try again.');
         return;
       }
-      if (latest.items.some((candidate) => attentionKey(candidate) === occurrence)) {
+      if (latest.items.some((candidate) => attentionOccurrenceKey(candidate) === occurrence)) {
         attentionSubmissionGate.release(occurrence);
         setStatus('');
         return;
@@ -899,7 +919,9 @@ function AttentionDetailBody({
   const detailKey = `${item.kind}:${item.id}`;
   /** Set by the reader's own edits in this form; Enter never sends a restored draft. */
   const edited = useRef(false);
-  const helpText = drafts.help[detailKey] ?? '';
+  // A help address is reused across prompts: its draft belongs to this prompt.
+  const helpKey = attentionOccurrenceKey(item);
+  const helpText = drafts.help[helpKey] ?? '';
   const questionDraft = drafts.questions[detailKey] ?? {};
 
   if (item.kind === 'permission')
@@ -1210,7 +1232,7 @@ function AttentionDetailBody({
           onChange={(event) =>
             setDrafts((current) => ({
               ...current,
-              help: { ...current.help, [detailKey]: event.target.value },
+              help: { ...current.help, [helpKey]: event.target.value },
             }))
           }
         />
@@ -1219,12 +1241,19 @@ function AttentionDetailBody({
             className="attention-button attention-button--primary"
             disabled={busy || helpText.trim() === ''}
             onClick={() =>
-              submit(() =>
-                window.agentico.sendHelp({
-                  ...defined('featureId', item.featureId),
-                  ...defined('sessionId', item.sessionId),
-                  message: helpText,
-                }),
+              submit(
+                () =>
+                  window.agentico.sendHelp({
+                    ...defined('featureId', item.featureId),
+                    ...defined('sessionId', item.sessionId),
+                    message: helpText,
+                  }),
+                {
+                  // Delivery is confirmed; the agent resolves the request when it continues.
+                  successNotice: waiting
+                    ? 'Message sent to the agent.'
+                    : 'Reply sent. The request closes when the agent continues.',
+                },
               )
             }
           >

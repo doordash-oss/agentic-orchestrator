@@ -21,6 +21,7 @@ limitations under the License.
  * A vanished feature renders a close affordance instead of crashing. No runtime
  * files are read here.
  */
+import { attentionOccurrenceKey } from './attention/attentionModel';
 import {
   Fragment,
   useCallback,
@@ -1668,9 +1669,21 @@ export function FeatureCockpit({
   );
   // One active inline form with a picker; a routed jump selects its exact
   // request and a missing one is explained, never replaced by the first.
+  // A child pass's request is routed through its parent to the pass's own
+  // sequence; the parent's sequence never claims it as missing.
+  const routedChildItem =
+    attentionPreviewRequest?.attentionId === undefined
+      ? undefined
+      : attentionItems.find(
+          (item) =>
+            item.kind !== 'recovery' &&
+            item.id === attentionPreviewRequest.attentionId &&
+            item.featureId !== featureId &&
+            attentionOwnerFeatureId(item) === featureId,
+        );
   const requestSequence = useRequestSequence(
     featureAttentionItems,
-    attentionPreviewRequest,
+    routedChildItem === undefined ? attentionPreviewRequest : null,
     (item) => unsentAttentionText(item, attentionDrafts),
   );
   const routedErrorItem =
@@ -1871,7 +1884,7 @@ export function FeatureCockpit({
     requestSequence.beginAnswer(item);
     try {
       const { notice, latest } = await runAttentionSubmit(
-        `${item.kind}:${item.id}`,
+        attentionOccurrenceKey(item),
         action,
         async () => {
           const latest = await refreshAttention();
@@ -2456,6 +2469,7 @@ export function FeatureCockpit({
                     : null
                 }
                 attentionItems={attentionItems}
+                attentionRequest={routedChildItem === undefined ? null : attentionPreviewRequest}
                 refreshAttention={refreshAttention}
                 attentionDrafts={attentionDrafts}
                 setAttentionDrafts={setAttentionDrafts}

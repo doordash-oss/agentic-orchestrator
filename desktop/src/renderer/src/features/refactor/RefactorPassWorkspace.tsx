@@ -14,10 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { attentionOccurrenceKey } from '../attention/attentionModel';
+import { RequestSequenceHeader, useRequestSequence } from '../attention/RequestSequence';
 import {
   useCallback,
   useEffect,
   useRef,
+  useMemo,
   useState,
   type Dispatch,
   type SetStateAction,
@@ -45,6 +48,7 @@ import {
   OwnerAwareAttention,
   attentionErrorMessage,
   runAttentionSubmit,
+  unsentAttentionText,
   type AttentionDrafts,
 } from '../AttentionInbox';
 import {
@@ -262,6 +266,8 @@ interface RefactorPassWorkspaceProps {
    */
   launchReceipt?: string | null;
   attentionItems: AttentionItem[];
+  /** The inbox's exact choice of one of this pass's requests, routed through the parent. */
+  attentionRequest?: { requestId: number; attentionId?: string } | null;
   refreshAttention: RefreshAttention;
   attentionDrafts: AttentionDrafts;
   setAttentionDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
@@ -290,6 +296,7 @@ export function RefactorPassWorkspace({
   active = true,
   launchReceipt = null,
   attentionItems,
+  attentionRequest = null,
   refreshAttention,
   attentionDrafts,
   setAttentionDrafts,
@@ -306,6 +313,21 @@ export function RefactorPassWorkspace({
   const [liveExpandHost, setLiveExpandHost] = useState<HTMLDivElement | null>(null);
 
   const view = pass.view;
+  const passId = view?.id;
+  // The pass's own sequence: a child pass and its parent never share one.
+  const passAttentionItems = useMemo(
+    () =>
+      attentionItems.filter(
+        (item) => item.kind !== 'recovery' && item.kind !== 'review' && item.featureId === passId,
+      ),
+    [attentionItems, passId],
+  );
+  const requestSequence = useRequestSequence(
+    passAttentionItems,
+    attentionRequest,
+    (item) => unsentAttentionText(item, attentionDrafts),
+    passId !== undefined,
+  );
   const registeredInlineError = attentionItems.find(
     (item) => item.kind === 'error' && item.featureId === view?.id,
   );
@@ -319,10 +341,11 @@ export function RefactorPassWorkspace({
   const stopEnabled =
     child?.actions.some((action) => action.id === 'pause-stop' && action.enabled) === true;
 
-  const passAttentionItems = attentionItems.filter(
-    (item) => item.kind !== 'recovery' && item.kind !== 'review' && item.featureId === view.id,
-  );
-  const inlineAttention = passAttentionItems[0];
+  const inlineAttention: AttentionItem | undefined =
+    requestSequence.active ??
+    (requestSequence.outcome === null
+      ? passAttentionItems.find((item) => item.kind === 'error')
+      : undefined);
   const questionsAttention = inlineAttention?.kind === 'questions' ? inlineAttention : undefined;
   const pendingQuestion = questionsAttention?.questions[0];
   const suppressQuestion =
@@ -358,9 +381,10 @@ export function RefactorPassWorkspace({
   ) => {
     if (attentionBusy !== null) return;
     setAttentionBusy(item.id);
+    requestSequence.beginAnswer(item);
     try {
-      const { notice: submitted } = await runAttentionSubmit(
-        `${item.kind}:${item.id}`,
+      const { notice: submitted, latest } = await runAttentionSubmit(
+        attentionOccurrenceKey(item),
         action,
         async () => {
           const latest = await refreshAttention();
@@ -370,6 +394,7 @@ export function RefactorPassWorkspace({
         options,
       );
       setAttentionNotice(submitted);
+      requestSequence.afterAnswer(item, latest);
     } catch (error) {
       setAttentionNotice(attentionErrorMessage(error));
     } finally {
@@ -622,6 +647,9 @@ export function RefactorPassWorkspace({
           {inlineAttention !== undefined && !showsLiveSurface && childState.phase !== 'loading' ? (
             <OwnerAwareAttention item={inlineAttention}>
               <section className="live-preview__attention" aria-label="Agent request">
+                {inlineAttention.kind === 'error' ? null : (
+                  <RequestSequenceHeader state={requestSequence} />
+                )}
                 <AttentionDetail
                   key={`${inlineAttention.kind}:${inlineAttention.id}`}
                   item={inlineAttention}
@@ -702,6 +730,9 @@ export function RefactorPassWorkspace({
                     />
                   ) : (
                     <OwnerAwareAttention item={inlineAttention}>
+                      {inlineAttention.kind === 'error' ? null : (
+                        <RequestSequenceHeader state={requestSequence} />
+                      )}
                       <AttentionDetail
                         key={`${inlineAttention.kind}:${inlineAttention.id}`}
                         item={inlineAttention}

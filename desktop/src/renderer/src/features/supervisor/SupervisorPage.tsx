@@ -164,7 +164,12 @@ import { SESSION_DRAFT_QUEUE_LIMIT, SUPERVISOR_MESSAGE_MAX_CHARS } from '../../.
 import { defined } from '../../../../shared/defined';
 import { type RefreshAttention } from '../attention/attentionRead';
 import { RequestSequenceHeader, useRequestSequence } from '../attention/RequestSequence';
-import { attentionKey, nextInSequence, ownerSequenceKey } from '../attention/attentionModel';
+import {
+  attentionKey,
+  attentionOccurrenceKey,
+  nextInSequence,
+  ownerSequenceKey,
+} from '../attention/attentionModel';
 
 const NO_REPOSITORIES: readonly never[] = [];
 const NO_FILES: readonly never[] = [];
@@ -1503,8 +1508,10 @@ export function SupervisorPage({
     setInlineError(null);
     requestSequence.beginAnswer(item);
     try {
-      await runAttentionSubmit(`${item.kind}:${item.id}`, action, refreshAttention, {
+      await runAttentionSubmit(attentionOccurrenceKey(item), action, refreshAttention, {
         collapseOnSuccess: false,
+        // Supervisor requests are verified against the conversation's own state.
+        verify: false,
         ...options,
       });
       focusAfterAnswer.current = true;

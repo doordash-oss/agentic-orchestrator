@@ -44,6 +44,29 @@ export function attentionKey(item: Pick<AttentionItem, 'kind' | 'id'>): string {
   return `${item.kind}:${item.id}`;
 }
 
+/**
+ * One request occurrence: a help prompt reuses its feature or session
+ * address, so its occurrence also carries when it started waiting and its
+ * prompt. A replaced prompt at the same address is a new occurrence with a
+ * clean draft, and an old reply is never redirected to it.
+ */
+export function attentionOccurrenceKey(item: Pick<AttentionItem, 'kind' | 'id'> & object): string {
+  const base = attentionKey(item);
+  if (item.kind !== 'help') return base;
+  const help = item as Extract<AttentionItem, { kind: 'help' }>;
+  return `${base}@${help.waitingSince}#${fingerprint(help.prompt)}`;
+}
+
+/** A short stable fingerprint (FNV-1a), never the text itself. */
+function fingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 /** The rows the inbox lists: requests only, never recovery or a coordination wait. */
 export function inboxItems(items: readonly AttentionItem[]): InboxItem[] {
   return items.filter(

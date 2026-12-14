@@ -167,6 +167,14 @@ export const ERROR_CATALOG = {
     summary: () => 'Answers are sent one at a time, and another answer is still on its way.',
     remediationHint: () => 'Wait for it to finish, then send this one.',
   }),
+  /** The request changed or stopped waiting between choosing an answer and sending it. */
+  E_ATTENTION_REQUEST_CHANGED: entry({
+    class: 'warning',
+    title: 'This request is no longer waiting',
+    summary: () =>
+      'It was answered, withdrawn or replaced before your answer was sent, so nothing was sent.',
+    remediationHint: () => 'Your text is kept. Copy it if you still need it.',
+  }),
   /**
    * An earlier send for this exact request ended without an acknowledgment:
    * it may have arrived, so sending again could answer twice.

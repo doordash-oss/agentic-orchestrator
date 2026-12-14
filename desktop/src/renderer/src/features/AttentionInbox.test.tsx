@@ -24,8 +24,11 @@ import {
   AttentionInbox,
   OwnerAwareAttention,
   emptyAttentionDrafts,
+  runAttentionSubmit,
   type AttentionDrafts,
 } from './AttentionInbox';
+import { attentionOccurrenceKey } from './attention/attentionModel';
+import { parseIpcError } from '../wizard/ipcError';
 import { installAgenticoMock } from '../test/agenticoMock';
 import { ErrorSurface } from '../components/ErrorSurface';
 import { currentResult as current } from './attention/attentionRead';
@@ -465,7 +468,7 @@ describe('AttentionInbox popover presentation', () => {
     await user.type(screen.getByLabelText('Help reply'), 'carry on');
     await user.click(screen.getByRole('button', { name: 'Send reply' }));
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/Waiting for the server snapshot/),
+      expect(screen.getByRole('status')).toHaveTextContent(/Reply sent/),
     );
 
     // Escape closes the innermost surface first: the expanded request, then the inbox.
@@ -476,7 +479,7 @@ describe('AttentionInbox popover presentation', () => {
     expect(popover()).not.toBeInTheDocument();
     const announcement = screen.getByRole('status');
     expect(announcement).toHaveClass('sr-only');
-    expect(announcement).toHaveTextContent(/Waiting for the server snapshot/);
+    expect(announcement).toHaveTextContent(/Reply sent/);
   });
 
   it('focuses a routed row without expanding it, and its neighbour once it resolves', async () => {
@@ -985,5 +988,66 @@ describe('automatic review recovery', () => {
       decision: 'retry_auto_review',
     });
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible();
+  });
+});
+
+describe('one submission path', () => {
+  it('rechecks the exact occurrence before dispatch and sends nothing when it is gone', async () => {
+    const action = vi.fn(async () => ({ result: 'submitted' as const }));
+    await expect(
+      runAttentionSubmit('permission:perm-1', action, async () => current([])),
+    ).rejects.toSatisfy((error) => parseIpcError(error).code === 'E_ATTENTION_REQUEST_CHANGED');
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('sends once a current read confirms the occurrence still waits', async () => {
+    const action = vi.fn(async () => ({ result: 'submitted' as const }));
+    await runAttentionSubmit(attentionOccurrenceKey(permissionItem), action, async () =>
+      current([permissionItem]),
+    );
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a replaced help prompt at the same address with a clean draft', async () => {
+    installAgenticoMock();
+    const user = userEvent.setup();
+    function Replaced({ item }: { item: Extract<AttentionItem, { kind: 'help' }> }) {
+      const [drafts, setDrafts] = useState<AttentionDrafts>(emptyAttentionDrafts);
+      return (
+        <AttentionDetail
+          item={item}
+          busy={false}
+          submit={(action) => void action()}
+          drafts={drafts}
+          setDrafts={setDrafts}
+        />
+      );
+    }
+    function Host() {
+      const [item, setItem] = useState(helpQuestionItem);
+      return (
+        <>
+          <Replaced item={item} />
+          <button
+            type="button"
+            onClick={() =>
+              setItem({
+                ...helpQuestionItem,
+                prompt: 'Which database should we use?',
+                waitingSince: '2026-07-15T11:00:00.000Z',
+              })
+            }
+          >
+            replace
+          </button>
+        </>
+      );
+    }
+    render(<Host />);
+    await user.type(screen.getByLabelText('Help reply'), 'In config/app.toml');
+    expect(screen.getByLabelText('Help reply')).toHaveValue('In config/app.toml');
+    await user.click(screen.getByRole('button', { name: 'replace' }));
+    expect(screen.getByText('Which database should we use?')).toBeVisible();
+    expect(screen.getByLabelText('Help reply')).toHaveValue('');
   });
 });

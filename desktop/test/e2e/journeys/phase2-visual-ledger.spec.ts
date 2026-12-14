@@ -648,6 +648,65 @@ async function sweep(
   }
 }
 
+/** The same audit at 150 % and 200 % page zoom in a 1080 × 720 window. */
+async function zoomSweep(
+  handle: AppHandle,
+  ledger: Ledger,
+  surface: string,
+  subjects: string[],
+  interaction: string,
+): Promise<void> {
+  const page = handle.page;
+  const setZoom = (factor: number): Promise<void> =>
+    handle.app.evaluate(
+      ({ BrowserWindow }, z) => {
+        const main = BrowserWindow.getAllWindows().find((w) => w.webContents.id === z.mainId);
+        main?.webContents.setZoomFactor(z.factor);
+      },
+      { factor, mainId: handle.mainWebContentsId },
+    );
+  const actualBase = await resizeMain(handle, 1080, 720);
+  try {
+    for (const factor of [1.5, 2]) {
+      await setZoom(factor);
+      for (const theme of THEMES) {
+        await setTheme(handle, theme);
+        await settle(page);
+        const audit = await page.evaluate(auditInPage, subjects);
+        const image = `p2-${surface}-zoom${factor * 100}-${theme}-1080x720`;
+        // Playwright's page capture ignores Electron's zoom factor and crops;
+        // the compositor's own capture shows the whole zoomed window.
+        const png = await handle.app.evaluate(async ({ BrowserWindow }, mainId) => {
+          const main = BrowserWindow.getAllWindows().find((w) => w.webContents.id === mainId);
+          const shot = await main?.webContents.capturePage();
+          return shot?.toPNG().toString('base64') ?? null;
+        }, handle.mainWebContentsId);
+        const dir = evidenceDir();
+        if (dir !== null && png !== null) {
+          fs.mkdirSync(path.join(dir, 'screenshots'), { recursive: true });
+          fs.writeFileSync(
+            path.join(dir, 'screenshots', `${image}.png`),
+            Buffer.from(png, 'base64'),
+          );
+        }
+        ledger.entries.push({
+          surface: `${surface}-zoom${factor * 100}`,
+          theme,
+          requested: `1080x720@${factor * 100}%`,
+          actual: `${actualBase} → ${audit.viewport.width}x${audit.viewport.height} CSS px`,
+          image: `screenshots/${image}.png`,
+          interaction: `${interaction}; page zoom ${factor * 100} %`,
+          audit,
+        });
+        judge(`${surface} zoom ${factor * 100}%`, audit);
+      }
+    }
+  } finally {
+    await setZoom(1);
+    await settle(page);
+  }
+}
+
 async function resizeMain(handle: AppHandle, width: number, height: number): Promise<string> {
   await setWindowSize(handle, width, height);
   const size = await handle.page.evaluate(() => [window.innerWidth, window.innerHeight]);
@@ -871,6 +930,13 @@ test('phase 2 ledger: title history, Navigate, palette, help, modal block, lost 
       subjects: TITLE,
       interaction: 'Supervisor → Ledger other from the list; Back reads "Back to Supervisor"',
     });
+    await zoomSweep(
+      handle,
+      ledger,
+      'title-history-enabled',
+      TITLE,
+      'feature open with Back enabled',
+    );
     await sweep(handle, ledger, 'title-history-focus', {
       subjects: TITLE,
       interaction: 'keyboard focus on the enabled Back control',
@@ -1011,6 +1077,7 @@ test('phase 2 ledger: title history, Navigate, palette, help, modal block, lost 
         subjects: NOTICE,
         interaction: 'transient pane target focused then removed; list → Ledger other; title Back',
       });
+      await zoomSweep(handle, ledger, 'lost-focus-notice', NOTICE, 'lost-focus notice shown');
       await page.locator('.history-notice').getByRole('button', { name: 'Dismiss' }).click();
       await expect(lost).toHaveCount(0);
     }

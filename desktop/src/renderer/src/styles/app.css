@@ -60,6 +60,9 @@ body {
  * Bench material/hairline tokens as the sidebar.
  */
 .toolbar {
+  /* Never squeezed by the column: a wrapped second line stays visible and
+   * the pane below gives up the height instead. */
+  flex: none;
   min-height: 52px;
   display: flex;
   /* Two compact lines when one cannot hold everything: the title yields

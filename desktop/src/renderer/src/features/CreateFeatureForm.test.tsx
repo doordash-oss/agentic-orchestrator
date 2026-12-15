@@ -34,6 +34,7 @@ import {
   mockRepoIdentity,
   readySnapshot,
 } from '../test/agenticoMock';
+import { pickModel } from '../test/modelPicker';
 import { CreateFeatureForm } from './CreateFeatureForm';
 
 afterEach(cleanup);
@@ -406,8 +407,7 @@ describe('the creation sheet across its four steps', () => {
     const { onCreated, user } = await renderForm(mock);
     await reachContract(user);
 
-    const planningPicker = await screen.findByLabelText('Planning model');
-    await user.selectOptions(planningPicker, 'claude-opus');
+    await pickModel(user, 'Planning model', 'claude-opus');
     await user.selectOptions(screen.getByLabelText('Planning effort'), 'max');
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
 

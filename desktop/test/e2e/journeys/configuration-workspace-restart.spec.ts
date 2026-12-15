@@ -106,21 +106,35 @@ test('configuration, workspace, and restart journey against the packaged app', a
 
     const implementationPicker = editor.getByLabel('Implementation model');
     await expect(implementationPicker).toBeVisible();
-    const defaultOptionLabel = await implementationPicker.locator('option').first().textContent();
+    await implementationPicker.click();
+    const configuration = handle.page.getByRole('dialog', { name: 'Feature configuration' });
+    const filter = configuration.getByRole('combobox', { name: 'Filter Implementation model' });
+    await expect(filter).toBeFocused();
+    await filter.press('Tab');
+    await expect(editor.getByLabel('Implementation effort')).toBeFocused();
+    await implementationPicker.click();
+    const pickerPanel = configuration.getByRole('listbox', { name: 'Implementation model' });
+    await expect(pickerPanel).toBeVisible();
+    const defaultOptionLabel = await pickerPanel.getByRole('option').first().textContent();
     expect(defaultOptionLabel).toContain('Default —');
     transcript.step(`implementation picker names the effective default: "${defaultOptionLabel}"`);
 
     // Pick the first concrete model, flip inquireness and a gate, then save.
-    const optionValues = await implementationPicker
-      .locator('option')
-      .evaluateAll((options) =>
-        options
-          .map((option) => (option as HTMLOptionElement).value)
-          .filter((value) => value !== ''),
+    const optionValues = await pickerPanel
+      .getByRole('option')
+      .evaluateAll((options: Element[]) =>
+        options.map((option) => option.getAttribute('data-value') ?? ''),
       );
-    expect(optionValues.length).toBeGreaterThan(0);
-    const chosenModel = optionValues[0] as string;
-    await implementationPicker.selectOption(chosenModel);
+    const chosenModel = optionValues.find((value) => value !== '') ?? '';
+    expect(chosenModel).not.toBe('');
+    await filter.fill(chosenModel.toUpperCase());
+    const concreteOptions = pickerPanel
+      .getByRole('option')
+      .and(pickerPanel.locator('[data-value]:not([data-value=""])'));
+    await expect(concreteOptions.first()).toHaveAttribute('data-value', chosenModel);
+    await concreteOptions.first().click();
+    await expect(pickerPanel).toHaveCount(0);
+    await expect(implementationPicker).toBeVisible();
     // The fixture's Claude catalog must not inherit Codex/Astra-only effort.
     await expect(
       editor

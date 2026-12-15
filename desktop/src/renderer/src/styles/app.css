@@ -12640,7 +12640,7 @@ body {
 
 /* SF Mono marks model identifiers; effort names stay in the text face. Long
  * provider-fallback labels clamp with an ellipsis — the dropdown options and
- * the select's title still carry the full label. */
+ * the trigger's title still carry the full label. */
 .config-editor__pick--model {
   flex-shrink: 1;
   max-width: 36ch;
@@ -14283,7 +14283,8 @@ body {
   font: 600 12px var(--bench-font-text);
 }
 
-.supervisor-chip__popover input[aria-label='Filter models'] {
+.supervisor-chip__popover input[aria-label='Filter models'],
+.model-picker__panel input {
   width: 100%;
   margin-top: var(--space-2);
   padding: var(--space-2);
@@ -14292,6 +14293,74 @@ body {
   background: var(--raised);
   color: var(--text);
   font: 12px var(--bench-font-text);
+}
+
+/* The searchable model picker's panel: the popover material, anchored under
+ * its trigger outside the scrolling content, or inline in a dialog. */
+.model-picker__panel {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  overflow: hidden;
+  border-radius: var(--bench-radius-window);
+  background: var(--raised);
+  box-shadow:
+    0 0 0 var(--bench-hairline-width) var(--material-edge),
+    var(--shadow);
+  color: var(--text);
+  font: 13px var(--bench-font-text);
+}
+
+.model-picker__panel--inline {
+  position: static;
+  z-index: auto;
+  width: 100%;
+  max-height: 240px;
+  margin-top: var(--space-1);
+  border-radius: var(--bench-radius-control);
+}
+
+.model-picker__panel input {
+  margin-top: 0;
+}
+
+/* macOS treats the toolbar as a window drag region; the panel must not be. */
+:root[data-platform='darwin'] .model-picker__panel {
+  -webkit-app-region: no-drag;
+}
+
+.model-picker__list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.model-picker__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-picker__trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.model-picker__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-picker__chevron {
+  flex: none;
+  color: var(--muted);
 }
 
 .supervisor-chip__groups {
@@ -14309,7 +14378,8 @@ body {
   padding: 0;
 }
 
-.supervisor-chip__harness {
+.supervisor-chip__harness,
+.model-picker__group {
   padding: 0 0 var(--space-1);
   color: var(--faint);
   font: 600 11px var(--bench-font-text);
@@ -14351,9 +14421,18 @@ body {
   margin: 0;
 }
 
-.supervisor-switch-dialog label {
+.supervisor-switch-dialog label,
+.supervisor-switch-dialog__field {
   display: grid;
   gap: var(--space-1);
+}
+
+/* The model picker fills its field; the inline panel joins the same grid flow. */
+.supervisor-switch-dialog__field .model-picker__trigger {
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--space-2);
+  font: 13px var(--bench-font-text);
 }
 
 .supervisor-switch-dialog select {
@@ -14377,7 +14456,8 @@ body {
   outline: var(--focus-ring);
 }
 
-.supervisor-chip__option {
+.supervisor-chip__option,
+.model-picker__option {
   position: relative;
   display: flex;
   align-items: center;
@@ -14388,12 +14468,19 @@ body {
   cursor: pointer;
 }
 
-.supervisor-chip__option:hover {
+.supervisor-chip__option:hover,
+.model-picker__option:hover {
   background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
-.supervisor-chip__option[data-current] {
+.supervisor-chip__option[data-current],
+.model-picker__option[data-current] {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.model-picker__option[data-highlighted] {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .supervisor-chip__option:has(:focus-visible),
@@ -14402,7 +14489,8 @@ body {
   outline-offset: -2px;
 }
 
-.supervisor-chip__option-name {
+.supervisor-chip__option-name,
+.model-picker__option-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -14410,7 +14498,8 @@ body {
   white-space: nowrap;
 }
 
-.supervisor-chip__check {
+.supervisor-chip__check,
+.model-picker__check {
   flex: none;
   width: 1em;
   color: var(--accent);
@@ -14418,7 +14507,8 @@ body {
   text-align: right;
 }
 
-.supervisor-chip__note {
+.supervisor-chip__note,
+.model-picker__note {
   margin: 0;
   padding: 2px var(--space-2);
   color: var(--muted);

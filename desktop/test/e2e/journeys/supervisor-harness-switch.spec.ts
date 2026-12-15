@@ -25,7 +25,7 @@ import {
 } from '../helpers/app';
 import { createRepo, createWorld, destroyWorld, waitFor } from '../helpers/world';
 
-test('supervisor switches harness, restores on launch failure, and cancels a queued switch', async ({}, testInfo) => {
+test('supervisor switches harness and restores on launch failure', async ({}, testInfo) => {
   const world = createWorld('supervisor-harness-switch', {
     auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
     presetWorkspaceRoot: true,
@@ -74,6 +74,12 @@ test('supervisor switches harness, restores on launch failure, and cancels a que
       'This conversation will be rebuilt for Codex at the next message.',
     );
     await expect(dialog).toContainText('Sub-agents and background shells');
+    await dialog.getByRole('button', { name: 'Model' }).click();
+    const modelList = dialog.getByRole('listbox', { name: 'Model' });
+    await expect(modelList.getByRole('option', { selected: true })).toBeVisible();
+    await dialog.getByRole('combobox', { name: 'Filter Model' }).press('Escape');
+    await expect(modelList).toHaveCount(0);
+    await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Switch', exact: true }).click();
     await expect(conversation).toContainText('Switched to Codex');
     await expect(chip).toHaveAccessibleName(/Codex .* · Default/);

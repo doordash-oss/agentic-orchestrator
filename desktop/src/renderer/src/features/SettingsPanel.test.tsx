@@ -30,6 +30,7 @@ import {
   ipcError,
   readySnapshot,
 } from '../test/agenticoMock';
+import { openModelPicker } from '../test/modelPicker';
 import { SettingsPanel } from './SettingsPanel';
 
 function installAgenticoMock(overrides: Parameters<typeof installBaseAgenticoMock>[0] = {}) {
@@ -139,9 +140,13 @@ describe('SettingsPanel provider refresh', () => {
     // The refreshed catalogue lives on the panel, not the section, so the
     // model pickers show it as soon as the Workspace defaults pane is shown.
     rerender(<SettingsPanel pane="workspace-defaults" />);
-    const picker = await screen.findByLabelText('Implementation model');
+    await screen.findByRole('button', { name: 'Implementation model' });
+    const panel = await openModelPicker(userEvent.setup(), 'Implementation model');
     await waitFor(() =>
-      expect(within(picker).getByRole('option', { name: /New Claude/ })).toHaveValue('claude:new'),
+      expect(within(panel).getByRole('option', { name: /New Claude/ })).toHaveAttribute(
+        'data-value',
+        'claude:new',
+      ),
     );
   });
 

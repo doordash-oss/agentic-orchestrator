@@ -20,6 +20,7 @@ import type { SupervisorStatusInput } from './supervisorModel';
 import {
   harnessLabel,
   markerNoticeText,
+  matchesModelFilter,
   mergeRecords,
   mergeSnapshotRecords,
   supervisorConversationBuilder,
@@ -50,6 +51,16 @@ describe('supervisorModel', () => {
     expect(supervisorChipLabel({ harness: 'claude', model: 'opus', effort: 'xhigh' }, null)).toBe(
       'Claude opus · XHigh',
     );
+  });
+
+  it('matches a model filter against every name, ignoring case and surrounding space', () => {
+    const names = ['claude-sonnet-5', 'Sonnet', 'sonnet-latest'];
+    expect(matchesModelFilter(names, '')).toBe(true);
+    expect(matchesModelFilter(names, '  ')).toBe(true);
+    expect(matchesModelFilter(names, ' SONNET ')).toBe(true);
+    expect(matchesModelFilter(names, 'latest')).toBe(true);
+    expect(matchesModelFilter(names, 'opus')).toBe(false);
+    expect(matchesModelFilter([], 'sonnet')).toBe(false);
   });
 
   it('orders the status line Rebuilding over Starting over Waiting over Working over Failed over Paused over Ready', () => {

@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 /** Focus-trapped modal shell shared by the Settings confirmations. */
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 export function SettingsConfirmationDialog({
   ariaLabel,
@@ -27,21 +27,20 @@ export function SettingsConfirmationDialog({
   children: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
-  useEffect(() => {
-    previousFocusRef.current =
+  useLayoutEffect(() => {
+    const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    requestAnimationFrame(() => {
-      const firstControl = dialogRef.current?.querySelector<HTMLElement>(
-        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
-      );
-      firstControl?.focus();
-    });
+    const firstControl = dialogRef.current?.querySelector<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
+    );
+    firstControl?.focus();
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onCancel();
+        onCancelRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -64,9 +63,9 @@ export function SettingsConfirmationDialog({
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      previousFocusRef.current?.focus();
+      previousFocus?.focus();
     };
-  }, [onCancel]);
+  }, []);
 
   return (
     <div className="restart-prompt__backdrop" role="presentation">

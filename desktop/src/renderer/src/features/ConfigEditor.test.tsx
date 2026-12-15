@@ -18,6 +18,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { installAgenticoMock, ipcError } from '../test/agenticoMock';
+import { openModelPicker, pickModel } from '../test/modelPicker';
 import { FeatureConfigPanel, WorkspaceDefaultsPanel } from './ConfigEditor';
 import type { FeatureConfigSnapshot, ModelCatalogue, WorkspaceDefaults } from '../../../shared/ipc';
 
@@ -87,18 +88,20 @@ describe('FeatureConfigPanel', () => {
     const mock = installAgenticoMock();
     mock.api.getFeatureConfig.mockResolvedValue(SNAPSHOT);
     mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
+    const user = userEvent.setup();
     render(<FeatureConfigPanel featureId="feat-1" />);
 
-    const picker = await screen.findByLabelText('Implementation model');
-    expect(picker).toHaveValue('claude:opus');
-    const options = within(picker).getAllByRole('option');
+    const trigger = await screen.findByRole('button', { name: 'Implementation model' });
+    expect(trigger).toHaveTextContent('Opus');
+    const panel = await openModelPicker(user, 'Implementation model');
+    const options = within(panel).getAllByRole('option');
     expect(options[0]).toHaveTextContent('Default — claude:sonnet');
     // Two providers detected: values carry the provider prefix, and the
     // phase default carries the recommendation marker.
-    const sonnet = options.find((o) => o.textContent?.startsWith('Sonnet'));
-    expect(sonnet).toHaveValue('claude:sonnet');
+    const sonnet = within(panel).getByRole('option', { name: 'Sonnet' });
+    expect(sonnet).toHaveAttribute('data-value', 'claude:sonnet');
     expect(sonnet).toHaveTextContent('★');
-    expect(within(picker).getByRole('group', { name: 'codex' })).toBeInTheDocument();
+    expect(within(panel).getByRole('group', { name: 'codex' })).toBeInTheDocument();
   });
 
   it('marks a workspace default as unavailable when it is absent from live discovery', async () => {
@@ -116,10 +119,12 @@ describe('FeatureConfigPanel', () => {
       providerModels: { claude: [{ id: 'sonnet[1M]', displayName: 'Sonnet 1M' }] },
       phaseProviderModels: { implementation: { claude: ['sonnet[1M]'] } },
     });
+    const user = userEvent.setup();
     render(<FeatureConfigPanel featureId="feat-1" />);
 
-    const picker = await screen.findByLabelText('Implementation model');
-    expect(within(picker).getAllByRole('option')[0]).toHaveTextContent(
+    await screen.findByRole('button', { name: 'Implementation model' });
+    const panel = await openModelPicker(user, 'Implementation model');
+    expect(within(panel).getAllByRole('option')[0]).toHaveTextContent(
       'Default — sonnet[200K] (unavailable)',
     );
   });
@@ -135,7 +140,7 @@ describe('FeatureConfigPanel', () => {
     const save = await screen.findByRole('button', { name: 'Save changes' });
     expect(save).toBeDisabled();
 
-    await user.selectOptions(screen.getByLabelText('Implementation model'), 'claude:sonnet');
+    await pickModel(user, 'Implementation model', 'claude:sonnet');
     await user.selectOptions(screen.getByLabelText('Implementation effort'), 'medium');
     await user.click(screen.getByRole('radio', { name: /High/ }));
     await user.click(screen.getByRole('checkbox', { name: /Research review/ }));
@@ -249,12 +254,12 @@ describe('FeatureConfigPanel', () => {
     ).toBeVisible();
     expect(within(effort).getByRole('option', { name: 'Max' })).toBeVisible();
 
-    await user.selectOptions(screen.getByLabelText('Implementation model'), 'codex:gpt-a');
+    await pickModel(user, 'Implementation model', 'codex:gpt-a');
     expect(effort).toHaveValue('auto');
     await waitFor(() => expect(within(effort).queryByRole('option', { name: 'High' })).toBeNull());
     expect(screen.getByText('Effort reset to Auto for the selected model.')).toBeVisible();
 
-    await user.selectOptions(screen.getByLabelText('Implementation model'), '');
+    await pickModel(user, 'Implementation model', '');
     expect(within(effort).getByRole('option', { name: 'High' })).toBeVisible();
   });
 
@@ -297,9 +302,11 @@ describe('FeatureConfigPanel', () => {
     mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
     render(<FeatureConfigPanel featureId="feat-1" />);
 
-    const picker = await screen.findByLabelText('Implementation model');
+    const user = userEvent.setup();
+    await screen.findByRole('button', { name: 'Implementation model' });
+    const panel = await openModelPicker(user, 'Implementation model');
     expect(
-      within(picker).getByRole('option', { name: 'Opus — claude:opus-latest (alias)' }),
+      within(panel).getByRole('option', { name: 'Opus — claude:opus-latest (alias)' }),
     ).toBeVisible();
     expect(
       within(screen.getByLabelText('Implementation effort')).getByRole('option', { name: 'Max' }),
@@ -329,10 +336,10 @@ describe('FeatureConfigPanel', () => {
     });
     render(<FeatureConfigPanel featureId="feat-1" />);
     const user = userEvent.setup();
-    const model = await screen.findByLabelText('Implementation model');
+    await screen.findByRole('button', { name: 'Implementation model' });
     const effort = screen.getByLabelText('Implementation effort');
     expect(within(effort).queryByRole('option', { name: 'Ultra' })).toBeNull();
-    await user.selectOptions(model, 'codex:gpt-6-astra[872K]');
+    await pickModel(user, 'Implementation model', 'codex:gpt-6-astra[872K]');
     await user.selectOptions(effort, 'ultra');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
@@ -396,10 +403,12 @@ describe('FeatureConfigPanel', () => {
     mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
     render(<FeatureConfigPanel featureId="feat-1" />);
 
-    const picker = await screen.findByLabelText('Implementation model');
-    expect(picker).toHaveValue('gone:model');
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole('button', { name: 'Implementation model' });
+    expect(trigger).toHaveTextContent('gone:model (unavailable)');
+    const panel = await openModelPicker(user, 'Implementation model');
     expect(
-      within(picker).getByRole('option', { name: 'gone:model (unavailable)' }),
+      within(panel).getByRole('option', { name: 'gone:model (unavailable)' }),
     ).toBeInTheDocument();
   });
 
@@ -437,8 +446,8 @@ describe('FeatureConfigPanel', () => {
     render(<FeatureConfigPanel featureId="feat-1" />);
     const user = userEvent.setup();
 
-    await screen.findByLabelText('Implementation model');
-    await user.selectOptions(screen.getByLabelText('Implementation model'), 'claude:sonnet');
+    await screen.findByRole('button', { name: 'Implementation model' });
+    await pickModel(user, 'Implementation model', 'claude:sonnet');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
     // The failure branch is the canonical card; the bar's own Save button is
@@ -501,9 +510,10 @@ describe('WorkspaceDefaultsPanel', () => {
     render(<WorkspaceDefaultsPanel />);
     const user = userEvent.setup();
 
-    const reviewer = await screen.findByLabelText('Auto mode reviewer model');
-    expect(within(reviewer).getByRole('option', { name: /Automatic/ })).toBeVisible();
-    await user.selectOptions(reviewer, 'claude:sonnet');
+    await screen.findByRole('button', { name: 'Auto mode reviewer model' });
+    const reviewerPanel = await openModelPicker(user, 'Auto mode reviewer model');
+    expect(within(reviewerPanel).getByRole('option', { name: /Automatic/ })).toBeVisible();
+    await pickModel(user, 'Auto mode reviewer model', 'claude:sonnet');
     await user.click(
       within(screen.getByRole('radiogroup', { name: 'Auto mode' })).getByRole('radio', {
         name: 'Enabled',

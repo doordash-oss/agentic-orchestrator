@@ -429,9 +429,32 @@ function Summary({
   shown: FeatureSnapshot;
   read: CompletionPreflightResult;
 }): React.ReactElement {
-  const delivered = deliveryVariant().startsWith('summary-delivered');
+  const variant = deliveryVariant();
+  const delivered = variant.startsWith('summary-delivered');
   return (
     <DeliverySummary
+      lock={
+        variant === 'summary-pass-lock'
+          ? {
+              passName: 'Rebase onto main',
+              passKind: 'Rebase pass',
+              passStatus: 'Implementing',
+              onReturnToPass: () => undefined,
+            }
+          : null
+      }
+      passResult={
+        variant === 'summary-pass-result'
+          ? {
+              childId: 'rebase1234ef5678',
+              name: 'Rebase onto main',
+              outcome: 'completed',
+              warnings: 1,
+              onOpenHistory: () => undefined,
+              onDismiss: () => undefined,
+            }
+          : null
+      }
       snapshot={shown}
       run={RUN}
       preflight={read}

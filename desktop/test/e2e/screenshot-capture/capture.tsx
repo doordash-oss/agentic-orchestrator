@@ -67,6 +67,7 @@ import { currentResult } from '../../../src/renderer/src/features/attention/atte
 import { ChangesScene, FeedbackScene, installFeedbackFixture } from './changes-feedback-scenes';
 import { installOperationsFixture, OperationsScene } from './operations-scenes';
 import { DeliveryScene, installDeliveryFixture } from './delivery-scenes';
+import { installPassesFixture, PassesScene } from './passes-scenes';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -755,6 +756,9 @@ function CaptureApp() {
   if (scene === 'delivery') {
     return <DeliveryScene />;
   }
+  if (scene === 'passes') {
+    return <PassesScene />;
+  }
   return <div>Unknown scene: {scene}</div>;
 }
 
@@ -771,6 +775,7 @@ const mockControls = installMockApi(getScene());
 if (getScene() === 'review-feedback') installFeedbackFixture();
 if (getScene() === 'operations') installOperationsFixture();
 if (getScene() === 'delivery') installDeliveryFixture();
+if (getScene() === 'passes') installPassesFixture();
 
 createRoot(container).render(
   <React.StrictMode>

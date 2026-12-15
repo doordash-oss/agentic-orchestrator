@@ -1867,7 +1867,10 @@ export function FeatureCockpit({
         );
   // A jump to the pass's own request lands on the pass, even when the parent
   // summary was the remembered view; it never falls through to the parent.
-  const routedChildOwner = routedChildItem?.featureId;
+  const routedChildOwner =
+    routedChildItem === undefined || routedChildItem.kind === 'recovery'
+      ? undefined
+      : routedChildItem.featureId;
   useEffect(() => {
     if (routedChildOwner !== undefined && routedChildOwner === activePassId) {
       showPassOwner('pass');

@@ -30,6 +30,7 @@ import { dispatchMediaChange, matchMediaState } from '../test/setup';
 import { ExplainChatProvider } from '../explainChat';
 import { emptyAttentionDrafts } from './AttentionInbox';
 import { FeatureCockpit } from './FeatureCockpit';
+import { recallPassView, rememberPassView, resetPassSessionForTests } from './refactor/passSession';
 import {
   registerFeaturePaletteOpener,
   runFeatureCommand,
@@ -51,6 +52,7 @@ afterEach(() => {
   vi.useRealTimers();
   // Narrow-width tests must never leak their viewport into the next test.
   matchMediaState.narrowCockpit = false;
+  resetPassSessionForTests();
 });
 
 const FEATURE_ID = 'abcd1234ef567890';
@@ -428,6 +430,68 @@ describe('FeatureCockpit snapshot rendering', () => {
     const request = screen.getByRole('region', { name: 'Agent request' });
     expect(within(request).getByText(helpAttention.prompt)).toBeVisible();
     expect(within(request).getByLabelText('Help reply')).toBeVisible();
+  });
+
+  it('lands a routed pass request on the pass even when the parent summary was remembered', async () => {
+    const childId = 'rebase1234ef567890';
+    const parent = featureSnapshot({
+      id: FEATURE_ID,
+      status: 'Published',
+      actions: [],
+      activeChild: {
+        id: childId,
+        name: 'Rebase pass',
+        kind: 'rebase',
+        displayToken: `rebase:${childId}`,
+        displayState: 'Active — Implementing',
+        pipeline: 'medium',
+        status: 'Implementing',
+        relationshipState: 'active',
+        startedAt: '2026-07-30T10:00:00Z',
+        cost: { totalUsd: 0, byPhase: {} },
+        integrationState: 'pending',
+        warnings: [],
+      },
+    });
+    const child = featureSnapshot({
+      id: childId,
+      parentId: FEATURE_ID,
+      name: 'Rebase pass',
+      status: 'Implementing',
+      setupComplete: true,
+      setup: { status: 'done', attempt: 1, tasks: [] },
+      actions: [],
+    });
+    const mock = installAgenticoMock({ feature: parent });
+    mock.api.getFeature.mockImplementation((id: string) =>
+      Promise.resolve(id === childId ? child : parent),
+    );
+    rememberPassView('local', FEATURE_ID, childId, 'parent');
+    const request: AttentionItem = {
+      kind: 'help',
+      id: `${childId}:help-session`,
+      featureId: childId,
+      parentFeatureId: FEATURE_ID,
+      sessionId: 'help-session',
+      waitingSince: '2026-07-15T10:00:00.000Z',
+      prompt: 'The pass needs guidance.',
+    };
+    render(
+      <FeatureCockpit
+        featureId={FEATURE_ID}
+        titleHint="Search revamp"
+        onClose={vi.fn()}
+        onLoadedName={vi.fn()}
+        attentionItems={[request]}
+        refreshAttention={() => Promise.resolve(current([request]))}
+        attentionDrafts={emptyAttentionDrafts()}
+        setAttentionDrafts={vi.fn()}
+        attentionPreviewRequest={{ requestId: 1, attentionId: request.id, attentionKind: 'help' }}
+        active
+      />,
+    );
+    expect(await screen.findByRole('region', { name: 'Rebase pass' })).toBeVisible();
+    expect(recallPassView('local', FEATURE_ID, childId)).toBe('pass');
   });
 
   it('launches the rebase child directly from the Aftercare runway with no modal', async () => {

@@ -1865,6 +1865,14 @@ export function FeatureCockpit({
             item.featureId !== featureId &&
             attentionOwnerFeatureId(item) === featureId,
         );
+  // A jump to the pass's own request lands on the pass, even when the parent
+  // summary was the remembered view; it never falls through to the parent.
+  const routedChildOwner = routedChildItem?.featureId;
+  useEffect(() => {
+    if (routedChildOwner !== undefined && routedChildOwner === activePassId) {
+      showPassOwner('pass');
+    }
+  }, [activePassId, routedChildOwner, showPassOwner]);
   const requestSequence = useRequestSequence(
     featureAttentionItems,
     routedChildItem === undefined ? attentionPreviewRequest : null,

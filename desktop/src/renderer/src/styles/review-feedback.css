@@ -1231,9 +1231,22 @@ limitations under the License.
     margin: 0;
   }
 
-  & b {
+  & summary {
+    min-height: var(--hit-target-min);
     color: var(--text);
+    font-weight: 600;
     overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  & summary:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  &[open] p {
+    max-width: 22rem;
+    margin-inline-start: auto;
   }
 }
 

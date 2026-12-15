@@ -123,7 +123,7 @@ test('refactor pass: session draft, shared-change consent, one manual-start pass
       )
       .toBe('done');
     // Without automatic start the pass stops at Ready for a manual Start.
-    await expect(pass.getByRole('button', { name: 'Start pass' })).toBeVisible({
+    await expect(cockpit.getByRole('button', { name: 'Start pass' })).toBeVisible({
       timeout: 30_000,
     });
     const settled = await page.evaluate((id) => window.agentico.getFeature(id), childId!);

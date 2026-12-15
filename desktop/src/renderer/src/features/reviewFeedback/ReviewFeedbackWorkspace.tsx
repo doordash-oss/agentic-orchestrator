@@ -1014,21 +1014,22 @@ export function ReviewFeedbackWorkspace({
                 onRetry={loadGate}
               />
               <div className="review-feedback-launch">
-                <div className="review-feedback-launch__effects" aria-label="What launching does">
-                  <p>
-                    <b>
-                      {affectedRepos.length === 0
-                        ? 'No repository selected yet'
-                        : `Affects ${affectedRepos.join(', ')}`}
-                    </b>
-                  </p>
+                <details
+                  className="review-feedback-launch__effects"
+                  aria-label="What launching does"
+                >
+                  <summary>
+                    {affectedRepos.length === 0
+                      ? 'No repository selected yet'
+                      : `Affects ${affectedRepos.join(', ')}`}
+                  </summary>
                   <p>
                     The pass uses each comment’s latest text, omits comments deleted before launch
                     and leaves newer comments for a later pass. After integration the server can
                     push to the existing pull requests and reply to and resolve the addressed
                     threads, even when {snapshot.name} publishes manually.
                   </p>
-                </div>
+                </details>
                 <button
                   type="button"
                   className="launcher-modal__primary"

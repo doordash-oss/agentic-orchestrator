@@ -325,11 +325,12 @@ test('aftercare already-up-to-date notice sits above its pass and stays reachabl
   await expect(startRebase).toBeVisible();
   await startRebase.click();
 
-  // The up-to-date outcome is a warning-class canonical surface: it renders
-  // with the status role, not the alert role of a blocking failure.
-  const alert = aftercare.locator('.error-surface');
+  // Already up to date is a quiet result line on the summary, not an error:
+  // no pass was created and nothing needs repair.
+  const alert = aftercare.locator('.delivery-summary__outcome');
   await expect(alert).toBeVisible({ timeout: 10_000 });
-  await expect(alert).toContainText('rebase_already_up_to_date');
+  await expect(alert).toContainText('no pass was created');
+  await expect(aftercare.locator('.error-surface')).toHaveCount(0);
 
   const reviewFeedback = aftercare.getByRole('button', { name: /Address review feedback/ });
   await expect(reviewFeedback).toBeVisible();

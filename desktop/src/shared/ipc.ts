@@ -3029,7 +3029,7 @@ export type RepositoryFileRef = z.output<typeof RepositoryFileRefSchema>;
 const EffortLevelSchema = z.enum(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 export type EffortLevel = z.output<typeof EffortLevelSchema>;
 
-const RepositorySourceExpectationSchema = z.strictObject({
+export const RepositorySourceExpectationSchema = z.strictObject({
   repoKey: z.string().min(1).max(512),
   identity: RepositoryIdentitySchema,
   mode: z.enum(['default', 'current']),
@@ -3037,6 +3037,7 @@ const RepositorySourceExpectationSchema = z.strictObject({
   branch: z.string().min(1).optional(),
   observedSha: z.string().regex(/^[0-9a-f]{40,64}$/),
 });
+export type RepositorySourceExpectation = z.output<typeof RepositorySourceExpectationSchema>;
 
 /** The narrow creation input, validated at both IPC boundaries. */
 export const CreateFeatureInputSchema = z.strictObject({
@@ -3169,6 +3170,22 @@ const CreationDefaultsSchema = z.strictObject({
     effort: z.array(z.strictObject({ phase: z.string(), effort: EffortLevelSchema })),
     /** Server default branch choice: false ⇒ new feature branch. */
     useCurrentBranch: z.boolean(),
+    /**
+     * The workspace checkpoint and publishing values the server applies when
+     * a request names none, with an omitted flag read as off. Absent when the
+     * runtime exposes no checkpoint block; the depth presets stand in then.
+     */
+    checkpoints: z
+      .strictObject({
+        inquiryReview: z.boolean(),
+        researchReview: z.boolean(),
+        designReview: z.boolean(),
+        roadmapReview: z.boolean(),
+        phasePlanReview: z.boolean(),
+        manualPublish: z.boolean(),
+        draftPublish: z.boolean(),
+      })
+      .optional(),
   }),
 });
 
@@ -4021,6 +4038,16 @@ const ClientMessageIdSchema = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
 const SessionServerKeySchema = z.string().min(1).max(200);
 const DraftPathSchema = z.string().min(1).max(4096);
 /** A canonical error kept with a draft (a held failure); bounded as a whole. */
+const SessionCheckpointsSchema = z.strictObject({
+  inquiryReview: z.boolean(),
+  researchReview: z.boolean(),
+  designReview: z.boolean(),
+  roadmapReview: z.boolean(),
+  phasePlanReview: z.boolean(),
+  manualPublish: z.boolean(),
+  draftPublish: z.boolean(),
+});
+
 const SessionDraftErrorSchema = CanonicalErrorSchema.refine(
   (error) => JSON.stringify(error).length <= 16_384,
   { message: 'A handed-off error is too large.' },
@@ -4207,6 +4234,7 @@ export const SessionCreationDraftSchema = boundedEntry(
               .array(z.strictObject({ phase: z.string().max(64), effort: EffortLevelSchema }))
               .max(32),
             useCurrentBranch: z.boolean(),
+            checkpoints: SessionCheckpointsSchema.optional(),
           }),
         }),
       ]),
@@ -4221,15 +4249,9 @@ export const SessionCreationDraftSchema = boundedEntry(
       repoQuery: z.string().max(SESSION_DRAFT_NOTE_MAX),
       useCurrentBranch: z.boolean(),
       pipeline: z.enum(['medium', 'large', 'moonshot']),
-      checkpoints: z.strictObject({
-        inquiryReview: z.boolean(),
-        researchReview: z.boolean(),
-        designReview: z.boolean(),
-        roadmapReview: z.boolean(),
-        phasePlanReview: z.boolean(),
-        manualPublish: z.boolean(),
-        draftPublish: z.boolean(),
-      }),
+      /** Explicit checkpoint changes; an absent key inherits. */
+      checkpointOverrides: SessionCheckpointsSchema.partial(),
+      settingsExpanded: z.boolean(),
       modelChoices: z.partialRecord(SessionPhaseKeySchema, z.string().max(200)),
       effortChoices: z.partialRecord(SessionPhaseKeySchema, EffortLevelSchema),
       riskLevel: z.enum(['low', 'medium', 'high']),
@@ -4290,6 +4312,49 @@ export const SessionCreationDraftSchema = boundedEntry(
           }),
         )
         .max(100),
+      /** The sources the user last reviewed on Confirm. */
+      reviewedSources: z.array(RepositorySourceExpectationSchema).max(32).nullable(),
+      /** Sources that moved since review, shown on their Describe rows. */
+      sourceChanges: z
+        .array(
+          z.strictObject({
+            repoKey: SessionRepositoryKeySchema,
+            before: z.string().max(128),
+            after: z.string().max(128).nullable(),
+          }),
+        )
+        .max(32),
+      /** Inherited values that changed while confirming, shown old and new. */
+      defaultsChanges: z
+        .array(
+          z.strictObject({
+            label: z.string().max(200),
+            before: z.string().max(400),
+            after: z.string().max(400),
+          }),
+        )
+        .max(64),
+      /** A sent creation whose reply has not definitively arrived. */
+      submission: z
+        .strictObject({
+          status: z.literal('uncertain'),
+          submitted: z.strictObject({
+            request: CreateFeatureInputSchema,
+            autoStart: z.boolean(),
+            sentAt: z.string().max(64),
+            serverKey: SessionServerKeySchema.nullable(),
+          }),
+          continuity: z.literal('unknown'),
+          error: SessionDraftErrorSchema,
+          noneMatch: z.literal(false),
+        })
+        .nullable(),
+      creationKeyUsed: z.boolean(),
+      /** Narrow layouts: whether the repository picker is open for editing. */
+      repoEditing: z.boolean(),
+      scrollTop: z.number().nonnegative().max(1_000_000),
+      /** The element id that held focus, restored when it still exists. */
+      focusId: z.string().max(200).nullable(),
     }),
   }),
 );

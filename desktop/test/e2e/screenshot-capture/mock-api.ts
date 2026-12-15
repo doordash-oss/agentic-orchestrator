@@ -1653,7 +1653,16 @@ function makeMockApi(
     onWindowFocusChanged: () => () => undefined,
     getCreationDefaults: () =>
       Promise.resolve({
-        repositories: READY_SNAPSHOT.repositories!.map((r) => ({ ...r, valid: true })),
+        repositories: READY_SNAPSHOT.repositories!.map((r, index) => ({
+          ...r,
+          valid: true,
+          identity: {
+            path: r.path,
+            commonDir: `${r.path}/.git`,
+            device: '16777234',
+            inode: String(4242 + index),
+          },
+        })),
         workspaceRoots: READY_SNAPSHOT.workspaceRoots ?? [],
         defaults: {
           pipeline: 'large',
@@ -1661,6 +1670,15 @@ function makeMockApi(
           models: [],
           effort: [],
           useCurrentBranch: false,
+          checkpoints: {
+            inquiryReview: true,
+            researchReview: false,
+            designReview: true,
+            roadmapReview: true,
+            phasePlanReview: true,
+            manualPublish: true,
+            draftPublish: true,
+          },
         },
       } as CreationDefaults),
     inspectRepositorySources: (request) =>

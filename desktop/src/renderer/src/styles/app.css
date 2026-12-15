@@ -2393,30 +2393,41 @@ body {
 }
 
 /* ─── The creation sheet ──────────────────────────────────────────────────
- * The four-step creation contract inside the generic sheet: wider than a
- * gate sheet (it carries a wizard, not one question), wider still on
- * Contract, where model rows and checkpoint lists need the room. The step
- * rail is the sheet's own top edge — each segment underlines itself, green
- * once behind you and accent while current — so the wizard's position reads
- * off the window's chrome instead of a separate spine inside the body.
+ * Two steps inside the generic sheet: Describe writes while the sources sit
+ * beside the prose, and Confirm reads the whole run as one ledger before the
+ * single committing action. The sheet is wide enough for both columns and
+ * stacks them below 720px of its own width. The step rail sits under the
+ * title — each segment underlines itself, green once behind you and accent
+ * while current — so the position reads off the sheet's own top edge.
  */
 .creation-sheet {
-  width: min(680px, calc(100% - var(--space-6)));
+  width: min(1040px, calc(100% - var(--space-6)));
+  height: min(88vh, 900px);
   max-height: min(88vh, 900px);
 }
 
-.creation-sheet[data-width='wide'] {
-  width: min(780px, calc(100% - var(--space-6)));
-  height: min(88vh, 900px);
+.creation-sheet__head {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5) 0;
+  border-bottom: 2px solid var(--hairline);
+  background: var(--content);
+}
+
+.creation-sheet__title {
+  margin: 0 0 var(--space-3);
+  color: var(--text);
+  font: var(--type-section);
+  white-space: nowrap;
 }
 
 .creation-sheet__rail {
-  flex: none;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  border-bottom: 2px solid var(--hairline);
-  background: var(--content);
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
 }
 
 .creation-sheet__rail-step {
@@ -2426,11 +2437,12 @@ body {
   min-width: 0;
   /* The segment's own underline sits on the rail's rule, not below it. */
   margin-bottom: -2px;
-  padding: var(--space-3) var(--space-4);
+  min-height: var(--hit-target-roomy);
+  padding: var(--space-2) var(--space-3);
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: var(--faint);
+  color: var(--muted);
   font: 13px var(--bench-font-text);
   text-align: left;
   cursor: pointer;
@@ -2460,10 +2472,29 @@ body {
   outline-offset: -2px;
 }
 
-.creation-sheet__rail-check {
+/* The step number is a small ring, filled while current; the label and
+ * aria-current carry the state, never the colour alone. */
+.creation-sheet__rail-number {
   flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: var(--bench-hairline-width) solid currentColor;
+  border-radius: 50%;
+  font: 600 11px/1 var(--bench-font-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.creation-sheet__rail-step[data-state='current'] .creation-sheet__rail-number {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.creation-sheet__rail-step[data-state='done'] .creation-sheet__rail-number {
+  border-color: var(--ok);
   color: var(--ok);
-  font-size: 11px;
 }
 
 .creation-sheet__rail-label {
@@ -2753,34 +2784,417 @@ body {
   gap: var(--space-3);
 }
 
-.creation-sheet__summary {
+/* Describe: the writing column holds the prose measure; the sources column
+ * beside it lists the repositories and their exact starting points. */
+
+.creation-sheet__columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: minmax(0, var(--measure-prose)) minmax(280px, 1fr);
+  align-items: start;
+  gap: var(--space-5);
+}
+
+.creation-sheet__writing,
+.creation-sheet__sources {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
+}
+
+.creation-sheet__subheading {
   margin: 0;
+  color: var(--text);
+  font: var(--type-section);
+}
+
+.creation-sheet[data-layout='narrow'] .creation-sheet__head {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-inline: var(--space-4);
+}
+
+.creation-sheet[data-layout='narrow'] .creation-sheet__title {
+  margin-bottom: 0;
+}
+
+.creation-sheet[data-layout='narrow'] .creation-sheet__rail {
+  flex-basis: 100%;
+  justify-content: flex-start;
+}
+
+/* A narrow footer gives its note a row of its own above the actions. */
+.creation-sheet[data-layout='narrow'] .creation-sheet__footer {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+}
+
+.creation-sheet[data-layout='narrow'] .creation-sheet__footer .sheet__footer-note {
+  order: -1;
+  flex-basis: 100%;
+}
+
+.creation-sheet[data-layout='narrow'] .creation-sheet__footer-trailing .sheet__footer-primary {
+  white-space: nowrap;
+}
+
+.creation-sheet[data-layout='narrow'] .creation-sheet__columns {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.creation-sheet__repo-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
   padding: var(--space-3);
   border: var(--bench-hairline-width) solid var(--hairline);
   border-radius: var(--bench-radius-card);
   background: var(--raised);
 }
 
-.creation-sheet__summary > div {
+.creation-sheet__repo-done {
+  align-self: flex-end;
+}
+
+/* A source that moved since review: an amber rule plus the written note. */
+.creation-sheet__row-changed {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--attention);
+  color: var(--text);
+  font: 12px var(--bench-font-text);
+}
+
+.creation-sheet__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.creation-sheet__link:focus-visible,
+.creation-sheet__disclosure:focus-visible,
+.creation-sheet__fold > summary:focus-visible,
+.creation-sheet__outcome:focus-visible,
+.creation-sheet__changes:focus-visible,
+.creation-sheet__heading:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.creation-sheet__heading:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Confirm: one ledger, label column then value, hairline between rows. */
+
+.creation-sheet__ledger {
+  margin: 0;
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+}
+
+.creation-sheet__ledger-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 11rem) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.creation-sheet__ledger-row + .creation-sheet__ledger-row {
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+}
+
+.creation-sheet__ledger-row[data-changed='true'] {
+  box-shadow: inset 2px 0 0 var(--attention);
+}
+
+.creation-sheet__ledger-row dt {
+  color: var(--muted);
+  font: 12px/1.5 var(--bench-font-text);
+}
+
+.creation-sheet__ledger-row dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font: 13px/1.5 var(--bench-font-text);
+  overflow-wrap: anywhere;
+}
+
+.creation-sheet[data-layout='narrow'] .creation-sheet__ledger-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.creation-sheet__ledger-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.creation-sheet__ledger-list > [data-tone='warning'] {
+  color: var(--attention);
+}
+
+.creation-sheet__ledger-strong {
+  font-weight: 600;
+}
+
+.creation-sheet__ledger-code,
+.creation-sheet__match-id {
+  font: var(--type-code);
+  color: var(--muted);
+}
+
+.creation-sheet__ledger-muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.creation-sheet__ledger-text {
+  max-width: var(--measure-prose);
+}
+
+/* A source's origin comparison and update notes sit under its spec. */
+.creation-sheet__ledger-note {
+  display: block;
+}
+
+.creation-sheet__ledger-note[data-tone='warning'] {
+  color: var(--attention);
+}
+
+.creation-sheet__prose {
+  white-space: pre-wrap;
+}
+
+.creation-sheet__tag {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 6px;
+  border: var(--bench-hairline-width) solid var(--attention);
+  border-radius: 999px;
+  color: var(--attention);
+  font: 600 11px/16px var(--bench-font-text);
+}
+
+.creation-sheet__fold > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.creation-sheet__fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.creation-sheet__fold[open] > summary {
+  display: none;
+}
+
+/* Below the ledger: the follow-up choice, then the run's own settings. */
+
+.creation-sheet__start {
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+}
+
+.creation-sheet__disclosure {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-2);
+  min-height: var(--hit-target);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: none;
+  color: var(--text);
+  font: 600 13px var(--bench-font-text);
+  cursor: pointer;
+}
+
+.creation-sheet__disclosure:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+.creation-sheet__disclosure-mark {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 120ms ease-out;
+}
+
+.creation-sheet__disclosure[aria-expanded='true'] .creation-sheet__disclosure-mark {
+  transform: rotate(45deg);
+}
+
+.creation-sheet__settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+}
+
+.creation-sheet__counter {
+  align-self: flex-end;
+  color: var(--faint);
+  font: 11px var(--bench-font-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Changed defaults and an unknown outcome: amber-ruled panels whose
+ * headings say what happened; colour only reinforces the words. */
+
+.creation-sheet__changes,
+.creation-sheet__outcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-left: 3px solid var(--attention);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+}
+
+.creation-sheet__outcome[data-status='sending'] {
+  border-left-color: var(--accent);
+}
+
+.creation-sheet__changes del {
+  color: var(--muted);
+}
+
+.creation-sheet__changes ins {
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.creation-sheet__outcome-text {
+  margin: 0;
+  max-width: var(--measure-prose);
+  color: var(--text);
+  font: 13px/1.5 var(--bench-font-text);
+}
+
+.creation-sheet__outcome-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.creation-sheet__outcome-facts dt {
+  color: var(--muted);
+  font: 11px var(--bench-font-text);
+}
+
+.creation-sheet__outcome-facts dd {
+  margin: 0;
+  color: var(--text);
+  font: 13px var(--bench-font-text);
+  overflow-wrap: anywhere;
+}
+
+.creation-sheet__matches {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--content);
+}
+
+.creation-sheet__match {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.creation-sheet__match + .creation-sheet__match {
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+}
+
+.creation-sheet__match-body {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-.creation-sheet__summary dt {
-  color: var(--muted);
-  font: 11px var(--bench-font-text);
+.creation-sheet__match-name {
+  color: var(--text);
+  font: 600 13px var(--bench-font-text);
 }
 
-.creation-sheet__summary dd {
-  margin: 0;
-  color: var(--text);
+.creation-sheet__match-meta {
+  color: var(--muted);
   font: 12px var(--bench-font-text);
-  overflow-wrap: anywhere;
+}
+
+.creation-sheet__outcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.creation-sheet__none-match {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--hit-target);
+  color: var(--text);
+  font: 13px var(--bench-font-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .creation-sheet__disclosure-mark {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .creation-sheet__ledger-row[data-changed='true'] {
+    box-shadow: none;
+    outline: 1px solid CanvasText;
+  }
+
+  .creation-sheet__changes,
+  .creation-sheet__outcome,
+  .creation-sheet__row-changed {
+    border-color: CanvasText;
+  }
+
+  .creation-sheet__rail-step[data-state='current'] .creation-sheet__rail-number {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
 }
 
 /* Loading, failure, and the footer's trailing pair --------------------- */
@@ -2839,6 +3253,15 @@ body {
   .creation-sheet__profiles[data-variant='full'] .creation-sheet__profile {
     min-height: 0;
   }
+}
+
+/* A creation's follow-up (setup or start) while the shell dispatches it. */
+.cockpit__follow-up {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--accent);
+  color: var(--muted);
+  font: 13px var(--bench-font-text);
 }
 
 /* ─── The Recovery sheet ──────────────────────────────────────────────────

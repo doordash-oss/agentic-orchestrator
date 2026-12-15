@@ -24,6 +24,7 @@ limitations under the License.
  * separate, explicitly allowlisted operations dispatched through
  * `dispatchAction`.
  */
+import type { z } from 'zod';
 import { isRequestTimeout, redactText, redactedCanonicalError } from '../shared/errors';
 import {
   FeatureActionResponseSchema,
@@ -235,6 +236,9 @@ export class FeatureService {
         effort,
         // The creation contract's server default: a new feature branch.
         useCurrentBranch: false,
+        ...(config.feature_defaults.checkpoints === undefined
+          ? {}
+          : { checkpoints: workspaceCheckpoints(config.feature_defaults.checkpoints) }),
       },
     };
   }
@@ -1312,5 +1316,22 @@ function toSetupView(setup: ServerSetup | undefined): FeatureSetupView | null {
     status: status.data,
     attempt: setup.attempt ?? 0,
     tasks: taskViews,
+  };
+}
+
+/** Workspace checkpoints as the server reads them: an omitted flag is off. */
+function workspaceCheckpoints(
+  checkpoints: NonNullable<
+    z.output<typeof RuntimeConfigResponseSchema>['feature_defaults']['checkpoints']
+  >,
+): NonNullable<CreationDefaults['defaults']['checkpoints']> {
+  return {
+    inquiryReview: checkpoints.inquiry_review ?? false,
+    researchReview: checkpoints.research_review ?? false,
+    designReview: checkpoints.design_review ?? false,
+    roadmapReview: checkpoints.roadmap_review ?? false,
+    phasePlanReview: checkpoints.phase_plan_review ?? false,
+    manualPublish: checkpoints.manual_publish ?? false,
+    draftPublish: checkpoints.draft_publish ?? false,
   };
 }

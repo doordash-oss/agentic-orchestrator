@@ -171,6 +171,33 @@ describe('FeatureService.creationDefaults', () => {
       { phase: 'Implementation', effort: 'max' },
     ]);
   });
+
+  it('carries the workspace checkpoints, treating an omitted flag as off', async () => {
+    const body = runtimeConfigBody();
+    (body.feature_defaults as Record<string, unknown>).checkpoints = {
+      roadmap_review: true,
+      draft_publish: true,
+    };
+    const { service } = makeService(() => ({ status: 200, body }));
+    const defaults = await service.creationDefaults();
+    expect(defaults.defaults.checkpoints).toEqual({
+      inquiryReview: false,
+      researchReview: false,
+      designReview: false,
+      roadmapReview: true,
+      phasePlanReview: false,
+      manualPublish: false,
+      draftPublish: true,
+    });
+  });
+
+  it('leaves checkpoints unavailable when the runtime omits them entirely', async () => {
+    const body = runtimeConfigBody();
+    delete (body.feature_defaults as Record<string, unknown>).checkpoints;
+    const { service } = makeService(() => ({ status: 200, body }));
+    const defaults = await service.creationDefaults();
+    expect(defaults.defaults.checkpoints).toBeUndefined();
+  });
 });
 
 describe('FeatureService.inspectRepositorySources', () => {

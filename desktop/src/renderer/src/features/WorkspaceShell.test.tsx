@@ -547,10 +547,9 @@ describe('WorkspaceShell sidebar', () => {
     await screen.findByRole('form', { name: /create a feature/i });
 
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Search revamp');
-    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
-    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Customize run' }));
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
 
     expect(
@@ -561,6 +560,67 @@ describe('WorkspaceShell sidebar', () => {
         shell: { setActiveFeature: { serverKey: 'default-runtime', featureId: FEATURE_ID } },
       }),
     );
+  });
+
+  it('opens the created feature first, then starts it exactly once from the shell', async () => {
+    const mock = installAgenticoMock();
+    let finishStart: (value: unknown) => void = () => undefined;
+    mock.api.dispatchFeatureAction.mockImplementationOnce(
+      () => new Promise((resolve) => (finishStart = resolve)),
+    );
+    render(<WorkspaceShell />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'New feature' }));
+    await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
+    await user.type(screen.getByLabelText('Name'), 'Search revamp');
+    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Create and start' }));
+
+    const cockpit = await screen.findByRole('region', { name: 'Feature Search revamp' });
+    expect(
+      await within(cockpit).findByText('Starting the new feature: setup, then the first phase…'),
+    ).toBeInTheDocument();
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
+      featureId: FEATURE_ID,
+      action: 'start',
+    });
+    expect(mock.api.dispatchFeatureSetup).not.toHaveBeenCalled();
+
+    await act(async () =>
+      finishStart({ featureId: FEATURE_ID, action: 'start', result: 'started' }),
+    );
+    await waitFor(() =>
+      expect(
+        within(cockpit).queryByText('Starting the new feature: setup, then the first phase…'),
+      ).toBeNull(),
+    );
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a created feature open and explains a failed setup follow-up there', async () => {
+    const mock = installAgenticoMock();
+    mock.api.dispatchFeatureSetup.mockRejectedValueOnce(
+      new Error(
+        JSON.stringify({ code: 'E_GATEWAY', message: 'The server could not reach setup.' }),
+      ),
+    );
+    render(<WorkspaceShell />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'New feature' }));
+    await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
+    await user.type(screen.getByLabelText('Name'), 'Search revamp');
+    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('checkbox', { name: /Start immediately/ }));
+    await user.click(screen.getByRole('button', { name: 'Create feature' }));
+
+    const cockpit = await screen.findByRole('region', { name: 'Feature Search revamp' });
+    expect(
+      await within(cockpit).findByText(/The feature was created, but setup failed to start/),
+    ).toBeInTheDocument();
+    expect(mock.api.dispatchFeatureSetup).toHaveBeenCalledTimes(1);
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+    expect(screen.queryByRole('form', { name: /create a feature/i })).toBeNull();
   });
 
   it('offers New feature on the Supervisor page and on every feature page, opening the sheet from both', async () => {
@@ -598,7 +658,6 @@ describe('WorkspaceShell sidebar', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
     await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsaved feature');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await user.click(await screen.findByRole('button', { name: 'Discard draft' }));
@@ -618,7 +677,6 @@ describe('WorkspaceShell sidebar', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
     await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsaved feature');
 
     // The sheet is a blocking modal: a sidebar row, ⌘2 and a routed
@@ -680,7 +738,6 @@ describe('WorkspaceShell sidebar', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
     await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsaved feature');
 
     // A menu route (⌘⇧A here) is dispatched by App.tsx as a routeRequest; it

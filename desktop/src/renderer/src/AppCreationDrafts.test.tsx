@@ -97,7 +97,6 @@ async function openSheet(user: ReturnType<typeof userEvent.setup>) {
 async function fillDraftBasics(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
   await user.click(screen.getByRole('radio', { name: 'Current branches' }));
-  await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
   await user.type(screen.getByLabelText('Name'), name);
 }
 
@@ -119,7 +118,6 @@ describe('creation drafts across readiness flips (App-level)', () => {
     emitConnection(mock, readyConnection('server-a'));
     const sheet = await screen.findByRole('form', { name: /create a feature/i });
     expect(within(sheet).getByLabelText('Name')).toHaveValue('Alpha draft');
-    await user.click(within(sheet).getByRole('button', { name: 'Back' }));
     expect(within(sheet).getByRole('checkbox', { name: /repo-a/ })).toBeChecked();
     expect(within(sheet).getByRole('radio', { name: 'Current branches' })).toBeChecked();
   });
@@ -169,7 +167,7 @@ describe('creation drafts across readiness flips (App-level)', () => {
     // The next draft on the same server starts completely fresh.
     await openSheet(user);
     const sheet = screen.getByRole('form', { name: /create a feature/i });
-    expect(within(sheet).getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
+    expect(within(sheet).getByRole('heading', { name: 'Describe the work' })).toBeVisible();
     expect(within(sheet).queryByRole('checkbox', { name: /repo-a/ })).not.toBeChecked();
   });
 
@@ -179,8 +177,8 @@ describe('creation drafts across readiness flips (App-level)', () => {
     const user = userEvent.setup();
     await openSheet(user);
     await fillDraftBasics(user, 'Alpha draft');
-    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
-    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Customize run' }));
     const sheet = screen.getByRole('form', { name: /create a feature/i });
 
     // The creation reply is lost: the request reaches the server, the
@@ -189,17 +187,34 @@ describe('creation drafts across readiness flips (App-level)', () => {
       () => new Promise<{ featureId: string }>(() => {}),
     );
     // Scoped to the sheet, so no other control matching /Create/ can win.
-    await user.click(within(sheet).getByRole('button', { name: /Create/ }));
+    await user.click(within(sheet).getByRole('button', { name: 'Create and start' }));
     await waitFor(() => expect(mock.api.createFeature).toHaveBeenCalled());
     emitConnection(mock, offlineConnection());
     emitConnection(mock, readyConnection('server-a'));
 
-    // The restored draft retries with the same idempotency key, so the
-    // server returns its original creation instead of a duplicate.
+    // The restored draft keeps the sent request read-only and never resends
+    // it by itself. Server continuity is unknown after the drop, so the
+    // user rules out recent matches before an explicit identical retry
+    // with the same idempotency key.
     mock.api.createFeature.mockResolvedValue({ featureId: 'feature0123456789ab' });
     const restored = await screen.findByRole('form', { name: /create a feature/i });
-    await user.click(within(restored).getByRole('button', { name: /Create/ }));
+    expect(
+      within(restored).getByRole('heading', { name: 'Creation result unknown' }),
+    ).toBeVisible();
+    expect(within(restored).queryByRole('button', { name: /^Create/ })).toBeNull();
+    const retry = within(restored).getByRole('button', { name: 'Retry creation' });
+    expect(retry).toBeDisabled();
+    await user.click(
+      await within(restored).findByRole('checkbox', {
+        name: 'None of these is the feature I submitted',
+      }),
+    );
+    expect(mock.api.createFeature).toHaveBeenCalledTimes(1);
+    await user.click(retry);
     await waitFor(() => expect(mock.api.createFeature).toHaveBeenCalledTimes(2));
+    expect(mock.api.createFeature.mock.calls[1]?.[0]).toEqual(
+      mock.api.createFeature.mock.calls[0]?.[0],
+    );
     const first = mock.api.createFeature.mock.calls[0]?.[0] as { idempotencyKey: string };
     const second = mock.api.createFeature.mock.calls[1]?.[0] as { idempotencyKey: string };
     expect(second.idempotencyKey).toBe(first.idempotencyKey);
@@ -227,7 +242,7 @@ describe('creation drafts across readiness flips (App-level)', () => {
     expect(screen.queryByRole('form', { name: /create a feature/i })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'New feature' }));
     const sheet = await screen.findByRole('form', { name: /create a feature/i });
-    expect(within(sheet).getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
+    expect(within(sheet).getByRole('heading', { name: 'Describe the work' })).toBeVisible();
   });
 });
 
@@ -264,7 +279,6 @@ describe('creation drafts across a window reload (App-level)', () => {
     const reloaded = await draftThenReload('server-a');
     const sheet = await screen.findByRole('form', { name: /create a feature/i });
     expect(within(sheet).getByLabelText('Name')).toHaveValue('Alpha draft');
-    await userEvent.setup().click(within(sheet).getByRole('button', { name: 'Back' }));
     expect(await within(sheet).findByRole('checkbox', { name: /repo-a/ })).toBeChecked();
     expect(within(sheet).getByRole('radio', { name: 'Current branches' })).toBeChecked();
     // The catalog is re-read, not trusted from the handoff; nothing replays.

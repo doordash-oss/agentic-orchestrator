@@ -123,7 +123,7 @@ describe('the picker create view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
 
     // Draft values that must survive the creation and adoption.
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
@@ -171,7 +171,7 @@ describe('the picker create view', () => {
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     await emitReadyLocal(mock);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
 
     const dialog = await openCreateView(user);
     expect(within(dialog).getByText(/No clone-eligible workspace root yet/)).toBeVisible();
@@ -202,7 +202,7 @@ describe('the picker create view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
 
     const dialog = await openCreateView(user);
@@ -231,7 +231,7 @@ describe('the picker create view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCreateView(user);
 
     mock.api.createRepository.mockResolvedValue(
@@ -259,7 +259,7 @@ describe('the picker create view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     const createButton = screen.getByRole('button', { name: /create a repository/i });
 
@@ -286,7 +286,7 @@ describe('the picker create view', () => {
     const onClosed = vi.fn();
     render(<SheetHarness onClosed={onClosed} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCreateView(user);
 
     let release: (() => void) | undefined;
@@ -336,7 +336,7 @@ describe('the picker create view', () => {
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     await emitReadyLocal(mock, 'alpha');
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCreateView(user);
 
     let release: (() => void) | undefined;

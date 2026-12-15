@@ -140,7 +140,7 @@ describe('the picker clone view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
 
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     await user.click(screen.getByRole('radio', { name: 'Current branches' }));
@@ -193,7 +193,7 @@ describe('the picker clone view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCloneView(user);
     await submitClone(user, mock);
 
@@ -223,7 +223,7 @@ describe('the picker clone view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCloneView(user);
     await submitClone(user, mock);
 
@@ -257,7 +257,7 @@ describe('the picker clone view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await user.click(screen.getByRole('checkbox', { name: /^widget\b/ }));
     await openCloneView(user);
     await submitClone(user, mock);
@@ -292,7 +292,7 @@ describe('the picker clone view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     await openCloneView(user);
     await submitClone(user, mock);
@@ -327,7 +327,7 @@ describe('the picker clone view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     const dialog = await openCloneView(user);
 
@@ -352,7 +352,7 @@ describe('the picker clone view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCloneView(user);
     await submitClone(user, mock);
 
@@ -403,7 +403,7 @@ describe('the picker clone view', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCloneView(user);
 
     // The start reply is lost: the association keeps only its key.
@@ -466,16 +466,16 @@ describe('background completion reconciles into only the owning draft', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCloneView(user);
     await submitClone(user, mock);
     await user.click(screen.getByRole('button', { name: 'Close' }));
 
     // The draft moves on to later steps while the clone runs in background.
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Background clone');
-    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Customize run' }));
 
     emitCloneCompletion(
       mock,
@@ -484,12 +484,11 @@ describe('background completion reconciles into only the owning draft', () => {
     );
 
     await waitFor(() =>
-      expect(screen.queryByRole('heading', { name: 'Set the depth' })).toBeVisible(),
+      expect(screen.queryByRole('heading', { name: 'Confirm the run' })).toBeVisible(),
     );
-    expect(screen.queryByRole('heading', { name: 'Choose repositories' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Describe the work' })).toBeNull();
 
     // Returning to the picker lands focus on the adopted row.
-    await user.click(screen.getByRole('button', { name: 'Back' }));
     await user.click(screen.getByRole('button', { name: 'Back' }));
     const widgetCheckbox = await screen.findByRole('checkbox', { name: /^widget\b/ });
     await waitFor(() => expect(widgetCheckbox).toBeChecked());
@@ -506,7 +505,7 @@ describe('background completion reconciles into only the owning draft', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCloneView(user);
     await submitClone(user, mock);
     await user.click(screen.getByRole('button', { name: 'Close' }));
@@ -538,7 +537,7 @@ describe('background completion reconciles into only the owning draft', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCloneView(user);
     await submitClone(user, mock);
     await user.click(screen.getByRole('button', { name: 'Close' }));
@@ -564,7 +563,7 @@ describe('background completion reconciles into only the owning draft', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await openCloneView(user);
 
     // The start reply is lost and the first list refresh fails: the

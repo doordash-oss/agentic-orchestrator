@@ -153,16 +153,18 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
 
     // Draft values that must survive the initialization adoption.
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     await user.click(screen.getByRole('radio', { name: 'Current branches' }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
-    await user.type(screen.getByLabelText('Name'), 'Preserved initialization draft');
-    await user.type(screen.getByLabelText('Description'), 'Keep this text through adoption.');
-    await user.click(screen.getByRole('button', { name: 'Repositories' }));
+    // Pasted, not typed: Describe renders the picker beside the writing
+    // column, and this test is about adoption, not keystrokes.
+    await user.click(screen.getByLabelText('Name'));
+    await user.paste('Preserved initialization draft');
+    await user.click(screen.getByLabelText('Description'));
+    await user.paste('Keep this text through adoption.');
     await user.type(screen.getByRole('searchbox', { name: 'Search repositories' }), 'zzz');
 
     await openCloneView(user);
@@ -195,10 +197,8 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     expect(screen.getByRole('checkbox', { name: /repo-a/ })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'Current branches' })).toBeChecked();
     expect(screen.getByRole('searchbox', { name: 'Search repositories' })).toHaveValue('');
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Preserved initialization draft');
     expect(screen.getByLabelText('Description')).toHaveValue('Keep this text through adoption.');
-    await user.click(screen.getByRole('button', { name: 'Repositories' }));
 
     // Repeated invalidations — including the historical clone record that
     // still reports its publication as unborn — never re-select.
@@ -228,7 +228,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
     await openCloneView(user);
     await cloneUnborn(user, mock, widget, repo('repo-a', repoA));
@@ -257,7 +257,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     await openCloneView(user);
@@ -327,7 +327,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
 
     const row = screen.getByRole('checkbox', { name: /^widget\b/ }).closest('li') as HTMLElement;
@@ -358,7 +358,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
 
     const row = screen
@@ -386,7 +386,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
 
     let release!: (value: unknown) => void;
@@ -427,7 +427,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
     await openCloneView(user);
     await cloneUnborn(user, mock, widget, repo('repo-a', repoA));
@@ -472,7 +472,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
     await openCloneView(user);
     await cloneUnborn(user, mock, widget, repo('repo-a', repoA));
@@ -504,7 +504,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
 
     const row = screen.getByRole('checkbox', { name: /^widget\b/ }).closest('li') as HTMLElement;
@@ -531,7 +531,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
 
     let release!: (value: ReturnType<typeof widgetInitializeResult>) => void;
@@ -563,7 +563,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
 
     const row = screen.getByRole('checkbox', { name: /^widget\b/ }).closest('li') as HTMLElement;
@@ -595,7 +595,7 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     });
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: 'Next: Describe' });
+    await screen.findByRole('button', { name: 'Next: Confirm' });
     await emitReadyLocal(mock);
 
     const unborn = screen.getByRole('checkbox', { name: /^widget\b/ });

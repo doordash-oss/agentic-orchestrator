@@ -33,9 +33,15 @@ export function useModalDismiss(
   // would otherwise capture the modal's own first control as the element to
   // restore, and a real close would then hand focus to a detached node.
   const openerRef = useRef<HTMLElement | null>(null);
+  // Bumped by every activation, so a cleanup's deferred restore knows when
+  // the modal came back (StrictMode's rehearsal remount) and leaves the
+  // focus the live modal set.
+  const generationRef = useRef(0);
 
   useEffect(() => {
     if (!active) return;
+    generationRef.current += 1;
+    const generation = generationRef.current;
     // A sheet takes over: no popover stays open beneath it.
     closeTransientPopover();
     const node = ref.current;
@@ -92,6 +98,7 @@ export function useModalDismiss(
       // focuses the adopted repository row) owns focus, and an unconditional
       // deferred restore would steal it back after that owner has settled.
       requestAnimationFrame(() => {
+        if (generationRef.current !== generation) return;
         const focused = document.activeElement;
         const abandoned =
           focused === null || focused === document.body || node?.contains(focused) === true;

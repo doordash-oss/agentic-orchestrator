@@ -69,7 +69,7 @@ export interface CreateFeatureOptions {
   description?: string;
   repoPatterns: RegExp[];
   waitForReady?: boolean;
-  /** Runs on the opened Repositories step, before any repository is selected. */
+  /** Runs on the opened Describe step, before any repository is selected. */
   beforeRepoSelect?(): void | Promise<void>;
   beforeSubmit?(): void | Promise<void>;
 }
@@ -92,11 +92,10 @@ export async function createFeatureViaForm(
   for (const repoPattern of repoPatterns) {
     await handle.page.getByRole('checkbox', { name: repoPattern }).check();
   }
-  await handle.page.getByRole('button', { name: 'Next: Describe' }).click();
   await handle.page.locator('#feature-name').fill(name);
   if (description !== '') await handle.page.locator('#feature-description').fill(description);
-  await handle.page.getByRole('button', { name: 'Next: Depth' }).click();
-  await handle.page.getByRole('button', { name: 'Next: Contract' }).click();
+  await handle.page.getByRole('button', { name: 'Next: Confirm' }).click();
+  await expect(handle.page.getByRole('heading', { name: 'Confirm the run' })).toBeVisible();
   // Journeys own lifecycle explicitly: opt out of the default auto-start so
   // the cockpit lands in the deterministic pre-start state.
   await handle.page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
@@ -107,7 +106,7 @@ export async function createFeatureViaForm(
   // detach, so bound the dispatch and use the authoritative cockpit as the
   // success condition.
   await handle.page
-    .getByRole('button', { name: 'Create', exact: true })
+    .getByRole('button', { name: 'Create feature', exact: true })
     .click({ timeout: 2_000 })
     .catch(() => undefined);
   await expect(cockpit).toBeVisible({ timeout: 30_000 });

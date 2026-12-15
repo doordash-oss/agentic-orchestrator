@@ -216,7 +216,6 @@ test('a notification click lands on its exact request, Back restores the draft, 
     const sheet = page.getByRole('dialog', { name: 'New feature' });
     await expect(sheet).toBeVisible();
     await sheet.getByRole('checkbox', { name: /landing-lab/ }).check();
-    await sheet.getByRole('button', { name: 'Next: Describe' }).click();
     const name = page.locator('#feature-name');
     await name.click();
     await page.keyboard.type('Half-typed feature');

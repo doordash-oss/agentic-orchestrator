@@ -126,6 +126,7 @@ import {
   type FeatureRefreshScheduler,
 } from './featureRefreshScheduler';
 import { registerFeatureCommandExecutor } from './featureCommands';
+import type { CreationFollowUpState } from './creationSubmission';
 import type { FeatureCommandId } from '../../../shared/commands';
 import { defined } from '../../../shared/defined';
 import {
@@ -152,6 +153,10 @@ interface FeatureCockpitProps {
   serverKey?: string;
   /** Immediate, non-durable warnings returned by this feature's creation. */
   creationWarnings?: readonly CanonicalError[];
+  /** The setup or start its creation asked for, while pending or failed. */
+  creationFollowUp?: CreationFollowUpState;
+  /** A later accepted lifecycle action supersedes a failed follow-up. */
+  onCreationFollowUpSettled?(): void;
   /** Whether this cockpit is the active workspace panel. */
   active?: boolean;
   /** Local presentation hint shown until the authoritative name loads. */
@@ -942,6 +947,8 @@ export function FeatureCockpit({
   featureId,
   serverKey = 'local',
   creationWarnings = [],
+  creationFollowUp,
+  onCreationFollowUpSettled,
   titleHint,
   onClose,
   onDeleted,
@@ -966,7 +973,12 @@ export function FeatureCockpit({
   const [streamStale, setStreamStale] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const stale = streamStale || refreshFailed;
-  const [busy, setBusy] = useState(false);
+  const [busyState, setBusy] = useState(false);
+  // A creation follow-up in flight blocks every duplicate lifecycle action.
+  const followUpPending = creationFollowUp?.state === 'pending';
+  const busy = busyState || followUpPending;
+  const followUpPendingRef = useRef(followUpPending);
+  followUpPendingRef.current = followUpPending;
   const [announcement, setAnnouncement] = useState('');
   const [actionError, setActionError] = useState<{
     action:
@@ -1472,7 +1484,7 @@ export function FeatureCockpit({
   );
 
   const retrySetup = useCallback(() => {
-    if (actionInFlightRef.current) {
+    if (actionInFlightRef.current || followUpPendingRef.current) {
       return;
     }
     actionInFlightRef.current = true;
@@ -1483,6 +1495,7 @@ export function FeatureCockpit({
       .dispatchFeatureSetup(featureId)
       .then(() => {
         setAnnouncement('Setup dispatched. Progress updates below.');
+        onCreationFollowUpSettled?.();
         return refreshFeature({ silent: true });
       })
       .catch((err: unknown) => {
@@ -1506,7 +1519,7 @@ export function FeatureCockpit({
       acceptedAnnouncement: string,
       errorLabel: 'Start' | 'Resume' | 'Retry' | 'Restart' | 'Cancel auto-resume',
     ) => {
-      if (actionInFlightRef.current) return;
+      if (actionInFlightRef.current || followUpPendingRef.current) return;
       actionInFlightRef.current = true;
       setBusy(true);
       setActionError(null);
@@ -1515,6 +1528,7 @@ export function FeatureCockpit({
         .dispatchFeatureAction(request)
         .then(() => {
           setAnnouncement(acceptedAnnouncement);
+          onCreationFollowUpSettled?.();
           return refreshFeature({ silent: true });
         })
         .catch((err: unknown) => {
@@ -1529,6 +1543,14 @@ export function FeatureCockpit({
     },
     [refreshFeature],
   );
+
+  // A settled creation follow-up changes the feature server-side: read it
+  // again so only the applicable next action shows.
+  const followUpWasPending = useRef(followUpPending);
+  useEffect(() => {
+    if (followUpWasPending.current && !followUpPending) void refreshFeature({ silent: true });
+    followUpWasPending.current = followUpPending;
+  }, [followUpPending, refreshFeature]);
 
   const start = useCallback(
     () =>
@@ -1601,7 +1623,7 @@ export function FeatureCockpit({
   }, []);
 
   const confirmDelete = useCallback(() => {
-    if (actionInFlightRef.current) return;
+    if (actionInFlightRef.current || followUpPendingRef.current) return;
     actionInFlightRef.current = true;
     setBusy(true);
     setActionError(null);
@@ -1861,7 +1883,7 @@ export function FeatureCockpit({
   };
 
   const confirmStop = () => {
-    if (actionInFlightRef.current) return;
+    if (actionInFlightRef.current || followUpPendingRef.current) return;
     actionInFlightRef.current = true;
     setBusy(true);
     setActionError(null);
@@ -3082,6 +3104,25 @@ export function FeatureCockpit({
                       variant="compact"
                     />
                   ))}
+
+                  {creationFollowUp?.state === 'pending' ? (
+                    <p className="cockpit__follow-up" role="status">
+                      {creationFollowUp.action === 'start'
+                        ? 'Starting the new feature: setup, then the first phase…'
+                        : 'Running setup for the new feature…'}
+                    </p>
+                  ) : creationFollowUp?.state === 'failed' ? (
+                    <ErrorSurface
+                      error={creationFollowUp.error}
+                      variant="compact"
+                      caption={
+                        creationFollowUp.action === 'start'
+                          ? 'The feature was created, but starting it failed'
+                          : 'The feature was created, but setup failed to start'
+                      }
+                      explain={{ featureName: snapshot.name }}
+                    />
+                  ) : null}
 
                   {creationWarnings.map((warning, index) => (
                     <ErrorSurface

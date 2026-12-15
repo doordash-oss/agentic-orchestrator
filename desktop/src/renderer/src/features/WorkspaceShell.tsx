@@ -85,7 +85,8 @@ import { parseIpcError } from '../wizard/ipcError';
 import { ErrorSurface } from '../components/ErrorSurface';
 import { isEditingShortcutTarget } from '../components/CommandPalette';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
-import { CreateFeatureForm } from './CreateFeatureForm';
+import { CreateFeatureForm, type CreatedFeature } from './CreateFeatureForm';
+import type { CreationFollowUpState } from './creationSubmission';
 import { useCreationDrafts, useCreationDraftEntry } from './creationDrafts';
 import { FeatureCockpit } from './FeatureCockpit';
 import { CloseIcon, NewConversationIcon } from '../components/icons';
@@ -510,6 +511,14 @@ export function WorkspaceShell({
   const [creationWarnings, setCreationWarnings] = useState<
     Record<string, readonly CanonicalError[]>
   >({});
+  // The setup or start a confirmed creation asked for, per server and
+  // feature: pending while dispatched, failed with its error until the
+  // feature's own recovery action supersedes it.
+  const [creationFollowUps, setCreationFollowUps] = useState<Record<string, CreationFollowUpState>>(
+    {},
+  );
+  // Exactly once per created feature, whichever entry point created it.
+  const dispatchedFollowUpsRef = useRef(new Set<string>());
   // Bumped by each deliberate navigation, so the list reveals the selection
   // then and never for a background update.
   const [revealToken, setRevealToken] = useState(0);
@@ -787,6 +796,48 @@ export function WorkspaceShell({
     (featureId: string) => visit({ kind: 'feature', featureId }),
     [visit],
   );
+
+  /** Dispatches a creation's chosen follow-up once, after its feature opened. */
+  const runCreationFollowUp = useCallback(
+    (serverKey: string, featureId: string, action: CreatedFeature['followUp']) => {
+      const key = `${serverKey}\u0000${featureId}`;
+      if (dispatchedFollowUpsRef.current.has(key)) return;
+      dispatchedFollowUpsRef.current.add(key);
+      setCreationFollowUps((current) => ({ ...current, [key]: { action, state: 'pending' } }));
+      const request =
+        action === 'start'
+          ? window.agentico.dispatchFeatureAction({ featureId, action: 'start' })
+          : window.agentico.dispatchFeatureSetup(featureId);
+      request.then(
+        () => {
+          setCreationFollowUps((current) => {
+            const next = { ...current };
+            delete next[key];
+            return next;
+          });
+        },
+        (err: unknown) => {
+          // The feature exists; only the follow-up failed. The cockpit
+          // refreshes the feature when the follow-up settles, so its own
+          // recovery action comes from the server's catalogue.
+          setCreationFollowUps((current) => ({
+            ...current,
+            [key]: { action, state: 'failed', error: parseIpcError(err) },
+          }));
+        },
+      );
+    },
+    [],
+  );
+  const clearCreationFollowUp = useCallback((serverKey: string, featureId: string) => {
+    const key = `${serverKey}\u0000${featureId}`;
+    setCreationFollowUps((current) => {
+      if (current[key]?.state !== 'failed') return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }, []);
 
   /** Mirrors the store's current destination into the shell state, without pushing. */
   const reflectCurrent = useCallback(() => {
@@ -1808,6 +1859,8 @@ export function WorkspaceShell({
               active
               featureId={selection.featureId}
               creationWarnings={creationWarnings[selection.featureId] ?? []}
+              creationFollowUp={creationFollowUps[`${scopeKey}\u0000${selection.featureId}`]}
+              onCreationFollowUpSettled={() => clearCreationFollowUp(scopeKey, selection.featureId)}
               titleHint={featureLabel(selection.featureId)}
               onClose={selectSupervisor}
               onDeleted={handleFeatureDeleted}
@@ -1865,12 +1918,20 @@ export function WorkspaceShell({
           onDraftDetach={(state) => creationDrafts.persist(scopeKey, state)}
           onDraftChange={(state) => creationDrafts.noteLive(scopeKey, state)}
           onClose={closeCreation}
-          onCreated={({ featureId, warnings }) => {
-            // A successful creation retires the draft only after the
-            // existing success handling completes.
+          onCreated={({ featureId, warnings, followUp }) => {
+            // The confirmed ID is success: open it at once, retire the draft,
+            // then run the chosen follow-up without waiting on it here.
             if (warnings !== undefined && warnings.length > 0) {
               setCreationWarnings((current) => ({ ...current, [featureId]: warnings }));
             }
+            loadList();
+            selectFeature(featureId);
+            closeCreation();
+            runCreationFollowUp(scopeKey, featureId, followUp);
+          }}
+          onOpenExisting={(featureId) => {
+            // A feature the user recognized as their lost creation opens as
+            // it is: nothing is created, set up or started for it.
             loadList();
             selectFeature(featureId);
             closeCreation();

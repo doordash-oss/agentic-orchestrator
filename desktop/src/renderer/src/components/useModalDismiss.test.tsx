@@ -94,6 +94,8 @@ it('restores the opener under StrictMode, whose effect rehearsal focuses the mod
   // Let the rehearsal cleanup's deferred restore settle before the real close.
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  // The rehearsal's restore never pulls focus out of the still-open modal.
+  expect(cancel).toHaveFocus();
 
   // A mouse click lands focus on Cancel before the modal unmounts.
   cancel.focus();

@@ -109,12 +109,10 @@ test('partial readiness: banner, setup sheet, Setup… command and not_ready cre
     const form = page.getByRole('form', { name: 'Create a feature' });
     await expect(form).toBeVisible();
     await page.getByRole('checkbox', { name: /setup-lab/ }).check();
-    await page.getByRole('button', { name: 'Next: Describe' }).click();
     await page.locator('#feature-name').fill('Premature feature');
-    await page.getByRole('button', { name: 'Next: Depth' }).click();
-    await page.getByRole('button', { name: 'Next: Contract' }).click();
+    await page.getByRole('button', { name: 'Next: Confirm' }).click();
     await page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
-    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('button', { name: 'Create feature', exact: true }).click();
     await expect(form).toContainText('Runtime not ready', { timeout: 30_000 });
     await expect(form).toBeVisible();
     await evidenceShot(handle, 'setup-partial-not-ready');

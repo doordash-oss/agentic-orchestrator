@@ -36,6 +36,7 @@ import {
   type CreationDefaults,
   type RepositoryFileRef,
   type RepositoryIdentity,
+  type RepositorySourceExpectation,
   type SessionCreationDraft,
   type WorkspaceRootState,
 } from '../../../shared/ipc';
@@ -44,7 +45,9 @@ import {
   UPLOAD_INTERRUPTED_BY_RELOAD,
   type ComposerUploadItem,
 } from './stagedItems';
-import { checkpointsForPipeline, type CheckpointState, type Pipeline } from './runContract';
+import type { Pipeline } from './runContract';
+import type { CheckpointOverrides, InheritedChange } from './creationContract';
+import { retainableSubmission, type SubmissionRecord } from './creationSubmission';
 import type { RepoSelection } from './repoSelections';
 import type { SourceUpdateUncertainty } from './sourceUpdates';
 import type { EffortLevel } from '../../../shared/ipc';
@@ -70,7 +73,10 @@ export interface CreationDraftState {
   repoQuery: string;
   useCurrentBranch: boolean;
   pipeline: Pipeline;
-  checkpoints: CheckpointState;
+  /** Explicit checkpoint changes over the inherited values. */
+  checkpointOverrides: CheckpointOverrides;
+  /** Whether Confirm's run settings are expanded. */
+  settingsExpanded: boolean;
   modelChoices: Partial<Record<PhaseKey, string>>;
   effortChoices: Partial<Record<PhaseKey, EffortLevel>>;
   riskLevel: 'low' | 'medium' | 'high';
@@ -125,6 +131,25 @@ export interface CreationDraftState {
    * reconciliation on this server, and retire with the draft.
    */
   sourceUpdateUncertainty: readonly SourceUpdateUncertainty[];
+  /** The sources the user last reviewed on Confirm, for detecting moves. */
+  reviewedSources: readonly RepositorySourceExpectation[] | null;
+  /** Sources that moved since review; their Describe rows show both commits. */
+  sourceChanges: ReadonlyArray<{ repoKey: string; before: string; after: string | null }>;
+  /** Inherited values that changed while confirming, shown old and new. */
+  defaultsChanges: readonly InheritedChange[];
+  /** The sent creation, from first activation to a definite outcome. */
+  submission: SubmissionRecord | null;
+  /**
+   * True once a send with this draft's key had an unknown outcome: the
+   * server may hold the key, so a key conflict means existing work.
+   */
+  creationKeyUsed: boolean;
+  /** Narrow layouts: whether the repository picker is open for editing. */
+  repoEditing: boolean;
+  /** The sheet body's scroll offset. */
+  scrollTop: number;
+  /** The id of the element that held focus, restored when it still exists. */
+  focusId: string | null;
 }
 
 /**
@@ -221,6 +246,9 @@ export function retainableDraft(state: CreationDraftState): CreationDraftState {
         : state.pendingInitialize.identity === null
           ? null
           : { ...state.pendingInitialize },
+    // A send in flight is lost with its sheet; the record stays read-only
+    // until the user settles it, and continuity is never assumed after.
+    submission: retainableSubmission(state.submission),
   };
 }
 
@@ -236,7 +264,8 @@ export function freshCreationDraft(): CreationDraftState {
     repoQuery: '',
     useCurrentBranch: false,
     pipeline: 'medium',
-    checkpoints: checkpointsForPipeline('medium'),
+    checkpointOverrides: {},
+    settingsExpanded: false,
     modelChoices: {},
     effortChoices: {},
     riskLevel: 'medium',
@@ -267,6 +296,14 @@ export function freshCreationDraft(): CreationDraftState {
     pendingCreate: null,
     pendingInitialize: null,
     sourceUpdateUncertainty: [],
+    reviewedSources: null,
+    sourceChanges: [],
+    defaultsChanges: [],
+    submission: null,
+    creationKeyUsed: false,
+    repoEditing: false,
+    scrollTop: 0,
+    focusId: null,
   };
 }
 

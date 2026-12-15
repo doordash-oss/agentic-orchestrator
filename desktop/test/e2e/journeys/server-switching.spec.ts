@@ -397,7 +397,6 @@ test("two-server switching: A→B→A restores each server's truth and selection
     await expect(
       alphaSheet.getByRole('checkbox', { name: /switch-lab.*Source: main/ }),
     ).toBeChecked();
-    await alphaSheet.getByRole('button', { name: 'Next: Describe' }).click();
     await alphaSheet.getByLabel('Name').fill('Alpha retained draft');
 
     // Alpha dies: the ready tree — and with it the sheet — unmounts, and
@@ -437,9 +436,8 @@ test("two-server switching: A→B→A restores each server's truth and selection
     );
     const restoredSheet = handle.page.getByRole('dialog', { name: 'New feature' });
     await expect(restoredSheet).toBeVisible({ timeout: 60_000 });
-    await expect(restoredSheet.getByRole('heading', { name: 'Define the work' })).toBeVisible();
+    await expect(restoredSheet.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
     await expect(restoredSheet.getByLabel('Name')).toHaveValue('Alpha retained draft');
-    await restoredSheet.getByRole('button', { name: 'Back' }).click();
     await expect(restoredSheet.getByRole('checkbox', { name: /switch-lab/ })).toBeChecked();
     await expect(restoredSheet.getByRole('radio', { name: 'Current branches' })).toBeChecked();
     await expect(

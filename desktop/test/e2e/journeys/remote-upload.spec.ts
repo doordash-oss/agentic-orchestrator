@@ -361,7 +361,6 @@ test('remote upload: picker/paste staging, server materialization, cleanup, reje
     await handle.page.getByRole('button', { name: 'New feature' }).click();
     await expect(handle.page.getByRole('form', { name: 'Create a feature' })).toBeVisible();
     await handle.page.getByRole('checkbox', { name: new RegExp(REPO) }).check();
-    await handle.page.getByRole('button', { name: 'Next: Describe' }).click();
     const chips = handle.page.getByLabel('Attached files');
     const attach = handle.page.getByRole('button', { name: 'Attach files or photos' });
     await expect(attach).toBeEnabled();
@@ -400,11 +399,10 @@ test('remote upload: picker/paste staging, server materialization, cleanup, reje
     transcript.section('Create the feature against the remote server');
     await handle.page.locator('#feature-description').fill('Remote upload coverage.');
     await handle.page.locator('#feature-name').fill(FEATURE_NAME);
-    await handle.page.getByRole('button', { name: 'Next: Depth' }).click();
-    await handle.page.getByRole('button', { name: 'Next: Contract' }).click();
+    await handle.page.getByRole('button', { name: 'Next: Confirm' }).click();
     await handle.page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
     await handle.page
-      .getByRole('button', { name: 'Create', exact: true })
+      .getByRole('button', { name: 'Create feature', exact: true })
       .click({ timeout: 2_000 })
       .catch(() => undefined);
     const cockpit = handle.page.getByLabel(`Feature ${FEATURE_NAME}`);

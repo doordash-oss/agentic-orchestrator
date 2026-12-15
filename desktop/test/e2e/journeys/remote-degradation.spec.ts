@@ -478,7 +478,7 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     // navigator.clipboard.writeText requires a focused document: the window
     // must be OS-active exactly the way it is when a human presses Copy.
     await handle.page.bringToFront();
-    await changesModal.getByRole('button', { name: 'Copy Path' }).click();
+    await changesModal.getByRole('button', { name: 'Copy path' }).click();
     await expect(changes.getByRole('status')).toContainText(
       `on the server host, not this machine: ${worktree}`,
       { timeout: 30_000 },

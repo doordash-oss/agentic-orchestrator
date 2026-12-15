@@ -135,3 +135,27 @@ export function chunkSelectionUpdates(
   }
   return batches;
 }
+
+/** The exact file a "Feedback for this file" entry constrains the feed to. */
+export interface FeedbackFileScope {
+  repo: string;
+  path: string;
+  /** Rename source; matched only when the reader includes it explicitly. */
+  oldPath?: string;
+}
+
+/**
+ * Exact file match: same repository and the same repository-relative path,
+ * compared verbatim (never a substring or case-folded match). The rename
+ * source counts only when `includeOldPath` is set; pathless feedback never
+ * matches a file.
+ */
+export function matchesFileScope(
+  comment: ReviewFeedbackDraftCommentView,
+  scope: FeedbackFileScope,
+  includeOldPath: boolean,
+): boolean {
+  if (comment.repo !== scope.repo || comment.path === undefined) return false;
+  if (comment.path === scope.path) return true;
+  return includeOldPath && scope.oldPath !== undefined && comment.path === scope.oldPath;
+}

@@ -3991,7 +3991,53 @@ export type FeatureRunView = z.output<typeof FeatureRunViewSchema>;
  * explicitly chosen diff mode, the file list's and diff's offsets, the hunk
  * at the top of the diff (by ordinal and start lines) and the focused part.
  */
+const ChangesFileIdentitySchema = z.strictObject({
+  repo: z.string().min(1).max(128),
+  path: z.string().min(1).max(512),
+  oldPath: z.string().max(512).optional(),
+});
+
+const ChangesHunkSchema = z.strictObject({
+  ordinal: z.number().int().nonnegative().max(100_000),
+  oldStart: z.number().int().nonnegative().max(100_000_000),
+  newStart: z.number().int().nonnegative().max(100_000_000),
+});
+
+/** The first numbered line in view: which side's number and the number itself. */
+const ChangesLineAnchorSchema = z.strictObject({
+  side: z.enum(['old', 'new']),
+  number: z.number().int().positive().max(100_000_000),
+});
+
+const ChangesFocusSchema = z.enum(['repository', 'file', 'layout', 'diff']);
+
+/** Bound on remembered per-file reading positions; mirrors MAX_REMEMBERED_FILES. */
+const MAX_CHANGES_FILE_POSITIONS = 20;
+
+/** One visited file's reading position, kept so a revisit lands on its passage. */
+const ChangesFilePositionSchema = ChangesFileIdentitySchema.extend({
+  fingerprint: z.string().max(128).optional(),
+  sourceRevision: z.string().max(512).optional(),
+  /** The mode the offsets were measured in. */
+  mode: z.enum(['unified', 'side-by-side']).optional(),
+  listTop: ScrollOffsetSchema.optional(),
+  diffTop: ScrollOffsetSchema.optional(),
+  diffLeft: ScrollOffsetSchema.optional(),
+  hunk: ChangesHunkSchema.optional(),
+  line: ChangesLineAnchorSchema.optional(),
+  focus: ChangesFocusSchema.optional(),
+});
+
 export const FeatureChangesViewSchema = z.strictObject({
+  /** The run the comparison belongs to; another run's memory never applies. */
+  runNumber: z.number().int().nonnegative().max(1_000_000).optional(),
+  /** The last file read in each repository, most recent first. */
+  repoFiles: z.array(ChangesFileIdentitySchema).max(50).optional(),
+  /** Visited files' reading positions, most recent first. */
+  positions: z.array(ChangesFilePositionSchema).max(MAX_CHANGES_FILE_POSITIONS).optional(),
+  /** The mode the current offsets were measured in (layout is the preference). */
+  mode: z.enum(['unified', 'side-by-side']).optional(),
+  line: ChangesLineAnchorSchema.optional(),
   repo: z.string().min(1).max(128),
   file: z
     .strictObject({
@@ -4005,15 +4051,10 @@ export const FeatureChangesViewSchema = z.strictObject({
   listTop: ScrollOffsetSchema.optional(),
   diffTop: ScrollOffsetSchema.optional(),
   diffLeft: ScrollOffsetSchema.optional(),
-  hunk: z
-    .strictObject({
-      ordinal: z.number().int().nonnegative().max(100_000),
-      oldStart: z.number().int().nonnegative().max(100_000_000),
-      newStart: z.number().int().nonnegative().max(100_000_000),
-    })
-    .optional(),
-  focus: z.enum(['repository', 'file', 'layout', 'diff']).optional(),
+  hunk: ChangesHunkSchema.optional(),
+  focus: ChangesFocusSchema.optional(),
 });
+export type ChangesFilePosition = z.output<typeof ChangesFilePositionSchema>;
 export type FeatureChangesView = z.output<typeof FeatureChangesViewSchema>;
 
 /** Session history bound per server; mirrors the renderer's MAX_SESSION_HISTORY. */

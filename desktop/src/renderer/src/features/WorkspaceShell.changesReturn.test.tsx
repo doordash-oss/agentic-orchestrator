@@ -170,6 +170,8 @@ describe('WorkspaceShell reopening the last comparison', () => {
     expect(mock.api.getRepositoryDiff).not.toHaveBeenCalledWith(
       expect.objectContaining({ repo: 'repo-a', filePath: expect.any(String) }),
     );
-    await waitFor(() => expect(screen.getByText(/\+ src\/main\.go/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByLabelText('Changes in src/main.go')).toHaveTextContent('+src/main.go'),
+    );
   });
 });

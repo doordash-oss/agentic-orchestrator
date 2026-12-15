@@ -23,6 +23,7 @@ limitations under the License.
 import { useCallback, useMemo } from 'react';
 import {
   FeatureChangesViewSchema,
+  type ChangesFilePosition,
   type FeatureChangesView,
   type RepositoryDiffResult,
 } from '../../../../shared/ipc';
@@ -62,6 +63,50 @@ export function useFeatureChangesMemory(
     [destination, navigation, serverKey],
   );
   return { recall, remember };
+}
+
+/** Bound on remembered per-file positions; mirrors the slot schema. */
+export const MAX_REMEMBERED_FILES = 20;
+/** Bound on remembered per-repository last files; mirrors the slot schema. */
+const MAX_REMEMBERED_REPOS = 50;
+
+type FileIdentity = { repo: string; path: string; oldPath?: string };
+
+function sameFile(a: FileIdentity, b: FileIdentity): boolean {
+  return a.repo === b.repo && a.path === b.path && (a.oldPath ?? '') === (b.oldPath ?? '');
+}
+
+/** Records a file's reading position: most recent first, one per identity, bounded. */
+export function rememberFilePosition(
+  positions: readonly ChangesFilePosition[],
+  position: ChangesFilePosition,
+): ChangesFilePosition[] {
+  return [position, ...positions.filter((entry) => !sameFile(entry, position))].slice(
+    0,
+    MAX_REMEMBERED_FILES,
+  );
+}
+
+/** A file's remembered position: same rename identity first, else the same path. */
+export function findFilePosition(
+  positions: readonly ChangesFilePosition[],
+  file: FileIdentity,
+): ChangesFilePosition | undefined {
+  return (
+    positions.find((entry) => sameFile(entry, file)) ??
+    positions.find((entry) => entry.repo === file.repo && entry.path === file.path)
+  );
+}
+
+/** Records the last file read in a repository, most recent first, bounded. */
+export function rememberRepoFile(
+  repoFiles: readonly FileIdentity[],
+  file: FileIdentity,
+): FileIdentity[] {
+  return [file, ...repoFiles.filter((entry) => entry.repo !== file.repo)].slice(
+    0,
+    MAX_REMEMBERED_REPOS,
+  );
 }
 
 /** A short, stable hash for DOM ids (FNV-1a, base 36). */
@@ -188,4 +233,54 @@ export function revealsMultipleFiles(
   if (diff === null || repo === null) return false;
   if (diff.featureId !== featureId || diff.repo !== repo) return false;
   return new Set(diff.files.map((file) => file.path)).size >= 2;
+}
+
+/** How a changed file reads in a compact list: its name and the folder that tells it apart. */
+export interface FileListLabel {
+  name: string;
+  /** The parent folders; for a shared name, the shortest tail that differs. Empty at the root. */
+  folder: string;
+}
+
+/**
+ * Names files by basename, with enough of the parent path to tell equal
+ * names apart before any is selected: a shared basename shows the shortest
+ * trailing run of folders that is unique among the files sharing it.
+ */
+export function fileListLabels(paths: readonly string[]): Map<string, FileListLabel> {
+  const split = (path: string) => {
+    const parts = path.split('/');
+    return { name: parts.at(-1) ?? path, folders: parts.slice(0, -1) };
+  };
+  const byName = new Map<string, string[]>();
+  for (const path of paths) {
+    const { name } = split(path);
+    byName.set(name, [...(byName.get(name) ?? []), path]);
+  }
+  const labels = new Map<string, FileListLabel>();
+  for (const [name, group] of byName) {
+    const unique = [...new Set(group)];
+    if (unique.length === 1) {
+      labels.set(unique[0]!, { name, folder: split(unique[0]!).folders.join('/') });
+      continue;
+    }
+    const deepest = Math.max(...unique.map((path) => split(path).folders.length));
+    for (const path of unique) {
+      const folders = split(path).folders;
+      let depth = 1;
+      for (; depth < deepest; depth += 1) {
+        const tail = folders.slice(-depth).join('/');
+        const clash = unique.some(
+          (other) => other !== path && split(other).folders.slice(-depth).join('/') === tail,
+        );
+        if (!clash) break;
+      }
+      const tail = folders.slice(-depth);
+      labels.set(path, {
+        name,
+        folder: (tail.length < folders.length ? '…/' : '') + tail.join('/'),
+      });
+    }
+  }
+  return labels;
 }

@@ -189,7 +189,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     ).toBeInTheDocument();
   });
 
-  it('disables the Changes segment while completion actions are present but disabled', async () => {
+  it('opens a read-only Changes snapshot during the run, reading only on entry, with no delivery actions', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
         status: 'Running',
@@ -205,20 +205,37 @@ describe('FeatureCockpit snapshot rendering', () => {
         ],
       }),
     });
+    mock.api.preflightCompletion.mockResolvedValue({
+      featureId: FEATURE_ID,
+      sourceRevision: 'rev-run',
+      canMarkDone: false,
+      repos: [{ repo: 'repo-a', publishable: true, touched: true, status: 'eligible' }],
+    });
     renderCockpit(mock);
 
     await screen.findByRole('region', { name: 'Feature Search revamp' });
-
-    // Fixed segments never hide — the unavailable one stays focusable, marked
-    // disabled, and says why.
+    // First-view routing is unchanged: nothing is read until Changes opens.
+    expect(mock.api.preflightCompletion).not.toHaveBeenCalled();
     const changesTab = screen.getByRole('tab', { name: 'Changes' });
-    expect(changesTab).toHaveAttribute('aria-disabled', 'true');
-    expect(changesTab).toHaveAccessibleDescription(
-      'Changes open once the run has work ready to deliver.',
-    );
+    expect(changesTab).not.toHaveAttribute('aria-disabled', 'true');
+    await userEvent.setup().click(changesTab);
+
+    expect(await screen.findByText(/The run keeps going while you read/)).toBeInTheDocument();
+    await waitFor(() => expect(mock.api.preflightCompletion).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Merge' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clean up' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Changes unavailable during setup, saying why', async () => {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({ status: 'SettingUpWorktrees', actions: [] }),
+    });
+    renderCockpit(mock);
+    await screen.findByRole('region', { name: 'Feature Search revamp' });
+    const changesTab = screen.getByRole('tab', { name: 'Changes' });
+    expect(changesTab).toHaveAttribute('aria-disabled', 'true');
+    expect(changesTab).toHaveAccessibleDescription('Changes open once the run starts.');
     expect(mock.api.preflightCompletion).not.toHaveBeenCalled();
   });
 
@@ -325,12 +342,11 @@ describe('FeatureCockpit snapshot rendering', () => {
     const tablist = await screen.findByRole('tablist', { name: 'Stage view' });
     const documentTab = within(tablist).getByRole('tab', { name: 'Review doc' });
     const liveTab = within(tablist).getByRole('tab', { name: 'Live' });
-    // The four segments are fixed and never hidden; Changes has no surface
-    // to show yet, so it renders present-but-disabled. Files shares Live's
-    // availability, so it stays enabled even though Live isn't selected.
-    expect(within(tablist).getByRole('tab', { name: 'Changes' })).toHaveAttribute(
+    // The four segments are fixed and never hidden. Changes shares Live's
+    // availability as a read-only snapshot of the run's working copy, and
+    // Files does too, so both stay enabled even though Live isn't selected.
+    expect(within(tablist).getByRole('tab', { name: 'Changes' })).not.toHaveAttribute(
       'aria-disabled',
-      'true',
     );
     expect(within(tablist).getByRole('tab', { name: 'Files' })).not.toHaveAttribute(
       'aria-disabled',

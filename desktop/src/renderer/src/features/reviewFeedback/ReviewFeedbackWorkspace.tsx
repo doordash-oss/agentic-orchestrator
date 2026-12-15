@@ -54,7 +54,7 @@ limitations under the License.
  * the user last saw. Scope, filters, scroll, and the drawer reset to their
  * defaults on every fresh entry.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeatureSnapshot } from '../../../../shared/ipc';
 import { useMediaQuery } from '../../hooks';
 import { parseIpcError } from '../../wizard/ipcError';
@@ -64,14 +64,19 @@ import { ScopeDrawer } from './ScopeDrawer';
 import { ScopePanel, type ScopeLedgerEntry } from './ScopePanel';
 import { ReviewFeedbackFeed, type FeedSection } from './ReviewFeedbackFeed';
 import { ReviewFeedbackDetailDialog } from './ReviewFeedbackDetailDialog';
+import type { SelectionSaveState } from './ReviewFeedbackCard';
+import { SelectionReview } from './SelectionReview';
+import { LaunchGate, type GateState } from './LaunchGate';
 import { useReviewFeedbackDraft } from './useReviewFeedbackDraft';
 import {
   EMPTY_FILTERS,
   facetOptions,
   filtersActive,
+  matchesFileScope,
   matchesFilters,
   pruneFiltersForScope,
   scopeGroups,
+  type FeedbackFileScope,
   type ReviewFeedbackFilters,
 } from './feedbackFilters';
 import {
@@ -90,9 +95,68 @@ import { defined } from '../../../../shared/defined';
  */
 const ZERO_LAUNCHABLE_CODE = 'review_feedback_zero_launchable_selection';
 
+/** Whether this parent may still take a review-feedback pass, as last read. */
+type Eligibility =
+  | { phase: 'checking' }
+  | { phase: 'eligible' }
+  | {
+      phase: 'ineligible';
+      reason: string;
+      /**
+       * The parent already carries a review-feedback pass: a launch whose
+       * response was lost may still replay it, so dispatch defers to the
+       * server's replay-or-reject decision.
+       */
+      replayable: boolean;
+    }
+  | { phase: 'failed' };
+
+/** Reads the parent fresh and checks its identity and the feedback action. */
+async function readEligibility(featureId: string): Promise<Eligibility> {
+  let snapshot: FeatureSnapshot;
+  try {
+    snapshot = await window.agentico.getFeature(featureId);
+  } catch {
+    return { phase: 'failed' };
+  }
+  if (snapshot.id !== featureId) {
+    return {
+      phase: 'ineligible',
+      reason: 'this view no longer matches the feature.',
+      replayable: false,
+    };
+  }
+  const replayable = snapshot.activeChild?.kind === 'review-feedback';
+  const action = snapshot.actions.find((entry) => entry.id === 'review-feedback');
+  if (action === undefined) {
+    return {
+      phase: 'ineligible',
+      reason: 'this feature has no review feedback to address.',
+      replayable,
+    };
+  }
+  if (!action.enabled) {
+    return {
+      phase: 'ineligible',
+      reason:
+        action.disabledReasons[0]?.message ?? 'review feedback is not available for this feature.',
+      replayable,
+    };
+  }
+  return { phase: 'eligible' };
+}
+
 interface ReviewFeedbackWorkspaceProps {
   featureId: string;
   snapshot: FeatureSnapshot;
+  /**
+   * Entry from one file's comparison: the feed opens on that repository and
+   * exact path, with the constraint visible and removable.
+   */
+  fileScope?: FeedbackFileScope;
+  /** The Back control's label, naming where it returns (default `Back`). */
+  backLabel?: string;
+  /** Called only once every pending choice has been saved. */
   onBack(): void;
   onDispatched(launch: { childId: string; receipt?: string }): void;
 }
@@ -100,33 +164,54 @@ interface ReviewFeedbackWorkspaceProps {
 export function ReviewFeedbackWorkspace({
   featureId,
   snapshot,
+  fileScope: initialFileScope,
+  backLabel = 'Back',
   onBack,
   onDispatched,
 }: ReviewFeedbackWorkspaceProps): React.ReactElement {
-  const [scope, setScope] = useState<string>('all');
+  const [fileScope, setFileScope] = useState<FeedbackFileScope | null>(initialFileScope ?? null);
+  const [includeOldPath, setIncludeOldPath] = useState(false);
+  const [scope, setScope] = useState<string>(initialFileScope?.repo ?? 'all');
   const [filters, setFilters] = useState<ReviewFeedbackFilters>(EMPTY_FILTERS);
   // A launch dispatch that failed before durable creation; Launch re-enables.
   const [launchError, setLaunchError] = useState<CanonicalError | null>(null);
-  const [gate, setGate] = useState(true);
+  const [gate, setGate] = useState<GateState>({ value: null, source: 'loading' });
+  const [eligibility, setEligibility] = useState<Eligibility>({ phase: 'checking' });
   const [launching, setLaunching] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [detailComment, setDetailComment] = useState<ReviewFeedbackDraftCommentView | null>(null);
+  /** The references a selection review opened with; null while the feed shows. */
+  const [reviewRows, setReviewRows] = useState<ReadonlySet<string> | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const feedRef = useRef<HTMLElement | null>(null);
+  const feedScrollRef = useRef(0);
+  const restoreFeedRef = useRef(false);
   const openerRef = useRef<HTMLButtonElement | null>(null);
+  const reviewOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const reloadButtonRef = useRef<HTMLButtonElement | null>(null);
+  const keepChoicesRef = useRef<HTMLButtonElement | null>(null);
   const saveFailureAlertRef = useRef<HTMLDivElement | null>(null);
   const conflictAlertRef = useRef<HTMLDivElement | null>(null);
   const conflictReloadAlertRef = useRef<HTMLDivElement | null>(null);
   const launchAlertRef = useRef<HTMLDivElement | null>(null);
+  const launchingRef = useRef(false);
+  const gateRef = useRef(gate);
+  gateRef.current = gate;
+  const fileScopeRef = useRef(fileScope);
+  fileScopeRef.current = fileScope;
 
-  // Server order/scope is authoritative; a freshly adopted view resets every
-  // view-only piece of state to its documented default (All scope, no
-  // filters, no drawer, collapsed cards, feed top).
+  // A freshly adopted server view resets view-only state. Ordinary entry
+  // returns to All feedback; an exact-file entry keeps its repository and
+  // file and drops only the extra filters. Stale detail and selection review
+  // close, since their rows may no longer exist.
   const resetView = useCallback((): void => {
-    setScope('all');
+    setScope(fileScopeRef.current?.repo ?? 'all');
     setFilters(EMPTY_FILTERS);
     setDrawerOpen(false);
     setDetailComment(null);
+    setReviewRows(null);
+    setConfirmDiscard(false);
     feedRef.current?.scrollTo?.(0, 0);
   }, []);
 
@@ -140,6 +225,7 @@ export function ReviewFeedbackWorkspace({
   useEffect(() => {
     if (recovery?.kind === 'saveFailed') saveFailureAlertRef.current?.focus();
     if (recovery?.kind === 'conflictReloadFailed') conflictReloadAlertRef.current?.focus();
+    if (recovery?.kind !== 'saveFailed') setConfirmDiscard(false);
   }, [recovery]);
   useEffect(() => {
     if (draft.conflictNotice !== null) conflictAlertRef.current?.focus();
@@ -147,6 +233,19 @@ export function ReviewFeedbackWorkspace({
   useEffect(() => {
     if (launchError !== null) launchAlertRef.current?.focus();
   }, [launchError]);
+  // The discard confirmation opens on its safe option; cancelling it hands
+  // focus back to the control that asked.
+  const discardAskedRef = useRef(false);
+  useEffect(() => {
+    if (confirmDiscard) {
+      discardAskedRef.current = true;
+      keepChoicesRef.current?.focus();
+    } else if (discardAskedRef.current) {
+      discardAskedRef.current = false;
+      reloadButtonRef.current?.focus();
+    }
+  }, [confirmDiscard]);
+  const cancelDiscard = useCallback((): void => setConfirmDiscard(false), []);
 
   const isNarrow = useMediaQuery('(max-width: 900px)');
 
@@ -156,13 +255,39 @@ export function ReviewFeedbackWorkspace({
     if (recovery !== null) setLeaving(false);
   }, [recovery]);
 
-  // Seed the gate toggle from the parent's current Roadmap-review setting.
-  useEffect(() => {
+  /** Seeds the gate from the parent's setting unless the reader already chose. */
+  const loadGate = useCallback((): void => {
+    if (gateRef.current.source === 'chosen') return;
+    setGate({ value: null, source: 'loading' });
     window.agentico
       .getFeatureConfig(featureId)
-      .then((config) => setGate(config.current.checkpoints.roadmapReview))
-      .catch(() => {});
+      .then((config) => {
+        if (gateRef.current.source === 'chosen') return;
+        setGate({ value: config.current.checkpoints.roadmapReview, source: 'inherited' });
+      })
+      .catch(() => {
+        if (gateRef.current.source === 'chosen') return;
+        setGate({ value: null, source: 'unavailable' });
+      });
   }, [featureId]);
+  useEffect(loadGate, [loadGate]);
+
+  const chooseGate = useCallback((value: boolean): void => {
+    const next: GateState = { value, source: 'chosen' };
+    gateRef.current = next;
+    setGate(next);
+  }, []);
+
+  const checkEligibility = useCallback((): Promise<Eligibility> => {
+    setEligibility({ phase: 'checking' });
+    return readEligibility(featureId).then((result) => {
+      setEligibility(result);
+      return result;
+    });
+  }, [featureId]);
+  useEffect(() => {
+    void checkEligibility();
+  }, [checkEligibility]);
 
   // Widening the window dismisses the drawer; its state resets next entry.
   useEffect(() => {
@@ -170,6 +295,14 @@ export function ReviewFeedbackWorkspace({
   }, [isNarrow]);
 
   const selectedOf = draft.selectedOf;
+  const saveStateOf = useCallback(
+    (comment: ReviewFeedbackDraftCommentView): SelectionSaveState => {
+      if (pending.has(comment.stableRef)) return saveFailure !== null ? 'unsaved' : 'saving';
+      if (draft.conflicted.has(comment.stableRef)) return 'conflict';
+      return 'saved';
+    },
+    [pending, saveFailure, draft.conflicted],
+  );
 
   const counts = useMemo(() => {
     let selected = 0;
@@ -210,10 +343,14 @@ export function ReviewFeedbackWorkspace({
       scopedGroups
         .map((group) => ({
           group,
-          comments: group.comments.filter((comment) => matchesFilters(comment, filters)),
+          comments: group.comments.filter(
+            (comment) =>
+              (fileScope === null || matchesFileScope(comment, fileScope, includeOldPath)) &&
+              matchesFilters(comment, filters),
+          ),
         }))
         .filter((section) => section.comments.length > 0),
-    [scopedGroups, filters],
+    [scopedGroups, filters, fileScope, includeOldPath],
   );
 
   const visibleComments = useMemo(
@@ -231,6 +368,7 @@ export function ReviewFeedbackWorkspace({
     () => visibleComments.filter((comment) => selectedOf(comment)),
     [visibleComments, selectedOf],
   );
+  const selectedOutside = counts.selected - clearTargets.length;
 
   /** Repository scope is view state; selections in any scope remain untouched. */
   const changeScope = useCallback(
@@ -240,6 +378,14 @@ export function ReviewFeedbackWorkspace({
     },
     [draft.repos],
   );
+
+  /** Broadens an exact-file entry to the whole draft. */
+  const removeFileScope = useCallback((): void => {
+    setFileScope(null);
+    setIncludeOldPath(false);
+    setScope('all');
+    setFilters(EMPTY_FILTERS);
+  }, []);
 
   const toggleAuthor = useCallback((author: string): void => {
     setFilters((prev) => ({
@@ -273,6 +419,31 @@ export function ReviewFeedbackWorkspace({
     openerRef.current?.focus();
   }, []);
 
+  const openSelectionReview = useCallback((): void => {
+    const rows = new Set<string>();
+    for (const group of draft.repos) {
+      for (const comment of group.comments) {
+        if (selectedOf(comment)) rows.add(comment.stableRef);
+      }
+    }
+    feedScrollRef.current = feedRef.current?.scrollTop ?? 0;
+    setReviewRows(rows);
+  }, [draft.repos, selectedOf]);
+
+  const closeSelectionReview = useCallback((): void => {
+    restoreFeedRef.current = true;
+    setReviewRows(null);
+  }, []);
+
+  // Returning from the selection review puts the feed back where it was and
+  // focus on the control that opened the review.
+  useLayoutEffect(() => {
+    if (reviewRows !== null || !restoreFeedRef.current) return;
+    restoreFeedRef.current = false;
+    if (feedRef.current !== null) feedRef.current.scrollTop = feedScrollRef.current;
+    reviewOpenerRef.current?.focus({ preventScroll: true });
+  }, [reviewRows]);
+
   const saving = pending.size > 0;
 
   // Back waits for the pending save: the effect fires once the queue drains
@@ -283,7 +454,7 @@ export function ReviewFeedbackWorkspace({
   }, [leaving, pending, recovery, onBack]);
 
   const requestBack = useCallback((): void => {
-    if (saveFailure !== null) return;
+    if (saveFailure !== null || launchingRef.current) return;
     if (pending.size === 0) {
       onBack();
       return;
@@ -291,44 +462,81 @@ export function ReviewFeedbackWorkspace({
     setLeaving(true);
   }, [pending, saveFailure, onBack]);
 
+  /** The first reason the launch action cannot run now, in plain words. */
+  const launchBlocker = ((): string | null => {
+    if (lifecycle.phase !== 'ready') return 'Feedback is still loading.';
+    if (eligibility.phase === 'checking') return 'Checking that this feature can take feedback…';
+    if (eligibility.phase === 'failed') return 'Couldn’t confirm this feature can take feedback.';
+    if (eligibility.phase === 'ineligible') return `Can’t address feedback: ${eligibility.reason}`;
+    if (recovery?.kind === 'saveFailed') return 'Retry or reload your unsaved choices first.';
+    if (recovery !== null) return 'Waiting for selections to reload.';
+    if (leaving) return 'Saving before going back.';
+    if (saving) return 'Waiting for your choices to save.';
+    if (gate.value === null) return 'Choose whether to pause for review.';
+    if (counts.selected === 0) return 'Select at least one comment to address.';
+    return null;
+  })();
+
+  const latestRef = useRef({ draft, gate, saving });
+  latestRef.current = { draft, gate, saving };
+
   const launch = useCallback((): void => {
-    if (saving || launching || frozen || lifecycle.phase !== 'ready') return;
+    if (launchingRef.current || launchBlocker !== null) return;
+    launchingRef.current = true;
+    setLaunching(true);
     setLaunchError(null);
     draft.dismissNotices();
-    setLaunching(true);
-    launchReviewFeedbackDraft({
-      parentId: featureId,
-      expectedRevision: draft.getRevision(),
-      gate,
-    })
+    const finish = (): void => {
+      launchingRef.current = false;
+      setLaunching(false);
+    };
+    // Recheck at dispatch: the parent may have changed since entry.
+    void checkEligibility()
       .then((result) => {
-        // A replayed response (interrupted original dispatch) carries the same
-        // shape — the original child ID and original counts — and transitions
-        // identically.
-        const receipt = launchReceiptText(result);
-        onDispatched({ childId: result.childId, ...defined('receipt', receipt) });
-        onBack();
-      })
-      .catch((err: unknown) => {
-        const parsed = parseIpcError(err);
-        // A launch conflict means this draft view was stale; the draft itself
-        // (and the committed selection) is preserved — reconcile through the
-        // same conflict-reload transition as a conflicting save. A
-        // zero-launchable rejection recovers through the same adoption
-        // pipeline: repeat launches against the unchanged stale view would
-        // only repeat the error.
+        const latest = latestRef.current;
+        const dispatchable =
+          result.phase === 'eligible' || (result.phase === 'ineligible' && result.replayable);
         if (
-          parsed.code === 'review_feedback_revision_conflict' ||
-          parsed.code === 'review_feedback_draft_not_found' ||
-          parsed.code === ZERO_LAUNCHABLE_CODE
+          !dispatchable ||
+          latest.saving ||
+          latest.draft.recovery !== null ||
+          latest.gate.value === null
         ) {
-          draft.recoverFromConflict(parsed);
+          finish();
           return;
         }
-        setLaunchError(parsed);
+        return launchReviewFeedbackDraft({
+          parentId: featureId,
+          expectedRevision: latest.draft.getRevision(),
+          gate: latest.gate.value,
+        })
+          .then((dispatched) => {
+            // A replayed response (interrupted original dispatch) carries the
+            // same shape — the original child ID and original counts — and
+            // transitions identically.
+            const receipt = launchReceiptText(dispatched);
+            onDispatched({ childId: dispatched.childId, ...defined('receipt', receipt) });
+            onBack();
+          })
+          .catch((err: unknown) => {
+            const parsed = parseIpcError(err);
+            // A stale view, a missing draft or nothing left to launch all
+            // reconcile through the authoritative reload; the next launch is
+            // a new deliberate action.
+            if (
+              parsed.code === 'review_feedback_revision_conflict' ||
+              parsed.code === 'review_feedback_draft_not_found' ||
+              parsed.code === ZERO_LAUNCHABLE_CODE
+            ) {
+              draft.recoverFromConflict(parsed);
+              return;
+            }
+            setLaunchError(parsed);
+          })
+          .finally(finish);
       })
-      .finally(() => setLaunching(false));
-  }, [featureId, gate, saving, launching, frozen, lifecycle.phase, onBack, onDispatched, draft]);
+      .catch(finish);
+  }, [launchBlocker, draft, checkEligibility, featureId, onDispatched, onBack]);
 
   const launchLabel =
     saveFailure !== null
@@ -356,6 +564,23 @@ export function ReviewFeedbackWorkspace({
     [draft, clearTargets],
   );
 
+  // Escape leaves through the same guarded path as Back, after any inner
+  // surface (detail, drawer, discard confirmation, selection review) closes.
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (detailComment !== null || drawerOpen) return;
+    event.preventDefault();
+    if (confirmDiscard) {
+      cancelDiscard();
+      return;
+    }
+    if (reviewRows !== null) {
+      closeSelectionReview();
+      return;
+    }
+    if (!launching && !leaving) requestBack();
+  };
+
   const panel = (
     <ScopePanel
       ledger={ledger}
@@ -375,6 +600,8 @@ export function ReviewFeedbackWorkspace({
       onClearVisible={clearVisible}
       launching={launching}
       mutationsDisabled={frozen}
+      fileScope={fileScope}
+      onRemoveFileScope={removeFileScope}
     />
   );
 
@@ -386,8 +613,11 @@ export function ReviewFeedbackWorkspace({
       visibleCount={visibleCount}
       scopedCount={scopedCount}
       selectedOf={selectedOf}
-      pending={pending}
-      saveFailed={saveFailure !== null}
+      saveStateOf={saveStateOf}
+      fileScope={fileScope}
+      onRemoveFileScope={removeFileScope}
+      includeOldPath={includeOldPath}
+      onIncludeOldPath={setIncludeOldPath}
       selectionDisabled={launching || frozen}
       onToggle={draft.toggle}
       onOpen={setDetailComment}
@@ -399,6 +629,8 @@ export function ReviewFeedbackWorkspace({
     />
   );
 
+  const unsavedCount = pending.size;
+
   return (
     <div
       className="review-feedback-workspace"
@@ -406,6 +638,7 @@ export function ReviewFeedbackWorkspace({
       aria-modal="true"
       aria-label="Address review feedback"
       aria-busy={launching}
+      onKeyDown={onKeyDown}
     >
       <header className="review-feedback-workspace__header">
         <button
@@ -414,7 +647,7 @@ export function ReviewFeedbackWorkspace({
           onClick={requestBack}
           disabled={launching || leaving || saveFailure !== null}
         >
-          {leaving ? 'Saving…' : 'Back'}
+          {leaving ? 'Saving…' : backLabel}
         </button>
         <div className="review-feedback-workspace__heading">
           <h2 className="review-feedback-workspace__title">Address review feedback</h2>
@@ -440,7 +673,8 @@ export function ReviewFeedbackWorkspace({
         <>
           {/* The frozen recovery card: the canonical error owns the text, the
            * hardcoded lead rides as the caption, Retry save is the primary
-           * in-card action, and Reload saved selections stays a sibling. */}
+           * in-card action, and Reload saved selections stays a sibling that
+           * first confirms what it discards. */}
           <ErrorSurface
             error={saveFailure}
             variant="compact"
@@ -453,16 +687,47 @@ export function ReviewFeedbackWorkspace({
                 : { label: 'Retry save', onAction: draft.retrySave }
             }
           />
-          <button
-            type="button"
-            disabled={draft.retrying}
-            onClick={() => {
-              setLaunchError(null);
-              draft.reloadSavedSelections();
-            }}
-          >
-            Reload saved selections
-          </button>
+          {confirmDiscard ? (
+            <div
+              className="review-feedback-confirm"
+              role="group"
+              aria-labelledby="review-feedback-confirm-title"
+            >
+              <p id="review-feedback-confirm-title" className="review-feedback-confirm__title">
+                Discard {unsavedCount} unsaved {unsavedCount === 1 ? 'choice' : 'choices'}?
+              </p>
+              <p className="review-feedback-confirm__detail">
+                Reloading replaces them with the selections saved for this feature. They stay here
+                until the reload succeeds.
+              </p>
+              <div className="review-feedback-confirm__actions">
+                <button ref={keepChoicesRef} type="button" onClick={cancelDiscard}>
+                  Keep my choices
+                </button>
+                <button
+                  type="button"
+                  className="review-feedback-confirm__discard"
+                  disabled={draft.retrying}
+                  onClick={() => {
+                    setConfirmDiscard(false);
+                    setLaunchError(null);
+                    draft.reloadSavedSelections();
+                  }}
+                >
+                  Discard and reload
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              ref={reloadButtonRef}
+              type="button"
+              disabled={draft.retrying}
+              onClick={() => setConfirmDiscard(true)}
+            >
+              Reload saved selections
+            </button>
+          )}
         </>
       ) : null}
 
@@ -511,7 +776,9 @@ export function ReviewFeedbackWorkspace({
 
       {draft.reloaded ? (
         <p role="status" className="review-feedback-workspace__status">
-          Saved selections reloaded; view reset to All feedback.
+          {fileScope === null
+            ? 'Saved selections reloaded; view reset to All feedback.'
+            : `Saved selections reloaded; showing feedback for ${fileScope.path}.`}
         </p>
       ) : null}
 
@@ -564,13 +831,30 @@ export function ReviewFeedbackWorkspace({
                 disabled={launching || leaving}
                 onClick={requestBack}
               >
-                {leaving ? 'Saving…' : 'Back'}
+                {leaving ? 'Saving…' : backLabel}
               </button>
             </div>
           </div>
         ) : (
           <>
-            <div className="review-feedback-workspace__body" data-narrow={isNarrow}>
+            {reviewRows !== null ? (
+              <SelectionReview
+                repos={draft.repos}
+                rows={reviewRows}
+                selectedCount={counts.selected}
+                selectedOf={selectedOf}
+                saveStateOf={saveStateOf}
+                selectionDisabled={launching || frozen}
+                onToggle={draft.toggle}
+                onOpen={setDetailComment}
+                onClose={closeSelectionReview}
+              />
+            ) : null}
+            <div
+              className="review-feedback-workspace__body"
+              data-narrow={isNarrow}
+              hidden={reviewRows !== null}
+            >
               {isNarrow ? (
                 <>
                   <button
@@ -600,29 +884,61 @@ export function ReviewFeedbackWorkspace({
               )}
             </div>
             <footer className="review-feedback-workspace__footer">
-              <label className="config-editor__gate review-feedback-workspace__gate">
-                <input
-                  type="checkbox"
-                  checked={gate}
-                  disabled={launching || frozen}
-                  onChange={(event) => setGate(event.target.checked)}
-                />
-                <span className="config-editor__gate-text">
-                  <b>Pause for Roadmap and Phase plan review</b>
+              <div className="review-feedback-selection-ledger" role="group" aria-label="Selection">
+                <p className="review-feedback-selection-ledger__counts" aria-live="polite">
                   <span>
-                    Enabling this pauses the child at roadmap approval and again before
-                    implementation, and applies to the parent and child together.
+                    {visibleCount} of {counts.total} comments match
                   </span>
-                </span>
-              </label>
-              <button
-                type="button"
-                className="launcher-modal__primary"
-                disabled={saving || launching || frozen || counts.selected === 0}
-                onClick={launch}
-              >
-                {launchLabel}
-              </button>
+                  <span>{counts.selected} selected across all repositories</span>
+                  <span data-emphasis={selectedOutside > 0}>
+                    {selectedOutside} selected outside this view
+                  </span>
+                </p>
+                {reviewRows === null ? (
+                  <button
+                    ref={reviewOpenerRef}
+                    type="button"
+                    className="review-feedback-selection-ledger__review"
+                    disabled={counts.selected === 0}
+                    onClick={openSelectionReview}
+                  >
+                    Review selected ({counts.selected})
+                  </button>
+                ) : null}
+              </div>
+              <LaunchGate
+                gate={gate}
+                disabled={launching || frozen}
+                onChoose={chooseGate}
+                onRetry={loadGate}
+              />
+              <div className="review-feedback-launch">
+                <button
+                  type="button"
+                  className="launcher-modal__primary"
+                  disabled={launching || launchBlocker !== null}
+                  aria-describedby={
+                    launchBlocker === null ? undefined : 'review-feedback-launch-blocker'
+                  }
+                  onClick={launch}
+                >
+                  {launchLabel}
+                </button>
+                {launchBlocker !== null && !launching ? (
+                  <p id="review-feedback-launch-blocker" className="review-feedback-launch__reason">
+                    {launchBlocker}
+                    {eligibility.phase === 'failed' ? (
+                      <button
+                        type="button"
+                        className="review-feedback-launch__recheck"
+                        onClick={() => void checkEligibility()}
+                      >
+                        Check again
+                      </button>
+                    ) : null}
+                  </p>
+                ) : null}
+              </div>
             </footer>
           </>
         )

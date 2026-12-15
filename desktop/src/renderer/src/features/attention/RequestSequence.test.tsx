@@ -46,9 +46,11 @@ let answerFromTest: (answered: AttentionItem, latest: AttentionItem[]) => void =
 function Harness({
   initial,
   routed = null,
+  answeredAction,
 }: {
   initial: AttentionItem[];
   routed?: RoutedRequest | null;
+  answeredAction?: React.ReactNode;
 }) {
   const [items, setItems] = useState(initial);
   setItemsFromTest = setItems;
@@ -61,7 +63,11 @@ function Harness({
   };
   return (
     <section aria-label="Agent request">
-      <RequestSequenceHeader state={sequence}>
+      <RequestSequenceHeader
+        state={sequence}
+        outcomeAction={answeredAction}
+        answeredAction={answeredAction}
+      >
         {sequence.active === undefined ? null : (
           <button type="button">Allow {sequence.active.id}</button>
         )}
@@ -157,6 +163,29 @@ describe('request sequence', () => {
     // Another feature still waits; this owner's result takes focus.
     const result = await screen.findByText(/Nothing else is waiting here/);
     await waitFor(() => expect(result).toHaveFocus());
+  });
+
+  it('offers the answered-action beside the next request and the result, never before an answer', async () => {
+    const back = <button type="button">Return to diff</button>;
+    render(
+      <Harness
+        initial={[A, B, C]}
+        routed={{ requestId: 1, attentionId: 'a' }}
+        answeredAction={back}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Return to diff' })).toBeNull();
+    act(() => answerFromTest(A, [B, C]));
+    const heading = screen.getByRole('heading', { level: 3 });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(heading).toHaveTextContent('command b');
+    // Offered, but focus stays on the next request's heading.
+    expect(screen.getByRole('button', { name: 'Return to diff' })).toBeVisible();
+    act(() => answerFromTest(B, [C]));
+    act(() => answerFromTest(C, []));
+    const result = await screen.findByText(/Nothing else is waiting here/);
+    await waitFor(() => expect(result).toHaveFocus());
+    expect(screen.getAllByRole('button', { name: 'Return to diff' })).toHaveLength(1);
   });
 
   it('never steals focus from another control after an answer', async () => {

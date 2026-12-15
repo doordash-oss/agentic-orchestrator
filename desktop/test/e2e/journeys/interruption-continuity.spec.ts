@@ -335,7 +335,13 @@ function seedChanges(world: JourneyWorld, featureId: string): Record<string, str
   write(api, 'src/routes.ts', 'export const continuityRoutes = 2;\n');
   // An uninspected neighbour sorts first, so the third file is never the default.
   write(web, 'docs/guide.md', '# Guide\n\nAn uninspected neighbour.\n');
-  write(web, 'src/page.tsx', `${THIRD_FILE_LINE}\n`);
+  // Long and wide enough to scroll the third comparison in both axes.
+  const filler = Array.from(
+    { length: 160 },
+    (_, index) =>
+      `export const continuityRow${index} = '${'wide '.repeat(index % 7 === 0 ? 60 : 2)}';`,
+  );
+  write(web, 'src/page.tsx', `${THIRD_FILE_LINE}\n${filler.join('\n')}\n`);
   for (const root of [api, web]) {
     git(root, 'add', '-A');
     git(root, 'commit', '-m', 'Continuity fixture changes');
@@ -484,27 +490,16 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     await expectHistoryTitles(page, 'Back to Supervisor', 'Nothing to go forward to');
     transcript.step('followed from the inbox to the feature and answered Allow once');
 
-    // The fixture session keeps raising requests and stays running; the
-    // Changes view is offered only for a feature at rest, so the run is
-    // stopped through the cockpit's own confirmation first.
-    await page.getByRole('button', { name: 'Stop', exact: true }).click();
-    const stopDialog = page.getByRole('dialog', { name: new RegExp(`^Stop ${FEATURE_NAME}\\?`) });
-    await expect(stopDialog).toBeVisible({ timeout: 30_000 });
-    await stopDialog.getByRole('button', { name: 'Confirm stop' }).click();
-    await expect(stopDialog).toHaveCount(0, { timeout: 60_000 });
-    let restingStatus = '';
-    await waitFor(
-      async () => {
-        restingStatus = (await page.evaluate((id) => window.agentico.getFeature(id), featureId))
-          .status;
-        return !RUNNING_STATUSES.includes(restingStatus);
-      },
-      'the stopped feature to come to rest',
-      90_000,
-    );
-    transcript.step(`the feature was stopped and came to rest as ${restingStatus}`);
+    // The fixture session keeps raising requests and stays running: the
+    // comparison is read while the work continues, never by stopping it.
+    const workingStatus = (await page.evaluate((id) => window.agentico.getFeature(id), featureId))
+      .status;
+    expect(RUNNING_STATUSES).toContain(workingStatus);
+    transcript.step(`the feature is still at work (${workingStatus}) while Changes is read`);
 
-    transcript.section('Three files inspected in the feature’s Changes view, across repositories');
+    transcript.section(
+      'Three files inspected in the feature’s Changes view, across repositories, while work continues',
+    );
     const changesTab = cockpit.getByRole('tab', { name: 'Changes', exact: true });
     await expect(changesTab).toBeEnabled({ timeout: 60_000 });
     await changesTab.click();
@@ -527,6 +522,20 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     await inspect(WEB_REPO, 'src/page.tsx');
     const thirdDiff = changes.getByRole('region', { name: 'Changes in src/page.tsx' });
     await expect(thirdDiff).toContainText(THIRD_FILE_LINE);
+    // Scroll the third patch in both axes; the place is remembered on scroll.
+    await thirdDiff.evaluate((element) => {
+      element.scrollTop = Math.floor((element.scrollHeight - element.clientHeight) / 2);
+      element.scrollLeft = Math.min(240, element.scrollWidth - element.clientWidth);
+      element.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    const thirdOffsets = await thirdDiff.evaluate((element) => ({
+      top: Math.round(element.scrollTop),
+      left: Math.round(element.scrollLeft),
+    }));
+    expect(thirdOffsets.top, 'the third patch scrolls vertically').toBeGreaterThan(0);
+    expect(thirdOffsets.left, 'the third patch scrolls horizontally').toBeGreaterThan(0);
+    await page.waitForTimeout(400);
+    transcript.json('third patch offsets', thirdOffsets);
     await evidenceShot(handle, 'continuity-changes-third-file');
     transcript.step(
       `inspected ${API_REPO}/README.md, ${API_REPO}/src/routes.ts, then ${WEB_REPO}/src/page.tsx`,
@@ -559,6 +568,16 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     );
     await expect(thirdDiff).toBeVisible({ timeout: 30_000 });
     await expect(thirdDiff).toContainText(THIRD_FILE_LINE);
+    await expect
+      .poll(
+        () =>
+          thirdDiff.evaluate((element) => ({
+            top: Math.round(element.scrollTop),
+            left: Math.round(element.scrollLeft),
+          })),
+        { timeout: 15_000 },
+      )
+      .toEqual(thirdOffsets);
     await evidenceShot(handle, 'continuity-forward-third-file');
     transcript.step(`one Forward: ${WEB_REPO}/src/page.tsx is the open comparison again`);
 
@@ -575,6 +594,51 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     await expect(thirdDiff).toBeVisible({ timeout: 30_000 });
     await evidenceShot(handle, 'continuity-menu-forward');
     transcript.step('menu Back and menu Forward each moved exactly one stop');
+
+    transcript.section('A same-feature request taken from Changes, answered, then Return to diff');
+    await expect(changesTab).toHaveAttribute('aria-selected', 'true');
+    await waitForAttention(
+      page,
+      (items) => items.some((candidate) => candidate.id === 'perm-stale'),
+      'the next fixture request to wait while Changes is open',
+    );
+    // Its arrival is quiet: the comparison stays where it was.
+    await expect(thirdDiff).toBeVisible();
+    await attentionBell(page).click();
+    const nextInbox = page.getByRole('complementary', { name: 'Attention inbox' });
+    await nextInbox
+      .getByRole('button', { name: /Permission/ })
+      .first()
+      .click();
+    const nextRequest = page.getByRole('region', { name: 'Agent request' }).last();
+    await expect(nextRequest.getByText(/printf stale-resolution/).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await nextRequest.getByRole('button', { name: 'Allow once', exact: true }).click();
+    await waitForProviderLog(world, 'response:perm-stale:');
+    // Offered beside the next request on the same owner; never automatic.
+    const returnToDiff = page.getByRole('button', { name: 'Return to diff' });
+    await expect(returnToDiff).toBeVisible({ timeout: 30_000 });
+    await expect(changesTab).not.toHaveAttribute('aria-selected', 'true');
+    await evidenceShot(handle, 'continuity-return-to-diff-offered');
+    await returnToDiff.click();
+    await expect(changesTab).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
+    await expect(thirdDiff).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(
+        () =>
+          thirdDiff.evaluate((element) => ({
+            top: Math.round(element.scrollTop),
+            left: Math.round(element.scrollLeft),
+          })),
+        { timeout: 15_000 },
+      )
+      .toEqual(thirdOffsets);
+    await expect(returnToDiff).toHaveCount(0);
+    // Neither history direction moved.
+    await expectHistoryTitles(page, 'Back to Supervisor', 'Nothing to go forward to');
+    await evidenceShot(handle, 'continuity-return-to-diff');
+    transcript.step('answered perm-stale; Return to diff reopened the third comparison in place');
 
     // Nothing was ever sent from the draft.
     const sent = await page.evaluate(() => window.agentico.getSupervisorTranscript({}));

@@ -40,6 +40,14 @@ beforeEach(() => {
 
 const PARENT_ID = 'abcd1234ef567890';
 
+/** The parent as a fresh read reports it: still able to take a feedback pass. */
+function eligibleParent() {
+  return featureSnapshot({
+    id: PARENT_ID,
+    actions: [{ id: 'review-feedback', enabled: true, disabledReasons: [] }],
+  });
+}
+
 function comment(
   overrides: Partial<ReviewFeedbackDraftCommentView> &
     Pick<ReviewFeedbackDraftCommentView, 'stableRef' | 'repo' | 'id' | 'type'>,
@@ -152,6 +160,7 @@ async function renderWorkspace({
   onDispatched?: ComponentProps<typeof ReviewFeedbackWorkspace>['onDispatched'];
 } = {}) {
   mock.api.getFeatureConfig.mockResolvedValue(featureConfigSnapshot({}));
+  mock.api.getFeature.mockResolvedValue(eligibleParent());
   // Only this feature's draft exists, so every rendered draft proves the
   // workspace requested the feature it was opened for.
   mock.api.fetchReviewFeedback.mockImplementation(async ({ featureId }) => {
@@ -185,6 +194,7 @@ describe('true-empty workspace', () => {
   it('explains the state and offers Refresh feedback plus Back as the directed actions', async () => {
     const mock = installAgenticoMock();
     mock.api.getFeatureConfig.mockResolvedValue(featureConfigSnapshot({}));
+    mock.api.getFeature.mockResolvedValue(eligibleParent());
     mock.api.fetchReviewFeedback.mockResolvedValue(draftView({ repos: [] }));
     const onBack = vi.fn();
     const onDispatched = vi.fn();
@@ -877,6 +887,7 @@ describe('ReviewFeedbackWorkspace', () => {
       await user.click(screen.getByRole('checkbox', { name: 'Octocat' }));
       mock.api.fetchReviewFeedback.mockResolvedValue(draftView({ revision: 9 }));
       await user.click(screen.getByRole('button', { name: 'Reload saved selections' }));
+      await user.click(screen.getByRole('button', { name: 'Discard and reload' }));
       await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
       // Overlay abandoned: the authoritative selection is back, unsaved marks gone.
       expect(screen.getByLabelText(/Consider extracting the parser/)).toBeChecked();
@@ -899,10 +910,12 @@ describe('ReviewFeedbackWorkspace', () => {
       mock.api.fetchReviewFeedback.mockRejectedValueOnce(
         ipcError('E_INTERNAL', 'fetch unavailable'),
       );
-      const reload = screen.getByRole('button', { name: 'Reload saved selections' });
-      await user.click(reload);
+      await user.click(screen.getByRole('button', { name: 'Reload saved selections' }));
+      await user.click(screen.getByRole('button', { name: 'Discard and reload' }));
       // The reload attempt has settled once its action is live again.
-      await waitFor(() => expect(reload).toBeEnabled());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Reload saved selections' })).toBeEnabled(),
+      );
       expect(screen.getByRole('alert')).toHaveTextContent('Choices not saved');
       expect(screen.getByText('Unsaved choice')).toBeVisible();
       expect(screen.getByLabelText(/Consider extracting the parser/)).not.toBeChecked();

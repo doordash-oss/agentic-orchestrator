@@ -82,6 +82,8 @@ export interface RequestSequence {
   /** The active request is the one a jump chose: its heading is the initial focus. */
   readonly initialFocus: boolean;
   readonly outcome: SequenceOutcome | null;
+  /** The reader has answered at least one request in this sequence. */
+  readonly answered: boolean;
   select(key: string): void;
   dismissOutcome(): void;
   /** Call before sending: the answered request's disappearance is the reader's own. */
@@ -126,6 +128,7 @@ export function useRequestSequence(
   const sequence = useMemo(() => ownerItems.filter(isInlineItem), [ownerItems]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<SequenceOutcome | null>(null);
+  const [answered, setAnswered] = useState(false);
   /** `routed`: the reader chose this request elsewhere, so landing on it may move focus. */
   const [focusTarget, setFocusTarget] = useState<{
     kind: 'heading' | 'outcome';
@@ -254,6 +257,7 @@ export function useRequestSequence(
       if (latest.state !== 'current') return;
       if (latest.items.some((item) => attentionKey(item) === key)) return;
       answering.current = key;
+      setAnswered(true);
       // Down the refreshed order from the answered request, wrapping, on
       // this owner only: a child pass and its parent never share a sequence.
       const next = nextInSequence(latest.items, answered, ownerSequenceKey(answered));
@@ -279,6 +283,7 @@ export function useRequestSequence(
     position,
     initialFocus: active !== undefined && attentionKey(active) === routedKey,
     outcome,
+    answered,
     select,
     dismissOutcome: () => setOutcome(null),
     beginAnswer,
@@ -299,6 +304,7 @@ export function RequestSequenceHeader({
   state,
   showHeading = true,
   outcomeAction,
+  answeredAction,
   children,
 }: {
   state: RequestSequence;
@@ -306,6 +312,11 @@ export function RequestSequenceHeader({
   showHeading?: boolean;
   /** Offered beside a final result only, e.g. a way back to the run the reader left. */
   outcomeAction?: ReactNode;
+  /**
+   * Offered beside the next request once the reader has answered one, e.g.
+   * the way back to the comparison they left. Never focused on its own.
+   */
+  answeredAction?: ReactNode;
   children?: ReactNode;
 }) {
   const { sequence, active, position } = state;
@@ -323,6 +334,7 @@ export function RequestSequenceHeader({
         </p>
       )}
       {state.outcome === null || outcomeAction === undefined ? null : outcomeAction}
+      {state.outcome === null && active !== undefined && state.answered ? answeredAction : null}
       {state.outcome?.kind === 'resolved-elsewhere' && state.outcome.unsent !== undefined ? (
         <DisplacedText text={state.outcome.unsent} onDismiss={state.dismissOutcome} />
       ) : null}

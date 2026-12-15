@@ -31,6 +31,8 @@ import '../../../src/renderer/src/styles/run-evidence.css';
 import '../../../src/renderer/src/styles/evidence-viewer.css';
 import '../../../src/renderer/src/styles/recorded-session.css';
 import '../../../src/renderer/src/styles/review-document.css';
+import '../../../src/renderer/src/styles/changes.css';
+import '../../../src/renderer/src/styles/review-feedback.css';
 
 import {
   installMockApi,
@@ -56,6 +58,7 @@ import { classifyHold, railSegments, railTrio } from '../../../src/renderer/src/
 import { PhaseRail } from '../../../src/renderer/src/features/PhaseRailRow';
 import type { AttentionItem } from '../../../src/shared/ipc';
 import { currentResult } from '../../../src/renderer/src/features/attention/attentionRead';
+import { ChangesScene, FeedbackScene, installFeedbackFixture } from './changes-feedback-scenes';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -729,6 +732,12 @@ function CaptureApp() {
   if (scene === 'cockpit-first-view') {
     return <CockpitFirstViewScene />;
   }
+  if (scene === 'changes') {
+    return <ChangesScene />;
+  }
+  if (scene === 'review-feedback') {
+    return <FeedbackScene />;
+  }
   if (scene === 'settings') {
     return <SettingsWindow />;
   }
@@ -745,6 +754,7 @@ if (!container) throw new Error('#root missing');
 
 const mockControls = installMockApi(getScene());
 (window as typeof window & { __agenticoMock?: typeof mockControls }).__agenticoMock = mockControls;
+if (getScene() === 'review-feedback') installFeedbackFixture();
 
 createRoot(container).render(
   <React.StrictMode>

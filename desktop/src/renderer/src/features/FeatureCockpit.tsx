@@ -1027,6 +1027,24 @@ export function FeatureCockpit({
     reviewId: string | null;
     state: 'idle' | 'checking' | 'gone' | 'failed';
   } | null>(null);
+  // The comparison an explicit request pulled the reader away from, on this
+  // feature's run: offered back after each answer, never reopened on its own.
+  const [changesDetour, setChangesDetour] = useState<{
+    runNumber: number;
+    state: 'idle' | 'checking' | 'gone' | 'failed';
+  } | null>(null);
+  /**
+   * The comparison "Feedback for this file" left: the tab or the delivery
+   * dialog, and the file the feed is scoped to. Local Back returns there.
+   */
+  const [feedbackOrigin, setFeedbackOrigin] = useState<{
+    from: 'tab' | 'dialog';
+    target: { repo: string; path: string; oldPath?: string };
+  } | null>(null);
+  const feedbackOriginRef = useRef(feedbackOrigin);
+  feedbackOriginRef.current = feedbackOrigin;
+  // The run and Changes availability a request jump is measured against.
+  const changesOriginRef = useRef<{ runNumber: number; available: boolean } | null>(null);
   // Returning puts focus back into the document once it has loaded.
   const [reviewFocusOnOpen, setReviewFocusOnOpen] = useState(false);
   // A recorded review decision, announced once and focused after the refresh.
@@ -1309,6 +1327,20 @@ export function FeatureCockpit({
   );
   const completion = useCompletionPreflight(featureId, completionEnabled, preflightCompletion);
   completionRefreshRef.current = completionEnabled ? completion.refresh : null;
+  // During a current run Changes reads its own manifest on entry and on
+  // Refresh only: live refreshes never re-read the comparison under the reader.
+  const inRunChangesOpen =
+    !completionEnabled &&
+    state.phase === 'loaded' &&
+    showsRun(state.snapshot) &&
+    !isArchiveRunSelected(selectedRunNumber) &&
+    activeSurface === 'changes';
+  const inRunChanges = useCompletionPreflight(featureId, inRunChangesOpen, preflightCompletion);
+  // Same-run completion keeps the snapshot already on screen until delivery's arrives.
+  const changesManifest =
+    completionEnabled && (completion.preflight !== null || inRunChanges.preflight === null)
+      ? completion
+      : inRunChanges;
   const pendingDelivery = useMemo(
     () => pendingDeliverySummary(completion.preflight),
     [completion.preflight],
@@ -1548,6 +1580,17 @@ export function FeatureCockpit({
     ) {
       setReviewDetour({ reviewId: pendingReviewIdRef.current, state: 'idle' });
     }
+    // Answering a request leaves the comparison underneath; later requests
+    // in the same sequence keep the original place, never the Live view.
+    const origin = changesOriginRef.current;
+    if (
+      attentionPreviewRequest.attentionId !== undefined &&
+      !isArchiveRunSelected(left) &&
+      activeSurfaceRef.current === 'changes' &&
+      origin?.available === true
+    ) {
+      setChangesDetour((existing) => existing ?? { runNumber: origin.runNumber, state: 'idle' });
+    }
   }, [attentionPreviewRequest]);
 
   // Choosing any sealed run deliberately makes the offer moot.
@@ -1610,6 +1653,39 @@ export function FeatureCockpit({
         setReviewDetour({
           ...detour,
           state: code === 'not_found' || code === 'conflict' ? 'gone' : 'failed',
+        });
+      });
+  }, [featureId]);
+
+  const changesDetourRef = useRef(changesDetour);
+  changesDetourRef.current = changesDetour;
+  /**
+   * Back to the comparison a request pulled the reader away from: the same
+   * feature and run are revalidated first, then Changes restores its own
+   * remembered file, passage and focus. No history step is added, and a
+   * replacement run is never substituted.
+   */
+  const returnToChanges = useCallback(() => {
+    const detour = changesDetourRef.current;
+    if (detour === null || detour.state === 'checking') return;
+    setChangesDetour({ ...detour, state: 'checking' });
+    window.agentico
+      .getFeature(featureId)
+      .then((fresh) => {
+        if (changesDetourRef.current?.runNumber !== detour.runNumber) return;
+        if (fresh.id !== featureId || fresh.activeRun !== detour.runNumber) {
+          setChangesDetour({ ...detour, state: 'gone' });
+          return;
+        }
+        setChangesDetour(null);
+        setActiveSurface('changes');
+        setReleasedJumpId(attentionPreviewRequestRef.current?.requestId ?? null);
+      })
+      .catch((error: unknown) => {
+        if (changesDetourRef.current?.runNumber !== detour.runNumber) return;
+        setChangesDetour({
+          ...detour,
+          state: parseIpcError(error).code === 'not_found' ? 'gone' : 'failed',
         });
       });
   }, [featureId]);
@@ -1942,7 +2018,34 @@ export function FeatureCockpit({
         )}
       </p>
     );
-  const requestReturn = detourReturn ?? reviewReturn;
+  // The way back to the comparison: beside the next request once one was
+  // answered, and beside the final result.
+  const changesReturn =
+    changesDetour === null ? undefined : (
+      <p className="request-sequence__return" data-state={changesDetour.state}>
+        {changesDetour.state === 'gone' ? (
+          <span role="status">The comparison you were reading is no longer available.</span>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="request-sequence__return-button"
+              disabled={changesDetour.state === 'checking'}
+              onClick={returnToChanges}
+            >
+              Return to diff
+            </button>
+            {changesDetour.state === 'failed' ? (
+              <span role="status">The comparison couldn’t be checked. Try again.</span>
+            ) : null}
+          </>
+        )}
+      </p>
+    );
+  const requestReturn =
+    detourReturn ??
+    reviewReturn ??
+    (requestSequence.active !== undefined ? undefined : changesReturn);
   const routedErrorItem =
     attentionPreviewRequest === null || attentionPreviewRequest.attentionId === undefined
       ? undefined
@@ -2216,8 +2319,9 @@ export function FeatureCockpit({
     {
       id: 'changes',
       label: 'Changes',
-      available: completionEnabled && !isArchiveMode,
-      reason: isArchiveMode ? sealedReason : 'Changes open once the run has work ready to deliver.',
+      // A read-only snapshot during the run; delivery's comparison afterwards.
+      available: (completionEnabled || liveAvailable) && !isArchiveMode,
+      reason: isArchiveMode ? sealedReason : 'Changes open once the run starts.',
     },
     {
       id: 'document',
@@ -2258,6 +2362,10 @@ export function FeatureCockpit({
       : availableSurfaceIds.includes(activeSurface)
         ? activeSurface
         : (availableSurfaceIds[0] ?? null);
+  changesOriginRef.current = {
+    runNumber: snapshot.activeRun,
+    available: availableSurfaceIds.includes('changes') && !ready,
+  };
 
   // One home for the switcher's wiring: the persistent stage bar and the
   // aftercare bar mount the same popup. Aftercare only renders outside archive
@@ -2314,6 +2422,7 @@ export function FeatureCockpit({
             // A deliberate tab choice replaces the reading context the
             // request shortcut pointed back to.
             setReviewDetour(null);
+            setChangesDetour(null);
             setDecisionOutcome(null);
             if (id === 'live') setLiveRoute(false);
             if (attentionPreviewRequest !== null)
@@ -2344,6 +2453,34 @@ export function FeatureCockpit({
   const reasonsOf = (action: ReturnType<typeof actionById>): string[] => {
     const first = action?.disabledReasons[0];
     return first === undefined ? [] : [displayFeatureMessage(disabledReasonCopy(first))];
+  };
+  /** "Feedback for this file" from either Changes presentation. */
+  const feedbackForFile = (from: 'tab' | 'dialog') =>
+    reviewFeedbackAction === undefined
+      ? undefined
+      : {
+          available: reviewFeedbackAction.enabled,
+          ...defined(
+            'reason',
+            reviewFeedbackAction.enabled
+              ? undefined
+              : (reasonsOf(reviewFeedbackAction)[0] ??
+                  'Review feedback isn’t available right now.'),
+          ),
+          onOpen: (target: { repo: string; path: string; oldPath?: string }) => {
+            // Feedback replaces the comparison: never two active dialogs.
+            setFeedbackOrigin({ from, target });
+            if (from === 'dialog') setChangesOpen(false);
+            setLauncherModal('review-feedback');
+          },
+        };
+  /** Local Back from feedback: the originating comparison, else the feature. */
+  const leaveFeedback = () => {
+    const origin = feedbackOriginRef.current;
+    setLauncherModal(null);
+    setFeedbackOrigin(null);
+    if (origin?.from === 'dialog') setChangesOpen(true);
+    else if (origin?.from === 'tab') setActiveSurface('changes');
   };
   const commandView = (id: FeatureCommandId): FeatureCommandView | undefined =>
     commandViews?.find((view) => view.id === id);
@@ -2518,7 +2655,10 @@ export function FeatureCockpit({
       key: 'review-feedback',
       label: 'Address review feedback',
       enabled: true,
-      onClick: () => setLauncherModal('review-feedback'),
+      onClick: () => {
+        setFeedbackOrigin(null);
+        setLauncherModal('review-feedback');
+      },
     });
   } else if (reviewFeedbackAction !== undefined) {
     menuActions.push({
@@ -2821,14 +2961,22 @@ export function FeatureCockpit({
     activeAttentionItem === undefined ? (
       requestSequence.outcome === null ? null : (
         <section className="live-preview__attention" aria-label="Agent request">
-          <RequestSequenceHeader state={requestSequence} outcomeAction={requestReturn} />
+          <RequestSequenceHeader
+            state={requestSequence}
+            outcomeAction={requestReturn}
+            answeredAction={changesReturn}
+          />
         </section>
       )
     ) : (
       <OwnerAwareAttention item={activeAttentionItem}>
         <section className="live-preview__attention" aria-label="Agent request">
           {activeAttentionItem.kind === 'error' ? null : (
-            <RequestSequenceHeader state={requestSequence} outcomeAction={requestReturn} />
+            <RequestSequenceHeader
+              state={requestSequence}
+              outcomeAction={requestReturn}
+              answeredAction={changesReturn}
+            />
           )}
           <AttentionDetail
             key={`${activeAttentionItem.kind}:${activeAttentionItem.id}`}
@@ -3081,6 +3229,8 @@ export function FeatureCockpit({
               openExternal={(url) => window.agentico.openExternal({ url })}
               revealPath={(id, repo) => window.agentico.revealPath({ featureId: id, repo })}
               copyText={(text) => window.agentico.writeClipboardText(text)}
+              runNumber={snapshot.activeRun}
+              {...defined('feedbackForFile', feedbackForFile('dialog'))}
               {...defined('initialView', changesMemory.recall())}
               onViewChange={changesMemory.remember}
             />
@@ -3164,8 +3314,13 @@ export function FeatureCockpit({
           <ReviewFeedbackWorkspace
             featureId={featureId}
             snapshot={snapshot}
-            onBack={() => setLauncherModal(null)}
+            {...defined('fileScope', feedbackOrigin?.target)}
+            {...(feedbackOrigin === null ? {} : { backLabel: 'Back to changes' })}
+            onBack={leaveFeedback}
             onDispatched={(launch) => {
+              // A launched pass never returns to an obsolete comparison.
+              feedbackOriginRef.current = null;
+              setFeedbackOrigin(null);
               refactorPass.armAutoStart(launch.childId);
               setPassLaunchReceipt(
                 launch.receipt === undefined
@@ -3358,7 +3513,7 @@ export function FeatureCockpit({
                   : 'cockpit__content'
               }
             >
-              <main className="cockpit__stage">
+              <main className="cockpit__stage" data-surface={resolvedSurface ?? undefined}>
                 <>
                   {resolvedSurface !== 'live' ? standaloneAttention : null}
 
@@ -3443,6 +3598,7 @@ export function FeatureCockpit({
                               <RequestSequenceHeader
                                 state={requestSequence}
                                 outcomeAction={requestReturn}
+                                answeredAction={changesReturn}
                               />
                             )
                           ) : activeAttentionOwnerIsVisible ? undefined : questionsAttention !==
@@ -3450,6 +3606,7 @@ export function FeatureCockpit({
                             <RequestSequenceHeader
                               state={requestSequence}
                               outcomeAction={requestReturn}
+                              answeredAction={changesReturn}
                             >
                               <QuestionComposer
                                 item={questionsAttention}
@@ -3465,6 +3622,7 @@ export function FeatureCockpit({
                                 <RequestSequenceHeader
                                   state={requestSequence}
                                   outcomeAction={requestReturn}
+                                  answeredAction={changesReturn}
                                 />
                               )}
                               <AttentionDetail
@@ -3492,10 +3650,20 @@ export function FeatureCockpit({
                     >
                       <ChangesSurface
                         featureId={featureId}
-                        preflight={completion.preflight}
-                        loading={completion.loading}
-                        error={completion.error}
-                        onRetry={() => void completion.refresh()}
+                        preflight={changesManifest.preflight}
+                        loading={changesManifest.loading}
+                        error={changesManifest.error}
+                        onRetry={() => void changesManifest.refresh()}
+                        runNumber={snapshot.activeRun}
+                        workMarker={[
+                          snapshot.status,
+                          snapshot.currentPhase,
+                          snapshot.currentRoadmapPhase ?? '',
+                          snapshot.currentIteration ?? '',
+                          snapshot.phaseStatus ?? '',
+                        ].join('|')}
+                        inRun={!completionEnabled}
+                        {...defined('feedbackForFile', feedbackForFile('tab'))}
                         getRepositoryDiff={(id, repo, filePath) =>
                           window.agentico.getRepositoryDiff({
                             featureId: id,
@@ -3749,8 +3917,13 @@ export function FeatureCockpit({
             <ReviewFeedbackWorkspace
               featureId={featureId}
               snapshot={snapshot}
-              onBack={() => setLauncherModal(null)}
+              {...defined('fileScope', feedbackOrigin?.target)}
+              {...(feedbackOrigin === null ? {} : { backLabel: 'Back to changes' })}
+              onBack={leaveFeedback}
               onDispatched={(launch) => {
+                // A launched pass never returns to an obsolete comparison.
+                feedbackOriginRef.current = null;
+                setFeedbackOrigin(null);
                 refactorPass.armAutoStart(launch.childId);
                 setPassLaunchReceipt(
                   launch.receipt === undefined

@@ -114,8 +114,11 @@ describe('ChangesSurface review space', () => {
     expect(claims.size).toBe(0);
     await user.click(screen.getByRole('tab', { name: /repo-b/ }));
     expect(
-      await within(await screen.findByRole('complementary', { name: 'Changed files' })).findByText(
-        'repo-b/only.go',
+      await within(await screen.findByRole('complementary', { name: 'Changed files' })).findByRole(
+        'button',
+        {
+          name: /repo-b\/only\.go/,
+        },
       ),
     ).toBeInTheDocument();
     expect(claims.size).toBe(0);
@@ -175,8 +178,11 @@ describe('ChangesSurface review space', () => {
       </ReviewSpaceContext.Provider>,
     );
     expect(
-      await within(await screen.findByRole('complementary', { name: 'Changed files' })).findByText(
-        'repo-a/x.go',
+      await within(await screen.findByRole('complementary', { name: 'Changed files' })).findByRole(
+        'button',
+        {
+          name: /repo-a\/x\.go/,
+        },
       ),
     ).toBeInTheDocument();
     await act(async () => late.resolve(diffOf('repo-a', ['a.go', 'b.go'])));

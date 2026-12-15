@@ -32,13 +32,28 @@ interface ReviewFeedbackCardProps {
   comment: ReviewFeedbackDraftCommentView;
   /** Visible selection: committed value with the pending overlay applied. */
   checked: boolean;
-  /** True while an unsaved-choice freeze keeps this edit unacknowledged. */
-  unsaved: boolean;
+  /** Where this card's choice stands against the server draft. */
+  saveState: SelectionSaveState;
+  /** Shows the settled `Saved` state too (selection review rows). */
+  showSaved?: boolean;
   /** Frozen while launching or while a recovery overlay is unresolved. */
   disabled: boolean;
   onToggle(comment: ReviewFeedbackDraftCommentView, checked: boolean): void;
   onOpen(comment: ReviewFeedbackDraftCommentView): void;
 }
+
+/**
+ * A choice's persistence: acknowledged, queued, held back by a failed save,
+ * or discarded because another writer's committed change won.
+ */
+export type SelectionSaveState = 'saved' | 'saving' | 'unsaved' | 'conflict';
+
+const SAVE_STATE_LABEL: Record<SelectionSaveState, string> = {
+  saved: 'Saved',
+  saving: 'Saving',
+  unsaved: 'Unsaved choice',
+  conflict: 'Replaced by a newer change',
+};
 
 /** Humanized creation time, agreeing with the attention surfaces' wording. */
 function formatCreatedAgo(createdAt: string | undefined): string | null {
@@ -59,7 +74,8 @@ function formatCreatedAgo(createdAt: string | undefined): string | null {
 export function ReviewFeedbackCard({
   comment,
   checked,
-  unsaved,
+  saveState,
+  showSaved = false,
   disabled,
   onToggle,
   onOpen,
@@ -71,7 +87,12 @@ export function ReviewFeedbackCard({
       ? `Select feedback: ${comment.body.length > 160 ? `${comment.body.slice(0, 160)}…` : comment.body}`
       : `Select feedback: ${COMMENT_TYPE_LABEL[comment.type]}${comment.author !== undefined ? ` by ${comment.author}` : ''}`;
   return (
-    <article className="review-feedback-card" data-selected={checked} data-unsaved={unsaved}>
+    <article
+      className="review-feedback-card"
+      data-selected={checked}
+      data-unsaved={saveState === 'unsaved'}
+      data-save-state={saveState}
+    >
       <input
         type="checkbox"
         className="review-feedback-card__select"
@@ -80,7 +101,11 @@ export function ReviewFeedbackCard({
         disabled={disabled}
         onChange={() => onToggle(comment, checked)}
       />
-      {unsaved ? <span className="review-feedback-card__unsaved">Unsaved choice</span> : null}
+      {saveState !== 'saved' || showSaved ? (
+        <span className="review-feedback-card__save-state" data-state={saveState}>
+          {SAVE_STATE_LABEL[saveState]}
+        </span>
+      ) : null}
       <div className="review-feedback-card__body">
         <span className="review-feedback-card__meta">
           <b className="review-feedback-card__type">{COMMENT_TYPE_LABEL[comment.type]}</b>

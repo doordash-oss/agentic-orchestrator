@@ -68,7 +68,10 @@ limitations under the License.
   .history-notice__dismiss,
   .history-notice__route,
   .help-overlay__close,
-  .review-doc__button
+  .review-doc__button,
+  .changes__action,
+  .changes__step,
+  .changes__toggle
 ) {
   display: inline-flex;
   align-items: center;

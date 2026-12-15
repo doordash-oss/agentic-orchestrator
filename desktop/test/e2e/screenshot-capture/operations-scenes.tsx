@@ -15,19 +15,30 @@ limitations under the License.
 */
 
 /**
- * Deterministic Phase 14 scenes: the shared Operations sheet for Stop and
- * Restart, the unresolved-check notice, and their stress states (many
- * sessions, long names, changed membership, failed reads, uncertain replies,
- * a changed budget). `variant` picks the fixture; the window.agentico
+ * Deterministic Phase 14 scenes: the shared Operations sheet for Stop,
+ * Restart, Delete and Rewind, the unresolved-check notice, the rewind
+ * landing, and their stress states (many sessions, long names and paths,
+ * changed membership, failed reads, uncertain replies, a changed budget,
+ * passes, incomplete deletion). `variant` picks the fixture; the window.agentico
  * overrides make each state reproducible without timers.
  */
 import React from 'react';
 import { OperationCheckNotice } from '../../../src/renderer/src/features/operations/OperationCheckNotice';
+import { DeleteSheet } from '../../../src/renderer/src/features/operations/DeleteSheet';
+import { RewindLanding } from '../../../src/renderer/src/features/operations/RewindLanding';
+import { RewindJourney } from '../../../src/renderer/src/features/RewindJourney';
 import { RestartSheet } from '../../../src/renderer/src/features/operations/RestartSheet';
 import { StopSheet } from '../../../src/renderer/src/features/operations/StopSheet';
 import { featureCommandContextOf } from '../../../src/renderer/src/features/featureCommands';
 import { CANONICAL_ERROR_MESSAGE_PREFIX } from '../../../src/shared/errors';
-import type { FeatureSnapshot, OperationCheck, SessionSummary } from '../../../src/shared/ipc';
+import type {
+  CompletionPreflightResult,
+  FeatureSnapshot,
+  OperationCheck,
+  RelationshipChildView,
+  RewindPreviewView,
+  SessionSummary,
+} from '../../../src/shared/ipc';
 
 const SERVER = 'default-runtime';
 const FEATURE_ID = 'abcd1234ef567890';
@@ -103,6 +114,146 @@ function rejectWith(error: object): Promise<never> {
   return Promise.reject(new Error(`${CANONICAL_ERROR_MESSAGE_PREFIX}${JSON.stringify(error)}`));
 }
 
+function pass(id: string, name: string): RelationshipChildView {
+  return {
+    id,
+    name,
+    kind: 'refactor',
+    displayToken: 'R1',
+    displayState: 'closed',
+    pipeline: 'refactor',
+    status: 'Done',
+    startedAt: '2026-12-14T10:00:00Z',
+    cost: { totalUsd: 0, byPhase: {} },
+    integrationState: 'integrated',
+    warnings: [],
+  };
+}
+
+const LONG_PATH =
+  '/home/operator/workspaces/agentico/features/search-revamp/worktrees/packages/desktop-shell/src/renderer';
+
+/** Delete's server-owned facts: the action, its cascade preview and passes. */
+function deleteOverrides(variant: string): Partial<FeatureSnapshot> {
+  const withPasses = variant.includes('passes');
+  const long = variant.includes('long');
+  const passNames = long
+    ? Array.from({ length: 9 }, (_, index) => `${LONG_NAME} — pass ${index + 1}`)
+    : ['Slop removal pass', 'Earlier pass'];
+  return {
+    status: 'Done',
+    ...(withPasses
+      ? {
+          activeChild: pass('child00000000001', passNames[0]!),
+          childHistory: passNames
+            .slice(1)
+            .map((name, index) => pass(`child0000000010${index}`, name)),
+        }
+      : {}),
+    actions: [
+      {
+        id: 'delete',
+        enabled: true,
+        disabledReasons: [],
+        ...(withPasses
+          ? {
+              impactPreview: {
+                kind: 'parent_cascade_delete' as const,
+                subject: { id: FEATURE_ID, name: long ? LONG_NAME : 'Search revamp' },
+                categories: [
+                  { key: 'children', label: 'Child records removed', items: passNames },
+                  {
+                    key: 'sessions',
+                    label: 'Sessions stopped',
+                    items: long
+                      ? Array.from({ length: 12 }, (_, index) => `implement (session-${index})`)
+                      : ['implement (s-1)'],
+                  },
+                  {
+                    key: 'worktrees',
+                    label: 'Worktrees removed',
+                    items: long ? [LONG_PATH, `${LONG_PATH}/nested/another`] : ['/w/repo-a'],
+                  },
+                  { key: 'branches', label: 'Branches removed', items: ['feature/search-revamp'] },
+                  {
+                    key: 'history',
+                    label: 'Relationship history removed',
+                    items: passNames.slice(1),
+                  },
+                ],
+                retained: [],
+              },
+            }
+          : {}),
+      },
+    ],
+  };
+}
+
+function deletePreflight(variant: string): CompletionPreflightResult {
+  const long = variant.includes('long');
+  return {
+    featureId: FEATURE_ID,
+    sourceRevision: 'rev-1',
+    canMarkDone: false,
+    repos: [
+      {
+        repo: long ? 'packages/desktop-shell/src/renderer' : 'agentic-orchestrator',
+        publishable: true,
+        touched: true,
+        status: 'eligible',
+        branch: 'feature/search-revamp',
+        pendingDirty: true,
+        pendingDirtyFiles: long
+          ? [`${LONG_PATH}/components/OperationSheet.tsx`, `${LONG_PATH}/styles/operations.css`]
+          : ['src/a.ts', 'src/b.ts'],
+        pendingDirtyFileTotal: 7,
+        pendingCommits: 2,
+      },
+      {
+        repo: 'publish-web',
+        publishable: true,
+        touched: false,
+        status: 'eligible',
+        branch: 'feature/search-revamp',
+        pendingDirty: false,
+        pendingCommits: 0,
+      },
+    ],
+  } as CompletionPreflightResult;
+}
+
+function rewindPreview(
+  request: { targetPhase: string; roadmapPhase?: number; upgradePipeline?: string },
+  long: boolean,
+): RewindPreviewView {
+  const repos = long
+    ? Array.from({ length: 6 }, (_, index) => `packages/desktop-shell-${index}/src/renderer`)
+    : ['agentic-orchestrator'];
+  return {
+    eligible: true,
+    sourceRunNumber: 3,
+    sourceRevision: 'rev-3',
+    targetPhase: request.targetPhase,
+    effectivePhase: request.targetPhase,
+    validPhases: [{ phase: 'design' }, { phase: 'plan' }, { phase: 'implement' }],
+    carriedPhases: request.targetPhase === 'design' ? [] : ['design'],
+    carriedFromRun: 3,
+    prConsequences: repos.map((repo, index) => ({
+      repo,
+      prUrl: `https://github.com/acme/${repo.replace(/\//g, '-')}/pull/${42 + index}`,
+    })),
+    worktreeConsequences: repos.map((repo, index) => ({
+      repo,
+      resetKind: index % 2 === 0 ? 'base' : 'commit',
+    })),
+    backupBranchRepos: repos,
+    ...(request.targetPhase === 'implement' ? { validRoadmapPhases: [1, 2] } : {}),
+    ...(request.roadmapPhase === undefined ? {} : { roadmapPhase: request.roadmapPhase }),
+    ...(request.upgradePipeline === undefined ? {} : { upgradePipeline: request.upgradePipeline }),
+  } as RewindPreviewView;
+}
+
 /** Installs the window.agentico overrides each variant needs. */
 export function installOperationsFixture(): void {
   const variant = operationsVariant();
@@ -130,7 +281,11 @@ export function installOperationsFixture(): void {
               scheduledAt: '2026-12-15T10:00:00Z',
             },
           }
-        : {},
+        : variant.startsWith('delete')
+          ? deleteOverrides(variant)
+          : variant.startsWith('rewind')
+            ? { currentRoadmapPhase: 2, totalRoadmapPhases: 3 }
+            : {},
   );
   // The membership change arrives only after the reader asks to stop, so
   // StrictMode's rehearsal reads on open all see the original list.
@@ -163,6 +318,25 @@ export function installOperationsFixture(): void {
     Promise.resolve({ ...request, recordedAt: '2026-12-15T10:00:00.000Z', status: 'pending' });
   api['updateOperationCheck'] = () => Promise.resolve(null);
   api['clearOperationCheck'] = () => Promise.resolve(true);
+  api['preflightCompletion'] = () => Promise.resolve(deletePreflight(variant));
+  api['deleteFeatureCascade'] = () =>
+    variant.includes('uncertain')
+      ? rejectWith(TIMEOUT)
+      : variant.includes('incomplete')
+        ? Promise.resolve({
+            featureId: FEATURE_ID,
+            operationId: `cascade:${FEATURE_ID}`,
+            status: 'cleanup_pending',
+            diagnostics: [{ message: 'Worktree for publish-web is still locked by git.' }],
+          })
+        : new Promise(() => {});
+  api['getRewindPreview'] = (request: { targetPhase: string }) =>
+    Promise.resolve(rewindPreview(request, variant.includes('long')));
+  api['executeRewind'] = () =>
+    variant.includes('uncertain') ? rejectWith(TIMEOUT) : new Promise(() => {});
+  // A lost rewind reply whose source run is not sealed stays uncertain.
+  api['getRun'] = (request: { runNumber: number }) =>
+    Promise.resolve({ runNumber: request.runNumber, artifactCount: 0 });
   api['dispatchFeatureAction'] = () =>
     variant.includes('uncertain') ? rejectWith(TIMEOUT) : new Promise(() => {});
 }
@@ -196,7 +370,61 @@ export function OperationsScene(): React.ReactElement {
   }
   if (shown === null) return <div>Loading…</div>;
   const context = featureCommandContextOf(SERVER, shown);
-  const sheet = variant.startsWith('restart') ? (
+  const sheet = variant.startsWith('rewind-landing') ? (
+    <div className="cockpit" style={{ position: 'absolute', top: 96, left: 24, maxWidth: 760 }}>
+      <RewindLanding
+        outcome={{
+          featureId: FEATURE_ID,
+          sourceRunNumber: 3,
+          newRunNumber: 4,
+          warnings: variant.includes('warnings')
+            ? [
+                {
+                  code: 'E_REWIND_BACKUP_FAILED',
+                  class: 'warning',
+                  title: 'Backup branch not created',
+                  summary: 'The backup branch for publish-web could not be pushed.',
+                },
+              ]
+            : [],
+          detail: {
+            runNumber: 4,
+            artifactCount: 0,
+            carriedFromRun: 3,
+            carriedPhases: ['design'],
+            backupBranchRepos: ['agentic-orchestrator', 'publish-web'],
+          },
+        }}
+        activeRun={4}
+        focusOnMount
+        onFocused={() => undefined}
+        onOpenSource={() => undefined}
+        onRetryDetail={() => Promise.resolve(true)}
+        onDismiss={() => undefined}
+      />
+    </div>
+  ) : variant.startsWith('rewind') ? (
+    <RewindJourney
+      serverKey={SERVER}
+      featureId={FEATURE_ID}
+      featureName={shown.name}
+      validPhaseOptions={['design', 'plan', 'implement']}
+      currentRoadmapPhase={2}
+      totalRoadmapPhases={3}
+      currentPipeline="medium"
+      reconcileSourceRunNumber={3}
+      onClose={() => undefined}
+      onRewindComplete={() => undefined}
+    />
+  ) : variant.startsWith('delete') ? (
+    <DeleteSheet
+      serverKey={SERVER}
+      snapshot={shown}
+      onDismiss={() => undefined}
+      onDeleted={() => undefined}
+      onSettled={() => undefined}
+    />
+  ) : variant.startsWith('restart') ? (
     <RestartSheet
       serverKey={SERVER}
       snapshot={shown}

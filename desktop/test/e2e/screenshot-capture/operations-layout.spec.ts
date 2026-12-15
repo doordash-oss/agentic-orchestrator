@@ -19,8 +19,8 @@ import path from 'node:path';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 /**
- * Changing a run safely: the shared Operations sheet (Stop, Restart) and the
- * unresolved-check notice, in both themes at three reference sizes. Each
+ * Changing a run safely: the shared Operations sheet (Stop, Restart, Delete,
+ * Rewind), the rewind landing and the unresolved-check notice, in both themes at three reference sizes. Each
  * capture asserts the target, warnings and decisions stay reachable around a
  * locally scrolling body, no window overflow, 24 px targets, a 2 px offset
  * focus ring and rendered contrast of text and essential boundaries.
@@ -137,7 +137,11 @@ async function decisionsReachable(page: Page, dialog: Locator): Promise<void> {
   const box = (await dialog.boundingBox())!;
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 0.5);
-  await expect(dialog.locator('.operation-sheet__title')).toBeInViewport();
+  const title = dialog.locator('.operation-sheet__title');
+  // Below 560 px the identity strip scrolls with the sheet (only the footer
+  // stays put), so the title must be reachable rather than always on screen.
+  if (viewport.height <= 560) await title.scrollIntoViewIfNeeded();
+  await expect(title).toBeInViewport();
   for (const button of await dialog.locator('.operation-sheet__footer button').all()) {
     await expect(button).toBeInViewport();
     await targetAtLeast24(button);
@@ -217,7 +221,114 @@ const SHEETS: ReadonlyArray<{
     name: /^Restart Rework/,
     expectText: /scheduled automatic resume is cancelled/,
   },
+  { variant: 'delete', name: /^Delete Search revamp\?$/, expectText: /Deletes Search revamp/ },
+  {
+    variant: 'delete-passes',
+    name: /^Delete Search revamp\?$/,
+    expectText: /Deletes Search revamp and 2 passes/,
+  },
+  {
+    variant: 'delete-passes-many-long',
+    name: /^Delete Rework/,
+    expectText: /and 9 passes/,
+  },
+  {
+    variant: 'delete-uncertain',
+    name: /^Delete Search revamp\?$/,
+    act: async (dialog) => {
+      const verb = dialog.getByRole('button', { name: /^Delete feature/ });
+      await expect(verb).toBeEnabled();
+      await verb.click();
+    },
+    expectText: /will not be sent again|not sent again|unknown/i,
+  },
+  {
+    variant: 'delete-passes-incomplete',
+    name: /^Delete Search revamp\?$/,
+    act: async (dialog) => {
+      const verb = dialog.getByRole('button', { name: /^Delete feature/ });
+      await expect(verb).toBeEnabled();
+      await verb.click();
+    },
+    expectText: /still cleaning up|cleanup|locked by git/i,
+  },
+  {
+    variant: 'rewind',
+    name: /^Rewind Search revamp/,
+    expectText: /Start again from/,
+  },
+  {
+    variant: 'rewind-preview',
+    name: /^Rewind Search revamp/,
+    act: async (dialog) => {
+      await dialog.getByRole('radio', { name: 'Plan' }).check();
+      await expect(dialog.getByRole('button', { name: 'Continue' })).toBeEnabled();
+    },
+    expectText: /Working copies at risk/,
+  },
+  {
+    variant: 'rewind-implement-scope',
+    name: /^Rewind Search revamp/,
+    act: async (dialog) => {
+      await dialog.getByRole('radio', { name: 'Implement' }).check();
+      await dialog
+        .getByRole('radiogroup', { name: 'Implement scope' })
+        .getByRole('radio', { name: 'All of Implement' })
+        .check();
+      await expect(dialog.getByRole('button', { name: 'Continue' })).toBeEnabled();
+    },
+    expectText: /All of Implement/,
+  },
+  {
+    variant: 'rewind-many-long',
+    name: /^Rewind Rework/,
+    act: async (dialog) => {
+      await dialog.getByRole('radio', { name: 'Plan' }).check();
+      await expect(dialog.getByRole('button', { name: 'Continue' })).toBeEnabled();
+    },
+    expectText: /Working copies at risk \(6\)/,
+  },
+  {
+    variant: 'rewind-confirm',
+    name: /^Rewind Search revamp/,
+    act: async (dialog) => {
+      await dialog.getByRole('radio', { name: 'Plan' }).check();
+      await dialog.getByRole('button', { name: 'Continue' }).click();
+      await dialog.getByLabel(/Type REWIND to confirm/).fill('REWIND');
+    },
+    expectText: /REWIND/,
+  },
+  {
+    variant: 'rewind-uncertain',
+    name: /^Rewind Search revamp/,
+    act: async (dialog) => {
+      await dialog.getByRole('radio', { name: 'Plan' }).check();
+      await dialog.getByRole('button', { name: 'Continue' }).click();
+      await dialog.getByLabel(/Type REWIND to confirm/).fill('REWIND');
+      await dialog.getByRole('button', { name: 'Rewind', exact: true }).click();
+      await expect(dialog.getByRole('button', { name: 'Check again' })).toBeVisible();
+    },
+    expectText: /may already have changed/,
+  },
 ];
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const variant of ['rewind-landing', 'rewind-landing-warnings'] as const) {
+    test(`${variant} in ${theme}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: 1080, height: 720 });
+      await openScene(page, theme, variant);
+      const heading = page.locator('div.cockpit h3').first();
+      await expect(heading).toBeFocused();
+      await expect(page.locator('div.cockpit')).toContainText(/Run 4/);
+      expect(await contrast(heading, 'text')).toBeGreaterThanOrEqual(4.5);
+      for (const button of await page.locator('div.cockpit button').all()) {
+        await targetAtLeast24(button);
+      }
+      await noHorizontalOverflow(page);
+      await shot(page, testInfo, `operations-${variant}-${theme}`);
+    });
+  }
+}
 
 for (const theme of ['light', 'dark'] as const) {
   for (const size of SIZES) {
@@ -233,11 +344,13 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(dialog).toContainText(sheet.expectText);
         await decisionsReachable(page, dialog);
         await measured(dialog);
-        const body = dialog.locator('.operation-sheet__body');
-        // Long ledgers scroll inside the body, never the window.
+        // Long ledgers scroll inside the sheet (its body, or on short windows
+        // the whole sheet under a sticky footer), never the window.
         if (sheet.variant.includes('many')) {
-          const scrolls = await body.evaluate(
-            (element) => element.scrollHeight > element.clientHeight,
+          const scrolls = await dialog.evaluate((element) =>
+            [element, element.querySelector('.operation-sheet__body')!].some(
+              (node) => node.scrollHeight > node.clientHeight,
+            ),
           );
           if (size.height <= 720) expect(scrolls).toBe(true);
         }

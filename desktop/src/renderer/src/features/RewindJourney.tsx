@@ -309,6 +309,19 @@ export function RewindJourney(props: RewindJourneyProps) {
     [rememberOptions, reviewed],
   );
 
+  // The live region follows the attempt, so "Sealing…" never outlives it.
+  useEffect(() => {
+    const message =
+      attemptKind === 'uncertain'
+        ? 'Rewind outcome unknown. Check again before changing this feature.'
+        : attemptKind === 'superseded'
+          ? 'A different change to this run took effect.'
+          : attemptKind === 'rejected'
+            ? 'Rewind was not accepted.'
+            : null;
+    if (message !== null) setAnnouncement(message);
+  }, [attemptKind]);
+
   // A definitive refusal: if the run moved underneath, show what changed.
   useEffect(() => {
     if (attempt?.state.kind !== 'rejected' || rejectionChecked === attempt.check.id) return;

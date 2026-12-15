@@ -276,6 +276,33 @@ limitations under the License.
   gap: var(--space-2);
 }
 
+/* Short windows: the identity strip gives up its pin so the consequences
+ * get the room. The whole sheet scrolls under a footer that stays put, and a
+ * long title is clamped because the Feature fact still names it in full. */
+@media (max-height: 560px) {
+  .operation-sheet {
+    overflow-y: auto;
+  }
+
+  .operation-sheet__body {
+    flex: none;
+    overflow: visible;
+  }
+
+  .operation-sheet__footer {
+    position: sticky;
+    bottom: 0;
+    background: var(--raised);
+  }
+
+  .operation-sheet__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
+
 @media (forced-colors: active) {
   .operation-ledger__group,
   .operation-check {
@@ -336,7 +363,7 @@ limitations under the License.
 }
 
 .delete-sheet__diagnostics {
-  margin: 0;
+  margin: 0 0 var(--space-3);
   padding-left: var(--space-4);
 }
 

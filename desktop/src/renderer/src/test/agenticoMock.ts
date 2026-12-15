@@ -1072,7 +1072,11 @@ export function installAgenticoMock(
     discardLocalReviewDraft: vi.fn(() => Promise.resolve(false)),
     listOperationChecks: vi.fn(() => Promise.resolve([])),
     recordOperationCheck: vi.fn((request: OperationCheckRecordRequest) =>
-      Promise.resolve({ ...request, recordedAt: '2026-12-15T00:00:00.000Z', status: 'pending' as const }),
+      Promise.resolve({
+        ...request,
+        recordedAt: '2026-12-15T00:00:00.000Z',
+        status: 'pending' as const,
+      }),
     ),
     updateOperationCheck: vi.fn(() => Promise.resolve(null)),
     clearOperationCheck: vi.fn(() => Promise.resolve(true)),

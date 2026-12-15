@@ -302,12 +302,30 @@ describe('completed steps', () => {
     expect(model.steps.map((s) => [s.title, s.source])).toEqual([
       ['Published', 'reconstructed'],
       ['Merged', 'reconstructed'],
-      ['Marked done', 'reconstructed'],
+      ['Done', 'reconstructed'],
     ]);
     expect(model.steps[0]!.gaps).toEqual([GAP_WHEN_HOW, GAP_PULL_REQUEST]);
     expect(model.steps[1]!.gaps).toEqual([GAP_WHEN_HOW]);
     expect(model.steps[2]!.gaps).toEqual([GAP_WHEN_HOW, GAP_DONE_HOW]);
     expect(model.steps.every((s) => s.confirmedAt === undefined)).toBe(true);
+  });
+
+  it('does not invent a Done step when this session merged the feature to Done', () => {
+    const snapshot = deliverySnapshot({ status: 'Done', repos: ['lib'] });
+    const preflight = deliveryPreflight([
+      preflightRepo('lib', { publishable: false, status: 'completed' }),
+    ]);
+    const model = modelFor(snapshot, preflight, {
+      steps: [
+        step({
+          verb: 'merge',
+          label: 'Merge',
+          repos: [{ repo: 'lib', outcome: 'merged' }],
+          summary: 'Merged. The feature is Done.',
+        }),
+      ],
+    });
+    expect(model.steps.map((s) => [s.title, s.source])).toEqual([['Merged', 'session']]);
   });
 
   it('never reconstructs cleanup', () => {

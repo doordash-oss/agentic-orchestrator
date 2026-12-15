@@ -133,6 +133,17 @@ function serverBaseUrl(server: http.Server): string {
   return `http://127.0.0.1:${addr.port}`;
 }
 
+/**
+ * A delivery evidence capture with the pointer parked in the window's lower
+ * corner, so a sidebar hover card left by the last click does not cover the
+ * view being recorded.
+ */
+async function deliveryShot(handle: AppHandle, name: string): Promise<void> {
+  const corner = await handle.page.evaluate(() => [window.innerWidth - 4, window.innerHeight - 4]);
+  await handle.page.mouse.move(corner[0]!, corner[1]!);
+  await evidenceShot(handle, name);
+}
+
 test('packaged publish partial retry: mixed result, repository-owned failure, and one-repository retry', async ({}, testInfo) => {
   test.setTimeout(300_000);
   const transcript = new Transcript('publish-partial-retry', 'Publish partial retry journey');
@@ -214,7 +225,7 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
     await expect(firstDelivery.getByText('publish-web', { exact: true })).toBeVisible();
     const followUps = summary.getByRole('region', { name: 'Follow-up actions' });
     await expect(followUps.getByRole('button', { name: /Start rebase pass/ })).toBeVisible();
-    await evidenceShot(handle, 'delivery-packaged-summary-ready');
+    await deliveryShot(handle, 'delivery-packaged-summary-ready');
     transcript.step('summary leads with the outstanding repositories and one primary Publish');
 
     transcript.section('Inspect repository scope and diffs');
@@ -267,7 +278,7 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
       timeout: 30_000,
     });
     await expect(narrative.getByPlaceholder('Enter PR description')).not.toHaveValue('');
-    await evidenceShot(handle, 'delivery-packaged-publish-review');
+    await deliveryShot(handle, 'delivery-packaged-publish-review');
     transcript.step('generated the pull-request narrative for the selected new pull requests');
 
     // The server omits a clean worktree's `pending_dirty: false` (and cannot
@@ -283,7 +294,7 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
     await page.keyboard.press('Space');
     await expect(consent).toBeChecked();
     expect(creations.size).toBe(0);
-    await evidenceShot(handle, 'delivery-packaged-publish-consent');
+    await deliveryShot(handle, 'delivery-packaged-publish-consent');
     transcript.step('Publish asked for consent before committing unverified files');
 
     transcript.section('Publish and read the mixed result');
@@ -309,7 +320,7 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
     assertPublishedBranch(seeded, 'publish-api');
     assertPublishedBranch(seeded, 'publish-web');
     expect(Object.fromEntries(creations)).toEqual({ 'publish-api': 1, 'publish-web': 1 });
-    await evidenceShot(handle, 'delivery-packaged-publish-partial-result');
+    await deliveryShot(handle, 'delivery-packaged-publish-partial-result');
     transcript.step('publish-api opened its pull request; publish-web pushed without one');
 
     transcript.section('Retry publish-web opens a single-repository review');
@@ -351,7 +362,7 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
     expect(failedRepo?.error?.code).toBe('publish_pull_request_failed');
     expect(failedRepo?.error?.class).toBe('needs_action');
     expect(failedSnapshot.status).not.toBe('Failed');
-    await evidenceShot(handle, 'delivery-packaged-summary-failed-repo');
+    await deliveryShot(handle, 'delivery-packaged-summary-failed-repo');
     transcript.step('the failed repository leads the summary with its own Retry publish');
 
     transcript.section('The repository instrument links to the same single-repository review');
@@ -382,7 +393,7 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
     await expect(retryConsent).toBeFocused();
     await page.keyboard.press('Space');
     await expect(retryConsent).toBeChecked();
-    await evidenceShot(handle, 'delivery-packaged-publish-retry-review');
+    await deliveryShot(handle, 'delivery-packaged-publish-retry-review');
     expect(Object.fromEntries(creations)).toEqual({ 'publish-api': 1, 'publish-web': 1 });
     await activate(page, retryButton);
     await expect(retryModal).toHaveCount(0, { timeout: 60_000 });
@@ -402,7 +413,7 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
     const apiRepo = retrySnapshot.repoStatus?.find((repo) => repo.name === 'publish-api');
     expect(apiRepo?.prUrl).toBe('https://github.example/e2e/publish-api/pull/9');
     await expect(summary.getByRole('list', { name: 'Needs attention' })).toHaveCount(0);
-    await evidenceShot(handle, 'delivery-packaged-publish-retry-success-record');
+    await deliveryShot(handle, 'delivery-packaged-publish-retry-success-record');
     transcript.step('the retry published publish-web alone; publish-api was not republished');
 
     persistAppLogs(handle, 'publish-partial-retry-app-server');

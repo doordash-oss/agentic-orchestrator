@@ -72,6 +72,17 @@ interface LocalMergeFixture extends CompletionWorktrees {
   rebaseMarker: string;
 }
 
+/**
+ * A delivery evidence capture with the pointer parked in the window's lower
+ * corner, so a sidebar hover card left by the last click does not cover the
+ * view being recorded.
+ */
+async function deliveryShot(handle: AppHandle, name: string): Promise<void> {
+  const corner = await handle.page.evaluate(() => [window.innerWidth - 4, window.innerHeight - 4]);
+  await handle.page.mouse.move(corner[0]!, corner[1]!);
+  await evidenceShot(handle, name);
+}
+
 test('packaged local-merge-rebase completion: blocker, partial stop, rebase, merge again, done, cleanup, delete', async ({}, testInfo) => {
   test.setTimeout(420_000);
   const transcript = new Transcript(
@@ -168,11 +179,11 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
     ).toBeVisible();
     // local-core is behind its base: the sheet offers the rebase pass as guidance.
     await expect(mergeModal.getByRole('button', { name: 'Start rebase pass' })).toBeVisible();
-    await evidenceShot(handle, 'delivery-packaged-merge-blocked');
+    await deliveryShot(handle, 'delivery-packaged-merge-blocked');
     await expect(mergeModal.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(mergeModal).toHaveCount(0);
-    await evidenceShot(handle, 'delivery-packaged-summary-blocked');
+    await deliveryShot(handle, 'delivery-packaged-summary-blocked');
     transcript.step('the blocker held Merge; Escape closed the sheet without merging');
 
     transcript.section('Clear the blocker and merge: the stop is in a later repository');
@@ -209,7 +220,7 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
     );
     await expect(mergeModal.getByRole('button', { name: 'Close' })).toBeFocused();
     transcript.json('What Merge did', await did.innerText());
-    await evidenceShot(handle, 'delivery-packaged-merge-partial-stop');
+    await deliveryShot(handle, 'delivery-packaged-merge-partial-stop');
     transcript.step('merge stopped at local-core; local-tail was never attempted');
 
     transcript.section('Follow the rebase guidance from the stopped Merge');
@@ -278,7 +289,10 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
         'Merged into its base branch.',
       );
     }
-    await evidenceShot(handle, 'delivery-packaged-merge-done-record');
+    await deliveryShot(handle, 'delivery-packaged-merge-done-record');
+    // The confirmed Merge explains Done; no separate Done step is invented.
+    const completed = summary.getByRole('region', { name: 'Completed steps' });
+    await expect(completed.getByRole('button', { name: /Marked done|^Done/ })).toHaveCount(0);
     transcript.step('Merge again visited every repository and the feature is Done');
 
     transcript.section('The earlier stop stays inspectable; Mark done is gated after Done');
@@ -298,7 +312,7 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
     await expect(markDone).toBeDisabled();
     await expect(markDone).toHaveAccessibleDescription(/.+/);
     await expect(verbs.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
-    await evidenceShot(handle, 'delivery-packaged-done-earlier-stop-record');
+    await deliveryShot(handle, 'delivery-packaged-done-earlier-stop-record');
     transcript.step('Mark done and Merge are held after Done, each with its visible reason');
 
     transcript.section('Clean up: Cancel first, Escape removes nothing');
@@ -321,7 +335,7 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
       await expect(kept.getByText(item, { exact: true })).toBeVisible();
     }
     const removeButton = cleanupDialog.getByRole('button', { name: 'Remove worktrees' });
-    await evidenceShot(handle, 'delivery-packaged-cleanup-review');
+    await deliveryShot(handle, 'delivery-packaged-cleanup-review');
     await expect(removeButton).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(cleanupDialog).toHaveCount(0);

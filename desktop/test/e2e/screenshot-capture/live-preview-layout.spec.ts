@@ -272,7 +272,7 @@ test('transcript accepts wheel and focused keyboard scrolling', async ({ page })
   await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 });
 
-test('aftercare keeps its runway and receipt legible at rest', async ({ page }) => {
+test('aftercare keeps its delivery summary legible at rest', async ({ page }) => {
   for (const viewport of [
     { width: 1440, height: 900 },
     { width: 760, height: 900 },
@@ -287,28 +287,34 @@ test('aftercare keeps its runway and receipt legible at rest', async ({ page }) 
     // The rail is a run-facing instrument — aftercare has no active run to
     // show, so it renders none of the rail's DOM either.
     await expect(page.locator('.phase-rail')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'View run record' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'The work is in service' })).toBeVisible();
-    // The facts rail is gone: the receipt is the surface's own content, and the
-    // facts live behind the toolbar's inspector toggle.
-    await expect(page.getByRole('region', { name: 'What shipped' })).toBeVisible();
+    await expect(
+      desk.getByRole('heading', { level: 2, name: 'Everything is delivered' }),
+    ).toBeVisible();
+    // The summary is the surface's own content: completed steps and evidence
+    // stay inspectable, and the facts live behind the inspector toggle.
+    await expect(desk.getByRole('region', { name: 'Completed steps' })).toBeVisible();
+    const evidence = desk.getByRole('region', { name: 'Evidence' });
+    await expect(evidence.getByRole('button', { name: 'View run record' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Feature facts' })).toHaveCount(0);
     await expect(page.getByText('Waiting for the agent to respond…')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Start rebase pass/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Address review feedback/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Plan refactor/ })).toBeVisible();
+    const followUps = desk.getByRole('region', { name: 'Follow-up actions' });
+    await expect(followUps.getByRole('button', { name: /Start rebase pass/ })).toBeVisible();
+    await expect(followUps.getByRole('button', { name: /Address review feedback/ })).toBeVisible();
+    await expect(followUps.getByRole('button', { name: /Plan refactor/ })).toBeVisible();
 
     const dimensions = await page.evaluate(() => ({
       documentWidth: document.documentElement.scrollWidth,
       viewportWidth: document.documentElement.clientWidth,
-      deskWidth: document.querySelector('.aftercare-workspace')?.getBoundingClientRect().width ?? 0,
     }));
     expect(dimensions.documentWidth).toBeLessThanOrEqual(dimensions.viewportWidth);
-    expect(dimensions.deskWidth).toBeGreaterThan(0);
+    const deskBox = await desk.boundingBox();
+    expect(deskBox?.width ?? 0).toBeGreaterThan(0);
   }
 });
 
-test('aftercare already-up-to-date notice reserves runway space', async ({ page }) => {
+test('aftercare already-up-to-date notice sits above its pass and stays reachable', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('http://localhost:9871/?scene=aftercare-rebase-up-to-date&theme=dark');
 
@@ -337,22 +343,41 @@ test('aftercare already-up-to-date notice reserves runway space', async ({ page 
 
   expect(alertBox!.y + alertBox!.height).toBeLessThanOrEqual(rebaseBox!.y);
   expect(rebaseBox!.y + rebaseBox!.height).toBeLessThanOrEqual(reviewFeedbackBox!.y);
-  expect(reviewFeedbackBox!.y + reviewFeedbackBox!.height).toBeLessThanOrEqual(900);
+  // The summary scrolls in its own region: the window never does, and the
+  // last follow-up is reachable there.
+  const windowOverflow = await page.evaluate(
+    () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+  );
+  expect(windowOverflow).toBeLessThanOrEqual(0);
+  await reviewFeedback.scrollIntoViewIfNeeded();
+  const reached = await reviewFeedback.boundingBox();
+  expect(reached!.y + reached!.height).toBeLessThanOrEqual(900);
 });
 
-test('aftercare reports unpublished commits and offers to publish them', async ({ page }) => {
+test('aftercare names later unpublished work apart from first delivery', async ({ page }) => {
   await page.goto('http://localhost:9871/?scene=aftercare-unpublished&theme=dark');
 
   const aftercare = page.getByRole('region', { name: 'Feature aftercare' });
   await expect(aftercare).toBeVisible();
+  await expect(
+    aftercare.getByRole('heading', { level: 2, name: 'New work is waiting to be delivered' }),
+  ).toBeVisible();
+  const later = aftercare.getByRole('list', { name: 'Later work' });
+  await expect(later).toContainText('3 commits');
+  await expect(aftercare.getByRole('list', { name: 'First delivery' })).toHaveCount(0);
+  // The earlier publish stays inspectable alongside the new work.
+  await expect(
+    aftercare
+      .getByRole('region', { name: 'Completed steps' })
+      .getByRole('button', { name: /^Published/ }),
+  ).toBeVisible();
 
-  const publishUpdates = aftercare.getByRole('button', { name: /Publish new commits/ });
-  await expect(publishUpdates).toBeVisible();
-  await expect(publishUpdates).toContainText('Not on the pull-request branch yet: 3 commits.');
-
-  // Delivery lives on the runway only; the toolbar keeps wrap-up verbs. The
-  // verbs portal into the toolbar's own slot, so they are queried page-wide.
-  await expect(page.getByRole('button', { name: 'Publish updates', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Mark done', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Clean up', exact: true })).toBeVisible();
+  // Delivery verbs live on the summary; the wide toolbar carries none.
+  const verbs = aftercare.getByRole('group', { name: 'Delivery actions' });
+  await expect(verbs.getByRole('button', { name: 'Publish updates', exact: true })).toBeVisible();
+  const toolbar = page.getByRole('group', { name: 'Feature actions' });
+  await expect(toolbar.getByRole('button', { name: 'Publish updates', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(toolbar.getByRole('button', { name: 'Mark done', exact: true })).toHaveCount(0);
 });

@@ -529,6 +529,8 @@ function leadOf(
 
 // --- Completed steps ------------------------------------------------------------
 
+const RECONSTRUCTED_DONE_TITLE = 'Done';
+
 const STEP_TITLES: Readonly<Record<CompletedStep['kind'], string>> = {
   publish: 'Published',
   'publish-updates': 'Published updates',
@@ -662,12 +664,15 @@ export function completedSteps(
     }
   }
 
-  if (!known.has('mark-done') && snapshot.status === 'Done') {
+  // A full local Merge confirmed here completes the feature itself; Done
+  // needs no separate step then. Otherwise Done is a bare fact: its title
+  // never claims someone marked it.
+  if (!known.has('mark-done') && !known.has('merge') && snapshot.status === 'Done') {
     reconstructed.push({
       id: 'delivery-step-reconstructed-mark-done',
       kind: 'mark-done',
       verb: 'mark-done',
-      title: STEP_TITLES['mark-done'],
+      title: RECONSTRUCTED_DONE_TITLE,
       source: 'reconstructed',
       accepted: true,
       summary: 'The feature reports Done.',

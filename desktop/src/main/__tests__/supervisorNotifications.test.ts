@@ -314,7 +314,8 @@ describe('forwardSupervisorEvent', () => {
     const attention = new AttentionNotificationCoordinator({
       sink,
       shouldNotify: () => true,
-      show: vi.fn(),
+      activate: vi.fn(),
+      makeNoticeId: () => 'notice-1',
     });
     const turnEnd = new SupervisorNotificationCoordinator({
       sink,
@@ -340,7 +341,12 @@ describe('forwardSupervisorEvent', () => {
       const snapshot: AttentionSnapshot = {
         items: request.type === 'request' ? [request.request] : [],
       };
-      attention.update(snapshot, { previewEnabled: true, featureLabel: () => 'unused' });
+      attention.update(snapshot, {
+        serverKey: 'server-a',
+        generation: 1,
+        previewEnabled: true,
+        featureLabel: () => 'unused',
+      });
     };
 
     forwardSupervisorEvent(request, { turnEnd, refreshAttention });

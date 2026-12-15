@@ -23,6 +23,13 @@ import {
   persistAppLogs,
   type AppHandle,
 } from '../helpers/app';
+import {
+  activateNotification,
+  capturedNotifications,
+  ensureMainWindowFocus,
+  installNotificationCapture,
+  waitForNotificationCount,
+} from '../helpers/notifications';
 import { createRepo, createWorld, destroyWorld, waitFor } from '../helpers/world';
 
 test('packaged attention notifications are private, deduplicated, bounded, passive, and do not steal focus', async ({}, testInfo) => {
@@ -74,20 +81,29 @@ test('packaged attention notifications are private, deduplicated, bounded, passi
     expect(await capturedNotifications(handle)).toHaveLength(1);
 
     await activateNotification(handle, 0);
-    // The notification click only shows the window. On Linux CI the focus
-    // event does not reliably follow show(), and an unfocused-but-visible
-    // window still satisfies shouldNotify — every later pending item would
-    // notify before the preview-enabled setting below is enabled. Pin the
-    // focus state through the published test hook instead of assuming it.
+    // The click lands on the exact request it named after a fresh check: the
+    // feature's own request form, not the inbox. On Linux CI the focus event
+    // does not reliably follow show(), and an unfocused-but-visible window
+    // still satisfies shouldNotify — every later pending item would notify
+    // before the preview-enabled setting below is enabled. Pin the focus
+    // state through the published test hook instead of assuming it.
     await ensureMainWindowFocus(handle);
     const inbox = handle.page.getByRole('complementary', { name: 'Attention inbox' });
     await expect(inbox).not.toBeVisible();
-    // Notification click only focuses the window (main/notifications.ts just
-    // calls show(), no routing) — it stays on the feature's own cockpit. The
-    // sidebar's waiting-lane sub-line is this shell's per-row
-    // equivalent of the old tab-strip's "Blocking input for X: N pending"
-    // badge, worded per WorkspaceShell.tsx's laneSubline (permission-kind
-    // attention -> "Approve N request(s)").
+    const landed = handle.page
+      .getByLabel('Feature Background Notification Questions')
+      .getByRole('region', { name: 'Agent request' })
+      .last();
+    await expect(landed.getByRole('heading', { level: 3 })).toBeVisible({ timeout: 30_000 });
+    // The request opens in the live preview dialog; a later click waits
+    // behind any open dialog, so close it as a reader would.
+    const preview = handle.page.getByRole('dialog', { name: 'Live agent preview' });
+    if (await preview.isVisible()) {
+      await preview.getByRole('button', { name: 'Close live preview' }).click();
+      await expect(preview).toHaveCount(0);
+    }
+    // The sidebar's waiting-lane sub-line still counts the request: the click
+    // revealed it and answered nothing.
     await expect(
       handle.page.getByRole('option', { name: /Background Notification Questions/ }),
     ).toContainText('Approve 1 request');
@@ -129,6 +145,8 @@ test('packaged attention notifications are private, deduplicated, bounded, passi
 
     await activateNotification(handle, 1);
     await expect(inbox).not.toBeVisible();
+    // The previewed question bundle is revealed in place, unanswered.
+    await expect(landed.getByRole('heading', { level: 3 })).toBeVisible({ timeout: 30_000 });
 
     persistAppLogs(handle, 'background-notifications-app-server');
   } finally {
@@ -141,68 +159,6 @@ test('packaged attention notifications are private, deduplicated, bounded, passi
 async function openPalette(handle: AppHandle): Promise<void> {
   await handle.page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
   await expect(handle.page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
-}
-
-async function installNotificationCapture(handle: AppHandle): Promise<void> {
-  await handle.app.evaluate(({ Notification }) => {
-    const global = globalThis as typeof globalThis & {
-      __agenticoNotifications?: Array<{ title: string; body: string; click?: () => void }>;
-    };
-    global.__agenticoNotifications = [];
-    Notification.isSupported = () => true;
-    Notification.prototype.on = function patchedOn(
-      this: { __agenticoClick?: () => void },
-      event: string,
-      listener: () => void,
-    ) {
-      if (event === 'click') this.__agenticoClick = listener;
-      return this;
-    } as typeof Notification.prototype.on;
-    Notification.prototype.show = function patchedShow(this: {
-      title?: string;
-      body?: string;
-      __agenticoClick?: () => void;
-    }) {
-      global.__agenticoNotifications?.push({
-        title: this.title ?? '',
-        body: this.body ?? '',
-        click: this.__agenticoClick,
-      });
-      return this;
-    } as typeof Notification.prototype.show;
-  });
-}
-
-async function capturedNotifications(
-  handle: AppHandle,
-): Promise<Array<{ title: string; body: string }>> {
-  return handle.app.evaluate(() => {
-    const global = globalThis as typeof globalThis & {
-      __agenticoNotifications?: Array<{ title: string; body: string }>;
-    };
-    return global.__agenticoNotifications ?? [];
-  });
-}
-
-async function activateNotification(handle: AppHandle, index: number): Promise<void> {
-  await handle.app.evaluate((_electron, notificationIndex) => {
-    const global = globalThis as typeof globalThis & {
-      __agenticoNotifications?: Array<{ click?: () => void }>;
-    };
-    const notification = global.__agenticoNotifications?.[notificationIndex];
-    if (notification?.click === undefined) {
-      throw new Error(`notification ${notificationIndex} has no click listener`);
-    }
-    notification.click();
-  }, index);
-}
-
-async function waitForNotificationCount(handle: AppHandle, count: number): Promise<void> {
-  await waitFor(
-    async () => (await capturedNotifications(handle)).length >= count,
-    `${count} captured background notifications`,
-    30_000,
-  );
 }
 
 function uniqueNotificationIdentities(
@@ -228,33 +184,6 @@ async function hideMainWindow(
       global.__agenticoRefreshBackgroundState?.();
     }
   }, options.refreshBackground !== false);
-}
-
-async function ensureMainWindowFocus(handle: AppHandle): Promise<void> {
-  await handle.app.evaluate(({ BrowserWindow, app }) => {
-    const global = globalThis as typeof globalThis & {
-      __agenticoMainWindowFocusState?: { focused: boolean };
-      __agenticoSetMainWindowAttentionFocusOverride?: (focused: boolean) => void;
-    };
-    global.__agenticoSetMainWindowAttentionFocusOverride?.(true);
-    if (global.__agenticoMainWindowFocusState?.focused === true) return;
-    const window = BrowserWindow.getAllWindows()[0];
-    if (window === undefined) throw new Error('main window missing');
-    if (!window.isVisible()) window.show();
-    app.focus({ steal: true });
-    window.focus();
-  });
-  await waitFor(
-    async () =>
-      handle.app.evaluate(() => {
-        const global = globalThis as typeof globalThis & {
-          __agenticoMainWindowFocusState?: { focused: boolean };
-        };
-        return global.__agenticoMainWindowFocusState?.focused === true;
-      }),
-    'main window to report focused',
-    5_000,
-  );
 }
 
 async function waitForAttentionItem(handle: AppHandle, id: string): Promise<void> {

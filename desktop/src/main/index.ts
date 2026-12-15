@@ -128,6 +128,7 @@ import {
   installRendererProtocol,
 } from './rendererProtocol';
 import { AttentionNotificationCoordinator, electronNotificationSink } from './notifications';
+import { AttentionClickRouter } from './attentionClicks';
 import {
   forwardSupervisorEvent,
   SupervisorNotificationCoordinator,
@@ -565,9 +566,9 @@ if (!hasSingleInstanceLock) {
             }
           : {}),
       };
-      const result = focused
-        ? await dialog.showOpenDialog(focused, options)
-        : await dialog.showOpenDialog(options);
+      const result = await withNativeModal(() =>
+        focused ? dialog.showOpenDialog(focused, options) : dialog.showOpenDialog(options),
+      );
       return result.canceled ? [] : result.filePaths;
     };
     const readClipboardImage = async (): Promise<{ paths: string[] }> => {
@@ -593,10 +594,11 @@ if (!hasSingleInstanceLock) {
               'openDirectory' | 'createDirectory'
             >,
           };
-          const result =
+          const result = await withNativeModal(() =>
             focused !== undefined
-              ? await dialog.showOpenDialog(focused, options)
-              : await dialog.showOpenDialog(options);
+              ? dialog.showOpenDialog(focused, options)
+              : dialog.showOpenDialog(options),
+          );
           const picked = result.filePaths[0];
           return result.canceled || picked === undefined ? null : picked;
         },
@@ -764,6 +766,15 @@ if (!hasSingleInstanceLock) {
           // Eviction is registered at creation so it is impossible to open a
           // window that outlives its own trust-set membership.
           created.on('closed', () => windows.evict(created));
+          if (purpose === 'settings') {
+            // A closed or reloaded Settings window holds no confirmation.
+            created.on('closed', () => {
+              settingsBlocking = false;
+            });
+            created.webContents.on('did-start-navigation', (details) => {
+              if (details.isMainFrame && !details.isSameDocument) settingsBlocking = false;
+            });
+          }
           return created;
         },
         focus: (window) => {
@@ -972,7 +983,22 @@ if (!hasSingleInstanceLock) {
           crashRecovery.crashed(details.reason);
         });
         window.webContents.on('did-finish-load', () => mainWindowFocus.emit());
+        // A page load alone never makes a renderer ready for a click: a
+        // reload or navigation ends this renderer's readiness until the new
+        // page mounts its workspace or gate and says so again.
+        const webContentsId = window.webContents.id;
+        window.webContents.on('did-start-navigation', (details) => {
+          // Only a new top-level document replaces the renderer that
+          // registered; in-page and subframe navigations keep it.
+          if (details.isMainFrame && !details.isSameDocument) {
+            attentionClicks.rendererGone(webContentsId);
+          }
+        });
+        window.webContents.on('render-process-gone', () =>
+          attentionClicks.rendererGone(webContentsId),
+        );
         window.on('closed', () => {
+          attentionClicks.rendererGone(webContentsId);
           setMainWindowFocused(false);
           // No main window, no renderer to own the menu's state: every
           // window- and feature-scoped verb goes back to disabled.
@@ -981,19 +1007,81 @@ if (!hasSingleInstanceLock) {
         });
         window.on('focus', () => setMainWindowFocused(true));
         window.on('blur', () => setMainWindowFocused(false));
-        window.on('hide', () => setMainWindowFocused(false));
+        window.on('hide', () => {
+          setMainWindowFocused(false);
+          // Hiding the window on purpose abandons a click still in progress.
+          attentionClicks.cancel();
+        });
         window.on('show', () => mainWindowFocus.emit());
       }
       setMainWindowFocused(true);
       return window;
     };
 
+    // Whether the Settings window has a confirmation in front; only that
+    // window may say so, and closing or reloading it clears the flag.
+    let settingsBlocking = false;
+    const isMainWindowSender = (senderId: number): boolean => {
+      const main = mainWindowOrNull();
+      return main !== null && main.webContents.id === senderId;
+    };
+    const isSettingsWindowSender = (senderId: number): boolean => {
+      const settingsWindow = windows.peek('settings');
+      return (
+        settingsWindow !== null &&
+        !settingsWindow.isDestroyed() &&
+        settingsWindow.webContents.id === senderId
+      );
+    };
+    const attentionClicks = new AttentionClickRouter({
+      connection: () => {
+        const state = gateway.getState();
+        return {
+          ready: state.status === 'ready',
+          serverKey: state.serverKey ?? DEFAULT_RUNTIME_ID,
+          generation: gateway.connectionGeneration,
+        };
+      },
+      isNoticeCurrent: (notice) => notifications.isCurrent(notice),
+      nativeModalOpen: () => openNativeModals > 0,
+      settingsBlocking: () => settingsBlocking && windows.peek('settings') !== null,
+      raiseMain: () => {
+        showMainWindow();
+      },
+      focusNativeModal: () => {
+        const main = mainWindowOrNull();
+        if (main === null) return;
+        if (main.isMinimized()) main.restore();
+        main.show();
+      },
+      revealMainBehindSettings: () => {
+        const existing = mainWindowOrNull();
+        if (existing === null) {
+          showMainWindow();
+        } else {
+          if (existing.isMinimized()) existing.restore();
+          existing.showInactive();
+        }
+        // The confirmation keeps focus; Settings learns only that a click
+        // waited, never which request.
+        const settingsWindow = windows.openOrFocus('settings');
+        if (!settingsWindow.isDestroyed()) {
+          settingsWindow.webContents.send(IPC_EVENTS.attentionClick, { type: 'blocked' });
+        }
+      },
+      makeClickId: randomUUID,
+      deliver: (receiverId, event) => {
+        const main = mainWindowOrNull();
+        if (main === null || main.webContents.id !== receiverId) return false;
+        main.webContents.send(IPC_EVENTS.attentionClick, event);
+        return true;
+      },
+    });
     const notifications = new AttentionNotificationCoordinator({
       sink: electronNotificationSink,
       shouldNotify: () => !mainWindowFocus.effective(),
-      show: () => {
-        showMainWindow();
-      },
+      activate: (notice) => attentionClicks.activate(notice),
+      makeNoticeId: randomUUID,
     });
     // Turn-end notifications share the attention sink, focus gate and preview
     // setting; focusing the main window drops a pending settle.
@@ -1319,6 +1407,8 @@ if (!hasSingleInstanceLock) {
         return;
       }
       const operation = attentionCounts.begin(serverKey);
+      // Notifications are judged against the connection this read began on.
+      const generation = gateway.connectionGeneration;
       // Only the attention read decides the count's trust: the feature list
       // and supervisor reads degrade on their own.
       const [read, list, supervisorStatusGrade] = await Promise.all([
@@ -1344,10 +1434,17 @@ if (!hasSingleInstanceLock) {
       if (attentionStatus === null) return;
       if (read.ok) {
         featureLabels = new Map(list.features.map((feature) => [feature.id, feature.name]));
-        notifications.update(read.snapshot, {
-          previewEnabled: settings.get().notifications.previewEnabled,
-          featureLabel: (featureId) => featureLabels.get(featureId) ?? 'Untitled feature',
-        });
+        // A read that outlived its connection (a reconnect or switch, even
+        // to the same server) never alerts or clears history.
+        if (gateway.connectionGeneration === generation && currentServerKey === serverKey) {
+          const labels = featureLabels;
+          notifications.update(read.snapshot, {
+            serverKey,
+            generation,
+            previewEnabled: settings.get().notifications.previewEnabled,
+            featureLabel: (featureId) => labels.get(featureId) ?? 'Untitled feature',
+          });
+        }
       }
       nativeCommands?.update({ ...attentionStatus, supervisorGrade: supervisorStatusGrade });
       publishNativeCommandTestState(nativeCommands);
@@ -1376,13 +1473,7 @@ if (!hasSingleInstanceLock) {
       // mutable coordinator internals or affecting production startup.
       global.__agenticoResetAttentionNotificationDelivery = () => {
         supervisorNotifications.reset();
-        notifications.update(
-          { items: [] },
-          {
-            previewEnabled: settings.get().notifications.previewEnabled,
-            featureLabel: (featureId) => featureLabels.get(featureId) ?? 'Untitled feature',
-          },
-        );
+        notifications.reset();
       };
     }
 
@@ -1425,6 +1516,7 @@ if (!hasSingleInstanceLock) {
       },
     });
     stopStreams = () => {
+      attentionClicks.cancel();
       eventSupervisor.stop();
       supervisorStream.stop();
       sessions.cancelAll();
@@ -1444,6 +1536,7 @@ if (!hasSingleInstanceLock) {
     // current value rather than whatever it last heard.
     let focusPublishedForReady = false;
     gateway.subscribe((state) => {
+      attentionClicks.connectionChanged();
       if (state.status === 'ready') {
         if (!focusPublishedForReady) {
           focusPublishedForReady = true;
@@ -1721,6 +1814,24 @@ if (!hasSingleInstanceLock) {
       },
       getSessionHandoff: (senderId) => sessionHandoff.read(senderId),
       replaceSessionHandoff: (senderId, handoff) => sessionHandoff.replace(senderId, handoff),
+      setAttentionClickReadiness: (senderId, request) => {
+        if (!isMainWindowSender(senderId)) return { accepted: false };
+        attentionClicks.setReady(senderId, request.ready);
+        return { accepted: true };
+      },
+      acknowledgeAttentionClick: (senderId, request) =>
+        isMainWindowSender(senderId)
+          ? attentionClicks.acknowledge(senderId, request.clickId)
+          : { accepted: false },
+      checkAttentionClick: (senderId, request) =>
+        isMainWindowSender(senderId)
+          ? attentionClicks.check(senderId, request.clickId)
+          : { status: 'expired' as const },
+      publishSettingsBlocking: (senderId, request) => {
+        if (!isSettingsWindowSender(senderId)) return { accepted: false };
+        settingsBlocking = request.blocking;
+        return { accepted: true };
+      },
     };
     registerIpcHandlers(ipcMain, trusted, services);
 
@@ -1863,14 +1974,30 @@ function stopFailureDecision(response: number): StopFailureDecision {
   return 'cancel';
 }
 
+/**
+ * Native dialogs the app has open. A notification click never moves the
+ * main window or its renderer while one owns it.
+ */
+let openNativeModals = 0;
+
+async function withNativeModal<T>(show: () => Promise<T>): Promise<T> {
+  openNativeModals += 1;
+  try {
+    return await show();
+  } finally {
+    openNativeModals -= 1;
+  }
+}
+
 async function showMessageBox(
   parent: BrowserWindow | null,
   options: QuitDialogOptions,
 ): Promise<MessageBoxReturnValue> {
-  if (parent !== null && !parent.isDestroyed()) {
-    return dialog.showMessageBox(parent, options);
-  }
-  return dialog.showMessageBox(options);
+  return withNativeModal(() =>
+    parent !== null && !parent.isDestroyed()
+      ? dialog.showMessageBox(parent, options)
+      : dialog.showMessageBox(options),
+  );
 }
 
 function toReviewSession(session: {

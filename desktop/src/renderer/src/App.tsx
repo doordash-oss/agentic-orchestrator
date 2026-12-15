@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { DEFAULT_RUNTIME_ID, disabledMainWindowUiState } from '../../shared/ipc';
-import type { AppRouteEvent, RoutedRequest, UpdateState } from '../../shared/ipc';
+import type { AppRouteEvent, AttentionItem, RoutedRequest, UpdateState } from '../../shared/ipc';
 import { ConnectionShell } from './components/ConnectionShell';
 import { CommandPalette } from './components/CommandPalette';
 import { HelpOverlay } from './components/HelpOverlay';
@@ -37,6 +37,10 @@ import {
   type AttentionRefreshResult,
 } from './features/attention/attentionRead';
 import { attentionSubmissionGate } from './features/attention/submissionGate';
+import {
+  NotificationLandingContext,
+  NotificationLandingController,
+} from './features/attention/notificationLanding';
 import { useConnectionState, useSystemAccentMirror, useTheme } from './hooks';
 import { ExplainChatProvider } from './explainChat';
 import { CreationDraftsContext, CreationDraftsStore } from './features/creationDrafts';
@@ -126,6 +130,7 @@ export default function App() {
     requestId: number;
     featureId: string;
     attentionId?: string;
+    attentionKind?: AttentionItem['kind'];
   } | null>(null);
   const [routeRequest, setRouteRequest] = useState<RoutedRequest | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
@@ -193,6 +198,46 @@ export default function App() {
   if (sidebarDisclosure.current === null) {
     sidebarDisclosure.current = new SidebarDisclosureStore();
   }
+  /**
+   * Follows request notification clicks into the mounted workspace, above
+   * the readiness gate so a click survives the workspace remounting while
+   * it is checked. Main holds a click until a workspace or setup gate
+   * registers here.
+   */
+  const interactionCount = useRef(0);
+  const notificationLanding = useRef<NotificationLandingController | null>(null);
+  if (notificationLanding.current === null) {
+    notificationLanding.current = new NotificationLandingController({
+      refresh: () => attentionRead.current!.refresh(),
+      check: (clickId) => window.agentico.checkAttentionClick({ clickId }),
+      acknowledge: (clickId) => {
+        void window.agentico.acknowledgeAttentionClick({ clickId }).catch(() => {
+          // An unacknowledged click is redelivered once; the duplicate is ignored.
+        });
+      },
+      setReady: (ready) => {
+        void window.agentico.setAttentionClickReadiness({ ready }).catch(() => {
+          // Main keeps the click until a later registration succeeds.
+        });
+      },
+      subscribeClicks: (listener) => window.agentico.onAttentionClick(listener),
+      interactions: () => interactionCount.current,
+      navigation: () => sessionNavigation.current!.snapshot(),
+    });
+  }
+  useEffect(() => notificationLanding.current!.start(), []);
+  // Any keystroke, press or composition after a click is newer work the
+  // jump must not interrupt.
+  useEffect(() => {
+    const bump = (): void => {
+      interactionCount.current += 1;
+    };
+    const events = ['keydown', 'pointerdown', 'compositionstart'] as const;
+    for (const type of events) document.addEventListener(type, bump, true);
+    return () => {
+      for (const type of events) document.removeEventListener(type, bump, true);
+    };
+  }, []);
   const [sessionRestored, setSessionRestored] = useState(false);
   const handoffGeneration = useRef(0);
   const scheduleHandoff = useRef<(() => void) | null>(null);
@@ -386,75 +431,78 @@ export default function App() {
     // ErrorSurface can route a question to the Supervisor without prop
     // drilling the root requester through panels.
     <ExplainChatProvider requestRoute={runtimeReady ? requestRoute : null}>
-      <AttentionReadContext.Provider value={attentionRead.current}>
-        <SessionNavigationContext.Provider value={sessionNavigation.current}>
-          <SidebarDisclosureContext.Provider value={sidebarDisclosure.current}>
-            <CreationDraftsContext.Provider value={creationDraftsStore.current}>
-              <SupervisorDraftsContext.Provider value={supervisorDraftsStore.current}>
-                <SupervisorStatusProvider
-                  store={supervisorStatusStore.current}
-                  serverKey={runtimeReady ? (serverKey ?? DEFAULT_RUNTIME_ID) : null}
-                >
-                  <SupervisorDeliveryProvider
-                    controller={supervisorDelivery.current}
+      <NotificationLandingContext.Provider value={notificationLanding.current}>
+        <AttentionReadContext.Provider value={attentionRead.current}>
+          <SessionNavigationContext.Provider value={sessionNavigation.current}>
+            <SidebarDisclosureContext.Provider value={sidebarDisclosure.current}>
+              <CreationDraftsContext.Provider value={creationDraftsStore.current}>
+                <SupervisorDraftsContext.Provider value={supervisorDraftsStore.current}>
+                  <SupervisorStatusProvider
+                    store={supervisorStatusStore.current}
                     serverKey={runtimeReady ? (serverKey ?? DEFAULT_RUNTIME_ID) : null}
-                    uploadServerKey={runtimeReady ? serverKey : null}
                   >
-                    <div className="app-frame">
-                      {runtimeReady && sessionRestored ? (
-                        <ReadinessGate
-                          key={serverKey}
-                          attentionItems={attentionItems}
-                          refreshAttention={refreshAttention}
-                          attentionDrafts={attentionDrafts}
-                          setAttentionDrafts={setAttentionDrafts}
-                          attentionJump={attentionJump}
-                          onAttentionJumpHandled={() => setAttentionJump(null)}
-                          routeRequest={routeRequest}
-                          onAttentionJump={(featureId, attentionId) => {
-                            routeSequence.current += 1;
-                            setAttentionJump({
-                              requestId: routeSequence.current,
-                              featureId,
-                              ...defined('attentionId', attentionId),
-                            });
-                          }}
-                          updateState={updateState}
-                          updateDismissedVersion={updateDismissedVersion}
-                          schedulingUpdate={schedulingUpdate}
-                          onDismissUpdate={(version) => setUpdateDismissedVersion(version)}
-                          onOpenUpdatesSettings={() =>
-                            requestRoute({ target: 'settings', settingsSection: 'updates' })
-                          }
-                          onOpenPalette={() => requestRoute({ target: 'palette' })}
-                          onSetupIncompleteChange={setSetupIncomplete}
-                          onInstallUpdateWhenIdle={async () => {
-                            try {
-                              setSchedulingUpdate(true);
-                              setUpdateState(await window.agentico.installUpdateWhenIdle());
-                            } finally {
-                              setSchedulingUpdate(false);
+                    <SupervisorDeliveryProvider
+                      controller={supervisorDelivery.current}
+                      serverKey={runtimeReady ? (serverKey ?? DEFAULT_RUNTIME_ID) : null}
+                      uploadServerKey={runtimeReady ? serverKey : null}
+                    >
+                      <div className="app-frame">
+                        {runtimeReady && sessionRestored ? (
+                          <ReadinessGate
+                            key={serverKey}
+                            attentionItems={attentionItems}
+                            refreshAttention={refreshAttention}
+                            attentionDrafts={attentionDrafts}
+                            setAttentionDrafts={setAttentionDrafts}
+                            attentionJump={attentionJump}
+                            onAttentionJumpHandled={() => setAttentionJump(null)}
+                            routeRequest={routeRequest}
+                            onAttentionJump={(featureId, attentionId, attentionKind) => {
+                              routeSequence.current += 1;
+                              setAttentionJump({
+                                requestId: routeSequence.current,
+                                featureId,
+                                ...defined('attentionId', attentionId),
+                                ...defined('attentionKind', attentionKind),
+                              });
+                            }}
+                            updateState={updateState}
+                            updateDismissedVersion={updateDismissedVersion}
+                            schedulingUpdate={schedulingUpdate}
+                            onDismissUpdate={(version) => setUpdateDismissedVersion(version)}
+                            onOpenUpdatesSettings={() =>
+                              requestRoute({ target: 'settings', settingsSection: 'updates' })
                             }
-                          }}
+                            onOpenPalette={() => requestRoute({ target: 'palette' })}
+                            onSetupIncompleteChange={setSetupIncomplete}
+                            onInstallUpdateWhenIdle={async () => {
+                              try {
+                                setSchedulingUpdate(true);
+                                setUpdateState(await window.agentico.installUpdateWhenIdle());
+                              } finally {
+                                setSchedulingUpdate(false);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <ConnectionShell />
+                        )}
+                        <CommandPalette
+                          ready={runtimeReady}
+                          setupIncomplete={runtimeReady && setupIncomplete}
+                          routeRequest={routeRequest}
+                          onRoute={requestRoute}
                         />
-                      ) : (
-                        <ConnectionShell />
-                      )}
-                      <CommandPalette
-                        ready={runtimeReady}
-                        setupIncomplete={runtimeReady && setupIncomplete}
-                        routeRequest={routeRequest}
-                        onRoute={requestRoute}
-                      />
-                      <HelpOverlay routeRequest={routeRequest} />
-                    </div>
-                  </SupervisorDeliveryProvider>
-                </SupervisorStatusProvider>
-              </SupervisorDraftsContext.Provider>
-            </CreationDraftsContext.Provider>
-          </SidebarDisclosureContext.Provider>
-        </SessionNavigationContext.Provider>
-      </AttentionReadContext.Provider>
+                        <HelpOverlay routeRequest={routeRequest} />
+                      </div>
+                    </SupervisorDeliveryProvider>
+                  </SupervisorStatusProvider>
+                </SupervisorDraftsContext.Provider>
+              </CreationDraftsContext.Provider>
+            </SidebarDisclosureContext.Provider>
+          </SessionNavigationContext.Provider>
+        </AttentionReadContext.Provider>
+      </NotificationLandingContext.Provider>
     </ExplainChatProvider>
   );
 }

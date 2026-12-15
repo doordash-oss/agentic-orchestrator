@@ -331,7 +331,7 @@ export class AttentionService {
         ];
       }),
     );
-    const childReviewItems = await this.activeChildReviewItems(featuresRaw.features);
+    const childReviews = await this.activeChildReviewItems(featuresRaw.features);
     const errorIds = new Set(errorItems.map((item) => item.id));
     for (const id of this.errorFirstSeen.keys()) {
       if (!errorIds.has(id)) this.errorFirstSeen.delete(id);
@@ -385,7 +385,7 @@ export class AttentionService {
           reviewKind: reviewKindLabel(feature.status),
           phase: feature.current_phase,
         })),
-      ...childReviewItems,
+      ...childReviews.items,
       ...errorItems,
     ];
     // Ids are only unique within a kind: a permission and a question may share
@@ -407,6 +407,9 @@ export class AttentionService {
             classRank[a.kind] - classRank[b.kind] ||
             a.id.localeCompare(b.id),
         ),
+        ...(childReviews.unverified.length === 0
+          ? {}
+          : { unverifiedFeatureIds: childReviews.unverified }),
       },
       AttentionSnapshotSchema,
     );
@@ -444,13 +447,15 @@ export class AttentionService {
    * One review item per listed feature whose open active child pass sits in
    * a pending review. The list projection only hints at the child's status,
    * so each candidate is confirmed with a single bounded detail read; a
-   * failed read or a pass that is no longer pending review is omitted
-   * without failing the snapshot. Children that are not reviewing are never
-   * read.
+   * pass that is no longer pending review is omitted without failing the
+   * snapshot; a failed read is omitted too but reported as unverified, so
+   * nothing treats its absence as a resolution. Children that are not
+   * reviewing are never read.
    */
   private async activeChildReviewItems(
     features: readonly ServerFeatureListEntry[],
-  ): Promise<AttentionReviewItem[]> {
+  ): Promise<{ items: AttentionReviewItem[]; unverified: string[] }> {
+    const unverified: string[] = [];
     const candidates = features.flatMap((feature) => {
       const child = feature.active_child;
       if (
@@ -465,8 +470,13 @@ export class AttentionService {
     });
     const items = await Promise.all(
       candidates.map(async ({ parentId, child }): Promise<AttentionReviewItem | null> => {
+        let childId: string;
         try {
-          const childId = validateWithSchema(child.id, FeatureIdSchema);
+          childId = validateWithSchema(child.id, FeatureIdSchema);
+        } catch {
+          return null;
+        }
+        try {
           const detail = await this.get(
             `/api/v1/features/${encodeURIComponent(childId)}`,
             FeatureDetailResponseSchema,
@@ -491,11 +501,15 @@ export class AttentionService {
             phase: current.current_phase,
           };
         } catch {
+          unverified.push(childId);
           return null;
         }
       }),
     );
-    return items.filter((item): item is AttentionReviewItem => item !== null);
+    return {
+      items: items.filter((item): item is AttentionReviewItem => item !== null),
+      unverified: [...new Set(unverified)].sort(),
+    };
   }
 
   private async get<T extends { api_version: string }>(

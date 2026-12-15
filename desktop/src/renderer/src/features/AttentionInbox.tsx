@@ -120,10 +120,15 @@ interface AttentionInboxProps {
   featureLabel(featureId: string | undefined): string;
   drafts: AttentionDrafts;
   setDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
-  onJump(featureId: string, attentionId?: string): void;
+  onJump(featureId: string, attentionId?: string, kind?: AttentionItem['kind']): void;
   /** Opens the Recovery sheet: offered as a separate, uncounted link. */
   onOpenRecovery?(): void;
-  openRequest?: { id: number; attentionId?: string } | null;
+  /**
+   * Opens the inbox on a row. `expand` (a notification click on an ownerless
+   * request) also expands that row's detail; otherwise choosing stays the
+   * reader's act.
+   */
+  openRequest?: { id: number; attentionId?: string; expand?: boolean } | null;
   /**
    * Lifts the popover's open state to the toolbar, which enforces the
    * one-popover-at-a-time rule against the update popover. Omit both to let
@@ -299,13 +304,19 @@ export function AttentionInbox({
     restorePriorFocus();
   }, [restorePriorFocus, setOpen]);
 
+  /** The row a routed open expands once the inbox is open. */
+  const expandOnOpen = useRef<string | null>(null);
   useEffect(() => {
     if (openRequest === null) return;
     if (openedRequestId.current === openRequest.id) return;
     openedRequestId.current = openRequest.id;
     if (!open) setOpen(true);
     // A routed id is focused, never opened or expanded: choosing stays the
-    // reader's act.
+    // reader's act — except a verified ownerless notification click, whose
+    // detail is the destination itself.
+    if (openRequest.expand === true && openRequest.attentionId !== undefined) {
+      expandOnOpen.current = openRequest.attentionId;
+    }
     setPendingFocus(openRequest.attentionId ?? FIRST_ROW);
   }, [open, openRequest, setOpen]);
 
@@ -314,6 +325,10 @@ export function AttentionInbox({
   useEffect(() => {
     if (open && !wasOpen.current && pendingFocus === null) setPendingFocus(FIRST_ROW);
     if (!open) setExpanded(null);
+    if (open && expandOnOpen.current !== null) {
+      setExpanded(expandOnOpen.current);
+      expandOnOpen.current = null;
+    }
     wasOpen.current = open;
   }, [open, pendingFocus]);
 
@@ -450,11 +465,11 @@ export function AttentionInbox({
     setOpen(false);
     restorePriorFocus();
     if (attentionOwner(item).kind === 'supervisor') {
-      onJump(SUPERVISOR_ATTENTION_ROUTE, item.id);
+      onJump(SUPERVISOR_ATTENTION_ROUTE, item.id, item.kind);
       return;
     }
     // Reviews carry their id too: the owner matches the exact checkpoint.
-    onJump(attentionOwnerFeatureId(item)!, item.id);
+    onJump(attentionOwnerFeatureId(item)!, item.id, item.kind);
   };
 
   const choose = async (item: InboxItem) => {

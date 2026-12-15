@@ -39,13 +39,26 @@ import { isTrustedSender, type SenderLikeEvent, type TrustedSender } from './sec
 
 /**
  * Channels whose service needs to know which window asked: the session
- * handoff belongs to the main window alone, so its services receive the
- * sender's webContents id ahead of the validated arguments.
+ * handoff and notification clicks belong to the main window alone, so their
+ * services receive the sender's webContents id ahead of the validated
+ * arguments.
  */
-type SenderScopedMethod = 'getSessionHandoff' | 'replaceSessionHandoff';
+type SenderScopedMethod =
+  | 'getSessionHandoff'
+  | 'replaceSessionHandoff'
+  | 'setAttentionClickReadiness'
+  | 'acknowledgeAttentionClick'
+  | 'checkAttentionClick'
+  | 'publishSettingsBlocking';
 const SENDER_SCOPED_METHODS: ReadonlySet<IpcMethod> = new Set<SenderScopedMethod>([
   'getSessionHandoff',
   'replaceSessionHandoff',
+  // A notification click belongs to the main window's renderer alone, and
+  // Settings' blocking state to the Settings window alone.
+  'setAttentionClickReadiness',
+  'acknowledgeAttentionClick',
+  'checkAttentionClick',
+  'publishSettingsBlocking',
 ]);
 
 /** Service signatures derive from the validated request and response schemas. */

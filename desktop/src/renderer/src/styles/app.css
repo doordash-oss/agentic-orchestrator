@@ -328,6 +328,36 @@ body {
   flex: 0 0 auto;
 }
 
+/* A notification click that could not move the window explains itself in
+ * the same muted line; the action and the dismissal share the notice's
+ * quiet button treatment. */
+.history-notice--request {
+  flex-wrap: wrap;
+}
+
+/* Inside a dialog or above the setup wizard, the same sentence as a plain
+ * status line: it never takes focus, adds no control and leaves the form's
+ * own focus boundary untouched. */
+.dialog-request-note,
+.setup-request-note {
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Written after the dialog's own footer: inset to the footer's gutter so it
+ * reads as the sheet's last line, not text spilling past its edge. */
+.dialog-request-note {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.setup-request-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-4) 0;
+  text-align: center;
+}
+
 /* ─── Toolbar popovers ────────────────────────────────────────────────────
  * The transient surfaces the attention bell and the update button open:
  * anchored under their trigger, on the raised material with the hairline ring

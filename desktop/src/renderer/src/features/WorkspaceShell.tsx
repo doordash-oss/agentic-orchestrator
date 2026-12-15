@@ -144,7 +144,9 @@ import {
 } from '../navigation/paneFocus';
 import { ReviewDraftNotices } from './reviewDraft/ReviewDraftNotices';
 import { useReviewEdits } from './reviewDraft/reviewEditSession';
-import { isReviewAttentionId } from './attention/attentionModel';
+import { attentionOwner, isReviewAttentionId } from './attention/attentionModel';
+import { useNotificationLanding } from './attention/notificationLanding';
+import { NotificationLandingNotice } from './attention/NotificationLandingNotice';
 import {
   AttentionReadContext,
   currentRefresh,
@@ -282,10 +284,12 @@ export function WorkspaceShell({
     requestId: number;
     featureId: string;
     attentionId?: string;
+    /** The request's kind: ids are only unique within one. */
+    attentionKind?: AttentionItem['kind'];
   } | null;
   onAttentionJumpHandled?: () => void;
-  /** Owned by App: routes a bell/inbox jump into the shell's own selection. */
-  onAttentionJump?(featureId: string, attentionId?: string): void;
+  /** Owned by App: routes a bell/inbox/notification jump into the shell's own selection. */
+  onAttentionJump?(featureId: string, attentionId?: string, kind?: AttentionItem['kind']): void;
   routeRequest?: RoutedRequest | null;
   updateState?: UpdateState | null;
   updateDismissedVersion?: string | null;
@@ -373,6 +377,7 @@ export function WorkspaceShell({
     requestId: number;
     featureId: string;
     attentionId?: string;
+    attentionKind?: AttentionItem['kind'];
     /** A review row's exact checkpoint: opens the review, never the live form. */
     reviewId?: string;
   } | null>(null);
@@ -380,7 +385,19 @@ export function WorkspaceShell({
   const [supervisorAttentionRequest, setSupervisorAttentionRequest] = useState<{
     requestId: number;
     attentionId?: string;
+    attentionKind?: AttentionItem['kind'];
   } | null>(null);
+  /**
+   * A notification click on a request no feature or conversation owns: the
+   * inbox opens over the current destination with just that row expanded.
+   * Negative ids never collide with routed requests' positive ones.
+   */
+  const [ownerlessInboxRequest, setOwnerlessInboxRequest] = useState<{
+    id: number;
+    attentionId: string;
+    expand: true;
+  } | null>(null);
+  const ownerlessInboxSequence = useRef(0);
   const handledRouteRequest = useRef<number | null>(null);
   // A routed 'supervisor' request waits here until the Supervisor page —
   // which may only mount after the selection switches to it — consumes it;
@@ -1023,16 +1040,25 @@ export function WorkspaceShell({
       setSupervisorAttentionRequest({
         requestId: attentionJump.requestId,
         ...defined('attentionId', attentionJump.attentionId),
+        ...defined('attentionKind', attentionJump.attentionKind),
       });
     } else {
       selectFeature(attentionJump.featureId);
-      const reviewId = isReviewAttentionId(attentionJump.attentionId)
-        ? attentionJump.attentionId
-        : undefined;
+      // A kind-qualified jump names a review exactly; an older id-only jump
+      // still recognises the review id's shape.
+      const isReview =
+        attentionJump.attentionKind === undefined
+          ? isReviewAttentionId(attentionJump.attentionId)
+          : attentionJump.attentionKind === 'review';
+      const reviewId = isReview ? attentionJump.attentionId : undefined;
       setAttentionPreviewRequest({
         requestId: attentionJump.requestId,
         featureId: attentionJump.featureId,
         ...defined('attentionId', reviewId === undefined ? attentionJump.attentionId : undefined),
+        ...defined(
+          'attentionKind',
+          reviewId === undefined ? attentionJump.attentionKind : undefined,
+        ),
         ...defined('reviewId', reviewId),
       });
     }
@@ -1047,6 +1073,36 @@ export function WorkspaceShell({
   ]);
 
   const closeAttentionPreview = useCallback(() => setAttentionPreviewRequest(null), []);
+
+  // A notification click lands here once the shell has its destination: the
+  // same owner jump the inbox makes, kind and id together.
+  const { controller: notificationLanding } = useNotificationLanding();
+  const onAttentionJumpRef = useRef(onAttentionJump);
+  onAttentionJumpRef.current = onAttentionJump;
+  const shellReady = shell !== null;
+  useEffect(() => {
+    if (notificationLanding === null || !shellReady) return;
+    return notificationLanding.register({
+      kind: 'workspace',
+      blocked: blockingModalOpen,
+      land: (item) => {
+        const owner = attentionOwner(item);
+        if (owner.kind === 'supervisor') {
+          onAttentionJumpRef.current(SUPERVISOR_ATTENTION_ROUTE, item.id, item.kind);
+        } else if (owner.kind === 'feature') {
+          onAttentionJumpRef.current(attentionOwnerFeatureId(item)!, item.id, item.kind);
+        } else {
+          ownerlessInboxSequence.current -= 1;
+          setOwnerlessInboxRequest({
+            id: ownerlessInboxSequence.current,
+            attentionId: item.id,
+            expand: true,
+          });
+        }
+        return true;
+      },
+    });
+  }, [notificationLanding, shellReady]);
 
   // The docked list is out of the layout in drawer mode (never persisted) or
   // by the user's explicit choice — see the comment above
@@ -1666,9 +1722,10 @@ export function WorkspaceShell({
             setDrafts: updateAttentionDrafts,
             onJump: onAttentionJump,
             openRequest:
-              routeRequest?.event.target === 'attention'
+              ownerlessInboxRequest ??
+              (routeRequest?.event.target === 'attention'
                 ? { id: routeRequest.id, attentionId: routeRequest.event.attentionId }
-                : null,
+                : null),
           }}
           update={{
             update: updateState,
@@ -1694,6 +1751,7 @@ export function WorkspaceShell({
             ) : undefined
           }
         />
+        <NotificationLandingNotice />
         {historyNotice !== null && historyNotice.serverKey === scopeKey ? (
           <div className="history-notice" role="status">
             <p className="history-notice__text">{historyNotice.message}</p>

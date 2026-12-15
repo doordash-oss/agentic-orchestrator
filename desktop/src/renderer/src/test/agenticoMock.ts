@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import type { AttentionClickEvent } from '../../../shared/attentionClick';
 import { vi } from 'vitest';
 import { CANONICAL_ERROR_MESSAGE_PREFIX } from '../../../shared/errors';
 import type { CanonicalError } from '../../../shared/api/parse';
@@ -480,6 +481,11 @@ export interface AgenticoMock {
     publishUiState: ReturnType<typeof vi.fn>;
     getSessionHandoff: ReturnType<typeof vi.fn>;
     replaceSessionHandoff: ReturnType<typeof vi.fn>;
+    setAttentionClickReadiness: ReturnType<typeof vi.fn>;
+    acknowledgeAttentionClick: ReturnType<typeof vi.fn>;
+    checkAttentionClick: ReturnType<typeof vi.fn>;
+    publishSettingsBlocking: ReturnType<typeof vi.fn>;
+    onAttentionClick: ReturnType<typeof vi.fn>;
     getRepositoryDiff: ReturnType<typeof vi.fn>;
     generatePublishDescription: ReturnType<typeof vi.fn>;
     openExternal: ReturnType<typeof vi.fn>;
@@ -516,6 +522,9 @@ export interface AgenticoMock {
   appEventListenerCount(): number;
   emitRouteRequest(event: AppRouteEvent): void;
   routeListenerCount(): number;
+  /** Push one notification-click event to every `onAttentionClick` listener. */
+  emitAttentionClick(event: AttentionClickEvent): void;
+  attentionClickListenerCount(): number;
   emitSessionOutput(event: SessionOutputEvent): void;
   sessionOutputListenerCount(): number;
   /** Push one supervisor stream event to every `onSupervisorEvent` listener. */
@@ -742,6 +751,7 @@ export function installAgenticoMock(
 
   const listeners = new Set<(state: ConnectionState) => void>();
   const routeListeners = new Set<(event: AppRouteEvent) => void>();
+  const attentionClickListeners = new Set<(event: AttentionClickEvent) => void>();
   const appEventListeners = new Set<(event: AppEvent) => void>();
   const sessionOutputListeners = new Set<(event: SessionOutputEvent) => void>();
   const supervisorEventListeners = new Set<(event: SupervisorEvent) => void>();
@@ -1112,6 +1122,14 @@ export function installAgenticoMock(
     publishUiState: vi.fn(() => Promise.resolve({ accepted: true })),
     getSessionHandoff: vi.fn(() => Promise.resolve({ handoff: null })),
     replaceSessionHandoff: vi.fn(() => Promise.resolve({ accepted: true })),
+    setAttentionClickReadiness: vi.fn(() => Promise.resolve({ accepted: true })),
+    acknowledgeAttentionClick: vi.fn(() => Promise.resolve({ accepted: true })),
+    checkAttentionClick: vi.fn(() => Promise.resolve({ status: 'live' })),
+    publishSettingsBlocking: vi.fn(() => Promise.resolve({ accepted: true })),
+    onAttentionClick: vi.fn((listener: (event: AttentionClickEvent) => void) => {
+      attentionClickListeners.add(listener);
+      return () => attentionClickListeners.delete(listener);
+    }),
     getRepositoryDiff: vi.fn(() => Promise.reject(new Error('unused'))),
     generatePublishDescription: vi.fn(() => Promise.reject(new Error('unused'))),
     openExternal: vi.fn(() => Promise.reject(new Error('unused'))),
@@ -1193,6 +1211,10 @@ export function installAgenticoMock(
       for (const listener of routeListeners) listener(event);
     },
     routeListenerCount: () => routeListeners.size,
+    emitAttentionClick: (event) => {
+      for (const listener of attentionClickListeners) listener(event);
+    },
+    attentionClickListenerCount: () => attentionClickListeners.size,
     emitSessionOutput: (event) => {
       for (const listener of sessionOutputListeners) listener(event);
     },

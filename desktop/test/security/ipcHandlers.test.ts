@@ -414,6 +414,10 @@ function makeServices(): IpcServices {
     publishUiState: vi.fn(() => ({ accepted: true })),
     getSessionHandoff: vi.fn(() => ({ handoff: null })),
     replaceSessionHandoff: vi.fn(() => ({ accepted: true })),
+    setAttentionClickReadiness: vi.fn(() => ({ accepted: true })),
+    acknowledgeAttentionClick: vi.fn(() => ({ accepted: true })),
+    checkAttentionClick: vi.fn(() => ({ status: 'live' as const })),
+    publishSettingsBlocking: vi.fn(() => ({ accepted: true })),
   };
 }
 
@@ -607,6 +611,44 @@ describe('registerIpcHandlers', () => {
     };
     expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
     expect(vi.mocked(services.replaceSessionHandoff).mock.calls.length).toBe(calls);
+  });
+
+  it('notification clicks: hands the sender id to main and rejects malformed or foreign calls', async () => {
+    const { handlers, services } = register();
+    const clickId = '1b4e28ba-2fa1-11d2-883f-0016d3cca427';
+    for (const [channel, payload, service] of [
+      [
+        IPC_CHANNELS.setAttentionClickReadiness,
+        { ready: true },
+        services.setAttentionClickReadiness,
+      ],
+      [IPC_CHANNELS.acknowledgeAttentionClick, { clickId }, services.acknowledgeAttentionClick],
+      [IPC_CHANNELS.checkAttentionClick, { clickId }, services.checkAttentionClick],
+      [IPC_CHANNELS.publishSettingsBlocking, { blocking: true }, services.publishSettingsBlocking],
+    ] as const) {
+      const result = (await handlers.get(channel)!(goodEvent, payload)) as { ok: boolean };
+      expect(result.ok).toBe(true);
+      expect(service).toHaveBeenCalledWith(goodEvent.sender.id, payload);
+    }
+    const rejected: Array<[string, unknown]> = [
+      [IPC_CHANNELS.setAttentionClickReadiness, { ready: true, route: 'settings' }],
+      [IPC_CHANNELS.acknowledgeAttentionClick, { clickId: 'x'.repeat(65) }],
+      [IPC_CHANNELS.acknowledgeAttentionClick, { clickId, draft: 'secret' }],
+      [IPC_CHANNELS.checkAttentionClick, { clickId: '../etc' }],
+      [IPC_CHANNELS.publishSettingsBlocking, { blocking: true, requestId: 'ask-2' }],
+    ];
+    for (const [channel, payload] of rejected) {
+      const result = (await handlers.get(channel)!(goodEvent, payload)) as {
+        ok: boolean;
+        error?: { code: string };
+      };
+      expect(result.error?.code).toBe('E_SCHEMA_MISMATCH');
+    }
+    const untrusted = (await handlers.get(IPC_CHANNELS.checkAttentionClick)!(foreignEvent, {
+      clickId,
+    })) as { ok: boolean; error?: { code: string } };
+    expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
+    expect(services.checkAttentionClick).toHaveBeenCalledTimes(1);
   });
 
   it('session handoff drafts: accepts bounded references and text, rejects anything else before the service', async () => {

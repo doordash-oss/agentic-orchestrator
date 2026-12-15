@@ -1338,6 +1338,56 @@ describe('FeatureCockpit failure and retry', () => {
     });
   });
 
+  it('lands an error jump on its card without forcing the Live preview', async () => {
+    const mock = installAgenticoMock();
+    mock.api.getFeature.mockResolvedValue(
+      featureSnapshot({
+        status: 'Failed',
+        currentPhase: 'Implement',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        failure: {
+          code: 'iteration_budget_exhausted',
+          class: 'blocking' as const,
+          title: 'Iteration budget exhausted',
+          summary: 'The Implement phase exhausted its iteration budget at iteration 3.',
+          remediation: { hint: 'Restart the phase.', actions: ['restart'] },
+          context: { phase: { name: 'implement', iteration: 3 } },
+        },
+        actions: [{ id: 'restart', enabled: true, disabledReasons: [] }],
+      }),
+    );
+    const attention: AttentionItem = {
+      kind: 'error',
+      id: `error:${FEATURE_ID}:run::iteration_budget_exhausted`,
+      featureId: FEATURE_ID,
+      waitingSince: '2026-07-15T10:00:00.000Z',
+      ref: { scope: 'run', code: 'iteration_budget_exhausted', featureId: FEATURE_ID },
+      class: 'blocking',
+      code: 'iteration_budget_exhausted',
+      title: 'Iteration budget exhausted',
+    };
+    render(
+      <FeatureCockpit
+        featureId={FEATURE_ID}
+        titleHint="Search revamp"
+        onClose={vi.fn()}
+        onLoadedName={vi.fn()}
+        attentionItems={[attention]}
+        refreshAttention={() => Promise.resolve(current([attention]))}
+        attentionDrafts={emptyAttentionDrafts()}
+        setAttentionDrafts={vi.fn()}
+        attentionPreviewRequest={{
+          requestId: 1,
+          attentionId: attention.id,
+          attentionKind: 'error',
+        }}
+      />,
+    );
+    await screen.findByRole('region', { name: 'Feature Search revamp' });
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
+    expect(screen.queryByRole('dialog', { name: 'Live agent preview' })).not.toBeInTheDocument();
+  });
+
   it('retries via the card action on the SAME feature', async () => {
     const mock = installAgenticoMock();
     mock.api.getFeature.mockResolvedValueOnce(failedSnapshot()).mockResolvedValue(

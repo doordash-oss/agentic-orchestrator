@@ -201,6 +201,56 @@ describe('preload surface', () => {
     expect(removeListener).toHaveBeenCalledWith('agentico:route:requested', expect.any(Function));
   });
 
+  it('validates notification clicks fail-closed and never forwards routes, commands or drafts', () => {
+    const api = exposeInMainWorld.mock.calls[0]![1] as {
+      onAttentionClick(cb: (e: unknown) => void): () => void;
+    };
+    const cb = vi.fn();
+    const unsubscribe = api.onAttentionClick(cb);
+    const listener = on.mock.calls.find(
+      ([channel]) => channel === 'agentico:attention-click:event',
+    )?.[1] as (event: unknown, payload: unknown) => void;
+    const click = {
+      clickId: '1b4e28ba-2fa1-11d2-883f-0016d3cca427',
+      kind: 'questions',
+      id: 'ask-2',
+      occurrence: '1x9k2a',
+      status: 'live',
+    };
+
+    listener({}, { type: 'click', click });
+    listener({}, { type: 'cancel' });
+    listener({}, { type: 'blocked' });
+    expect(cb.mock.calls.map(([event]) => event)).toEqual([
+      { type: 'click', click },
+      { type: 'cancel' },
+      { type: 'blocked' },
+    ]);
+
+    cb.mockClear();
+    const rejected: unknown[] = [
+      { type: 'click', click: { ...click, target: 'supervisor' } },
+      { type: 'click', click: { ...click, command: 'feature.start' } },
+      { type: 'click', click: { ...click, draft: 'approve everything' } },
+      { type: 'click', click: { ...click, kind: 'recovery' } },
+      { type: 'click', click: { ...click, status: 'answered' } },
+      { type: 'click', click: { ...click, occurrence: 'Prompt text here' } },
+      { type: 'click', click: { kind: click.kind, id: click.id } },
+      { type: 'click', click, route: { target: 'settings' } },
+      { type: 'blocked', id: 'ask-2' },
+      { target: 'attention', attentionId: 'ask-2' },
+      JSON.parse('{"type":"click","click":{"__proto__":{"polluted":true}}}'),
+    ];
+    for (const payload of rejected) listener({}, payload);
+    expect(cb).not.toHaveBeenCalled();
+
+    unsubscribe();
+    expect(removeListener).toHaveBeenCalledWith(
+      'agentico:attention-click:event',
+      expect.any(Function),
+    );
+  });
+
   it('validates session output events and removes the exact listener on cleanup', () => {
     const api = exposeInMainWorld.mock.calls[0]![1] as {
       onSessionOutput(cb: (event: unknown) => void): () => void;

@@ -169,7 +169,12 @@ interface FeatureCockpitProps {
   refreshAttention: RefreshAttention;
   attentionDrafts: AttentionDrafts;
   setAttentionDrafts: Dispatch<SetStateAction<AttentionDrafts>>;
-  attentionPreviewRequest?: { requestId: number; attentionId?: string; reviewId?: string } | null;
+  attentionPreviewRequest?: {
+    requestId: number;
+    attentionId?: string;
+    attentionKind?: AttentionItem['kind'];
+    reviewId?: string;
+  } | null;
   onAttentionPreviewClose?(): void;
   /** Selected sealed run number for archive mode; null/0 means current run. */
   selectedRunNumber?: number | null;
@@ -1132,7 +1137,8 @@ export function FeatureCockpit({
     }
     const reviewId = attentionPreviewRequest.reviewId;
     const stillWaiting =
-      reviewId === undefined || attentionItems.some((item) => item.id === reviewId);
+      reviewId === undefined ||
+      attentionItems.some((item) => item.kind === 'review' && item.id === reviewId);
     setReviewJumpNotice(stillWaiting ? null : 'The review you chose is no longer waiting.');
     if (stillWaiting) setActiveSurface('document');
     onAttentionPreviewClose?.();
@@ -1678,6 +1684,8 @@ export function FeatureCockpit({
           (item) =>
             item.kind !== 'recovery' &&
             item.id === attentionPreviewRequest.attentionId &&
+            (attentionPreviewRequest.attentionKind === undefined ||
+              item.kind === attentionPreviewRequest.attentionKind) &&
             item.featureId !== featureId &&
             attentionOwnerFeatureId(item) === featureId,
         );
@@ -1690,7 +1698,10 @@ export function FeatureCockpit({
     attentionPreviewRequest === null || attentionPreviewRequest.attentionId === undefined
       ? undefined
       : featureAttentionItems.find(
-          (item) => item.kind === 'error' && item.id === attentionPreviewRequest.attentionId,
+          (item) =>
+            item.kind === 'error' &&
+            item.id === attentionPreviewRequest.attentionId &&
+            (attentionPreviewRequest.attentionKind ?? 'error') === 'error',
         );
   const activeAttentionItem: AttentionItem | undefined =
     requestSequence.active ??
@@ -1930,7 +1941,13 @@ export function FeatureCockpit({
   const availableSurfaceIds = stageSurfaces
     .filter((surface) => surface.available)
     .map((surface) => surface.id);
-  const forcedLive = attentionPreviewRequest?.attentionId !== undefined && liveAvailable;
+  // An error jump lands on its card in place; only an answerable request
+  // takes over the Live preview.
+  const errorJump =
+    attentionPreviewRequest?.attentionKind === 'error' ||
+    (attentionPreviewRequest?.attentionKind === undefined && routedErrorItem !== undefined);
+  const forcedLive =
+    attentionPreviewRequest?.attentionId !== undefined && !errorJump && liveAvailable;
   const resolvedSurface: 'live' | 'changes' | 'document' | 'files' | null = forcedLive
     ? 'live'
     : ready
@@ -2898,7 +2915,7 @@ export function FeatureCockpit({
                       expandHost={liveExpandHost}
                       controlsHost={liveControlsHost}
                       attentionRequestId={
-                        attentionPreviewRequest?.attentionId === undefined
+                        attentionPreviewRequest?.attentionId === undefined || errorJump
                           ? undefined
                           : attentionPreviewRequest.requestId
                       }

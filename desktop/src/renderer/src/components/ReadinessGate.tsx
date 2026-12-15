@@ -42,6 +42,8 @@ import { retryAction, useIpcLoad } from '../hooks';
 import { SetupWizard } from './wizard/SetupWizard';
 import { ErrorSurface } from './ErrorSurface';
 import { currentRefresh, type RefreshAttention } from '../features/attention/attentionRead';
+import { useNotificationLanding } from '../features/attention/notificationLanding';
+import { SetupRequestNote } from '../features/attention/NotificationLandingNotice';
 
 const EMPTY_REFRESH = currentRefresh();
 
@@ -71,10 +73,11 @@ export function ReadinessGate({
     requestId: number;
     featureId: string;
     attentionId?: string;
+    attentionKind?: AttentionItem['kind'];
   } | null;
   onAttentionJumpHandled?: () => void;
-  /** Owned by App: routes a bell/inbox jump into the shell's selection. */
-  onAttentionJump?(featureId: string, attentionId?: string): void;
+  /** Owned by App: routes a bell/inbox/notification jump into the shell's selection. */
+  onAttentionJump?(featureId: string, attentionId?: string, kind?: AttentionItem['kind']): void;
   routeRequest?: RoutedRequest | null;
   updateState?: UpdateState | null;
   updateDismissedVersion?: string | null;
@@ -96,6 +99,22 @@ export function ReadinessGate({
   const [setupDeferred, setSetupDeferred] = useState(false);
   const showWizard = mode === 'wizard' && !setupDeferred;
   const setupIncomplete = mode !== null && mode !== 'complete' && !showWizard;
+
+  // The full-page wizard keeps focus: a notification click is acknowledged
+  // with a note and never replayed once setup finishes or is deferred.
+  const { controller: landing } = useNotificationLanding();
+  useEffect(() => {
+    if (landing === null || !showWizard) return;
+    const unregister = landing.register({
+      kind: 'setup',
+      blocked: () => true,
+      land: () => false,
+    });
+    return () => {
+      unregister();
+      if (landing.getOutcome().kind === 'blocked') landing.dismiss();
+    };
+  }, [landing, showWizard]);
 
   const onSetupIncompleteChangeRef = useRef(onSetupIncompleteChange);
   onSetupIncompleteChangeRef.current = onSetupIncompleteChange;
@@ -150,6 +169,13 @@ export function ReadinessGate({
   }
 
   return (
-    <SetupWizard snapshot={snapshot} onSnapshot={replace} onDefer={() => setSetupDeferred(true)} />
+    <>
+      <SetupRequestNote />
+      <SetupWizard
+        snapshot={snapshot}
+        onSnapshot={replace}
+        onDefer={() => setSetupDeferred(true)}
+      />
+    </>
   );
 }

@@ -19,6 +19,14 @@ limitations under the License.
  * has a zod request/response contract here and a fixed channel name in
  * ipcChannels.ts; there is no generic invoke passthrough.
  */
+import {
+  AttentionClickCheckSchema,
+  AttentionClickReadinessSchema,
+  AttentionClickRefSchema,
+  SettingsBlockingSchema,
+  type AttentionClickCheck,
+  type AttentionClickEvent,
+} from './attentionClick';
 import { z } from 'zod';
 import { CanonicalErrorSchema, type CanonicalError } from './api/parse';
 import type { IpcMethod } from './ipcChannels';
@@ -2301,6 +2309,12 @@ export function actionableAttentionCount(items: readonly AttentionItem[]): numbe
 
 export const AttentionSnapshotSchema = z.strictObject({
   items: z.array(AttentionItemSchema).max(4000),
+  /**
+   * Active child passes whose review could not be confirmed on this read
+   * (their detail read failed): absence of their review is inconclusive,
+   * never proof that it resolved.
+   */
+  unverifiedFeatureIds: z.array(FeatureIdSchema).max(4000).optional(),
 });
 export type AttentionSnapshot = z.output<typeof AttentionSnapshotSchema>;
 export const PermissionDecisionRequestSchema = z.strictObject({
@@ -5085,6 +5099,22 @@ export const ipcContracts = {
     request: z.tuple([SessionHandoffSchema]),
     response: z.strictObject({ accepted: z.boolean() }),
   },
+  setAttentionClickReadiness: {
+    request: z.tuple([AttentionClickReadinessSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
+  acknowledgeAttentionClick: {
+    request: z.tuple([AttentionClickRefSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
+  checkAttentionClick: {
+    request: z.tuple([AttentionClickRefSchema]),
+    response: AttentionClickCheckSchema,
+  },
+  publishSettingsBlocking: {
+    request: z.tuple([SettingsBlockingSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
   launchRebaseChild: {
     request: z.tuple([LaunchRebaseChildRequestSchema]),
     response: LaunchRebaseChildResultSchema,
@@ -5383,6 +5413,20 @@ export interface AgenticoApi {
   getSessionHandoff(): Promise<{ handoff: SessionHandoff | null }>;
   /** Main window only: replaces the handed-off session state; stale generations are refused. */
   replaceSessionHandoff(handoff: SessionHandoff): Promise<{ accepted: boolean }>;
+  /**
+   * Main window only: whether this renderer can act on a request
+   * notification's click now — its workspace or setup gate is mounted on a
+   * ready connection. Main delivers a waiting click once it is.
+   */
+  setAttentionClickReadiness(request: { ready: boolean }): Promise<{ accepted: boolean }>;
+  /** Main window only: the click was received; main forgets it. */
+  acknowledgeAttentionClick(request: { clickId: string }): Promise<{ accepted: boolean }>;
+  /** Main window only: rechecks the click's server, connection and occurrence. */
+  checkAttentionClick(request: { clickId: string }): Promise<AttentionClickCheck>;
+  /** Settings window only: a confirmation is (or is no longer) in front. */
+  publishSettingsBlocking(request: { blocking: boolean }): Promise<{ accepted: boolean }>;
+  /** A request notification's click, its cancellation, or (Settings) a held-back click. */
+  onAttentionClick(listener: (event: AttentionClickEvent) => void): () => void;
   launchRebaseChild(request: LaunchRebaseChildRequest): Promise<LaunchRebaseChildResult>;
   launchRefactorChild(request: LaunchRefactorChildRequest): Promise<LaunchRefactorChildResult>;
   discardRefactorChild(request: DiscardRefactorChildRequest): Promise<DiscardRefactorChildResult>;

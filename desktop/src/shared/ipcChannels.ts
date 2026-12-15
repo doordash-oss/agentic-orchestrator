@@ -116,6 +116,10 @@ export const IPC_CHANNELS = {
   publishUiState: 'agentico:ui-state:publish',
   getSessionHandoff: 'agentico:session-handoff:get',
   replaceSessionHandoff: 'agentico:session-handoff:replace',
+  setAttentionClickReadiness: 'agentico:attention-click:readiness',
+  acknowledgeAttentionClick: 'agentico:attention-click:acknowledge',
+  checkAttentionClick: 'agentico:attention-click:check',
+  publishSettingsBlocking: 'agentico:settings-window:blocking',
   launchRebaseChild: 'agentico:features:rebase',
   launchRefactorChild: 'agentico:features:refactor',
   discardRefactorChild: 'agentico:features:refactor:discard',
@@ -152,4 +156,5 @@ export const IPC_EVENTS = {
   supervisorEvent: 'agentico:supervisor:event',
   routeRequested: 'agentico:route:requested',
   windowFocusChanged: 'agentico:window:focus-changed',
+  attentionClick: 'agentico:attention-click:event',
 } as const;

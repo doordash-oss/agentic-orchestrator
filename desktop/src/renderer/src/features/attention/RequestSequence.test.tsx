@@ -89,6 +89,41 @@ describe('request sequence', () => {
     expect(screen.getByRole('navigation')).toHaveTextContent('2 of 3');
   });
 
+  it('never lands on a different kind that shares the routed id', async () => {
+    const question: AttentionItem = {
+      kind: 'questions',
+      id: 'b',
+      featureId: 'feature-1',
+      waitingSince: '2026-01-01T00:00:05Z',
+      questions: [
+        { index: 1, question: 'Which?', header: 'Which?', multiSelect: false, options: [] },
+      ],
+    };
+    render(
+      <Harness
+        initial={[A, B, question]}
+        routed={{ requestId: 1, attentionId: 'b', attentionKind: 'questions' }}
+      />,
+    );
+    const heading = screen.getByRole('heading', { level: 3 });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(heading).toHaveTextContent('Question: Which');
+    expect(screen.getByRole('navigation')).toHaveTextContent('3 of 3');
+  });
+
+  it('leaves focus in the form when routed again to the request already being worked on', async () => {
+    const view = render(
+      <Harness initial={[A, B, C]} routed={{ requestId: 1, attentionId: 'b' }} />,
+    );
+    await waitFor(() => expect(screen.getByRole('heading', { level: 3 })).toHaveFocus());
+    const allow = screen.getByRole('button', { name: 'Allow b' });
+    allow.focus();
+    view.rerender(<Harness initial={[A, B, C]} routed={{ requestId: 2, attentionId: 'b' }} />);
+    await act(async () => {});
+    expect(allow).toHaveFocus();
+    expect(screen.getByRole('navigation')).toHaveTextContent('2 of 3');
+  });
+
   it('explains a missing target instead of opening the first request', async () => {
     render(<Harness initial={[A, C]} routed={{ requestId: 1, attentionId: 'b' }} />);
     const outcome = screen.getByText('The request you chose is no longer waiting.');

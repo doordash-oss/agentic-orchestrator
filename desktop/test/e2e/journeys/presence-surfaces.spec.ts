@@ -172,11 +172,8 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     await expect(failureCard).toBeFocused({ timeout: 15_000 });
     transcript.step('the inbox row landed on the cockpit with the failure card focused');
 
-    // The inbox jump still opens the requested live preview; close its empty
-    // overlay before exercising the title-bar chip behind it.
-    await handle.page.getByRole('button', { name: 'Exit full screen' }).click();
-    await expect(handle.page.getByRole('dialog', { name: 'Live agent preview' })).not.toBeVisible();
-    await expect(failureCard).toBeFocused({ timeout: 15_000 });
+    // An error lands on its card in place; the Live preview is not forced open.
+    await expect(handle.page.getByRole('dialog', { name: 'Live agent preview' })).toHaveCount(0);
 
     const chip = handle.page.getByRole('button', {
       name: 'Failed. Iteration budget exhausted. Focus the error card.',
@@ -211,6 +208,9 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     transcript.section('Retry clears the item and the lane entry');
     await activateNotification(handle, 0);
     await ensureMainWindowFocus(handle);
+    await expect(failureCard).toBeFocused({ timeout: 30_000 });
+    await expect(handle.page.getByRole('dialog', { name: 'Live agent preview' })).toHaveCount(0);
+    transcript.step('the click landed on the failure card without opening the Live preview');
     const retryButton = failureCard.getByRole('button', { name: 'Retry' });
     await expect(retryButton).toBeEnabled({ timeout: 30_000 });
     await retryButton.click();

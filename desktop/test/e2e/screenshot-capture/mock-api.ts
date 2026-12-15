@@ -2052,6 +2052,11 @@ function makeMockApi(
     publishUiState: () => Promise.resolve({ accepted: true }),
     getSessionHandoff: () => Promise.resolve({ handoff: captureSessionHandoff() }),
     replaceSessionHandoff: () => Promise.resolve({ accepted: true }),
+    setAttentionClickReadiness: () => Promise.resolve({ accepted: true }),
+    acknowledgeAttentionClick: () => Promise.resolve({ accepted: true }),
+    checkAttentionClick: () => Promise.resolve({ status: 'live' as const }),
+    publishSettingsBlocking: () => Promise.resolve({ accepted: true }),
+    onAttentionClick: () => () => {},
     preflightCompletion: () => {
       if (scene === 'aftercare-unpublished') {
         return Promise.resolve({

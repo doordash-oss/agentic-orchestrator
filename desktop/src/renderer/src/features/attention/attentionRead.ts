@@ -52,6 +52,11 @@ export interface AttentionView {
 export interface AttentionRefreshResult {
   readonly state: AttentionReadState | 'obsolete';
   readonly items: AttentionItem[];
+  /**
+   * Child passes whose review this read could not confirm: a missing review
+   * of theirs is unverified, never resolved. Set only on current reads.
+   */
+  readonly unverifiedFeatureIds?: readonly string[];
 }
 
 interface ServerMemory {
@@ -60,6 +65,7 @@ interface ServerMemory {
 }
 
 const EMPTY: AttentionItem[] = [];
+const EMPTY_IDS: readonly string[] = [];
 
 function initialView(serverKey: string | null): AttentionView {
   return {
@@ -82,6 +88,7 @@ export class AttentionReadStore {
   private inFlight = 0;
   private readonly memory = new Map<string, ServerMemory>();
   private view: AttentionView = initialView(null);
+  private unverified: readonly string[] = EMPTY_IDS;
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -149,6 +156,7 @@ export class AttentionReadStore {
     }
     this.applied = operation;
     if (snapshot !== null) {
+      this.unverified = snapshot.unverifiedFeatureIds ?? EMPTY_IDS;
       const confirmedAt = this.now();
       this.memory.set(serverKey, { items: snapshot.items, confirmedAt });
       this.publish({
@@ -174,6 +182,13 @@ export class AttentionReadStore {
   }
 
   private result(): AttentionRefreshResult {
+    if (this.view.state === 'current' && this.unverified.length > 0) {
+      return {
+        state: this.view.state,
+        items: this.view.items,
+        unverifiedFeatureIds: this.unverified,
+      };
+    }
     return { state: this.view.state, items: this.view.items };
   }
 

@@ -52,6 +52,7 @@ import {
   type WindowFocusEvent,
 } from '../shared/ipc';
 import { assertNoPrototypePollution } from '../shared/sanitize';
+import { AttentionClickEventSchema, type AttentionClickEvent } from '../shared/attentionClick';
 
 /** Invokes a fixed channel and unwraps the validated envelope, failing closed. */
 async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -141,6 +142,9 @@ const api = {
     subscribe(IPC_EVENTS.windowFocusChanged, WindowFocusEventSchema, listener),
   onAppEvent: (listener: (event: AppEvent) => void) =>
     subscribe(IPC_EVENTS.appEvent, AppEventSchema, listener),
+  // Strict: a click that smuggles a route, command or draft is dropped whole.
+  onAttentionClick: (listener: (event: AttentionClickEvent) => void) =>
+    subscribe(IPC_EVENTS.attentionClick, AttentionClickEventSchema, listener),
 } satisfies AgenticoApi;
 
 contextBridge.exposeInMainWorld('agentico', api);

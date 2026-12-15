@@ -426,7 +426,7 @@ describe('AttentionInbox popover presentation', () => {
     expect(row).not.toHaveAttribute('aria-expanded');
 
     await user.click(row);
-    expect(onJump).toHaveBeenCalledWith('__supervisor__', 'supervisor-perm-1');
+    expect(onJump).toHaveBeenCalledWith('__supervisor__', 'supervisor-perm-1', 'permission');
     expect(popover()).not.toBeInTheDocument();
   });
 
@@ -532,7 +532,7 @@ describe('AttentionInbox navigation', () => {
     const inbox = screen.getByRole('complementary', { name: 'Attention inbox' });
     await user.click(within(inbox).getByRole('button', { name: /Permission/ }));
 
-    expect(onJump).toHaveBeenCalledWith('feature-1', 'perm-1');
+    expect(onJump).toHaveBeenCalledWith('feature-1', 'perm-1', 'permission');
     expect(
       screen.queryByRole('complementary', { name: 'Attention inbox' }),
     ).not.toBeInTheDocument();
@@ -547,7 +547,7 @@ describe('AttentionInbox navigation', () => {
     await user.click(screen.getByRole('button', { name: /Review/ }));
 
     // The exact checkpoint rides along so the owner can reject a replaced one.
-    await waitFor(() => expect(onJump).toHaveBeenCalledWith('feature-1', reviewItem.id));
+    await waitFor(() => expect(onJump).toHaveBeenCalledWith('feature-1', reviewItem.id, 'review'));
     expect(
       screen.queryByRole('complementary', { name: 'Attention inbox' }),
     ).not.toBeInTheDocument();

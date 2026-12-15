@@ -159,7 +159,7 @@ import {
   type ProvisionalReply,
 } from './supervisorModel';
 import { READING_COPY, useSupervisorReading } from './supervisorReading';
-import type { SupervisorReadingView } from '../../../../shared/ipc';
+import type { AttentionItem, SupervisorReadingView } from '../../../../shared/ipc';
 import { SESSION_DRAFT_QUEUE_LIMIT, SUPERVISOR_MESSAGE_MAX_CHARS } from '../../../../shared/ipc';
 import { defined } from '../../../../shared/defined';
 import { type RefreshAttention } from '../attention/attentionRead';
@@ -203,7 +203,11 @@ interface SupervisorPageProps {
   composeRequest?: SupervisorComposeRequest | null;
   onComposeRequestHandled?(): void;
   /** Owned by the shell: the inbox's exact choice among the pending requests. */
-  attentionRequest?: { requestId: number; attentionId?: string } | null;
+  attentionRequest?: {
+    requestId: number;
+    attentionId?: string;
+    attentionKind?: AttentionItem['kind'];
+  } | null;
   /**
    * Owned by the shell: the newest "New conversation" intent (toolbar button,
    * palette, Navigate menu), until handled. Each request has a fresh id.

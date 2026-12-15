@@ -24,6 +24,7 @@ limitations under the License.
  * fails immediately instead of the drift surfacing only in packaged CI.
  */
 export const EXPECTED_API_SURFACE: readonly string[] = [
+  'acknowledgeAttentionClick',
   'addRemoteServer',
   'addWorkspaceRoot',
   'answerPermission',
@@ -34,6 +35,7 @@ export const EXPECTED_API_SURFACE: readonly string[] = [
   'cancelServerUpdate',
   'cancelSessionOutput',
   'cancelSupervisorPendingChange',
+  'checkAttentionClick',
   'checkForUpdates',
   'checkRepositoryOriginStatus',
   'checkServerUpdate',
@@ -102,6 +104,7 @@ export const EXPECTED_API_SURFACE: readonly string[] = [
   'listSessions',
   'loadLocalReviewDraft',
   'onAppEvent',
+  'onAttentionClick',
   'onConnectionChanged',
   'onRouteRequest',
   'onServersChanged',
@@ -117,6 +120,7 @@ export const EXPECTED_API_SURFACE: readonly string[] = [
   'platform',
   'preflightCompletion',
   'probeServers',
+  'publishSettingsBlocking',
   'publishUiState',
   'readClipboardImage',
   'readRecoveryLog',
@@ -143,6 +147,7 @@ export const EXPECTED_API_SURFACE: readonly string[] = [
   'searchCreationFiles',
   'sendHelp',
   'sendSupervisorMessage',
+  'setAttentionClickReadiness',
   'setThemePreference',
   'startClone',
   'startLocalRuntime',

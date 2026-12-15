@@ -58,6 +58,8 @@ import type { AttentionRefreshResult } from './attentionRead';
 export interface RoutedRequest {
   readonly requestId: number;
   readonly attentionId?: string;
+  /** Ids are only unique within a kind: a kind-qualified jump never matches another. */
+  readonly attentionKind?: AttentionItem['kind'];
 }
 
 export type SequenceOutcome =
@@ -148,7 +150,11 @@ export function useRequestSequence(
   useEffect(() => {
     if (routed === null || routed.attentionId === undefined || !ready) return;
     if (handledRoute.current === routed.requestId) return;
-    const target = ownerItems.find((item) => item.id === routed.attentionId);
+    const target = ownerItems.find(
+      (item) =>
+        item.id === routed.attentionId &&
+        (routed.attentionKind === undefined || item.kind === routed.attentionKind),
+    );
     if (target !== undefined && !isInlineItem(target)) {
       // Reviews and errors have their own surfaces.
       handledRoute.current = routed.requestId;
@@ -164,7 +170,15 @@ export function useRequestSequence(
     setOutcome(null);
     setSelectedKey(attentionKey(target));
     setRoutedKey(attentionKey(target));
-    focusSoon('heading', true);
+    // Already working in this very request: its field, selection and
+    // scroll stay exactly where the reader left them.
+    const focused = document.activeElement;
+    const editingHere =
+      activeKeyRef.current === attentionKey(target) &&
+      focused !== null &&
+      region.current !== null &&
+      region.current.contains(focused);
+    if (!editingHere) focusSoon('heading', true);
   }, [focusSoon, ownerItems, ready, routed]);
 
   // A selected request that vanished without the reader's answer.
@@ -197,6 +211,8 @@ export function useRequestSequence(
   }, [outcome, selectedKey, sequence]);
 
   const position = active === undefined ? 0 : sequence.indexOf(active) + 1;
+  const activeKeyRef = useRef<string | null>(null);
+  activeKeyRef.current = active === undefined ? null : attentionKey(active);
 
   useLayoutEffect(() => {
     if (focusTarget === null) return;

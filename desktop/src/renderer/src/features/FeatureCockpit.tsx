@@ -115,11 +115,7 @@ import {
   type PassClosure,
   type PassViewOwner,
 } from './refactor/passSession';
-import {
-  launchUnavailableReason,
-  runPassLaunch,
-  upToDateMessage,
-} from './refactor/passLaunch';
+import { launchUnavailableReason, runPassLaunch, upToDateMessage } from './refactor/passLaunch';
 import { passKindLabel } from './refactor/refactorPassModel';
 import { errorStatusChip } from './statusChip';
 import {
@@ -3396,6 +3392,11 @@ export function FeatureCockpit({
             <RefactorLauncher
               featureId={featureId}
               snapshot={snapshot}
+              serverKey={serverKey}
+              onOpenPass={() => {
+                setLauncherModal(null);
+                showPassOwner('pass');
+              }}
               onDispatched={(launch) => {
                 if (launch.autoStart) refactorPass.armAutoStart(launch.childId);
                 void refreshFeature({ silent: true });
@@ -3884,6 +3885,11 @@ export function FeatureCockpit({
               <RefactorLauncher
                 featureId={featureId}
                 snapshot={snapshot}
+                serverKey={serverKey}
+                onOpenPass={() => {
+                  setLauncherModal(null);
+                  showPassOwner('pass');
+                }}
                 onDispatched={(launch) => {
                   if (launch.autoStart) refactorPass.armAutoStart(launch.childId);
                   void refreshFeature({ silent: true });

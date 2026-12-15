@@ -1,0 +1,411 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * Follow a child pass. The custody strip (app.css) stays the one bold
+ * instrument; everything here speaks the live margin's vocabulary in a
+ * single left stroke: cobalt for the agent's next move (automatic start),
+ * amber for a hold (a locked parent, held commands), green only for a
+ * confirmed settlement. Text always carries the meaning; the stroke repeats it.
+ */
+
+/* --- Pass at a glance, under the custody strip -------------------------- */
+.pass-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: var(--bench-hairline-width, 1px) solid var(--hairline);
+}
+
+.pass-identity__facts {
+  display: flex;
+  flex: 1 1 360px;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  min-width: 0;
+  margin: 0;
+}
+
+.pass-identity__fact {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+
+  & dt {
+    color: var(--muted);
+    font: var(--type-meta);
+  }
+
+  & dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--text);
+    font: var(--type-control);
+  }
+
+  & code {
+    font: var(--type-meta-size) / var(--type-meta-line) var(--bench-font-mono);
+  }
+}
+
+/* The next move is the one fact the reader acts on. */
+.pass-identity__fact[data-role='next'] dd {
+  font-weight: 600;
+}
+
+.pass-identity__details {
+  flex: 0 0 auto;
+  font: var(--type-meta);
+
+  & > summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--hit-target-min);
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  & > summary:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  & dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-1) var(--space-3);
+    margin: var(--space-2) 0 0;
+  }
+
+  & dl > div {
+    display: contents;
+  }
+
+  & dt {
+    color: var(--muted);
+  }
+
+  & dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--text);
+  }
+
+  & ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+}
+
+.pass-identity__parent {
+  min-height: var(--hit-target-min);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-control, var(--radius));
+  background: transparent;
+  color: var(--text);
+  font: 600 var(--type-control-size) / var(--type-control-line) var(--bench-font-text);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--muted);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* --- Margin notes: automatic start, held commands, lock, result ---------- */
+.pass-autostart,
+.refactor-pass__mismatch,
+.pass-lock,
+.pass-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid var(--muted);
+  background: var(--raised);
+  font: var(--type-control);
+
+  & p {
+    flex: 1 1 260px;
+    margin: 0;
+  }
+}
+
+.pass-autostart {
+  border-inline-start-color: var(--margin-agent, var(--accent));
+}
+
+.pass-autostart[data-state='canceled'] {
+  border-inline-start-color: var(--muted);
+  color: var(--muted);
+}
+
+.refactor-pass__mismatch,
+.pass-lock {
+  border-inline-start-color: var(--attention);
+}
+
+.pass-lock {
+  margin: 0 0 var(--space-3);
+}
+
+.pass-lock__glyph {
+  color: var(--attention);
+}
+
+.pass-lock__return {
+  min-height: var(--hit-target-min);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--attention);
+  border-radius: var(--bench-radius-control, var(--radius));
+  background: transparent;
+  color: var(--text);
+  font: 600 var(--type-control-size) / var(--type-control-line) var(--bench-font-text);
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.pass-result {
+  margin: 0 0 var(--space-3);
+  border-inline-start-color: var(--ok);
+
+  &[data-outcome='discarded'],
+  &[data-outcome='closed'] {
+    border-inline-start-color: var(--muted);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.pass-result__actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+/* --- Discard review ------------------------------------------------------ */
+.discard-pass__lead {
+  margin: 0 0 var(--space-3);
+  font: var(--type-prose);
+
+  & strong {
+    color: var(--bad);
+  }
+}
+
+.discard-pass__effects {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: var(--space-4);
+  font: var(--type-control);
+
+  & li + li {
+    margin-top: var(--space-1);
+  }
+}
+
+.discard-pass__outcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+
+  & p {
+    margin: 0;
+  }
+}
+
+/* --- Pass history ---------------------------------------------------------- */
+.refactor-history__entries > li:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.refactor-history__note {
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+/* --- Refactor launcher: restored drafts, parent changes, overlaps --------- */
+.refactor-wizard__notice {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid var(--margin-agent, var(--accent));
+  background: var(--raised);
+  font: var(--type-control);
+
+  &[data-tone='attention'] {
+    border-inline-start-color: var(--attention);
+  }
+}
+
+.refactor-wizard__discard {
+  margin-inline-start: auto;
+  min-height: var(--hit-target-min);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: var(--type-control);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    color: var(--bad);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Settings that land on the parent read as a ledger: what it holds now, what
+   it holds after launch. The amber edge marks writes that outlive a discard. */
+.refactor-shared {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-inline-start: 3px solid var(--attention);
+  border-radius: var(--bench-radius-control, var(--radius));
+
+  &:has(.refactor-shared__none) {
+    border-inline-start-color: var(--hairline);
+  }
+
+  & > h3,
+  & > p {
+    margin: 0;
+  }
+}
+
+.refactor-shared__none {
+  color: var(--muted);
+  font: var(--type-control);
+}
+
+.refactor-shared__table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--type-control);
+  font-variant-numeric: tabular-nums;
+
+  & th,
+  & td {
+    padding: var(--space-1) var(--space-2);
+    border-bottom: 1px solid var(--hairline);
+    text-align: start;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  & thead th {
+    color: var(--muted);
+    font: var(--type-meta);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  & tbody th {
+    font-weight: 600;
+  }
+
+  & tbody td:first-of-type {
+    color: var(--muted);
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent);
+  }
+}
+
+.refactor-shared__overlaps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  & li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    background: var(--raised);
+    font: var(--type-control);
+  }
+
+  & li > span {
+    flex: 1 1 240px;
+  }
+
+  & button {
+    min-height: var(--hit-target-min);
+  }
+}
+
+/* --- Narrow windows: the strip stacks so names and causes stay whole ------- */
+@container workspace-content (max-width: 520px) {
+  .refactor-pass__custody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .refactor-pass__station + .refactor-pass__station {
+    border-inline-start: 0;
+    border-top: 1px solid var(--hairline);
+  }
+
+  .refactor-pass__station + .refactor-pass__station::before {
+    content: none;
+  }
+
+  .refactor-pass__station-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (forced-colors: active) {
+  .pass-autostart,
+  .refactor-pass__mismatch,
+  .pass-lock,
+  .pass-result,
+  .refactor-wizard__notice,
+  .refactor-shared {
+    border-inline-start-color: CanvasText;
+  }
+}

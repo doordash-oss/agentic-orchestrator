@@ -40,6 +40,7 @@ import './styles/delivery.css';
 import './styles/delivery-summary.css';
 import './styles/delivery-publish.css';
 import './styles/delivery-sheets.css';
+import './styles/passes.css';
 
 // Set before first paint so platform-conditional CSS (Bench material,
 // traffic-light drag region) never flashes the wrong variant.

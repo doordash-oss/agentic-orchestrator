@@ -31,6 +31,7 @@ import type {
   ConnectionState,
   CreateRepositoryResult,
   ReadinessSnapshot,
+  RepositoryState,
   WorkspaceRootState,
 } from '../../../shared/ipc';
 import { useModalDismiss } from '../components/useModalDismiss';
@@ -44,6 +45,13 @@ interface PickerCreateDialogProps {
   onCreate(input: CreateRepositoryStartInput): Promise<CreateRepositoryResult>;
   /** Applies an authoritative readiness snapshot (e.g. after a root addition). */
   onReadinessChanged?(snapshot: ReadinessSnapshot): void;
+  /** The current catalog, so an existing destination is explained in place. */
+  repositories?: readonly RepositoryState[];
+  /**
+   * After a lost reply, a repository at the reviewed path whose identity
+   * cannot be proved is offered for the author's manual selection.
+   */
+  onPossibleMatch?(repository: RepositoryState): void;
   /** Close detaches the view; the draft and any pending adoption stay. */
   onClose(): void;
 }
@@ -53,6 +61,8 @@ export function PickerCreateDialog({
   workspaceRoots,
   onCreate,
   onReadinessChanged,
+  repositories,
+  onPossibleMatch,
   onClose,
 }: PickerCreateDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -84,6 +94,8 @@ export function PickerCreateDialog({
           idPrefix="picker-create"
           onCreate={onCreate}
           onReadinessChanged={onReadinessChanged}
+          {...(repositories === undefined ? {} : { repositories })}
+          {...(onPossibleMatch === undefined ? {} : { onPossibleMatch })}
         />
 
         <p className="creation-clone__help">

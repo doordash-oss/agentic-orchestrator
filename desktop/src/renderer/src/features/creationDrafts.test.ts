@@ -105,4 +105,38 @@ describe('the creation draft handoff', () => {
     const [entry] = store.exportHandoff();
     expect(entry?.state.submission).toMatchObject({ continuity: 'unknown', noneMatch: false });
   });
+
+  it('carries folder preparation and clone inclusion choices, never an in-flight start', () => {
+    const store = new CreationDraftsStore();
+    store.openDraft('server-a');
+    store.noteLive('server-a', {
+      ...freshCreationDraft(),
+      folderScope: '/work/mono',
+      cleanupParent: '/work',
+      declinedInitializeOperations: ['clone-0'],
+      cloneAssociation: {
+        idempotencyKey: 'key-2',
+        operationId: 'clone-2',
+        adopted: false,
+        leftOut: true,
+        cancelRequested: false,
+        history: ['clone-1'],
+        startInFlight: true,
+      },
+    });
+
+    const restored = new CreationDraftsStore();
+    restored.importHandoff(store.exportHandoff());
+    expect(restored.entry('server-a')?.state).toMatchObject({
+      folderScope: '/work/mono',
+      cleanupParent: '/work',
+      declinedInitializeOperations: ['clone-0'],
+      cloneAssociation: {
+        operationId: 'clone-2',
+        leftOut: true,
+        history: ['clone-1'],
+        startInFlight: false,
+      },
+    });
+  });
 });

@@ -66,6 +66,7 @@ export function CreateRepositorySection({
         idPrefix="create"
         onCreate={handleCreate}
         onReadinessChanged={onReadinessChanged}
+        repositories={readiness?.repositories ?? []}
       />
 
       {announcement !== null ? (

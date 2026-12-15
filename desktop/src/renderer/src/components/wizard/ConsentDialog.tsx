@@ -14,67 +14,98 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
+import { useModalDismiss } from '../useModalDismiss';
 
 interface ConsentDialogProps {
   /** Absolute folder the server would initialize. */
   path: string;
+  /** Where the change happens, e.g. “this computer”. */
+  computer: string;
+  /** A parent configured only for this initialization, then removed. */
+  temporaryParent?: string | null;
   busy: boolean;
   onConfirm(): void;
   onCancel(): void;
 }
 
 /**
- * Explicit consequence + consent step for server-owned `git init`. Cancel
- * always keeps the chosen folder editable in the surface behind it.
+ * The one confirmation for server-owned `git init`, shared by Describe and
+ * Settings. It names the computer, the target, the empty-folder rule, the
+ * Git initialization and the single empty commit, and — when no configured
+ * root authorizes the target — the temporary parent root, what it can
+ * expose and its planned removal. Cancel takes focus first and keeps the
+ * reviewed folder editable behind it; while the request is in flight the
+ * dialog cannot be dismissed, because dismissal could not undo it.
  */
-export function ConsentDialog({ path, busy, onConfirm, onCancel }: ConsentDialogProps) {
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
-
-  // Focus lands on the safe action first; Escape cancels.
-  useEffect(() => {
-    cancelRef.current?.focus();
-  }, []);
+export function ConsentDialog({
+  path,
+  computer,
+  temporaryParent = null,
+  busy,
+  onConfirm,
+  onCancel,
+}: ConsentDialogProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const confirmedRef = useRef(false);
+  useModalDismiss(dialogRef, () => {
+    if (!busy) onCancel();
+  });
 
   return (
     <div className="consent-dialog__scrim">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="consent-dialog-title"
         aria-describedby="consent-dialog-consequence"
         className="consent-dialog"
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.stopPropagation();
-            onCancel();
-          }
-        }}
+        tabIndex={-1}
       >
         <h2 id="consent-dialog-title" className="consent-dialog__title">
           Initialize a new repository?
         </h2>
         <div id="consent-dialog-consequence" className="consent-dialog__body">
-          <p>This folder is not a git repository yet:</p>
+          <p>On {computer}, Agentico will turn this folder into a Git repository:</p>
           <code className="consent-dialog__path">{path}</code>
-          <p>
-            The folder must be empty. If you continue, the Agentico runtime initializes a git
-            repository there — the equivalent of running <code>git init</code> in that folder — and
-            creates an initial empty commit so the repository is ready to use.
-          </p>
-          <p>
-            If you cancel, nothing is created and you can pick a different folder or an existing
-            repository instead.
-          </p>
+          <ul className="consent-dialog__effects">
+            <li>The folder must be empty; the server refuses a folder that holds anything.</li>
+            <li>
+              Git initializes it (like <code>git init</code>) on Git’s initial branch.
+            </li>
+            <li>One empty commit is made with Agentico’s identity. Nothing is pushed.</li>
+          </ul>
+          {temporaryParent === null ? null : (
+            <div className="consent-dialog__temporary">
+              <p>
+                No workspace root contains this folder, so Agentico also adds its parent as a
+                workspace root for the duration of this step:
+              </p>
+              <code className="consent-dialog__path">{temporaryParent}</code>
+              <p>
+                Other repositories in that parent may appear in discovery briefly. Agentico removes
+                the parent again when initialization finishes or fails; the folder itself stays
+                configured.
+              </p>
+            </div>
+          )}
+          <p>If you cancel, nothing is created and no root is added.</p>
         </div>
         <div className="consent-dialog__actions">
-          <button type="button" ref={cancelRef} onClick={onCancel} disabled={busy}>
+          <button type="button" data-initial-focus onClick={onCancel} disabled={busy}>
             Cancel
           </button>
           <button
             type="button"
             className="consent-dialog__confirm"
-            onClick={onConfirm}
+            aria-busy={busy}
+            onClick={() => {
+              // One deliberate activation begins the work; repeats are inert.
+              if (busy || confirmedRef.current) return;
+              confirmedRef.current = true;
+              onConfirm();
+            }}
             disabled={busy}
           >
             {busy ? 'Initializing…' : 'Initialize repository'}

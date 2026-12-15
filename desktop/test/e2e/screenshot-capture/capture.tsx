@@ -26,6 +26,7 @@ import '../../../src/renderer/src/styles/supervisor-margin.css';
 import '../../../src/renderer/src/styles/conversation-reading.css';
 import '../../../src/renderer/src/styles/phase-handoff.css';
 import '../../../src/renderer/src/styles/supervisor-direct.css';
+import '../../../src/renderer/src/styles/repository-preparation.css';
 
 import {
   installMockApi,

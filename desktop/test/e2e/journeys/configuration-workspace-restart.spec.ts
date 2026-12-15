@@ -249,8 +249,20 @@ test('configuration, workspace, and restart journey against the packaged app', a
     createPlainFolder(world, 'extra-dir');
     await mockDirectoryPicker(handle, `${world.workspaceRoot}/extra-dir`);
     await settings.getByRole('button', { name: 'Add workspace root' }).click();
+    // Picking reviews the folder; only the explicit Add saves it.
+    const rootReview = settings.getByRole('region', { name: 'Add this folder to the workspace?' });
+    await expect(rootReview).toContainText(`${world.workspaceRoot}/extra-dir`);
+    await expect(rootReview).toContainText(/stays saved even if you cancel/);
+    await expect(rootList).not.toContainText('extra-dir');
+    await evidenceShot(handle, 'settings-root-review-l-1440x900', settings);
+    await rootReview.getByRole('button', { name: 'Add this folder' }).click();
     await expect(rootList).toContainText('extra-dir', { timeout: 15_000 });
-    transcript.step('workspace root added through the native picker');
+    // An empty folder offers the next actions instead of implying success.
+    await expect(
+      settings.getByRole('region', { name: 'No repository in this folder' }),
+    ).toBeVisible();
+    await evidenceShot(handle, 'settings-root-empty-next-l-1440x900', settings);
+    transcript.step('workspace root reviewed, then added through the native picker');
 
     transcript.section('Restart-pending flow: advanced runtime path change');
     await setWindowSize(handle, 1440, 900);

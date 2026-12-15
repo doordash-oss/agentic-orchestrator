@@ -39,6 +39,21 @@ import { ErrorSurface } from '../components/ErrorSurface';
 import { BUNDLED_RUNTIME_LABEL } from '../components/ServerSwitcher';
 import { FieldError } from '../components/FieldError';
 import { SettingsConfirmationDialog } from './SettingsConfirmationDialog';
+import { ConsentDialog } from '../components/wizard/ConsentDialog';
+import { FolderReview, useReviewedFolderSave } from './FolderReview';
+import {
+  classifyFolderDiscovery,
+  computerLabel,
+  planInitialization,
+  readyServerKey,
+} from './folderPreparation';
+import {
+  initializeLocalFolder,
+  recheckTemporaryParent,
+  removeTemporaryParent,
+  type CleanupStatus,
+  type InitializationOutcome,
+} from './folderInitialization';
 import { ServerUpdateCard } from './ServerUpdateCard';
 import { SupervisorUpdateCopy } from './supervisor/SupervisorUpdateCopy';
 import type { PaneFocusIntent } from './settingsPanes';
@@ -86,6 +101,24 @@ export function SettingsPanel({
   const { preference: themePref, setPreference: setThemePref } = useTheme();
   const [error, setError] = useState<CanonicalError | null>(null);
   const [addingRoot, setAddingRoot] = useState(false);
+  // Adding a root: pick → review → explicit save. Bound to the server the
+  // chooser opened on; a switch discards both.
+  const [rootReview, setRootReview] = useState<{ path: string; serverKey: string | null } | null>(
+    null,
+  );
+  // A saved root whose fresh discovery shows nothing at or below it.
+  const [emptyRoot, setEmptyRoot] = useState<string | null>(null);
+  const [initConsentOpen, setInitConsentOpen] = useState(false);
+  const [initPending, setInitPending] = useState(false);
+  const initStartedRef = useRef(false);
+  const [initOutcome, setInitOutcome] = useState<InitializationOutcome | null>(null);
+  const [cleanupWarning, setCleanupWarning] = useState<Extract<
+    CleanupStatus,
+    { kind: 'unverified' }
+  > | null>(null);
+  const [cleanupPending, setCleanupPending] = useState(false);
+  const [rootAnnouncement, setRootAnnouncement] = useState<string | null>(null);
+  const addRootRef = useRef<HTMLButtonElement | null>(null);
   const [removingRoot, setRemovingRoot] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
   const [refreshingProviders, setRefreshingProviders] = useState<Set<string>>(() => new Set());
@@ -138,6 +171,11 @@ export function SettingsPanel({
   useEffect(() => {
     setReadiness(null);
     setError(null);
+    setRootReview(null);
+    setEmptyRoot(null);
+    setInitConsentOpen(false);
+    setInitOutcome(null);
+    setRootAnnouncement(null);
     if (runtimeReady) refresh();
     else setCatalogLoading(false);
     return () => {
@@ -218,19 +256,114 @@ export function SettingsPanel({
   const updateCanInstallInApp = canInstallInApp(updateState);
   const updateIsScheduled = updateState?.status === 'scheduled';
 
+  const serverKey = readyServerKey(connection);
+  const serverKeyRef = useRef(serverKey);
+  serverKeyRef.current = serverKey;
+  const pickAttemptRef = useRef(0);
+
+  const rootSave = useReviewedFolderSave({
+    connection,
+    onSaved: (snapshot, savedPath) => {
+      setReadiness(snapshot);
+      setError(null);
+      setRootReview(null);
+      const discovery = classifyFolderDiscovery(snapshot.repositories, savedPath);
+      if (discovery.kind === 'none') {
+        setEmptyRoot(savedPath);
+        setRootAnnouncement(`Added ${savedPath}. It holds no Git repository yet.`);
+        return;
+      }
+      setEmptyRoot(null);
+      const count = discovery.kind === 'several' ? discovery.repositories.length : 1;
+      setRootAnnouncement(
+        `Added ${savedPath}. Discovery found ${count} ${count === 1 ? 'repository' : 'repositories'} in it.`,
+      );
+      addRootRef.current?.focus();
+    },
+  });
+  const resetRootSave = rootSave.reset;
+  useEffect(() => {
+    pickAttemptRef.current += 1;
+    resetRootSave();
+  }, [serverKey, resetRootSave]);
+
+  /** Opens the chooser; nothing is saved until the review's explicit Add. */
   const handleAddRoot = useCallback(async () => {
+    const attempt = ++pickAttemptRef.current;
+    const startKey = serverKeyRef.current;
     try {
-      const picked = await window.agentico.pickWorkspaceDirectory();
-      if (picked.path === null) return;
       setAddingRoot(true);
-      await window.agentico.addWorkspaceRoot(picked.path);
-      refresh();
+      const picked = await window.agentico.pickWorkspaceDirectory();
+      if (attempt !== pickAttemptRef.current || serverKeyRef.current !== startKey) return;
+      // Cancelling the chooser keeps every root and the previous review.
+      if (picked.path === null) return;
+      resetRootSave();
+      setEmptyRoot(null);
+      setInitOutcome(null);
+      setRootAnnouncement(null);
+      setRootReview({ path: picked.path, serverKey: startKey });
     } catch (e: unknown) {
-      setError(parseIpcError(e));
+      if (attempt !== pickAttemptRef.current) return;
+      const parsed = parseIpcError(e);
+      if (parsed.code !== 'E_SERVER_SWITCHED') setError(parsed);
     } finally {
-      setAddingRoot(false);
+      if (attempt === pickAttemptRef.current) setAddingRoot(false);
     }
-  }, [refresh]);
+  }, [resetRootSave]);
+
+  const cancelRootReview = useCallback(() => {
+    resetRootSave();
+    setRootReview(null);
+    addRootRef.current?.focus();
+  }, [resetRootSave]);
+
+  /** One confirmed initialization; repeats while it runs are inert. */
+  const handleInitializeRoot = useCallback(
+    (target: string) => {
+      if (initStartedRef.current) return;
+      initStartedRef.current = true;
+      const startKey = serverKeyRef.current;
+      setInitPending(true);
+      void initializeLocalFolder(target).then((outcome) => {
+        initStartedRef.current = false;
+        setInitPending(false);
+        setInitConsentOpen(false);
+        if (serverKeyRef.current !== startKey) return;
+        if (outcome.snapshot !== null) setReadiness(outcome.snapshot);
+        else refresh();
+        setInitOutcome(outcome);
+        if (outcome.cleanup.kind === 'unverified') setCleanupWarning(outcome.cleanup);
+        if (outcome.result === 'initialized') {
+          setEmptyRoot(null);
+          setRootAnnouncement(
+            `Initialized ${outcome.target} on ${computerLabel(connection)}. It has one empty Agentico commit on Git’s initial branch; nothing was pushed.`,
+          );
+        }
+      });
+    },
+    [connection, refresh],
+  );
+
+  const handleCleanup = useCallback(
+    (action: 'recheck' | 'remove') => {
+      if (cleanupWarning === null || cleanupPending) return;
+      const parent = cleanupWarning.parent;
+      setCleanupPending(true);
+      void (
+        action === 'recheck' ? recheckTemporaryParent(parent) : removeTemporaryParent(parent)
+      ).then((status) => {
+        setCleanupPending(false);
+        if (status.kind === 'unverified') {
+          setCleanupWarning(status);
+          return;
+        }
+        setCleanupWarning(null);
+        setRootAnnouncement(`Removed the temporary workspace root ${parent}.`);
+        refresh();
+      });
+    },
+    [cleanupWarning, cleanupPending, refresh],
+  );
 
   const handleRemoveRoot = useCallback(
     async (rootPath: string) => {
@@ -455,6 +588,11 @@ export function SettingsPanel({
         // readiness/repository load exactly as the legacy button did.
         <ErrorSurface error={error} variant="compact" localAction={retryAction(refresh)} />
       ) : null}
+      {error !== null && readiness !== null && pane === 'workspace-roots' ? (
+        <p className="settings-panel__section-desc" role="status">
+          Showing the last list Agentico read; it may be out of date until Retry succeeds.
+        </p>
+      ) : null}
 
       {pane === 'workspace-roots' && (
         <section className="settings-panel__section" aria-label="Workspace roots">
@@ -535,17 +673,130 @@ export function SettingsPanel({
                   folder as a workspace root.
                 </p>
               ) : (
-                <button
-                  type="button"
-                  className="setup-wizard__action"
-                  onClick={() => void handleAddRoot()}
-                  disabled={addingRoot || refreshingProviders.size > 0}
-                >
-                  {addingRoot ? 'Adding…' : 'Add workspace root'}
-                </button>
+                <>
+                  <button
+                    ref={addRootRef}
+                    type="button"
+                    className="setup-wizard__action"
+                    onClick={() => void handleAddRoot()}
+                    disabled={
+                      addingRoot ||
+                      rootSave.state.phase === 'saving' ||
+                      refreshingProviders.size > 0
+                    }
+                  >
+                    {addingRoot ? 'Choosing…' : 'Add workspace root'}
+                  </button>
+                  {rootReview !== null && rootReview.serverKey === serverKey ? (
+                    <FolderReview
+                      idPrefix="settings-roots"
+                      path={rootReview.path}
+                      serverLabel={computerLabel(connection)}
+                      confirmLabel="Add this folder"
+                      state={rootSave.state}
+                      onConfirm={() => rootSave.save(rootReview.path)}
+                      onRecheck={() => rootSave.recheck(rootReview.path)}
+                      onChooseAnother={() => void handleAddRoot()}
+                      onCancel={cancelRootReview}
+                    />
+                  ) : null}
+                  {emptyRoot !== null ? (
+                    <section className="folder-next" aria-labelledby="settings-empty-root-title">
+                      <h3 id="settings-empty-root-title" className="folder-next__title">
+                        No repository in this folder
+                      </h3>
+                      <p className="folder-next__body">
+                        <code>{emptyRoot}</code> is saved as a workspace root, but discovery found
+                        no Git repository at or below it. Initialize the folder as a new repository,
+                        choose another folder, or create or clone a repository into a root below.
+                      </p>
+                      {initOutcome !== null && initOutcome.result !== 'initialized' ? (
+                        initOutcome.result === 'unclear' ? (
+                          <p className="folder-next__body" role="status">
+                            Agentico couldn’t confirm whether {initOutcome.target} was initialized.
+                            The list was refreshed; check it before trying again.
+                          </p>
+                        ) : initOutcome.error !== null ? (
+                          <ErrorSurface
+                            error={initOutcome.error}
+                            variant="compact"
+                            caption="The folder was not initialized"
+                          />
+                        ) : null
+                      ) : null}
+                      <div className="folder-next__actions">
+                        <button
+                          type="button"
+                          className="creation-sheet__button"
+                          disabled={initPending}
+                          onClick={() => setInitConsentOpen(true)}
+                        >
+                          Initialize it as a repository…
+                        </button>
+                        <button
+                          type="button"
+                          className="creation-sheet__button"
+                          disabled={initPending}
+                          onClick={() => void handleAddRoot()}
+                        >
+                          Choose another folder…
+                        </button>
+                      </div>
+                    </section>
+                  ) : null}
+                </>
               )}
+              {cleanupWarning !== null ? (
+                <section className="preparation-warning" aria-labelledby="settings-cleanup-title">
+                  <h3 id="settings-cleanup-title" className="preparation-warning__title">
+                    Temporary workspace root may still be configured
+                  </h3>
+                  <p className="preparation-warning__body">
+                    Agentico added <code>{cleanupWarning.parent}</code> only to initialize a folder
+                    inside it and couldn’t confirm that it was removed. Other repositories in it may
+                    appear in discovery until it is.
+                  </p>
+                  <div className="preparation-warning__actions">
+                    <button
+                      type="button"
+                      className="creation-sheet__button"
+                      disabled={cleanupPending}
+                      onClick={() => handleCleanup('recheck')}
+                    >
+                      Check again
+                    </button>
+                    <button
+                      type="button"
+                      className="creation-sheet__button"
+                      disabled={cleanupPending}
+                      onClick={() => handleCleanup('remove')}
+                    >
+                      Remove {cleanupWarning.parent}
+                    </button>
+                  </div>
+                </section>
+              ) : null}
+              <p className="settings-panel__clone-announcement" role="status" aria-live="polite">
+                {rootAnnouncement ?? ''}
+              </p>
             </>
           )}
+          {initConsentOpen && emptyRoot !== null ? (
+            <ConsentDialog
+              path={emptyRoot}
+              computer={computerLabel(connection)}
+              temporaryParent={(() => {
+                const plan = planInitialization(
+                  emptyRoot,
+                  workspaceRoots.map((root) => root.path),
+                );
+                return plan.kind === 'temporary-parent' ? plan.parent : null;
+              })()}
+              busy={initPending}
+              onConfirm={() => handleInitializeRoot(emptyRoot)}
+              onCancel={() => setInitConsentOpen(false)}
+            />
+          ) : null}
         </section>
       )}
 

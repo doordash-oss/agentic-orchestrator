@@ -28,6 +28,7 @@ import './styles/supervisor-margin.css';
 import './styles/conversation-reading.css';
 import './styles/phase-handoff.css';
 import './styles/supervisor-direct.css';
+import './styles/repository-preparation.css';
 
 // Set before first paint so platform-conditional CSS (Bench material,
 // traffic-light drag region) never flashes the wrong variant.

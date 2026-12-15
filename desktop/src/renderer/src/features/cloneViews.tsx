@@ -29,6 +29,13 @@ import { useEffect, useRef, useState } from 'react';
 import { ErrorSurface } from '../components/ErrorSurface';
 import { FieldError, fieldAriaDescribedBy, fieldAriaInvalid } from '../components/FieldError';
 import { parseIpcError } from '../wizard/ipcError';
+import { FolderReview, useReviewedFolderSave } from './FolderReview';
+import {
+  computerLabel,
+  readyServerKey,
+  reconcileDestinationRoot,
+  withoutTrailingSeparators,
+} from './folderPreparation';
 import type {
   CanonicalError,
   CloneOperation,
@@ -37,10 +44,10 @@ import type {
   WorkspaceRootState,
 } from '../../../shared/ipc';
 
-const STATE_LABELS: Record<CloneOperation['state'], string> = {
+export const CLONE_STATE_LABELS: Record<CloneOperation['state'], string> = {
   accepted: 'Starting',
   running: 'Cloning',
-  finalizing: 'Publishing',
+  finalizing: 'Publishing into the workspace',
   cancelling: 'Cancelling',
   succeeded: 'Succeeded',
   failed: 'Failed',
@@ -49,7 +56,7 @@ const STATE_LABELS: Record<CloneOperation['state'], string> = {
   cleanup_pending: 'Cleanup pending',
 };
 
-const ACTIVE_STATES: CloneOperation['state'][] = [
+export const CLONE_ACTIVE_STATES: CloneOperation['state'][] = [
   'accepted',
   'running',
   'finalizing',
@@ -77,6 +84,43 @@ function suggestDestination(remote: string): string {
   return trimmed.slice(0, 128);
 }
 
+/**
+ * Client-side remote rules, mirroring the server's: HTTP(S), SSH and
+ * SCP-style Git URLs only, never a local path or file URL, and never a URL
+ * carrying credentials, a query or a fragment. Messages never echo the
+ * input, so a pasted token is not repeated on screen.
+ */
+export function checkCloneRemote(value: string): string | null {
+  const remote = value.trim();
+  if (remote === '') return 'A repository URL is required.';
+  if (/^file:/i.test(remote) || /^(\/|\.{1,2}\/|~|[A-Za-z]:[\\/])/.test(remote)) {
+    return 'Local paths and file URLs cannot be cloned here. Use an https://, http://, ssh:// or SCP-style repository URL.';
+  }
+  if (!/^(https?:\/\/|ssh:\/\/)|^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[^/]/.test(remote)) {
+    return 'Use an https://, http://, ssh:// or SCP-style repository URL.';
+  }
+  if (/[?#]/.test(remote)) {
+    return 'Remove the query or fragment (the part after ? or #) from the repository URL.';
+  }
+  const scheme = /^([a-z]+):\/\/([^/]*)/i.exec(remote);
+  if (scheme !== null) {
+    const authority = scheme[2] ?? '';
+    const at = authority.lastIndexOf('@');
+    if (at !== -1) {
+      const userinfo = authority.slice(0, at);
+      if (/^https?$/i.test(scheme[1] ?? '') || userinfo.includes(':')) {
+        return 'Remove the username, password or token from the URL. The server uses its own Git credentials.';
+      }
+    }
+  }
+  return null;
+}
+
+/** The remote as safe to display: any userinfo is dropped. */
+export function displayRemote(value: string): string {
+  return value.trim().replace(/^([a-z]+:\/\/)[^/@]*@/i, '$1');
+}
+
 export function serverDescriptor(connection: ConnectionState): string {
   if (connection.status === 'ready') {
     return connection.kind === 'remote' ? 'the remote server' : 'this computer';
@@ -101,15 +145,17 @@ export function cloneEligibleRoots(
 /**
  * The shared destination-root control: the ordered configured roots with
  * the first usable root as the default, plus the native folder chooser on
- * a local server. Choosing (or creating) a folder through the chooser
- * persists it as a workspace root through the runtime-config mutation and
- * refreshes the authoritative root list before anything is selected: root
- * persistence completes before preparation can start, a failed save
- * changes nothing and retains the form, and cancelling the chooser keeps
- * the current root, every form input, and the feature draft untouched.
- * The whole chooser/config/refresh sequence is bound to the initiating
- * server: a switch or disconnect mid-sequence discards the stale result
- * instead of selecting a root or starting preparation on the new server.
+ * a local server. Choosing a folder never saves it: the shared folder
+ * review names the server and path and explains persistence, and only its
+ * explicit “Add this folder” saves the root through the runtime-config
+ * mutation. The refreshed entry is selected only when it is a usable
+ * destination. Cancelling the chooser or the review keeps the current root
+ * and every form input. A review (and any save in flight) is bound to the
+ * server that was connected when the chooser opened: a switch discards it.
+ *
+ * An explicit choice survives refreshes while it stays usable; one that
+ * stops being usable is cleared with its reason so it must be reviewed,
+ * never silently replaced by another root.
  */
 export function DestinationRootControl({
   idPrefix,
@@ -135,94 +181,125 @@ export function DestinationRootControl({
 }) {
   const cloneable = cloneEligibleRoots(workspaceRoots);
   const localServer = connection.status === 'ready' && connection.kind === 'local';
-  const [adding, setAdding] = useState(false);
+  const serverKey = readyServerKey(connection);
+  const [picking, setPicking] = useState(false);
+  const [review, setReview] = useState<{ path: string; serverKey: string | null } | null>(null);
   const [chooserError, setChooserError] = useState<string | null>(null);
-  // The live connection, read by in-flight sequences so a stale result
-  // never lands on a different server's UI.
-  const connectionRef = useRef(connection);
-  useEffect(() => {
-    connectionRef.current = connection;
-  }, [connection]);
-  const attemptRef = useRef(0);
+  const [explicit, setExplicit] = useState(false);
+  const [invalidChoice, setInvalidChoice] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<CanonicalError | null>(null);
+  const chooseRef = useRef<HTMLButtonElement | null>(null);
+  const serverKeyRef = useRef(serverKey);
+  serverKeyRef.current = serverKey;
+  const pickAttemptRef = useRef(0);
+  const onValueChangeRef = useRef(onValueChange);
+  onValueChangeRef.current = onValueChange;
 
-  // Keep the root selection valid as readiness changes; the first usable
-  // root is the default, in the server's configured order. An explicit
-  // selection of a still-usable root is never clobbered by a refresh.
+  const folderSave = useReviewedFolderSave({
+    connection,
+    onSaved: (fresh, savedPath) => {
+      setReview(null);
+      onReadinessChanged?.(fresh);
+      // Select the authoritative entry the server reported — never the raw
+      // picked path — and only when it is a usable destination.
+      const wanted = withoutTrailingSeparators(savedPath);
+      const entry = fresh.workspaceRoots.find(
+        (root) => withoutTrailingSeparators(root.path) === wanted,
+      );
+      if (entry === undefined) {
+        setChooserError('The server did not report the chosen folder as a workspace root.');
+        return;
+      }
+      if (!entry.valid || !entry.cloneEligible) {
+        setChooserError(
+          entry.cloneIssue?.summary ??
+            entry.issue?.summary ??
+            'The chosen folder cannot be used as a destination root.',
+        );
+        return;
+      }
+      setExplicit(true);
+      setInvalidChoice(null);
+      onValueChangeRef.current(entry.path);
+      chooseRef.current?.focus();
+    },
+  });
+  const resetSave = folderSave.reset;
+
+  // A switch of server discards the review and any pending chooser result.
   useEffect(() => {
-    if (cloneable.length === 0) {
-      if (value !== '') onValueChange('');
+    pickAttemptRef.current += 1;
+    setReview(null);
+    setPicking(false);
+    setChooserError(null);
+    setRefreshError(null);
+    resetSave();
+  }, [serverKey, resetSave]);
+
+  // Keep the selection valid as readiness changes (see the doc comment).
+  useEffect(() => {
+    if (value === '' && invalidChoice !== null) return;
+    const next = reconcileDestinationRoot(value, explicit, workspaceRoots);
+    if (next.invalid !== null) {
+      setInvalidChoice(next.invalid);
+      setExplicit(false);
+      onValueChangeRef.current('');
       return;
     }
-    if (!cloneable.some((root) => root.path === value)) {
-      onValueChange(cloneable[0]?.path ?? '');
-    }
-  }, [cloneable, value, onValueChange]);
+    if (next.value !== value) onValueChangeRef.current(next.value);
+  }, [workspaceRoots, value, explicit, invalidChoice]);
 
   const handleChooseFolder = (): void => {
-    if (adding || disabled) return;
-    const attempt = ++attemptRef.current;
-    const started = connectionRef.current;
-    const startServerKey = started.status === 'ready' ? (started.serverKey ?? null) : null;
-    setAdding(true);
+    if (picking || disabled || folderSave.state.phase === 'saving') return;
+    const attempt = ++pickAttemptRef.current;
+    const startKey = serverKeyRef.current;
+    setPicking(true);
     setChooserError(null);
-    void (async () => {
-      let pickedPath: string | null = null;
-      try {
-        const picked = await window.agentico.pickWorkspaceDirectory();
-        if (attempt !== attemptRef.current) return;
-        // Cancelling the chooser preserves the current root, every form
-        // input, and the feature draft; no preparation starts.
+    void window.agentico.pickWorkspaceDirectory().then(
+      (picked) => {
+        if (attempt !== pickAttemptRef.current || serverKeyRef.current !== startKey) return;
+        setPicking(false);
+        // Cancelling the chooser preserves the current root and the form.
         if (picked.path === null) return;
-        pickedPath = picked.path;
-        // The main process fences this read-modify-write by server
-        // identity and refuses it on a remote connection; the returned
-        // snapshot is the authoritative post-save state.
-        const fresh = await window.agentico.addWorkspaceRoot(pickedPath);
-        if (attempt !== attemptRef.current) return;
-        // The sequence must still belong to the initiating server: a
-        // switch or disconnect discards the stale result entirely.
-        const now = connectionRef.current;
-        if (now.status !== 'ready' || startServerKey === null || now.serverKey !== startServerKey) {
-          return;
-        }
-        onReadinessChanged?.(fresh);
-        // Select the authoritative root entry the server reported for the
-        // chosen folder — never the raw picked path.
-        const entry = fresh.workspaceRoots.find((root) => root.path === pickedPath);
-        if (entry === undefined) {
-          setChooserError('The server did not report the chosen folder as a workspace root.');
-          return;
-        }
-        if (!entry.valid || !entry.cloneEligible) {
-          setChooserError(
-            entry.cloneIssue?.summary ??
-              entry.issue?.summary ??
-              'The chosen folder cannot be used as a destination root.',
-          );
-          return;
-        }
-        onValueChange(entry.path);
-      } catch (e: unknown) {
-        if (attempt !== attemptRef.current) return;
+        folderSave.reset();
+        setReview({ path: picked.path, serverKey: startKey });
+      },
+      (e: unknown) => {
+        if (attempt !== pickAttemptRef.current) return;
+        setPicking(false);
         const parsed = parseIpcError(e);
-        // A switch mid-sequence is silent: the stale attempt is simply
-        // dropped, and the new server's UI is untouched.
         if (parsed.code === 'E_SERVER_SWITCHED' || parsed.code === 'E_REQUIRES_LOCAL_SERVER') {
           return;
         }
-        // A failed save changed nothing: the active configuration is
-        // intact, the new root was never authorized, and the form stays
-        // exactly as it was for a retry.
         setChooserError(parsed.summary);
-      } finally {
-        if (attempt === attemptRef.current) setAdding(false);
-      }
-    })();
+      },
+    );
+  };
+
+  const handleRefresh = (): void => {
+    if (refreshing) return;
+    const startKey = serverKeyRef.current;
+    setRefreshing(true);
+    setRefreshError(null);
+    void window.agentico.getReadiness().then(
+      (snapshot) => {
+        if (serverKeyRef.current !== startKey) return;
+        setRefreshing(false);
+        onReadinessChanged?.(snapshot);
+      },
+      (e: unknown) => {
+        if (serverKeyRef.current !== startKey) return;
+        setRefreshing(false);
+        setRefreshError(parseIpcError(e));
+      },
+    );
   };
 
   const selectId = `${idPrefix}-root-select`;
-  const error = serverError ?? chooserError;
+  const error = serverError ?? chooserError ?? invalidChoice;
   const describedBy = `${idPrefix}-root-error`;
+  const busy = picking || folderSave.state.phase === 'saving';
 
   return (
     <div className="settings-panel__clone-field">
@@ -232,17 +309,26 @@ export function DestinationRootControl({
           <p className="settings-panel__clone-no-roots" id={selectId}>
             {localServer
               ? 'No clone-eligible workspace root yet. Choose a folder to add one.'
-              : `No clone-eligible workspace root on ${serverDescriptor(connection)}. Ask the server administrator to configure a writable, non-repository folder as a workspace root.`}
+              : `No clone-eligible workspace root on ${serverDescriptor(connection)}. Ask the server administrator to configure a writable, non-repository folder as a workspace root, then refresh.`}
           </p>
         ) : (
           <select
             id={selectId}
             value={value}
             disabled={disabled}
-            onChange={(event) => onValueChange(event.target.value)}
+            onChange={(event) => {
+              setExplicit(true);
+              setInvalidChoice(null);
+              onValueChange(event.target.value);
+            }}
             aria-invalid={fieldAriaInvalid(error !== null)}
             aria-describedby={fieldAriaDescribedBy(describedBy, error !== null)}
           >
+            {value === '' ? (
+              <option value="" disabled>
+                Choose a destination root
+              </option>
+            ) : null}
             {cloneable.map((root) => (
               <option key={root.path} value={root.path}>
                 {root.path}
@@ -252,16 +338,50 @@ export function DestinationRootControl({
         )}
         {localServer ? (
           <button
+            ref={chooseRef}
             type="button"
             className="settings-panel__clone-choose"
             onClick={handleChooseFolder}
-            disabled={disabled || adding}
+            disabled={disabled || busy}
           >
-            {adding ? 'Adding…' : 'Choose folder…'}
+            {picking ? 'Choosing…' : 'Choose folder…'}
+          </button>
+        ) : cloneable.length === 0 ? (
+          <button
+            type="button"
+            className="settings-panel__clone-choose"
+            onClick={handleRefresh}
+            disabled={refreshing}
+          >
+            {refreshing ? 'Refreshing…' : 'Refresh'}
           </button>
         ) : null}
       </div>
       <FieldError id={describedBy} message={error} />
+      {refreshError !== null ? (
+        <ErrorSurface
+          error={refreshError}
+          variant="compact"
+          caption="The root list could not be refreshed"
+        />
+      ) : null}
+      {review !== null && localServer && review.serverKey === serverKey ? (
+        <FolderReview
+          idPrefix={idPrefix}
+          path={review.path}
+          serverLabel={computerLabel(connection)}
+          confirmLabel="Add this folder"
+          state={folderSave.state}
+          onConfirm={() => folderSave.save(review.path)}
+          onRecheck={() => folderSave.recheck(review.path)}
+          onChooseAnother={handleChooseFolder}
+          onCancel={() => {
+            folderSave.reset();
+            setReview(null);
+            chooseRef.current?.focus();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -314,17 +434,9 @@ export function CloneRepositoryForm({
     const trimmedRemote = remote.trim();
     const trimmedDestination = destination.trim();
     let valid = true;
-    if (trimmedRemote === '') {
-      setRemoteError('A repository URL is required.');
-      valid = false;
-    } else if (
-      !/^(https?:\/\/|ssh:\/\/)|^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[^/]/.test(trimmedRemote)
-    ) {
-      setRemoteError('Use an https://, http://, ssh:// or SCP-style repository URL.');
-      valid = false;
-    } else {
-      setRemoteError(null);
-    }
+    const remoteProblem = checkCloneRemote(trimmedRemote);
+    setRemoteError(remoteProblem);
+    if (remoteProblem !== null) valid = false;
     if (rootPath === '') {
       setRootError('Choose a destination root.');
       valid = false;
@@ -334,9 +446,9 @@ export function CloneRepositoryForm({
     if (trimmedDestination === '') {
       setDestinationError('A destination folder name is required.');
       valid = false;
-    } else if (/[\\/\s]|^\.|\.$|^-/.test(trimmedDestination)) {
+    } else if (/[\\/\s]|^\.|\.$|^-/.test(trimmedDestination) || trimmedDestination.length > 128) {
       setDestinationError(
-        'The destination must be a single new folder name (no separators, dots at the edges, or leading dash).',
+        'The destination must be a single new folder name of up to 128 characters (no separators, dots at the edges, or leading dash).',
       );
       valid = false;
     } else {
@@ -440,7 +552,15 @@ export function CloneRepositoryForm({
 
       {destinationPreview !== null ? (
         <p className="settings-panel__clone-preview">
-          Will clone into <code>{destinationPreview}</code> on {serverDescriptor(connection)}.
+          {remote.trim() !== '' && checkCloneRemote(remote) === null ? (
+            <>
+              Clones <code>{displayRemote(remote)}</code> into{' '}
+            </>
+          ) : (
+            'Will clone into '
+          )}
+          <code>{destinationPreview}</code> on {computerLabel(connection)}. The repository is
+          published into the workspace when the clone finishes; nothing is pushed.
         </p>
       ) : null}
 
@@ -554,24 +674,30 @@ export function CloneOperationView({
           className={`settings-panel__clone-operation-state is-${operation.state}`}
           data-state={operation.state}
         >
-          {STATE_LABELS[operation.state]}
+          {CLONE_STATE_LABELS[operation.state]}
         </span>
       </div>
-      {ACTIVE_STATES.includes(operation.state) ? (
+      {CLONE_ACTIVE_STATES.includes(operation.state) ? (
         <div
           className="settings-panel__clone-progress-bar"
           role="progressbar"
           aria-label={`Clone progress for ${operation.destination}`}
-          aria-valuetext={operation.progress || STATE_LABELS[operation.state]}
+          aria-valuetext={operation.progress || CLONE_STATE_LABELS[operation.state]}
         >
           <span />
         </div>
       ) : null}
-      {operation.stage !== undefined && ACTIVE_STATES.includes(operation.state) ? (
+      {operation.stage !== undefined && CLONE_ACTIVE_STATES.includes(operation.state) ? (
         <p className="settings-panel__clone-operation-progress" role="status">
           {operation.progress !== undefined && operation.progress !== ''
             ? operation.progress
-            : STATE_LABELS[operation.state]}
+            : CLONE_STATE_LABELS[operation.state]}
+        </p>
+      ) : null}
+      {operation.state === 'succeeded' && operation.cancelRequested ? (
+        <p className="settings-panel__clone-operation-issue">
+          The clone finished before it could be cancelled; the repository exists. Nothing was
+          removed — select it yourself if you want it.
         </p>
       ) : null}
       {operation.state === 'succeeded' && operation.published !== undefined ? (
@@ -591,7 +717,7 @@ export function CloneOperationView({
       {operation.state === 'cleanup_pending' ? (
         <p className="settings-panel__clone-operation-issue">
           {operation.cleanupIssue ?? 'Cleanup could not be proved safe yet.'} The staged data is
-          kept untouched on {serverLabel}.
+          kept untouched on {serverLabel} until a cleanup recheck proves it is safe to remove.
         </p>
       ) : null}
       {operation.error !== undefined && operation.state !== 'cleanup_pending' ? (
@@ -600,7 +726,7 @@ export function CloneOperationView({
         </p>
       ) : null}
       <div className="settings-panel__clone-operation-actions">
-        {ACTIVE_STATES.includes(operation.state) ? (
+        {CLONE_ACTIVE_STATES.includes(operation.state) ? (
           <button
             type="button"
             className="settings-panel__clone-action"

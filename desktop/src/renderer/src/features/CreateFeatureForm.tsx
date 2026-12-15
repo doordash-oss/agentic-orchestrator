@@ -65,7 +65,6 @@ import {
   type ComposerUploadItem,
 } from './stagedItems';
 import { parseIpcError } from '../wizard/ipcError';
-import { buildCanonicalError } from '../../../shared/errors';
 import type { CanonicalError } from '../../../shared/ipc';
 import {
   GATE_FIELDS,
@@ -82,7 +81,28 @@ import {
   type PendingCreate,
   type PendingInitialize,
 } from './creationDrafts';
-import { InitializeOffer, type InitializeOfferController } from './cloneViews';
+import {
+  CLONE_ACTIVE_STATES,
+  CLONE_STATE_LABELS,
+  InitializeOffer,
+  type InitializeOfferController,
+} from './cloneViews';
+import { FolderReview, useReviewedFolderSave } from './FolderReview';
+import {
+  checkServerPath,
+  classifyFolderDiscovery,
+  computerLabel,
+  planInitialization,
+  repositoriesUnder,
+  repositoryBlocker,
+  REPOSITORY_SELECTION_LIMIT,
+} from './folderPreparation';
+import {
+  initializeLocalFolder,
+  recheckTemporaryParent,
+  removeTemporaryParent,
+  repositoryAt,
+} from './folderInitialization';
 import { PickerCloneDialog } from './PickerCloneDialog';
 import { PickerCreateDialog } from './PickerCreateDialog';
 import type { CreateRepositoryStartInput } from './createViews';
@@ -276,37 +296,11 @@ const STEPS = ['Describe', 'Confirm'] as const;
 const NAME_LIMIT = 200;
 const DESCRIPTION_LIMIT = 10_000;
 const EXIT_CRITERIA_LIMIT = 4_000;
-const REPOSITORY_LIMIT = 32;
+const REPOSITORY_LIMIT = REPOSITORY_SELECTION_LIMIT;
 /** Sheet widths below this stack the writing above compact repositories. */
 const NARROW_SHEET_PX = 720;
 /** Work summaries longer than this fold their remainder in place. */
 const SUMMARY_PREVIEW_CHARS = 240;
-
-function withoutTrailingSeparators(folder: string): string {
-  return folder.replace(/[\\/]+$/, '');
-}
-
-/** Null when the folder has no usable parent to configure as a root. */
-function parentDirectory(folder: string): string | null {
-  const trimmed = withoutTrailingSeparators(folder);
-  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
-  return cut <= 0 ? null : trimmed.slice(0, cut);
-}
-
-/** Usable repositories at or below a folder, per the authoritative snapshot. */
-function repositoriesWithin(
-  repositories: readonly RepositoryState[],
-  folder: string,
-): readonly RepositoryState[] {
-  const prefix = withoutTrailingSeparators(folder);
-  return repositories.filter((repository) => {
-    const path = withoutTrailingSeparators(repository.path);
-    return (
-      repository.valid &&
-      (path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}\\`))
-    );
-  });
-}
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -367,6 +361,10 @@ export function CreateFeatureForm({
   );
   // Older handoffs numbered four steps; anything past Describe is Confirm.
   const [stepIndex, setStepIndex] = useState(() => Math.min(retained?.stepIndex ?? 0, 1));
+  const stepIndexRef = useRef(stepIndex);
+  stepIndexRef.current = stepIndex;
+  /** A selection that changed during final review, which must be reviewed again. */
+  const [selectionReview, setSelectionReview] = useState<string | null>(null);
   const [name, setName] = useState(() => retained?.name ?? '');
   const [description, setDescription] = useState(() => retained?.description ?? '');
   // Selections are bound to the server-resolved repository identity captured
@@ -422,6 +420,21 @@ export function CreateFeatureForm({
     () => retained?.folderHoldsNoRepository ?? false,
   );
   const [folderNotice, setFolderNotice] = useState(() => retained?.folderNotice ?? '');
+  /** The folder whose discoveries narrow the list; the search is kept for return. */
+  const [folderScope, setFolderScope] = useState<string | null>(
+    () => retained?.folderScope ?? null,
+  );
+  /** A temporary parent root whose removal could not be verified. */
+  const [cleanupParent, setCleanupParent] = useState<string | null>(
+    () => retained?.cleanupParent ?? null,
+  );
+  const [cleanupPending, setCleanupPending] = useState(false);
+  /** A refusal or failure shown at the folder it concerns. */
+  const [folderActionError, setFolderActionError] = useState<CanonicalError | null>(null);
+  /** An initialization or lookup whose result must be re-read before acting again. */
+  const [folderUnclear, setFolderUnclear] = useState<string | null>(null);
+  /** A repository adopted in the background, revealed only on request. */
+  const [revealKey, setRevealKey] = useState<string | null>(null);
   const [workspaceRoots, setWorkspaceRoots] = useState<readonly string[]>(
     () => retained?.workspaceRoots ?? [],
   );
@@ -523,7 +536,7 @@ export function CreateFeatureForm({
   /** Clone-success offers declined with Not now (hidden per operation). */
   const [declinedInitializeOperations, setDeclinedInitializeOperations] = useState<
     ReadonlySet<string>
-  >(new Set());
+  >(() => new Set(retained?.declinedInitializeOperations ?? []));
   /** The unborn catalog row whose inline later-opt-in offer is expanded. */
   const [initializeExpandedKey, setInitializeExpandedKey] = useState<string | null>(null);
   // All configured workspace roots (the destination controls filter for
@@ -916,6 +929,9 @@ export function CreateFeatureForm({
       folderCandidate,
       folderHoldsNoRepository,
       folderNotice,
+      folderScope,
+      cleanupParent,
+      declinedInitializeOperations: [...declinedInitializeOperations],
       workspaceRoots: [...workspaceRoots],
       consentOpen,
       discardOpen,
@@ -963,6 +979,29 @@ export function CreateFeatureForm({
   );
 
   /**
+   * Presents an adoption. In the foreground (the nested view that produced
+   * it is open on Describe) the row is revealed and focused. In the
+   * background it is only announced, with a Show control: the step, typing
+   * focus, cursor, scroll and filters stay exactly where the author left
+   * them. On Confirm the updated selection must be reviewed before creating.
+   */
+  const adoptedInto = (key: string, text: string, foreground: boolean): void => {
+    setFolderNotice(text);
+    if (foreground && stepIndexRef.current === 0) {
+      setFolderScope(null);
+      setRepoQuery('');
+      setFocusRepoKey(key);
+      setCloneOpen(false);
+      setCreateOpen(false);
+      setRevealKey(null);
+      return;
+    }
+    setRevealKey(key);
+    setAnnouncement(text);
+    if (stepIndexRef.current === 1) setSelectionReview(text);
+  };
+
+  /**
    * A usable clone success adopts into exactly this draft, once: the
    * published identity is selected under its current catalog key after the
    * catalog has refreshed to include it. An unborn result or a publication
@@ -977,7 +1016,20 @@ export function CreateFeatureForm({
     // selecting anything here.
     if (cloneOperation.idempotencyKey !== cloneAssociation.idempotencyKey) return;
     const published = cloneOperation.published;
-    if (published === undefined || !published.hasHead || published.identity === undefined) return;
+    if (published === undefined || published.identity === undefined) return;
+    if (cloneAssociation.cancelRequested === true || cloneAssociation.leftOut === true) {
+      // Cancel or leave-out ended automatic inclusion: the published
+      // repository exists and stays available for a manual choice only.
+      setCloneAssociation({ ...cloneAssociation, adopted: true });
+      setFolderNotice(
+        cloneAssociation.cancelRequested === true
+          ? `${published.repoKey} finished cloning before it could be cancelled. The repository exists; select it yourself if you want it.`
+          : `${published.repoKey} finished cloning. It was left out of this feature; select it yourself if you want it.`,
+      );
+      setRevealKey(published.repoKey);
+      return;
+    }
+    if (!published.hasHead) return;
     const identity = published.identity;
     // Adoption requires the succeeded snapshot plus the repository still
     // being the published one and feature-ready: stream completion alone,
@@ -995,17 +1047,20 @@ export function CreateFeatureForm({
     // makes the exactly-once guarantee structural — no later invalidation
     // can reselect, and the clone view is free to start a fresh clone.
     setCloneAssociation(null);
+    if (repoSelections.length >= REPOSITORY_LIMIT) {
+      setFolderNotice(
+        `Cloned ${match.name}, but this feature already has ${REPOSITORY_LIMIT} repositories. Remove one to add it.`,
+      );
+      setRevealKey(match.name);
+      return;
+    }
     setRepoSelections((current) =>
       current.some((selection) => sameRepoIdentity(selection.identity, matchIdentity))
         ? current
         : [...current, { key: match.name, identity: matchIdentity }],
     );
-    // A search filter cannot hide the focus target.
-    setRepoQuery('');
-    setFocusRepoKey(match.name);
-    setCloneOpen(false);
-    setFolderNotice(`Cloned ${match.name} and selected it.`);
     setRepoError(null);
+    adoptedInto(match.name, `Cloned ${match.name} and selected it.`, cloneOpen);
   }, [cloneOperation, cloneAssociation, repositories]);
 
   /**
@@ -1452,20 +1507,10 @@ export function CreateFeatureForm({
         sameRepoIdentity(repo.identity, identity),
     );
     if (match === undefined || match.identity === undefined) return;
-    const matchIdentity = match.identity;
     // Exactly-once is structural: the marker retires with the adoption.
     setPendingCreate(null);
-    setRepoSelections((current) =>
-      current.some((selection) => sameRepoIdentity(selection.identity, matchIdentity))
-        ? current
-        : [...current, { key: match.name, identity: matchIdentity }],
-    );
-    // A search filter cannot hide the focus target.
-    setRepoQuery('');
-    setFocusRepoKey(match.name);
-    setCreateOpen(false);
-    setFolderNotice(`Created ${match.name} and selected it.`);
-    setRepoError(null);
+    if (!selectDiscovered(match)) return;
+    adoptedInto(match.name, `Created ${match.name} and selected it.`, createOpen);
   }, [pendingCreate, repositories]);
 
   /**
@@ -1607,25 +1652,16 @@ export function CreateFeatureForm({
         sameRepoIdentity(repo.identity, identity),
     );
     if (match === undefined || match.identity === undefined) return;
-    const matchIdentity = match.identity;
     // Exactly-once is structural: the marker retires with the adoption.
     setPendingInitialize(null);
     // The terminal clone association is historical once its repository is
     // initialized and adopted. Retire it so a later Clone action opens a
     // fresh form instead of reviving the unborn success card.
     setCloneAssociation(null);
-    setRepoSelections((current) =>
-      current.some((selection) => sameRepoIdentity(selection.identity, matchIdentity))
-        ? current
-        : [...current, { key: match.name, identity: matchIdentity }],
-    );
-    // A search filter cannot hide the focus target.
-    setRepoQuery('');
-    setFocusRepoKey(match.name);
-    setCloneOpen(false);
     setInitializeExpandedKey(null);
-    setFolderNotice(`Initialized ${match.name} and selected it.`);
-    setRepoError(null);
+    if (!selectDiscovered(match)) return;
+    // A deliberate opt-in is the author's own foreground action.
+    adoptedInto(match.name, `Initialized ${match.name} and selected it.`, true);
   }, [pendingInitialize, repositories]);
 
   /**
@@ -1696,159 +1732,296 @@ export function CreateFeatureForm({
     repoEditing,
   ]);
 
-  const browseDirectory = async (): Promise<void> => {
-    try {
-      const picked = await window.agentico.pickWorkspaceDirectory();
-      if (picked.path !== null) {
-        setFolderCandidate(picked.path);
-        setFolderHoldsNoRepository(false);
-        setFolderNotice('');
-      }
-    } catch (err) {
-      setFormError(parseIpcError(err));
-    }
-  };
+  const browseButtonRef = useRef<HTMLButtonElement | null>(null);
+  const folderPathRef = useRef<HTMLInputElement | null>(null);
+  const scopeHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const folderBusyRef = useRef(false);
+  const computer = computerLabel(connection);
 
   /**
-   * Remote-only candidate entry: the folder lives on the server host, so the
-   * typed path is adopted as-is and the server's own filesystem check (the
-   * tightened PATCH on workspace roots) is the validation gate.
+   * Selects one discovered repository into this draft, once, without
+   * replacing earlier choices or exceeding the selection limit.
    */
-  const checkTypedFolder = (): void => {
-    const folder = folderDraft.trim();
-    if (folder === '') return;
-    if (!folder.startsWith('/')) {
-      setFolderError('Enter the path exactly as the server sees it, starting with /.');
-      return;
+  const selectDiscovered = (repo: RepositoryState): boolean => {
+    const identity = repo.identity;
+    if (identity === undefined || repositoryBlocker(repo) !== null) return false;
+    if (repoSelections.some((selection) => sameRepoIdentity(selection.identity, identity))) {
+      return true;
     }
-    setFolderCandidate(folder);
-    setFolderHoldsNoRepository(false);
-    setFolderError(null);
-    setFolderNotice('');
-  };
-
-  /** Adopts a snapshot's workspace view and selects whatever it discovered. */
-  const adoptSnapshot = (snapshot: {
-    repositories: readonly RepositoryState[];
-    workspaceRoots: readonly WorkspaceRootState[];
-  }): readonly RepositoryState[] => {
-    setState((current) =>
-      current.phase === 'loaded'
-        ? {
-            phase: 'loaded',
-            defaults: { ...current.defaults, repositories: [...snapshot.repositories] },
-          }
-        : current,
-    );
-    setRepositoryFiles((files) => [...reconcileRepositoryFiles(files, snapshot.repositories)]);
-    setCloneableRoots(snapshot.workspaceRoots);
-    setWorkspaceRoots(snapshot.workspaceRoots.map((root) => root.path));
-    return snapshot.repositories;
-  };
-
-  /** An unambiguous discovery selects itself; several stay for the user. */
-  const selectDiscovered = (discovered: readonly RepositoryState[]): void => {
-    const only = discovered.length === 1 ? discovered[0] : undefined;
-    if (only === undefined || !isSelectableRepository(only)) return;
-    const identity = only.identity;
-    if (identity === undefined) return;
+    if (repoSelections.length >= REPOSITORY_LIMIT) {
+      setFolderNotice(
+        `This feature already has ${REPOSITORY_LIMIT} repositories. Remove one to add ${repo.name}.`,
+      );
+      return false;
+    }
     setRepoSelections((current) =>
       current.some((selection) => sameRepoIdentity(selection.identity, identity))
         ? current
-        : [...current, { key: only.name, identity }],
+        : [...current, { key: repo.name, identity }],
     );
     setRepoError(null);
+    return true;
   };
 
   /**
-   * One verb for any folder: adding it as a workspace root covers both an
-   * existing repository (discovery registers a root that is one) and a folder
-   * that holds several. Only when it yields none does initialization become
-   * the remaining option.
+   * Applies fresh discovery for a folder the author chose: exactly one
+   * usable result is selected once; anything else is shown in place, scoped
+   * to the folder, for the author to choose. Unavailable or unverified
+   * results say why and never claim selection.
    */
-  const useFolder = async (): Promise<void> => {
-    const folder = folderCandidate;
-    if (folder === null) return;
-    setFolderPending(true);
-    setFormError(null);
-    try {
-      const discovered = repositoriesWithin(
-        adoptSnapshot(await window.agentico.addWorkspaceRoot(folder)),
-        folder,
-      );
-      if (discovered.length === 0) {
-        setFolderHoldsNoRepository(true);
-        setFolderNotice(
-          'Added as a workspace root, but it holds no git repository yet. Initialize it, ' +
-            (remoteServer ? 'or type a different folder.' : 'or browse for a different folder.'),
-        );
-        return;
-      }
-      selectDiscovered(discovered);
-      setFolderCandidate(null);
-      setFolderDraft('');
+  const presentFolderDiscovery = (
+    folder: string,
+    discovered: readonly RepositoryState[],
+    origin: 'local' | 'remote',
+  ): void => {
+    const discovery = classifyFolderDiscovery(discovered, folder);
+    setFolderActionError(null);
+    setFolderUnclear(null);
+    setRevealKey(null);
+    if (discovery.kind === 'none') {
+      setFolderScope(null);
+      setFolderHoldsNoRepository(true);
       setFolderNotice(
-        discovered.length === 1
-          ? `Added ${discovered[0]?.name} and selected it.`
-          : `Added a workspace root holding ${discovered.length} repositories.`,
-      );
-    } catch (err) {
-      setFormError(parseIpcError(err));
-    } finally {
-      setFolderPending(false);
-    }
-  };
-
-  /**
-   * Server-owned `git init`. The server only initializes a folder strictly
-   * inside a configured root, so the parent is configured for the call and
-   * dropped again afterwards — the folder itself stays the root, and once it
-   * is a repository discovery registers it without the parent's siblings.
-   */
-  const initializeFolder = async (): Promise<void> => {
-    const folder = folderCandidate;
-    if (folder === null) return;
-    const parent = parentDirectory(folder);
-    if (parent === null) {
-      setConsentOpen(false);
-      setFormError(
-        buildCanonicalError('E_INVALID_PATH', {
-          remediationHint:
-            'Choose a folder inside another directory to initialize it as a repository.',
-        }),
+        origin === 'local'
+          ? `Added ${folder} as a workspace root, but it holds no git repository yet.`
+          : `The server lists no repository at or below ${folder}.`,
       );
       return;
     }
-    const parentAlreadyRoot = workspaceRoots.includes(parent);
-    setFolderPending(true);
-    setFormError(null);
-    try {
-      if (!parentAlreadyRoot) await window.agentico.addWorkspaceRoot(parent);
-      let snapshot = await window.agentico.initRepository({ path: folder, consent: true });
-      if (!parentAlreadyRoot) {
-        snapshot = await window.agentico.removeWorkspaceRoot(parent).catch(() => snapshot);
+    setFolderHoldsNoRepository(false);
+    if (origin === 'local') setFolderCandidate(null);
+    setFolderScope(folder);
+    const verb = origin === 'local' ? 'Added' : 'Found';
+    switch (discovery.kind) {
+      case 'single-ready': {
+        const selected = selectDiscovered(discovery.repository);
+        if (selected) {
+          setFolderNotice(`${verb} ${discovery.repository.name} and selected it.`);
+          setFocusRepoKey(discovery.repository.name);
+        }
+        return;
       }
-      const initialized = repositoriesWithin(adoptSnapshot(snapshot), folder);
-      selectDiscovered(initialized);
+      case 'single-unborn':
+        setFolderNotice(
+          `${verb} ${discovery.repository.name}, but it has no commits yet. Create its initial commit to use it, or choose another repository.`,
+        );
+        setInitializeExpandedKey(discovery.repository.name);
+        return;
+      case 'single-blocked':
+        setFolderNotice(
+          `${verb} ${discovery.repository.name}, but it can’t be selected: ${discovery.reason}`,
+        );
+        return;
+      case 'several':
+        setFolderNotice(
+          `${verb} ${discovery.repositories.length} repositories in ${folder}. Choose the ones this feature needs.`,
+        );
+        requestAnimationFrame(() => scopeHeadingRef.current?.focus());
+        return;
+    }
+  };
+
+  const folderSave = useReviewedFolderSave({
+    connection,
+    onSaved: (snapshot, path) => {
+      setCatalogRefreshError(null);
+      applyCatalogSnapshot(snapshot);
+      presentFolderDiscovery(path, snapshot.repositories, 'local');
+    },
+  });
+
+  // A review belongs to the server it was opened on: a switch drops it
+  // before it could save the path anywhere else.
+  const reviewServerRef = useRef(serverKey);
+  useEffect(() => {
+    if (reviewServerRef.current === serverKey) return;
+    reviewServerRef.current = serverKey;
+    if (folderCandidate !== null && !folderHoldsNoRepository) {
       setFolderCandidate(null);
+      folderSave.reset();
+    }
+  }, [serverKey, folderCandidate, folderHoldsNoRepository, folderSave]);
+
+  const browseDirectory = async (): Promise<void> => {
+    const startKey = serverKey;
+    try {
+      const picked = await window.agentico.pickWorkspaceDirectory();
+      if (serverKeyRef.current !== startKey) return;
+      // Cancelling the picker keeps every earlier input and selection.
+      if (picked.path === null) return;
+      folderSave.reset();
+      setFolderCandidate(picked.path);
       setFolderHoldsNoRepository(false);
-      setFolderNotice(
-        initialized.length === 0
-          ? 'Initialized the folder; the runtime has not discovered it yet.'
-          : `Initialized ${initialized[0]?.name} and selected it.`,
-      );
+      setFolderActionError(null);
+      setFolderNotice('');
     } catch (err) {
       setFormError(parseIpcError(err));
-      if (!parentAlreadyRoot) {
-        await window.agentico
-          .removeWorkspaceRoot(parent)
-          .then(adoptSnapshot)
-          .catch(() => undefined);
+    }
+  };
+
+  const cancelFolderReview = (): void => {
+    folderSave.reset();
+    setFolderCandidate(null);
+    setFolderHoldsNoRepository(false);
+    setFolderActionError(null);
+    requestAnimationFrame(() => browseButtonRef.current?.focus());
+  };
+
+  /**
+   * Remote lookup: the typed path is matched against the server's fresh,
+   * authorized catalog — the folder itself and everything below it at
+   * directory boundaries. Nothing is sent as a mutation and roots never
+   * change: they belong to the server administrator.
+   */
+  const findTypedFolder = (): void => {
+    if (folderBusyRef.current) return;
+    const checked = checkServerPath(folderDraft);
+    if (!checked.ok) {
+      setFolderError(checked.message);
+      folderPathRef.current?.focus();
+      return;
+    }
+    const folder = checked.path;
+    const startKey = serverKey;
+    folderBusyRef.current = true;
+    setFolderPending(true);
+    setFolderError(null);
+    setFolderActionError(null);
+    setFolderNotice('');
+    void window.agentico.getReadiness().then(
+      (snapshot) => {
+        folderBusyRef.current = false;
+        setFolderPending(false);
+        if (serverKeyRef.current !== startKey) return;
+        setCatalogRefreshError(null);
+        applyCatalogSnapshot(snapshot);
+        setFolderCandidate(folder);
+        presentFolderDiscovery(folder, snapshot.repositories, 'remote');
+      },
+      (err: unknown) => {
+        folderBusyRef.current = false;
+        setFolderPending(false);
+        if (serverKeyRef.current !== startKey) return;
+        // A failed read never implies an empty folder.
+        setFolderActionError(parseIpcError(err));
+      },
+    );
+  };
+
+  /** Leaves the folder-scoped list, restoring the earlier search. */
+  const showAllRepositories = (): void => {
+    setFolderScope(null);
+    setRevealKey(null);
+  };
+
+  /** Reveals a background adoption on request: never on its own. */
+  const revealRepository = (key: string): void => {
+    setFolderScope(null);
+    setRepoQuery('');
+    setRevealKey(null);
+    setFocusRepoKey(key);
+  };
+
+  /**
+   * Server-owned `git init` after one explicit confirmation. The sequence
+   * (temporary parent, initialization, removal, fresh read) lives in
+   * folderInitialization; here only the verified target is selected, and a
+   * cleanup that cannot be proved stays visible instead of being retried.
+   */
+  const initializeFolder = async (): Promise<void> => {
+    const folder = folderCandidate;
+    if (folder === null || folderBusyRef.current) return;
+    folderBusyRef.current = true;
+    const startKey = serverKey;
+    setFolderPending(true);
+    setFolderActionError(null);
+    setFolderUnclear(null);
+    try {
+      const outcome = await initializeLocalFolder(folder);
+      if (serverKeyRef.current !== startKey) return;
+      if (outcome.snapshot !== null) {
+        setCatalogRefreshError(null);
+        applyCatalogSnapshot(outcome.snapshot);
+      }
+      if (outcome.cleanup.kind === 'unverified') setCleanupParent(outcome.cleanup.parent);
+      if (outcome.result === 'failed') {
+        setFolderActionError(outcome.error);
+        return;
+      }
+      if (outcome.result === 'unclear') {
+        setFolderUnclear(folder);
+        setFolderNotice(
+          `Agentico couldn’t confirm whether ${folder} was initialized. Refresh before trying anything else.`,
+        );
+        return;
+      }
+      const repo =
+        outcome.snapshot === null ? undefined : repositoryAt(outcome.snapshot.repositories, folder);
+      setFolderHoldsNoRepository(false);
+      setFolderCandidate(null);
+      if (repo === undefined) {
+        setFolderUnclear(folder);
+        setFolderNotice('Initialized the folder; the runtime has not discovered it yet. Refresh.');
+        return;
+      }
+      setFolderScope(folder);
+      // Only the verified target itself is ever selected — never a sibling
+      // the temporary parent exposed, nor a same-name replacement.
+      if (repositoryBlocker(repo) === null && selectDiscovered(repo)) {
+        setFolderNotice(`Initialized ${repo.name} and selected it.`);
+        setFocusRepoKey(repo.name);
+      } else {
+        setFolderNotice(
+          `Initialized ${repo.name}, but it can’t be selected yet: ${repositoryBlocker(repo) ?? ''}`,
+        );
       }
     } finally {
+      folderBusyRef.current = false;
       setConsentOpen(false);
       setFolderPending(false);
     }
+  };
+
+  /** Re-reads current state after an unclear outcome; never repeats the write. */
+  const refreshUnclearFolder = (): void => {
+    const folder = folderUnclear;
+    if (folder === null || folderBusyRef.current) return;
+    folderBusyRef.current = true;
+    setFolderPending(true);
+    const startKey = serverKey;
+    void window.agentico.getReadiness().then(
+      (snapshot) => {
+        folderBusyRef.current = false;
+        setFolderPending(false);
+        if (serverKeyRef.current !== startKey) return;
+        setCatalogRefreshError(null);
+        applyCatalogSnapshot(snapshot);
+        setFolderUnclear(null);
+        presentFolderDiscovery(folder, snapshot.repositories, remoteServer ? 'remote' : 'local');
+      },
+      (err: unknown) => {
+        folderBusyRef.current = false;
+        setFolderPending(false);
+        if (serverKeyRef.current !== startKey) return;
+        setFolderActionError(parseIpcError(err));
+      },
+    );
+  };
+
+  /** Check again / Remove for a temporary parent whose removal was not proved. */
+  const settleCleanup = (remove: boolean): void => {
+    const parent = cleanupParent;
+    if (parent === null || cleanupPending) return;
+    setCleanupPending(true);
+    void (remove ? removeTemporaryParent(parent) : recheckTemporaryParent(parent)).then(
+      (status) => {
+        setCleanupPending(false);
+        if (status.kind === 'removed') {
+          setCleanupParent(null);
+          refreshCatalog();
+        }
+      },
+    );
   };
 
   type FocusTarget =
@@ -1908,6 +2081,13 @@ export function CreateFeatureForm({
     else if (stepIndex === 1) confirmHeadingRef.current?.focus({ preventScroll: true });
     else nameRef.current?.focus({ preventScroll: true });
   }, [state.phase]);
+  // Name renders while defaults load, so a fresh sheet focuses it at once —
+  // after the modal hook has recorded the opener to restore on close.
+  useEffect(() => {
+    if (initialFocusDone.current || state.phase !== 'loading') return;
+    initialFocusDone.current = true;
+    nameRef.current?.focus({ preventScroll: true });
+  }, []);
 
   /**
    * Validates Describe, marking every invalid field and focusing the first
@@ -1959,6 +2139,7 @@ export function CreateFeatureForm({
   const goToConfirm = (): void => {
     if (!frozen && !validateDescribe()) return;
     setStepIndex(1);
+    setSelectionReview(null);
     if (!frozen) {
       setSourceChanges([]);
       setReviewedSources(
@@ -1972,6 +2153,11 @@ export function CreateFeatureForm({
   const goToDescribe = (focus: FocusTarget = 'name'): void => {
     setStepIndex(0);
     setAnnouncement('Step 1 of 2, Describe.');
+    // Back reveals a repository adopted while confirming.
+    if (revealKey !== null) {
+      revealRepository(revealKey);
+      return;
+    }
     // A repository row waiting for focus (an adoption) takes precedence.
     if (focusRepoKey === null) requestFocus(focus);
   };
@@ -2346,12 +2532,15 @@ export function CreateFeatureForm({
 
   const loadedDefaults = loadedDefaultsEarly;
   const filteredRepositories = useMemo(() => {
+    // A folder scope narrows to that folder's discoveries; the search is
+    // kept untouched for the return to the full list.
+    if (folderScope !== null) return repositoriesUnder(repositories, folderScope);
     const query = repoQuery.trim().toLowerCase();
     if (query === '') return repositories;
     return repositories.filter(
       (repo) => repo.name.toLowerCase().includes(query) || repo.path.toLowerCase().includes(query),
     );
-  }, [repoQuery, repositories]);
+  }, [repoQuery, repositories, folderScope]);
 
   const gates = applicableGates(pipeline);
   const visibleGates = GATE_FIELDS.filter((gate) => gates.has(gate.key));
@@ -2378,13 +2567,150 @@ export function CreateFeatureForm({
   const profile = PIPELINES.find((entry) => entry.id === pipeline);
 
   /** Why the final action cannot run right now, or null when it can. */
+  /**
+   * The draft's clone, as far as Confirm is concerned. While it runs the
+   * submission waits by default; a resolved problem keeps the decision on
+   * Confirm. Leaving it out, an earlier Cancel or Not now end the wait.
+   */
+  const pendingClone = useMemo((): {
+    kind: 'waiting' | 'problem' | 'unborn';
+    target: string;
+    state: string;
+  } | null => {
+    if (
+      cloneAssociation === null ||
+      cloneAssociation.adopted ||
+      cloneAssociation.leftOut === true ||
+      cloneAssociation.cancelRequested === true
+    ) {
+      return null;
+    }
+    const op = cloneOperation;
+    if (op !== null && op.idempotencyKey !== cloneAssociation.idempotencyKey) return null;
+    const target =
+      op === null
+        ? 'the repository you are cloning'
+        : `${op.rootPath.replace(/\/+$/, '')}/${op.destination}`;
+    if (op === null || CLONE_ACTIVE_STATES.includes(op.state)) {
+      return {
+        kind: 'waiting',
+        target,
+        state: op === null ? 'Starting' : CLONE_STATE_LABELS[op.state],
+      };
+    }
+    if (op.state === 'succeeded') {
+      if (op.published?.hasHead === false) {
+        return declinedInitializeOperations.has(op.id)
+          ? null
+          : { kind: 'unborn', target, state: 'Cloned without commits' };
+      }
+      return { kind: 'waiting', target, state: 'Adding it to this feature' };
+    }
+    return { kind: 'problem', target, state: CLONE_STATE_LABELS[op.state] };
+  }, [cloneAssociation, cloneOperation, declinedInitializeOperations]);
+
+  /** Ends automatic inclusion; the server keeps working on the clone. */
+  const leaveCloneOut = (): void => {
+    if (cloneAssociation === null) return;
+    setCloneAssociation({ ...cloneAssociation, leftOut: true });
+    setAnnouncement('The clone was left out of this feature. It keeps running on the server.');
+    requestFocus('confirm');
+  };
+
+  const pendingClonePanel =
+    pendingClone === null ? null : (
+      <section
+        className="pending-clone"
+        aria-labelledby="creation-pending-clone"
+        {...(pendingClone.kind === 'waiting' ? {} : { 'data-tone': 'warning' })}
+      >
+        <h3 id="creation-pending-clone" className="pending-clone__title">
+          {pendingClone.kind === 'waiting'
+            ? 'Waiting for a clone to join this feature'
+            : pendingClone.kind === 'unborn'
+              ? 'The clone has no commits yet'
+              : `The clone did not finish: ${pendingClone.state}`}
+        </h3>
+        <p className="pending-clone__body">
+          <code>{pendingClone.target}</code>
+          {pendingClone.kind === 'waiting' ? (
+            <>
+              {' '}
+              — <span className="pending-clone__state">{pendingClone.state}</span>. Creating waits
+              until it is added. You can create without it instead; the clone keeps running on the
+              server.
+            </>
+          ) : pendingClone.kind === 'unborn' ? (
+            ' — a feature needs at least one commit to branch from. Create its initial commit, or leave it out of this feature.'
+          ) : (
+            ' — open the clone to recover it, or leave it out of this feature.'
+          )}
+        </p>
+        <div className="pending-clone__actions">
+          {pendingClone.kind === 'waiting' ? null : (
+            <button
+              type="button"
+              className="creation-sheet__button"
+              disabled={frozen}
+              onClick={() => setCloneOpen(true)}
+            >
+              {pendingClone.kind === 'unborn' ? 'Create initial commit…' : 'Open clone'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="creation-sheet__button"
+            disabled={frozen}
+            onClick={leaveCloneOut}
+          >
+            {pendingClone.kind === 'waiting' ? 'Create without it' : 'Leave it out'}
+          </button>
+        </div>
+      </section>
+    );
+
+  const selectionReviewPanel =
+    selectionReview === null ? null : (
+      <section className="pending-clone" aria-labelledby="creation-selection-review">
+        <h3 id="creation-selection-review" className="pending-clone__title">
+          The repositories changed while you reviewed
+        </h3>
+        <p className="pending-clone__body">
+          {selectionReview} Check the updated sources below before creating.
+        </p>
+        <div className="pending-clone__actions">
+          <button
+            type="button"
+            className="creation-sheet__button"
+            onClick={() => {
+              setSelectionReview(null);
+              setReviewedSources(
+                sourceState.phase === 'loaded' ? [...sourceState.value.repositories] : null,
+              );
+            }}
+          >
+            I’ve reviewed the update
+          </button>
+          <button type="button" className="creation-sheet__button" onClick={() => goToDescribe()}>
+            Back to Describe
+          </button>
+        </div>
+      </section>
+    );
+
   const blockedReason: string | null = uploadsBlocking
     ? STAGED_ITEMS_BLOCK_SUBMIT
     : sourceUpdate.phase === 'active'
       ? 'Wait for the source update to finish before creating.'
       : uncertainBlocked
         ? 'A source update’s outcome is unknown. Resolve it on Describe before creating.'
-        : null;
+        : pendingClone?.kind === 'waiting'
+          ? 'Waiting for the clone to finish. Create without it to go ahead now.'
+          : pendingClone !== null
+            ? 'Decide what to do with the clone before creating.'
+            : selectionReview !== null
+              ? 'Review the updated repositories before creating.'
+              : null;
   const footerNote =
     cancelNotice !== ''
       ? cancelNotice
@@ -2902,6 +3228,8 @@ export function CreateFeatureForm({
       >
         Confirm the run
       </h2>
+      {pendingClonePanel}
+      {selectionReviewPanel}
       {defaultsChanges.length > 0 ? (
         <div
           ref={defaultsChangesRef}
@@ -2967,6 +3295,9 @@ export function CreateFeatureForm({
   );
   const compactRepositories = narrow && !repoEditing && repoSelections.length > 0;
 
+  /** Loaded, readable and truly empty — not loading and not a failed read. */
+  const emptyWorkspace =
+    state.phase === 'loaded' && repositories.length === 0 && catalogRefreshError === null;
   const describeStep = (
     <section
       className="creation-sheet__step creation-sheet__describe"
@@ -3069,14 +3400,63 @@ export function CreateFeatureForm({
                   Done choosing
                 </button>
               ) : null}
+              {state.phase === 'loading' ? (
+                <p role="status" className="creation-sheet__status">
+                  Loading creation defaults from the runtime… You can keep writing meanwhile.
+                </p>
+              ) : null}
               {catalogRefreshError !== null ? (
                 <ErrorSurface
                   error={catalogRefreshError}
                   variant="compact"
+                  caption={
+                    repositories.length === 0
+                      ? 'The repository list could not be loaded'
+                      : 'Showing the last repository list the server returned'
+                  }
                   localAction={retryAction(refreshCatalog)}
                 />
               ) : null}
-              {repositories.length > 0 ? (
+              {folderScope !== null ? (
+                <div className="folder-matches">
+                  <h4
+                    ref={scopeHeadingRef}
+                    tabIndex={-1}
+                    id="creation-folder-scope-title"
+                    className="folder-matches__title"
+                  >
+                    {plural(filteredRepositories.length, 'repository', 'repositories')} in{' '}
+                    <code className="folder-matches__path">{folderScope}</code>
+                  </h4>
+                  <p className="folder-matches__note">
+                    {(() => {
+                      const ready = filteredRepositories.filter(
+                        (repo) => repositoryBlocker(repo) === null,
+                      ).length;
+                      const elsewhere = selectedSummary.filter(
+                        (key) => !filteredRepositories.some((repo) => repo.name === key),
+                      );
+                      return [
+                        `${ready} ready to use.`,
+                        elsewhere.length === 0 ? null : `Also selected: ${elsewhere.join(', ')}.`,
+                        `${repoSelections.length} of ${REPOSITORY_LIMIT} selected.`,
+                      ]
+                        .filter((part) => part !== null)
+                        .join(' ');
+                    })()}
+                  </p>
+                  <div className="folder-matches__actions">
+                    <button
+                      type="button"
+                      className="creation-sheet__button"
+                      onClick={showAllRepositories}
+                    >
+                      Show all repositories
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {repositories.length > 0 && folderScope === null ? (
                 <label className="creation-sheet__field">
                   <span className="creation-sheet__field-label">Search repositories</span>
                   <input
@@ -3099,15 +3479,36 @@ export function CreateFeatureForm({
                 )}
               >
                 <legend className="creation-sheet__group-label">
-                  {repositories.length === 0 ? 'No repositories yet' : 'Fresh workspace discovery'}
+                  {state.phase === 'loading'
+                    ? 'Loading repositories'
+                    : repositories.length === 0
+                      ? catalogRefreshError !== null
+                        ? 'Repository list unavailable'
+                        : 'No repositories yet'
+                      : catalogRefreshError !== null
+                        ? 'Last known workspace discovery'
+                        : 'Fresh workspace discovery'}
                 </legend>
                 {repositories.length === 0 && unresolvedSelections.length === 0 ? (
                   <p className="creation-sheet__group-desc">
-                    Point Agentico at a folder below: an existing repository, a folder that holds
-                    several, or an empty folder to start something new.
+                    {state.phase === 'loading'
+                      ? 'Repositories appear here once the server answers.'
+                      : catalogRefreshError !== null
+                        ? 'Agentico couldn’t read the server’s repositories, so this is not an empty workspace. Retry above.'
+                        : remoteServer
+                          ? 'Enter a folder path on the server below, or create or clone a repository.'
+                          : 'Browse for a folder below: an existing repository, a folder that holds several, or an empty folder to start something new. Or create or clone one.'}
                   </p>
                 ) : (
-                  <ul className="creation-sheet__rows">
+                  <ul
+                    className="creation-sheet__rows"
+                    {...(folderScope === null
+                      ? {}
+                      : {
+                          'data-scoped': 'true',
+                          'aria-labelledby': 'creation-folder-scope-title',
+                        })}
+                  >
                     {unresolvedSelections.map((selection) => (
                       <li key={`unresolved:${selection.key}`} className="creation-sheet__row-item">
                         <div
@@ -3382,7 +3783,9 @@ export function CreateFeatureForm({
                         </li>
                       );
                     })}
-                    {filteredRepositories.length === 0 && unresolvedSelections.length === 0 ? (
+                    {filteredRepositories.length === 0 &&
+                    unresolvedSelections.length === 0 &&
+                    folderScope === null ? (
                       <li className="creation-sheet__row-item creation-sheet__row-empty">
                         No repositories match “{repoQuery.trim()}”.
                       </li>
@@ -3394,37 +3797,42 @@ export function CreateFeatureForm({
               <section
                 className="creation-sheet__browser"
                 aria-label="Add a repository to the workspace"
-                {...(repositories.length === 0 ? { 'data-primary': 'true' } : {})}
+                {...(emptyWorkspace ? { 'data-primary': 'true' } : {})}
               >
-                {remoteServer ? null : (
-                  <div className="creation-sheet__browser-head">
-                    <h3 className="creation-sheet__browser-title">
-                      {repositories.length === 0
-                        ? 'Add your first repository'
+                <div className="creation-sheet__browser-head">
+                  <h3 className="creation-sheet__browser-title">
+                    {emptyWorkspace
+                      ? 'Add your first repository'
+                      : remoteServer
+                        ? 'Find a repository on the server'
                         : 'Bring in another folder'}
-                    </h3>
+                  </h3>
+                  {remoteServer ? null : (
                     <button
+                      ref={browseButtonRef}
                       type="button"
                       className="creation-sheet__button"
-                      disabled={folderPending}
+                      disabled={folderPending || frozen}
                       onClick={() => void browseDirectory()}
                     >
                       Browse for folder
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
                 {remoteServer ? (
                   <div className="creation-sheet__path-entry">
                     <label className="creation-sheet__field">
                       <span className="creation-sheet__field-label">Folder path on the server</span>
                       <input
+                        ref={folderPathRef}
+                        id="creation-folder-path"
                         className="creation-sheet__input"
                         type="text"
                         value={folderDraft}
                         placeholder="/srv/work/my-repo"
                         spellCheck={false}
                         autoComplete="off"
-                        disabled={folderPending}
+                        disabled={folderPending || frozen}
                         aria-invalid={fieldAriaInvalid(folderError !== null)}
                         aria-describedby={fieldAriaDescribedBy(
                           'creation-folder-path-error',
@@ -3435,21 +3843,29 @@ export function CreateFeatureForm({
                           setFolderError(null);
                         }}
                         onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
+                          if (
+                            event.key === 'Enter' &&
+                            !event.nativeEvent.isComposing &&
+                            event.keyCode !== 229
+                          ) {
                             event.preventDefault();
-                            checkTypedFolder();
+                            findTypedFolder();
                           }
                         }}
                       />
                     </label>
+                    <p className="creation-sheet__browser-hint">
+                      Agentico looks for repositories at or below this path among the workspace
+                      roots the server administrator configured. Nothing on the server changes.
+                    </p>
                     <div className="creation-sheet__browser-actions">
                       <button
                         type="button"
                         className="creation-sheet__button"
-                        disabled={folderPending || folderDraft.trim() === ''}
-                        onClick={checkTypedFolder}
+                        disabled={folderPending || frozen || folderDraft.trim() === ''}
+                        onClick={findTypedFolder}
                       >
-                        Use this path
+                        {folderPending ? 'Looking…' : 'Find repositories'}
                       </button>
                     </div>
                     <FieldError id="creation-folder-path-error" message={folderError} />
@@ -3458,40 +3874,153 @@ export function CreateFeatureForm({
                 <p className="creation-sheet__browser-notice" role="status" aria-live="polite">
                   {folderNotice}
                 </p>
-                {folderCandidate !== null ? (
-                  <>
+                {revealKey !== null ? (
+                  <div className="creation-sheet__browser-actions">
+                    <button
+                      type="button"
+                      className="creation-sheet__button"
+                      onClick={() => revealRepository(revealKey)}
+                    >
+                      Show {revealKey}
+                    </button>
+                  </div>
+                ) : null}
+                {folderActionError !== null ? (
+                  <ErrorSurface
+                    error={folderActionError}
+                    variant="compact"
+                    caption={
+                      folderCandidate === null
+                        ? undefined
+                        : `Nothing was changed at ${folderCandidate}`
+                    }
+                  />
+                ) : null}
+                {folderUnclear !== null ? (
+                  <div className="creation-sheet__browser-actions">
+                    <button
+                      type="button"
+                      className="creation-sheet__button"
+                      disabled={folderPending}
+                      onClick={refreshUnclearFolder}
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                ) : null}
+                {cleanupParent !== null ? (
+                  <div className="preparation-warning" role="status">
+                    <h4 className="preparation-warning__title">
+                      A temporary workspace root may still be configured
+                    </h4>
+                    <p className="preparation-warning__body">
+                      Agentico added <code>{cleanupParent}</code> only to initialize a folder inside
+                      it, and couldn’t confirm it was removed afterwards. Other repositories in it
+                      may appear in discovery until it is. Your initialized repository is
+                      unaffected.
+                    </p>
+                    <div className="preparation-warning__actions">
+                      <button
+                        type="button"
+                        className="creation-sheet__button"
+                        disabled={cleanupPending}
+                        onClick={() => settleCleanup(false)}
+                      >
+                        Check again
+                      </button>
+                      <button
+                        type="button"
+                        className="creation-sheet__button"
+                        disabled={cleanupPending}
+                        onClick={() => settleCleanup(true)}
+                      >
+                        Remove {cleanupParent}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                {!remoteServer && folderCandidate !== null && !folderHoldsNoRepository ? (
+                  <FolderReview
+                    idPrefix="creation"
+                    path={folderCandidate}
+                    serverLabel={computer}
+                    confirmLabel="Use this folder"
+                    state={folderSave.state}
+                    onConfirm={() => folderSave.save(folderCandidate)}
+                    onRecheck={() => folderSave.recheck(folderCandidate)}
+                    onChooseAnother={() => void browseDirectory()}
+                    onCancel={cancelFolderReview}
+                  />
+                ) : null}
+                {folderCandidate !== null && folderHoldsNoRepository ? (
+                  <section className="folder-next" aria-labelledby="creation-folder-next-title">
+                    <h4 id="creation-folder-next-title" className="folder-next__title">
+                      {remoteServer ? 'No repository found' : 'No repository in this folder'}
+                    </h4>
                     <code className="creation-sheet__browser-path">{folderCandidate}</code>
-                    <div className="creation-sheet__browser-actions">
-                      {folderHoldsNoRepository ? (
-                        <button
-                          type="button"
-                          className="creation-sheet__button"
-                          disabled={folderPending}
-                          onClick={() => setConsentOpen(true)}
-                        >
-                          Initialize it as a repository…
-                        </button>
+                    <p className="folder-next__body">
+                      {remoteServer
+                        ? 'The server lists only repositories inside the workspace roots its administrator configured. Check the path, refresh, or ask the administrator to add a root that contains this folder. You can also create or clone a repository below.'
+                        : 'The folder stays saved as a workspace root. Initialize it as a new repository if it is empty, choose another folder, or create or clone a repository below.'}
+                    </p>
+                    <div className="folder-next__actions">
+                      {remoteServer ? (
+                        <>
+                          <button
+                            type="button"
+                            className="creation-sheet__button"
+                            onClick={() => {
+                              setFolderCandidate(null);
+                              setFolderHoldsNoRepository(false);
+                              requestAnimationFrame(() => folderPathRef.current?.focus());
+                            }}
+                          >
+                            Edit path
+                          </button>
+                          <button
+                            type="button"
+                            className="creation-sheet__button"
+                            disabled={folderPending}
+                            onClick={findTypedFolder}
+                          >
+                            Refresh
+                          </button>
+                        </>
                       ) : (
-                        <button
-                          type="button"
-                          className="creation-sheet__button"
-                          disabled={folderPending}
-                          onClick={() => void useFolder()}
-                        >
-                          {folderPending ? 'Adding…' : 'Use this folder'}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="creation-sheet__button creation-sheet__button--primary"
+                            disabled={folderPending || frozen}
+                            onClick={() => setConsentOpen(true)}
+                          >
+                            Initialize it as a repository…
+                          </button>
+                          <button
+                            type="button"
+                            className="creation-sheet__button"
+                            disabled={folderPending}
+                            onClick={() => void browseDirectory()}
+                          >
+                            Choose another folder…
+                          </button>
+                        </>
                       )}
                     </div>
-                  </>
-                ) : (
+                  </section>
+                ) : null}
+                {folderCandidate === null && folderNotice === '' ? (
                   <p className="creation-sheet__browser-hint">
-                    {'Choose deliberately; no folder is changed until you confirm an action.'}
+                    {remoteServer
+                      ? 'Or create or clone a repository in a workspace root the administrator configured.'
+                      : 'Choosing a folder changes nothing until you review it and choose Use this folder.'}
                   </p>
-                )}
+                ) : null}
                 <div className="creation-sheet__browser-actions">
                   <button
                     type="button"
                     className="creation-sheet__button"
+                    disabled={frozen}
                     onClick={() => {
                       setCreateOpen(true);
                       setFolderNotice('');
@@ -3502,6 +4031,7 @@ export function CreateFeatureForm({
                   <button
                     type="button"
                     className="creation-sheet__button"
+                    disabled={frozen}
                     onClick={() => {
                       setCloneOpen(true);
                       setFolderNotice('');
@@ -3625,11 +4155,7 @@ export function CreateFeatureForm({
               scrollRef.current = event.currentTarget.scrollTop;
             }}
           >
-            {state.phase === 'loading' ? (
-              <p role="status" className="creation-sheet__status">
-                Loading creation defaults from the runtime…
-              </p>
-            ) : state.phase === 'error' ? (
+            {state.phase === 'error' ? (
               <ErrorSurface
                 error={state.error}
                 variant="compact"
@@ -3741,6 +4267,17 @@ export function CreateFeatureForm({
             workspaceRoots={cloneableRoots}
             onCreate={handleCreate}
             onReadinessChanged={applyCatalogSnapshot}
+            repositories={repositories}
+            onPossibleMatch={(repo) => {
+              // A deliberate choice by the author; identity was not proved.
+              if (selectDiscovered(repo)) {
+                setFolderScope(null);
+                setRepoQuery('');
+                setFocusRepoKey(repo.name);
+                setCreateOpen(false);
+                setFolderNotice(`Selected ${repo.name}.`);
+              }
+            }}
             onClose={() => setCreateOpen(false)}
           />
         ) : null}
@@ -3752,6 +4289,11 @@ export function CreateFeatureForm({
         {consentOpen && folderCandidate !== null ? (
           <ConsentDialog
             path={folderCandidate}
+            computer={computer}
+            temporaryParent={(() => {
+              const plan = planInitialization(folderCandidate, workspaceRoots);
+              return plan.kind === 'temporary-parent' ? plan.parent : null;
+            })()}
             busy={folderPending}
             onConfirm={() => void initializeFolder()}
             onCancel={() => setConsentOpen(false)}

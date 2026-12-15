@@ -193,11 +193,31 @@ describe('the creation sheet across its two steps', () => {
   it('offers consented initialization for a folder that holds no repository', async () => {
     const mock = installAgenticoMock({ defaults: creationDefaults({ repositories: [] }) });
     mock.api.pickWorkspaceDirectory.mockResolvedValue({ path: '/work/space/fresh' });
-    mock.api.addWorkspaceRoot.mockResolvedValue(
+    const folderOnly = readySnapshot({
+      workspaceRoots: [{ path: '/work/space/fresh', valid: true, cloneEligible: true }],
+    });
+    const initialized = readySnapshot({
+      workspaceRoots: [{ path: '/work/space/fresh', valid: true, cloneEligible: true }],
+      repositories: [
+        {
+          name: 'fresh',
+          path: '/work/space/fresh',
+          valid: true,
+          featureReady: true,
+          identity: mockRepoIdentity('/work/space/fresh'),
+        },
+      ],
+    });
+    mock.api.addWorkspaceRoot.mockResolvedValueOnce(folderOnly).mockResolvedValueOnce(
       readySnapshot({
-        workspaceRoots: [{ path: '/work/space/fresh', valid: true, cloneEligible: true }],
+        workspaceRoots: [
+          { path: '/work/space/fresh', valid: true, cloneEligible: true },
+          { path: '/work/space', valid: true, cloneEligible: true },
+        ],
       }),
     );
+    // Fresh reads: before planning, then the actual result.
+    mock.api.getReadiness.mockResolvedValueOnce(folderOnly).mockResolvedValue(initialized);
     mock.api.initRepository.mockResolvedValue(
       readySnapshot({
         workspaceRoots: [{ path: '/work/space/fresh', valid: true, cloneEligible: true }],
@@ -252,11 +272,19 @@ describe('the creation sheet across its two steps', () => {
   it('rolls the transient parent root back when initialization fails', async () => {
     const mock = installAgenticoMock({ defaults: creationDefaults({ repositories: [] }) });
     mock.api.pickWorkspaceDirectory.mockResolvedValue({ path: '/work/space/full' });
-    mock.api.addWorkspaceRoot.mockResolvedValue(
+    const folderOnly = readySnapshot({
+      workspaceRoots: [{ path: '/work/space/full', valid: true, cloneEligible: true }],
+    });
+    mock.api.addWorkspaceRoot.mockResolvedValueOnce(folderOnly).mockResolvedValueOnce(
       readySnapshot({
-        workspaceRoots: [{ path: '/work/space/full', valid: true, cloneEligible: true }],
+        workspaceRoots: [
+          { path: '/work/space/full', valid: true, cloneEligible: true },
+          { path: '/work/space', valid: true, cloneEligible: true },
+        ],
       }),
     );
+    mock.api.removeWorkspaceRoot.mockResolvedValue(folderOnly);
+    mock.api.getReadiness.mockResolvedValue(folderOnly);
     mock.api.initRepository.mockRejectedValue(
       ipcError('directory_not_empty', 'The directory is not empty and is not a git repository.', {
         title: 'Directory not empty',
@@ -1237,7 +1265,7 @@ describe('the creation sheet on a remote server', () => {
     // No native picker remotely: server-side typed entry replaces it.
     expect(screen.queryByRole('button', { name: 'Browse for folder' })).toBeNull();
     expect(screen.getByLabelText('Folder path on the server')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Use this path' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Find repositories' })).toBeDisabled();
 
     // Existing configured repositories are still selectable.
     const repoCheckbox = screen.getByRole('checkbox', { name: /repo-a/ });

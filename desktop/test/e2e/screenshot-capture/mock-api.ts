@@ -846,6 +846,123 @@ const READY_SNAPSHOT: ReadinessSnapshot = {
   issues: [],
 };
 
+/*
+ * Repository-preparation scenes (`?prep=`): `folders` picks a folder that
+ * holds several repositories, one without commits; `empty` picks an empty
+ * folder whose initialization leaves an unverified temporary parent; `clone`
+ * starts a clone that keeps running so Confirm waits for it.
+ */
+type PrepScene = 'folders' | 'empty' | 'clone' | 'unset';
+
+function prepScene(): PrepScene {
+  const value = new URLSearchParams(window.location.search).get('prep');
+  return value === 'folders' || value === 'empty' || value === 'clone' ? value : 'unset';
+}
+
+function prepRepository(name: string, path: string, index: number, featureReady = true) {
+  return {
+    name,
+    path,
+    valid: true,
+    featureReady,
+    identity: { path, commonDir: `${path}/.git`, device: '16777234', inode: String(5200 + index) },
+  };
+}
+
+const PREP_BASE = (READY_SNAPSHOT.repositories ?? []).map((repo, index) =>
+  prepRepository(repo.name, repo.path, index),
+);
+const PREP_FOLDER = '/Users/sam/code/platform-services-with-a-rather-long-folder-name';
+const PREP_EMPTY = '/Users/sam/code/new-idea';
+
+function prepSnapshot(roots: string[], extra: ReturnType<typeof prepRepository>[]) {
+  return {
+    ...READY_SNAPSHOT,
+    workspaceRoots: [
+      ...(READY_SNAPSHOT.workspaceRoots ?? []),
+      ...roots.map((path) => ({ path, valid: true, cloneEligible: true })),
+    ],
+    repositories: [...PREP_BASE, ...extra],
+  };
+}
+
+const PREP_FOLDER_SNAPSHOT = prepSnapshot(
+  [PREP_FOLDER],
+  [
+    prepRepository('billing-api', `${PREP_FOLDER}/billing-api`, 10),
+    prepRepository('billing-web', `${PREP_FOLDER}/clients/billing-web`, 11),
+    prepRepository('ledger-tools', `${PREP_FOLDER}/ledger-tools`, 12, false),
+    prepRepository('notifications', `${PREP_FOLDER}/notifications`, 13),
+  ],
+);
+const PREP_EMPTY_SNAPSHOT = prepSnapshot([PREP_EMPTY], []);
+const PREP_INITIALIZED_SNAPSHOT = prepSnapshot(
+  [PREP_EMPTY, '/Users/sam/code'],
+  [
+    prepRepository('new-idea', PREP_EMPTY, 20),
+    prepRepository('old-sketch', '/Users/sam/code/old-sketch', 21),
+  ],
+);
+
+function prepClone(idempotencyKey: string) {
+  return {
+    id: 'clone-prep-1',
+    state: 'running' as const,
+    stage: 'transferring' as const,
+    progress: 'Receiving objects: 64% (1203/1880)',
+    remoteUrl: 'https://git.example.com/acme/search-indexer.git',
+    rootPath: '/work/space',
+    destination: 'search-indexer',
+    destinationPath: '/work/space/search-indexer',
+    idempotencyKey,
+    cancelRequested: false,
+    createdAt: '2026-12-14T10:00:00Z',
+    updatedAt: '2026-12-14T10:00:05Z',
+  };
+}
+
+/** Overrides the preparation calls for a `?prep=` scene; empty otherwise. */
+function prepOverrides(): Partial<AgenticoApi> {
+  const scene = prepScene();
+  if (scene === 'unset') return {};
+  let initialized = false;
+  let clone: ReturnType<typeof prepClone> | null = null;
+  return {
+    getReadiness: () =>
+      Promise.resolve(
+        scene === 'folders'
+          ? PREP_FOLDER_SNAPSHOT
+          : scene === 'empty'
+            ? initialized
+              ? PREP_INITIALIZED_SNAPSHOT
+              : PREP_EMPTY_SNAPSHOT
+            : prepSnapshot([], []),
+      ),
+    pickWorkspaceDirectory: () =>
+      Promise.resolve({ path: scene === 'folders' ? PREP_FOLDER : PREP_EMPTY } as PickedDirectory),
+    addWorkspaceRoot: (path: string) =>
+      Promise.resolve(
+        scene === 'folders'
+          ? PREP_FOLDER_SNAPSHOT
+          : path === '/Users/sam/code' || initialized
+            ? PREP_INITIALIZED_SNAPSHOT
+            : PREP_EMPTY_SNAPSHOT,
+      ),
+    initRepository: () => {
+      initialized = true;
+      return Promise.resolve(PREP_INITIALIZED_SNAPSHOT);
+    },
+    removeWorkspaceRoot: () => Promise.reject(new Error('The request timed out.')),
+    startClone: (input) => {
+      clone = prepClone(input.idempotencyKey);
+      return Promise.resolve(clone);
+    },
+    getCloneOperation: () =>
+      clone === null ? Promise.reject(new Error('unknown')) : Promise.resolve(clone),
+    listCloneOperations: () => Promise.resolve({ operations: clone === null ? [] : [clone] }),
+  } as Partial<AgenticoApi>;
+}
+
 /** The mock server's identity key; per-server shell prefs are keyed on it. */
 const SERVER_KEY = 'a'.repeat(64);
 
@@ -1480,7 +1597,7 @@ function makeMockApi(
     },
   };
 
-  return {
+  const api: AgenticoApi = {
     platform: 'darwin',
     windowPurpose: 'main',
     getConnectionStatus: () => Promise.resolve(CONNECTION_STATE),
@@ -2217,6 +2334,7 @@ index 5c32b6a..8a9b3c1 100644
       return () => appEventListeners.delete(listener);
     },
   };
+  return { ...api, ...prepOverrides() };
 }
 
 function readyUpdateState(): UpdateState {

@@ -2767,7 +2767,14 @@ body {
 
 .creation-sheet__browser-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* Actions wrap as whole buttons; a label never breaks inside its button. */
+.creation-sheet__browser-actions > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 /* Contract knobs and the closing recap --------------------------------- */

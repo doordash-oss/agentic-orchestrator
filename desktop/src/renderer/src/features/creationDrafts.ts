@@ -91,6 +91,12 @@ export interface CreationDraftState {
   folderCandidate: string | null;
   folderHoldsNoRepository: boolean;
   folderNotice: string;
+  /** The folder whose discoveries narrow the list; null shows every repository. */
+  folderScope: string | null;
+  /** A temporary parent root whose removal could not be verified. */
+  cleanupParent: string | null;
+  /** Clone operations whose initial-commit offer was declined with Not now. */
+  declinedInitializeOperations: readonly string[];
   workspaceRoots: readonly string[];
   consentOpen: boolean;
   discardOpen: boolean;
@@ -191,6 +197,18 @@ export interface CloneAssociation {
   operationId: string | null;
   adopted: boolean;
   /**
+   * True once the author chose to create without this clone: automatic
+   * inclusion ends while the server work continues.
+   */
+  leftOut?: boolean;
+  /**
+   * True once the author explicitly cancelled the clone: automatic
+   * selection stops immediately, even if publication wins the race.
+   */
+  cancelRequested?: boolean;
+  /** Earlier attempts of this draft (newest last), kept visible after a retry. */
+  history?: readonly string[];
+  /**
    * True while the start request itself is in flight: a keyed lookup must
    * not conclude anything yet, because the server may not have accepted.
    * Always false in a retained draft (a detached start is dead, and the
@@ -280,6 +298,9 @@ export function freshCreationDraft(): CreationDraftState {
     folderCandidate: null,
     folderHoldsNoRepository: false,
     folderNotice: '',
+    folderScope: null,
+    cleanupParent: null,
+    declinedInitializeOperations: [],
     workspaceRoots: [],
     consentOpen: false,
     discardOpen: false,

@@ -425,9 +425,17 @@ test('picker create: choose a root, create with consent, adopt into the same dra
     });
     await expect(dialog.getByRole('button', { name: 'Create repository' })).toBeDisabled();
 
-    transcript.section('Choose a folder: the root persists before preparation begins');
+    transcript.section('Choose a folder: reviewed, then saved before preparation begins');
     await mockDirectoryPicker(ctx.handle, world.workspaceRoot);
     await dialog.getByRole('button', { name: /choose folder/i }).click();
+    const createReview = dialog.getByRole('region', { name: 'Add this folder to the workspace?' });
+    await expect(createReview).toContainText(world.workspaceRoot);
+    await expect(createReview).toContainText('this computer');
+    // Picking alone saves nothing.
+    expect((await page.evaluate(() => window.agentico.getReadiness())).workspaceRoots).toHaveLength(
+      0,
+    );
+    await createReview.getByRole('button', { name: 'Add this folder' }).click();
     await expect(dialog.getByLabel('Destination root')).toHaveValue(world.workspaceRoot, {
       timeout: 30_000,
     });
@@ -505,6 +513,7 @@ test('settings create: chooser-added root persists across relaunch and survives 
 
     await mockDirectoryPicker(ctx.handle, secondRoot);
     await createForm.getByRole('button', { name: /choose folder/i }).click();
+    await createForm.getByRole('button', { name: 'Add this folder' }).click();
     await expect(createForm.getByLabel('Destination root')).toHaveValue(secondRoot, {
       timeout: 30_000,
     });

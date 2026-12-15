@@ -348,6 +348,47 @@ test('failed child review shows diagnostics and focuses its error card', async (
       .click();
     await expect(card).toBeFocused();
     await evidenceShotBothThemes(handle, 'failed-child-review-details');
+
+    // Same-run Restart from the error card, keyboard only: the sheet names the
+    // run it keeps, focuses Cancel, and Escape sends nothing.
+    const restartFromCard = card.getByRole('button', { name: 'Restart', exact: true });
+    await restartFromCard.focus();
+    await handle.page.keyboard.press('Enter');
+    const restartSheet = handle.page.getByRole('dialog', { name: /^Restart / });
+    await expect(restartSheet).toBeVisible();
+    await expect(restartSheet).toContainText('The run stays the same and its history is kept.');
+    await expect(restartSheet.getByRole('region', { name: 'Not what you need?' })).toBeVisible();
+    const restartVerb = restartSheet.getByRole('button', { name: 'Restart phase' });
+    await expect(restartVerb).toBeEnabled();
+    await expect(restartSheet.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await evidenceShotBothThemes(handle, 'restart-same-run-sheet');
+    await handle.page.keyboard.press('Escape');
+    await expect(restartSheet).toHaveCount(0);
+    const runBefore = await handle.page.evaluate(
+      (id) => window.agentico.getFeature(id).then((feature) => feature.activeRun),
+      childId,
+    );
+
+    // Confirm once: the same run is restarted, no successor run is created.
+    await restartFromCard.focus();
+    await handle.page.keyboard.press('Enter');
+    await expect(restartVerb).toBeEnabled();
+    await restartVerb.focus();
+    await handle.page.keyboard.press('Enter');
+    await expect(restartSheet).toHaveCount(0, { timeout: 30_000 });
+    // Acceptance is announced on its own; new activity is the page's to show.
+    await expect(handle.page.getByText(/^Restart accepted for .+ in Run \d+\./)).toBeAttached({
+      timeout: 30_000,
+    });
+    const runAfter = await handle.page.evaluate(
+      (id) => window.agentico.getFeature(id).then((feature) => feature.activeRun),
+      childId,
+    );
+    expect(runAfter).toBe(runBefore);
+    const checks = await handle.page.evaluate(() =>
+      window.agentico.listOperationChecks('default-runtime'),
+    );
+    expect(checks).toEqual([]);
     persistAppLogs(handle, 'failed-child-review');
     await closeApp(handle);
     handle = null;

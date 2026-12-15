@@ -282,6 +282,11 @@ interface RefactorPassWorkspaceProps {
   inspectorOpen?: boolean;
   /** Closes the inspector (drawer dismissal); owned by the cockpit. */
   onCloseInspector?(): void;
+  /**
+   * Opens the cockpit's Restart sheet for this pass. Restart is consequential,
+   * so the error card never dispatches it directly.
+   */
+  onRestart?(): void;
 }
 
 /**
@@ -304,6 +309,7 @@ export function RefactorPassWorkspace({
   isNarrow = false,
   inspectorOpen = false,
   onCloseInspector,
+  onRestart,
 }: RefactorPassWorkspaceProps): React.ReactElement | null {
   const [attentionBusy, setAttentionBusy] = useState<string | null>(null);
   const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
@@ -600,7 +606,9 @@ export function RefactorPassWorkspace({
                 )
               }
               onAction={(actionId) => {
-                if (actionId === 'restart' || actionId === 'retry' || actionId === 'setup') {
+                if (actionId === 'restart') {
+                  if (onRestart !== undefined) onRestart();
+                } else if (actionId === 'retry' || actionId === 'setup') {
                   void pass.dispatch(actionId);
                 }
               }}

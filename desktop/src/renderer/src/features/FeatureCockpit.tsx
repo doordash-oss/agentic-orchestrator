@@ -678,6 +678,15 @@ export function FeatureCockpit({
   const [rebaseLaunchBusy, setRebaseLaunchBusy] = useState(false);
   const [stopDialog, setStopDialog] = useState(false);
   const [restartDialog, setRestartDialog] = useState(false);
+  /**
+   * Stop or Restart aimed at the visible pass: the same sheets, frozen on the
+   * pass snapshot and owner context the reader saw when choosing the verb.
+   */
+  const [passSheet, setPassSheet] = useState<{
+    kind: 'stop' | 'restart';
+    child: FeatureSnapshot;
+    context: string;
+  } | null>(null);
   // Open Delete sheet; `continuing` resumes a known unfinished deletion.
   const [deleteDialog, setDeleteDialog] = useState<{ continuing?: OperationCheck } | null>(null);
   /** The owner context a Stop or Restart confirmation was opened for. */
@@ -1967,8 +1976,36 @@ export function FeatureCockpit({
     void refreshFeature({ silent: true });
   };
 
+  const openPassSheet = (kind: 'stop' | 'restart') => {
+    const child = refactorPass.child;
+    if (child === null || refactorPass.busy) return;
+    setActionError(null);
+    setPassSheet({ kind, child, context: featureCommandContextOf(serverKey, child) });
+  };
+  const passSheetProps =
+    passSheet === null
+      ? null
+      : {
+          serverKey,
+          snapshot: passSheet.child,
+          openedContext: passSheet.context,
+          onDismiss: () => setPassSheet(null),
+          onSettled: (outcome: { message: string }) => {
+            setPassSheet(null);
+            setAnnouncement(outcome.message);
+            refactorPass.reload();
+          },
+          onRefresh: () => refactorPass.reload(),
+        };
+
   const operationSheets = (
     <>
+      {passSheetProps !== null && passSheet?.kind === 'stop' ? (
+        <StopSheet {...passSheetProps} />
+      ) : null}
+      {passSheetProps !== null && passSheet?.kind === 'restart' ? (
+        <RestartSheet {...passSheetProps} />
+      ) : null}
       {stopDialog && sheetContext !== null ? (
         <StopSheet
           serverKey={serverKey}
@@ -2853,7 +2890,10 @@ export function FeatureCockpit({
                         : action.id === 'restart'
                           ? ('restart' as const)
                           : ('primary' as const),
-                  onClick: () => void refactorPass.dispatch(action.id),
+                  onClick: () =>
+                    action.id === 'pause-stop' || action.id === 'restart'
+                      ? openPassSheet(action.id === 'restart' ? 'restart' : 'stop')
+                      : void refactorPass.dispatch(action.id),
                   busy: refactorPass.busy,
                   disabled: refactorPass.busy,
                 }))}
@@ -2887,6 +2927,7 @@ export function FeatureCockpit({
               <RefactorPassWorkspace
                 parent={snapshot}
                 pass={refactorPass}
+                onRestart={() => openPassSheet('restart')}
                 active={retainedEffectsActive}
                 launchReceipt={
                   passLaunchReceipt !== null &&

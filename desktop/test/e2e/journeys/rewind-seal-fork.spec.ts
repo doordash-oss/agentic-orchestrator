@@ -96,7 +96,7 @@ test('rewind: full-phase preview, typed confirmation, atomic fork, provenance, w
     await expect(dialog.locator('.rewind-sheet__consequences')).toBeVisible({ timeout: 15_000 });
     // Only an eligible preview for exactly these choices enables Continue.
     await expect(continueButton).toBeEnabled();
-    await dialog.getByText('Advanced', { exact: true }).click();
+    await dialog.locator('summary.rewind-sheet__advanced-summary').click();
     await expect(
       dialog
         .getByRole('radiogroup', { name: 'Pipeline' })

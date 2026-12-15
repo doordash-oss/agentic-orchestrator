@@ -216,6 +216,7 @@ function renderWorkspace(
     isNarrow?: boolean;
     inspectorOpen?: boolean;
     onCloseInspector?: () => void;
+    onRestart?: () => void;
   } = {},
 ) {
   render(
@@ -229,6 +230,7 @@ function renderWorkspace(
       isNarrow={options.isNarrow ?? false}
       inspectorOpen={options.inspectorOpen ?? true}
       onCloseInspector={options.onCloseInspector ?? vi.fn()}
+      onRestart={options.onRestart}
     />,
   );
 }
@@ -241,7 +243,7 @@ function pausedChild(): FeatureSnapshot {
 }
 
 describe('RefactorPassWorkspace', () => {
-  it('renders a failed review pass with visible diagnostics and a working restart action', async () => {
+  it('renders a failed review pass with diagnostics and a Restart that asks for confirmation', async () => {
     const failure = {
       code: 'safety_rail_tripped',
       class: 'blocking' as const,
@@ -260,25 +262,33 @@ describe('RefactorPassWorkspace', () => {
     installAgenticoMock({ feature: child });
     const parent = parentWith({ kind: 'review-feedback', status: 'Failed' });
     const pass = controllerFor(parent, child);
-    renderWorkspace(parent, pass, [
-      {
-        kind: 'error',
-        id: 'failed-review',
-        featureId: CHILD_ID,
-        parentFeatureId: parent.id,
-        waitingSince: '2026-09-15T17:03:09Z',
-        ref: { scope: 'run', code: failure.code, featureId: CHILD_ID },
-        class: failure.class,
-        code: failure.code,
-        title: failure.title,
-      },
-    ]);
+    const onRestart = vi.fn();
+    renderWorkspace(
+      parent,
+      pass,
+      [
+        {
+          kind: 'error',
+          id: 'failed-review',
+          featureId: CHILD_ID,
+          parentFeatureId: parent.id,
+          waitingSince: '2026-09-15T17:03:09Z',
+          ref: { scope: 'run', code: failure.code, featureId: CHILD_ID },
+          class: failure.class,
+          code: failure.code,
+          title: failure.title,
+        },
+      ],
+      { onRestart },
+    );
     const card = await screen.findByRole('alert');
     expect(within(card).getByText(failure.diagnostics)).toBeVisible();
     expect(screen.getAllByText(failure.summary)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Open' })).not.toBeInTheDocument();
     await userEvent.click(within(card).getByRole('button', { name: 'Restart' }));
-    expect(pass.dispatch).toHaveBeenCalledWith('restart');
+    // Restart is consequential: the card opens the cockpit's Restart sheet.
+    expect(onRestart).toHaveBeenCalledTimes(1);
+    expect(pass.dispatch).not.toHaveBeenCalled();
   });
 
   it('renders the owning setup task once with Retry setup dispatching setup', async () => {

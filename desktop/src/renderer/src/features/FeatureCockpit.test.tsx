@@ -523,6 +523,65 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('routes the pass Restart and Stop through their confirmations, aimed at the pass', async () => {
+    const childId = 'child1234ef567890';
+    const parent = featureSnapshot({
+      id: FEATURE_ID,
+      status: 'Published',
+      actions: [],
+      activeChild: {
+        id: childId,
+        name: 'Slop removal pass',
+        kind: 'refactor',
+        displayToken: `refactor:${childId}`,
+        displayState: 'Active — Implementing',
+        pipeline: 'large',
+        status: 'Implementing',
+        relationshipState: 'active',
+        startedAt: '2026-07-30T10:00:00Z',
+        cost: { totalUsd: 0, byPhase: {} },
+        integrationState: 'pending',
+        warnings: [],
+      },
+    });
+    const child = featureSnapshot({
+      id: childId,
+      name: 'Slop removal pass',
+      status: 'Implementing',
+      currentPhase: 'Implement',
+      setupComplete: true,
+      setup: { status: 'done', attempt: 1, tasks: [] },
+      actions: [
+        { id: 'pause-stop', enabled: true, disabledReasons: [] },
+        { id: 'restart', enabled: true, disabledReasons: [] },
+      ],
+    });
+    const mock = installAgenticoMock({ feature: parent });
+    mock.api.getFeature.mockImplementation((id: string) =>
+      Promise.resolve(id === childId ? child : parent),
+    );
+    renderCockpit(mock);
+    const user = userEvent.setup();
+
+    expect(await screen.findByRole('region', { name: 'Refactor pass' })).toBeVisible();
+    const bar = screen.getByRole('group', { name: 'Feature actions' });
+
+    await user.click(await within(bar).findByRole('button', { name: 'Restart' }));
+    const restart = await screen.findByRole('dialog', { name: 'Restart Slop removal pass?' });
+    expect(within(restart).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(restart).not.toBeInTheDocument());
+
+    await user.click(within(bar).getByRole('button', { name: /^Stop/ }));
+    const stop = await screen.findByRole('dialog', { name: 'Stop Slop removal pass?' });
+    await user.click(within(stop).getByRole('button', { name: 'Keep running' }));
+    await waitFor(() => expect(stop).not.toBeInTheDocument());
+
+    // Neither sheet dispatched: the pass verbs never act without confirmation.
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+    expect(mock.api.recordOperationCheck).not.toHaveBeenCalled();
+  });
+
   it('hands the stage to the refactor pass while a child is active', async () => {
     const childId = 'child1234ef567890';
     const parent = featureSnapshot({

@@ -318,7 +318,7 @@ describe('Feedback for this file', () => {
     const user = userEvent.setup();
 
     await screen.findByRole('region', { name: 'Feature aftercare' });
-    await user.click(screen.getByRole('button', { name: 'View changes' }));
+    await user.click(await screen.findByRole('button', { name: 'View changes' }));
     const dialog = await screen.findByRole('dialog', { name: 'Feature changes' });
     // Move to the second file so Back must restore this one, not the first.
     await within(dialog).findByRole('region', { name: 'Changes in src/a.ts' });

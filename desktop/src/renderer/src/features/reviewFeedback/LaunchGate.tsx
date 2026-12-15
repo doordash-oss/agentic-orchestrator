@@ -25,6 +25,39 @@ export interface GateState {
   value: boolean | null;
   /** Where the value came from; `chosen` outranks any later settings read. */
   source: 'loading' | 'inherited' | 'unavailable' | 'chosen';
+  /**
+   * The parent's current Roadmap review setting: undefined while reading,
+   * null when it couldn't be read. Recorded even after a deliberate choice so
+   * the effect on both records stays honest.
+   */
+  parent?: boolean | null;
+}
+
+/** The effect of the gate on both records, and whether it needs consent. */
+export function gateEffect(
+  gate: GateState,
+  parentName: string,
+): { text: string; needsAck: boolean } | null {
+  if (gate.value === null) return null;
+  const after = gate.value ? 'On' : 'Off';
+  if (gate.parent === undefined) return null;
+  if (gate.parent === null) {
+    return {
+      text: `${parentName}’s current setting couldn’t be read, so launching may change Roadmap and Phase plan review on ${parentName} and the pass to ${after}.`,
+      needsAck: true,
+    };
+  }
+  if (gate.parent === gate.value) {
+    return {
+      text: `Roadmap and Phase plan review stay ${after} on ${parentName} and the pass.`,
+      needsAck: false,
+    };
+  }
+  const before = gate.parent ? 'On' : 'Off';
+  return {
+    text: `Launching changes Roadmap and Phase plan review on ${parentName} and the pass from ${before} to ${after}. The change stays on ${parentName} after the pass ends.`,
+    needsAck: true,
+  };
 }
 
 const EXPLANATION =
@@ -32,15 +65,44 @@ const EXPLANATION =
 
 export function LaunchGate({
   gate,
+  parentName,
   disabled,
+  acknowledged,
+  onAcknowledge,
   onChoose,
   onRetry,
 }: {
   gate: GateState;
+  parentName: string;
   disabled: boolean;
+  acknowledged: boolean;
+  onAcknowledge(next: boolean): void;
   onChoose(value: boolean): void;
   onRetry(): void;
 }): React.ReactElement {
+  const effect = gateEffect(gate, parentName);
+  const effectNote =
+    effect === null ? null : (
+      <div className="review-feedback-gate__effect" data-change={effect.needsAck}>
+        <p>{effect.text}</p>
+        {gate.parent === null && gate.source === 'chosen' ? (
+          <button type="button" className="review-feedback-gate__retry" onClick={onRetry}>
+            Retry reading the setting
+          </button>
+        ) : null}
+        {effect.needsAck ? (
+          <label className="review-feedback-gate__ack">
+            <input
+              type="checkbox"
+              checked={acknowledged}
+              disabled={disabled}
+              onChange={(event) => onAcknowledge(event.target.checked)}
+            />
+            <span>I understand this setting changes on both records.</span>
+          </label>
+        ) : null}
+      </div>
+    );
   if (gate.value === null) {
     return (
       <fieldset className="review-feedback-gate" data-state={gate.source}>
@@ -81,7 +143,7 @@ export function LaunchGate({
       </fieldset>
     );
   }
-  return (
+  const control = (
     <label className="config-editor__gate review-feedback-workspace__gate">
       <input
         type="checkbox"
@@ -97,5 +159,11 @@ export function LaunchGate({
         </span>
       </span>
     </label>
+  );
+  return (
+    <div className="review-feedback-gate__group">
+      {control}
+      {effectNote}
+    </div>
   );
 }

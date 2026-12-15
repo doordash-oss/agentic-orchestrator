@@ -692,7 +692,9 @@ describe('FeatureCockpit snapshot rendering', () => {
 
     await user.click(within(bar).getByRole('button', { name: 'Discard pass…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Discard pass' });
-    expect(within(dialog).getByRole('heading', { name: 'Discard Slop removal pass?' })).toBeVisible();
+    expect(
+      within(dialog).getByRole('heading', { name: 'Discard Slop removal pass?' }),
+    ).toBeVisible();
     await user.click(await within(dialog).findByRole('checkbox', { name: /may be lost/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Discard pass' }));
     await waitFor(() => expect(mock.api.discardRefactorChild).toHaveBeenCalledWith({ childId }));
@@ -3780,7 +3782,7 @@ describe('FeatureCockpit review-feedback aftercare', () => {
     // The cockpit routes the active child to the pass workspace.
     expect(await screen.findByRole('region', { name: 'Review feedback pass' })).toBeVisible();
     // The launch receipt counts surface in the child-pass banner.
-    expect(await screen.findByText('2 changed, 1 omitted since review')).toBeVisible();
+    expect(await screen.findByText(/· 2 changed, 1 omitted since review$/)).toBeVisible();
   });
 });
 

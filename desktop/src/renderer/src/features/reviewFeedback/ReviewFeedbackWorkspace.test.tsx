@@ -26,13 +26,17 @@ import {
   type AgenticoMock,
 } from '../../test/agenticoMock';
 import { matchMediaState } from '../../test/setup';
+import { resetOperationLedgerForTests } from '../operations/operationLedger';
 import { ReviewFeedbackWorkspace } from './ReviewFeedbackWorkspace';
 import type {
   ReviewFeedbackDraftCommentView,
   ReviewFeedbackDraftView,
 } from './reviewFeedbackDraftApi';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetOperationLedgerForTests();
+});
 
 beforeEach(() => {
   matchMediaState.narrowCockpit = false;
@@ -148,6 +152,17 @@ function deferred<T>(): {
   return { promise, resolve, reject };
 }
 
+/** Reads of any other feature answer as a pass of this parent, so launch validation holds. */
+function routeChildReads(mock: AgenticoMock): void {
+  const parentRead = mock.api.getFeature.getMockImplementation() as
+    ((id: string) => Promise<unknown>) | undefined;
+  mock.api.getFeature.mockImplementation((id: string) =>
+    id === PARENT_ID || parentRead === undefined
+      ? parentRead?.(id)
+      : Promise.resolve(featureSnapshot({ id, parentId: PARENT_ID })),
+  );
+}
+
 async function renderWorkspace({
   mock = installAgenticoMock(),
   draft = draftView(),
@@ -161,6 +176,7 @@ async function renderWorkspace({
 } = {}) {
   mock.api.getFeatureConfig.mockResolvedValue(featureConfigSnapshot({}));
   mock.api.getFeature.mockResolvedValue(eligibleParent());
+  routeChildReads(mock);
   // Only this feature's draft exists, so every rendered draft proves the
   // workspace requested the feature it was opened for.
   mock.api.fetchReviewFeedback.mockImplementation(async ({ featureId }) => {
@@ -676,7 +692,7 @@ describe('ReviewFeedbackWorkspace', () => {
     await waitFor(() =>
       expect(onDispatched).toHaveBeenCalledWith({
         childId: 'child1234ef567890',
-        receipt: '2 changed, 1 omitted, 3 deferred since review',
+        receipt: '2 comments included · 2 changed, 1 omitted, 3 deferred since review',
       }),
     );
     expect(onBack).toHaveBeenCalledOnce();
@@ -948,8 +964,9 @@ describe('ReviewFeedbackWorkspace', () => {
 
     it('surfaces a launch failure in a focused plain-language alert and re-enables an explicit retry', async () => {
       const { mock, onDispatched, user } = await renderWorkspace();
+      // A definitive rejection before any effect; a lost reply is covered below.
       mock.api.launchReviewFeedbackChild.mockRejectedValueOnce(
-        ipcError('E_INTERNAL', 'github unavailable'),
+        ipcError('review_feedback_github_unavailable', 'github unavailable'),
       );
       await user.click(screen.getByRole('button', { name: /Address comments \(2\)/ }));
       const alert = await screen.findByRole('alert');
@@ -969,7 +986,7 @@ describe('ReviewFeedbackWorkspace', () => {
       await waitFor(() =>
         expect(onDispatched).toHaveBeenCalledWith({
           childId: 'child1234ef567890',
-          receipt: '2 changed, 1 deferred since review',
+          receipt: '2 comments included · 2 changed, 1 deferred since review',
         }),
       );
       expect(mock.api.launchReviewFeedbackChild).toHaveBeenCalledTimes(2);
@@ -979,6 +996,26 @@ describe('ReviewFeedbackWorkspace', () => {
         expectedRevision: 7,
         gate: true,
       });
+    });
+  });
+
+  describe('lost launch reply', () => {
+    it('keeps a lost reply uncertain, blocks a repeat and never resends', async () => {
+      const { mock, onDispatched, user } = await renderWorkspace();
+      mock.api.launchReviewFeedbackChild.mockRejectedValueOnce(
+        ipcError('E_REQUEST_TIMEOUT', 'no reply'),
+      );
+      await user.click(screen.getByRole('button', { name: /Address comments \(2\)/ }));
+      await screen.findByRole('alert');
+      expect(screen.getByRole('button', { name: /Address comments \(2\)/ })).toBeDisabled();
+      expect(
+        screen.getByText('The last launch is being checked. Nothing more is sent.'),
+      ).toBeVisible();
+      expect(mock.api.launchReviewFeedbackChild).toHaveBeenCalledOnce();
+      expect(mock.api.recordOperationCheck).toHaveBeenCalledWith(
+        expect.objectContaining({ featureId: PARENT_ID, effect: 'launch-feedback' }),
+      );
+      expect(onDispatched).not.toHaveBeenCalled();
     });
   });
 

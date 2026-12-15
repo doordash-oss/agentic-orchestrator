@@ -31,13 +31,17 @@ import {
 } from '../../test/agenticoMock';
 import { matchMediaState } from '../../test/setup';
 import type { FeatureSnapshot } from '../../../../shared/ipc';
+import { resetOperationLedgerForTests } from '../operations/operationLedger';
 import { ReviewFeedbackWorkspace } from './ReviewFeedbackWorkspace';
 import type {
   ReviewFeedbackDraftCommentView,
   ReviewFeedbackDraftView,
 } from './reviewFeedbackDraftApi';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetOperationLedgerForTests();
+});
 beforeEach(() => {
   matchMediaState.narrowCockpit = false;
 });
@@ -116,6 +120,17 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** Reads of any other feature answer as a pass of this parent, so launch validation holds. */
+function routeChildReads(mock: AgenticoMock): void {
+  const parentRead = mock.api.getFeature.getMockImplementation() as
+    ((id: string) => Promise<unknown>) | undefined;
+  mock.api.getFeature.mockImplementation((id: string) =>
+    id === PARENT_ID || parentRead === undefined
+      ? parentRead?.(id)
+      : Promise.resolve(featureSnapshot({ id, parentId: PARENT_ID })),
+  );
+}
+
 async function renderWorkspace({
   mock = installAgenticoMock(),
   draft = draftView(),
@@ -129,6 +144,7 @@ async function renderWorkspace({
 } = {}) {
   if (config) mock.api.getFeatureConfig.mockResolvedValue(featureConfigSnapshot({}));
   mock.api.getFeature.mockResolvedValue(eligibleFeature());
+  routeChildReads(mock);
   mock.api.fetchReviewFeedback.mockResolvedValue(draft);
   // A cooperative server by default: every save applies and bumps the revision.
   let server = draft;
@@ -462,6 +478,33 @@ describe('launch gate', () => {
     ).toBeChecked();
   });
 
+  it('shows the gate’s effect on both records and requires consent for a change', async () => {
+    const { mock, user } = await renderWorkspace();
+    const toggle = await screen.findByRole('checkbox', {
+      name: /Pause for Roadmap and Phase plan review/,
+    });
+    expect(screen.getByText(/stay On on Search revamp and the pass/)).toBeVisible();
+    await user.click(toggle);
+    expect(screen.getByText(/from On to Off/)).toBeVisible();
+    const launch = screen.getByRole('button', { name: /Address comments \(2\)/ });
+    expect(launch).toBeDisabled();
+    expect(screen.getByText('Confirm the review-pause change first.')).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: /changes on both records/ }));
+    expect(launch).toBeEnabled();
+    // Changing the choice again withdraws the consent.
+    await user.click(toggle);
+    await user.click(toggle);
+    expect(screen.getByRole('checkbox', { name: /changes on both records/ })).not.toBeChecked();
+    expect(mock.api.launchReviewFeedbackChild).not.toHaveBeenCalled();
+  });
+
+  it('names the affected repositories and the publishing effects beside Launch', async () => {
+    await renderWorkspace();
+    const effects = screen.getByLabelText('What launching does');
+    expect(effects).toHaveTextContent(/Affects repo-/);
+    expect(effects).toHaveTextContent(/even when Search revamp publishes manually/);
+  });
+
   it('rechecks eligibility at dispatch and submits once for repeated clicks', async () => {
     const { mock, user, onDispatched } = await renderWorkspace();
     const launch = deferred<{ childId: string; parentId: string }>();
@@ -470,7 +513,8 @@ describe('launch gate', () => {
     await user.click(button);
     await user.click(button);
     await waitFor(() => expect(mock.api.launchReviewFeedbackChild).toHaveBeenCalledOnce());
-    expect(mock.api.getFeature).toHaveBeenCalledTimes(2);
+    // Entry, the dispatch-time recheck and the guarded launch's fresh read.
+    expect(mock.api.getFeature).toHaveBeenCalledTimes(3);
     expect(mock.api.launchReviewFeedbackChild).toHaveBeenCalledWith({
       parentId: PARENT_ID,
       expectedRevision: 7,
@@ -499,7 +543,7 @@ describe('launch gate', () => {
     expect(mock.api.launchReviewFeedbackChild).not.toHaveBeenCalled();
   });
 
-  it('lets the server replay a launch whose response was lost once the pass exists', async () => {
+  it('recovers a launch whose response was lost only by a deliberate recovery', async () => {
     const { mock, user, onDispatched } = await renderWorkspace();
     mock.api.getFeature.mockResolvedValue(
       featureSnapshot({
@@ -523,16 +567,21 @@ describe('launch gate', () => {
         ],
       }),
     );
+    routeChildReads(mock);
     mock.api.launchReviewFeedbackChild.mockResolvedValue({
       childId: 'c0ffee00c0ffee00',
       parentId: PARENT_ID,
       changed: 1,
     });
     await user.click(screen.getByRole('button', { name: /Address comments \(2\)/ }));
+    // The active feedback pass blocks an ordinary launch: nothing is sent.
+    const recover = await screen.findByRole('button', { name: 'Recover the earlier launch' });
+    expect(mock.api.launchReviewFeedbackChild).not.toHaveBeenCalled();
+    await user.click(recover);
     await waitFor(() =>
       expect(onDispatched).toHaveBeenCalledWith({
         childId: 'c0ffee00c0ffee00',
-        receipt: '1 changed since review',
+        receipt: 'Recovered the earlier launch · 1 changed since review',
       }),
     );
     expect(mock.api.launchReviewFeedbackChild).toHaveBeenCalledOnce();

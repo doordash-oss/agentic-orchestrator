@@ -92,7 +92,10 @@ function install(features: Record<string, FeatureSnapshot | Error>) {
   window.agentico.updateOperationCheck = vi.fn(() => Promise.resolve(null)) as never;
 }
 
-function launch(send: () => Promise<PassLaunchReply>, serverKey: () => string | null = () => SERVER) {
+function launch(
+  send: () => Promise<PassLaunchReply>,
+  serverKey: () => string | null = () => SERVER,
+) {
   return runPassLaunch({
     serverKey: SERVER,
     parent: parent(),
@@ -196,9 +199,7 @@ describe('runPassLaunch', () => {
 
   it('keeps the check uncertain on a lost reply and never resends', async () => {
     install({ [PARENT]: parent() });
-    const send = vi.fn(() =>
-      Promise.reject(canonicalRejection('E_REQUEST_TIMEOUT')),
-    );
+    const send = vi.fn(() => Promise.reject(canonicalRejection('E_REQUEST_TIMEOUT')));
     const outcome = await launch(send);
     expect(outcome.kind).toBe('uncertain');
     expect(send).toHaveBeenCalledTimes(1);
@@ -207,12 +208,55 @@ describe('runPassLaunch', () => {
   });
 
   it('flags a reply whose child belongs to another parent', async () => {
-    const stranger = featureSnapshot({ id: CHILD, name: 'Someone else', parentId: 'other12345678901' });
+    const stranger = featureSnapshot({
+      id: CHILD,
+      name: 'Someone else',
+      parentId: 'other12345678901',
+    });
     install({ [PARENT]: parent(), [CHILD]: stranger });
     const outcome = await launch(() =>
       Promise.resolve({ childId: CHILD, parentId: PARENT, result: 'ok' }),
     );
     expect(outcome.kind).toBe('mismatch');
+  });
+
+  it('allows a deliberate feedback replay only against the active feedback pass', async () => {
+    const feedbackView = view({ kind: 'review-feedback', name: 'Address feedback' });
+    const busy = parent({
+      activeChild: feedbackView,
+      actions: [
+        {
+          id: 'review-feedback',
+          enabled: false,
+          disabledReasons: [{ code: 'x', message: 'A pass is active.' }],
+        },
+      ],
+    });
+    const child = featureSnapshot({ id: CHILD, name: 'Address feedback', parentId: PARENT });
+    const replay = (childId: string, replayFlag = true) => {
+      install({ [PARENT]: busy, [CHILD]: child });
+      const send = vi.fn(() => Promise.resolve({ childId, parentId: PARENT, result: 'replayed' }));
+      return runPassLaunch({
+        serverKey: SERVER,
+        parent: busy,
+        effect: 'launch-feedback',
+        currentServerKey: () => SERVER,
+        send,
+        replay: replayFlag,
+      }).then((outcome) => ({ outcome, send }));
+    };
+
+    const same = await replay(CHILD);
+    expect(same.outcome.kind).toBe('launched');
+    expect(same.send).toHaveBeenCalledTimes(1);
+
+    // An unrelated child in the reply is never accepted as the replay.
+    expect((await replay('another1234567890')).outcome.kind).toBe('mismatch');
+
+    // Without a deliberate replay the active pass blocks the launch.
+    const plain = await replay(CHILD, false);
+    expect(plain.outcome.kind).toBe('changed');
+    expect(plain.send).not.toHaveBeenCalled();
   });
 });
 

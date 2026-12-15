@@ -56,7 +56,8 @@ limitations under the License.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeatureSnapshot } from '../../../../shared/ipc';
-import { useMediaQuery } from '../../hooks';
+import { useConnectionState, useMediaQuery } from '../../hooks';
+import { runPassLaunch } from '../refactor/passLaunch';
 import { parseIpcError } from '../../wizard/ipcError';
 import type { CanonicalError } from '../../../../shared/ipc';
 import { ErrorSurface } from '../../components/ErrorSurface';
@@ -66,7 +67,7 @@ import { ReviewFeedbackFeed, type FeedSection } from './ReviewFeedbackFeed';
 import { ReviewFeedbackDetailDialog } from './ReviewFeedbackDetailDialog';
 import type { SelectionSaveState } from './ReviewFeedbackCard';
 import { SelectionReview } from './SelectionReview';
-import { LaunchGate, type GateState } from './LaunchGate';
+import { LaunchGate, gateEffect, type GateState } from './LaunchGate';
 import { useReviewFeedbackDraft } from './useReviewFeedbackDraft';
 import {
   EMPTY_FILTERS,
@@ -84,7 +85,6 @@ import {
   launchReviewFeedbackDraft,
   type ReviewFeedbackDraftCommentView,
 } from './reviewFeedbackDraftApi';
-import { defined } from '../../../../shared/defined';
 
 /**
  * The launch was structurally sound but every selected comment disappeared
@@ -159,7 +159,11 @@ interface ReviewFeedbackWorkspaceProps {
   /** Called only once every pending choice has been saved. */
   onBack(): void;
   onDispatched(launch: { childId: string; receipt?: string }): void;
+  /** The connected server; defaults to the connection's own identity. */
+  serverKey?: string;
 }
+
+const LIVE_CONNECTION = new Set(['ready', 'idle', 'resolving-runtime']);
 
 export function ReviewFeedbackWorkspace({
   featureId,
@@ -168,7 +172,15 @@ export function ReviewFeedbackWorkspace({
   backLabel = 'Back',
   onBack,
   onDispatched,
+  serverKey: serverKeyProp,
 }: ReviewFeedbackWorkspaceProps): React.ReactElement {
+  const connection = useConnectionState();
+  const serverKey =
+    serverKeyProp ??
+    (connection.status === 'ready' ? (connection.serverKey ?? null) : null) ??
+    'local';
+  const connectionRef = useRef(connection.status);
+  connectionRef.current = connection.status;
   const [fileScope, setFileScope] = useState<FeedbackFileScope | null>(initialFileScope ?? null);
   const [includeOldPath, setIncludeOldPath] = useState(false);
   const [scope, setScope] = useState<string>(initialFileScope?.repo ?? 'all');
@@ -176,6 +188,9 @@ export function ReviewFeedbackWorkspace({
   // A launch dispatch that failed before durable creation; Launch re-enables.
   const [launchError, setLaunchError] = useState<CanonicalError | null>(null);
   const [gate, setGate] = useState<GateState>({ value: null, source: 'loading' });
+  const [gateAck, setGateAck] = useState(false);
+  // A launch whose reply was lost: the notice explains the read-only check.
+  const [launchUncertain, setLaunchUncertain] = useState(false);
   const [eligibility, setEligibility] = useState<Eligibility>({ phase: 'checking' });
   const [launching, setLaunching] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -257,23 +272,39 @@ export function ReviewFeedbackWorkspace({
 
   /** Seeds the gate from the parent's setting unless the reader already chose. */
   const loadGate = useCallback((): void => {
-    if (gateRef.current.source === 'chosen') return;
-    setGate({ value: null, source: 'loading' });
+    // A deliberate choice is kept; the read only refreshes what the parent holds.
+    const update = (next: (current: GateState) => GateState): void => {
+      const value = next(gateRef.current);
+      gateRef.current = value;
+      setGate(value);
+    };
+    update((current) =>
+      current.source === 'chosen'
+        ? { value: current.value, source: 'chosen' }
+        : { value: null, source: 'loading' },
+    );
     window.agentico
       .getFeatureConfig(featureId)
       .then((config) => {
-        if (gateRef.current.source === 'chosen') return;
-        setGate({ value: config.current.checkpoints.roadmapReview, source: 'inherited' });
+        const parent = config.current.checkpoints.roadmapReview;
+        update((current) =>
+          current.source === 'chosen'
+            ? { ...current, parent }
+            : { value: parent, source: 'inherited', parent },
+        );
       })
       .catch(() => {
-        if (gateRef.current.source === 'chosen') return;
-        setGate({ value: null, source: 'unavailable' });
+        update((current) =>
+          current.source === 'chosen'
+            ? { ...current, parent: null }
+            : { value: null, source: 'unavailable', parent: null },
+        );
       });
   }, [featureId]);
   useEffect(loadGate, [loadGate]);
 
   const chooseGate = useCallback((value: boolean): void => {
-    const next: GateState = { value, source: 'chosen' };
+    const next: GateState = { ...gateRef.current, value, source: 'chosen' };
     gateRef.current = next;
     setGate(next);
   }, []);
@@ -462,6 +493,24 @@ export function ReviewFeedbackWorkspace({
     setLeaving(true);
   }, [pending, saveFailure, onBack]);
 
+  // Any change to what the gate does to both records withdraws consent.
+  const effect = gateEffect(gate, snapshot.name);
+  const effectKey = `${String(gate.value)}|${String(gate.parent)}`;
+  const [ackFor, setAckFor] = useState(effectKey);
+  if (ackFor !== effectKey) {
+    setAckFor(effectKey);
+    setGateAck(false);
+  }
+
+  /** Repositories with at least one selected comment, in the server's order. */
+  const affectedRepos = useMemo(
+    () =>
+      draft.repos
+        .filter((group) => group.comments.some((comment) => selectedOf(comment)))
+        .map((group) => group.repo),
+    [draft.repos, selectedOf],
+  );
+
   /** The first reason the launch action cannot run now, in plain words. */
   const launchBlocker = ((): string | null => {
     if (lifecycle.phase !== 'ready') return 'Feedback is still loading.';
@@ -474,69 +523,118 @@ export function ReviewFeedbackWorkspace({
     if (saving) return 'Waiting for your choices to save.';
     if (gate.value === null) return 'Choose whether to pause for review.';
     if (counts.selected === 0) return 'Select at least one comment to address.';
+    if (launchUncertain) return 'The last launch is being checked. Nothing more is sent.';
+    if (effect?.needsAck === true && !gateAck) return 'Confirm the review-pause change first.';
     return null;
   })();
+  // A pending or active feedback pass may be the reply a lost launch never
+  // received: the identical parent, revision and gate can be recovered once,
+  // deliberately. The server decides; a different revision or gate is refused.
+  const recoverable =
+    eligibility.phase === 'ineligible' &&
+    eligibility.replayable &&
+    !launching &&
+    recovery === null &&
+    !saving &&
+    gate.value !== null;
 
-  const latestRef = useRef({ draft, gate, saving });
-  latestRef.current = { draft, gate, saving };
+  const latestRef = useRef({ draft, gate, saving, selected: counts.selected });
+  latestRef.current = { draft, gate, saving, selected: counts.selected };
 
-  const launch = useCallback((): void => {
-    if (launchingRef.current || launchBlocker !== null) return;
-    launchingRef.current = true;
-    setLaunching(true);
-    setLaunchError(null);
-    draft.dismissNotices();
-    const finish = (): void => {
-      launchingRef.current = false;
-      setLaunching(false);
-    };
-    // Recheck at dispatch: the parent may have changed since entry.
-    void checkEligibility()
-      .then((result) => {
-        const latest = latestRef.current;
-        const dispatchable =
-          result.phase === 'eligible' || (result.phase === 'ineligible' && result.replayable);
-        if (
-          !dispatchable ||
-          latest.saving ||
-          latest.draft.recovery !== null ||
-          latest.gate.value === null
-        ) {
-          finish();
-          return;
-        }
-        return launchReviewFeedbackDraft({
-          parentId: featureId,
-          expectedRevision: latest.draft.getRevision(),
-          gate: latest.gate.value,
-        })
-          .then((dispatched) => {
-            // A replayed response (interrupted original dispatch) carries the
-            // same shape — the original child ID and original counts — and
-            // transitions identically.
-            const receipt = launchReceiptText(dispatched);
-            onDispatched({ childId: dispatched.childId, ...defined('receipt', receipt) });
-            onBack();
-          })
-          .catch((err: unknown) => {
-            const parsed = parseIpcError(err);
-            // A stale view, a missing draft or nothing left to launch all
-            // reconcile through the authoritative reload; the next launch is
-            // a new deliberate action.
-            if (
-              parsed.code === 'review_feedback_revision_conflict' ||
-              parsed.code === 'review_feedback_draft_not_found' ||
-              parsed.code === ZERO_LAUNCHABLE_CODE
-            ) {
-              draft.recoverFromConflict(parsed);
+  const dispatch = useCallback(
+    (replay: boolean): void => {
+      if (launchingRef.current) return;
+      if (!replay && launchBlocker !== null) return;
+      launchingRef.current = true;
+      setLaunching(true);
+      setLaunchError(null);
+      draft.dismissNotices();
+      const finish = (): void => {
+        launchingRef.current = false;
+        setLaunching(false);
+      };
+      // Recheck at dispatch: the parent may have changed since entry.
+      void checkEligibility()
+        .then(async (result) => {
+          const latest = latestRef.current;
+          const dispatchable = replay
+            ? result.phase === 'ineligible' && result.replayable
+            : result.phase === 'eligible';
+          if (
+            !dispatchable ||
+            latest.saving ||
+            latest.draft.recovery !== null ||
+            latest.gate.value === null
+          ) {
+            return;
+          }
+          const gateValue = latest.gate.value;
+          const selected = latest.selected;
+          const outcome = await runPassLaunch({
+            serverKey,
+            parent: snapshot,
+            effect: 'launch-feedback',
+            replay,
+            currentServerKey: () => (LIVE_CONNECTION.has(connectionRef.current) ? serverKey : null),
+            send: () =>
+              launchReviewFeedbackDraft({
+                parentId: featureId,
+                expectedRevision: latest.draft.getRevision(),
+                gate: gateValue,
+              }).then((reply) => ({ ...reply, result: replay ? 'replayed' : 'launched' })),
+          });
+          switch (outcome.kind) {
+            case 'launched': {
+              // A replayed response carries the original child and counts.
+              const counted = launchReceiptText(outcome.reply);
+              const included = replay
+                ? 'Recovered the earlier launch'
+                : `${selected} ${selected === 1 ? 'comment' : 'comments'} included`;
+              const receipt = counted === undefined ? included : `${included} · ${counted}`;
+              onDispatched({ childId: outcome.reply.childId, receipt });
+              onBack();
               return;
             }
-            setLaunchError(parsed);
-          })
-          .finally(finish);
-      })
-      .catch(finish);
-  }, [launchBlocker, draft, checkEligibility, featureId, onDispatched, onBack]);
+            case 'rejected':
+            case 'save-failed':
+            case 'up-to-date': {
+              const parsed = outcome.error;
+              // A stale view, a missing draft or nothing left to launch all
+              // reconcile through the authoritative reload; the next launch is
+              // a new deliberate action.
+              if (
+                parsed.code === 'review_feedback_revision_conflict' ||
+                parsed.code === 'review_feedback_draft_not_found' ||
+                parsed.code === ZERO_LAUNCHABLE_CODE
+              ) {
+                draft.recoverFromConflict(parsed);
+                return;
+              }
+              setLaunchError(parsed);
+              return;
+            }
+            case 'uncertain':
+              setLaunchUncertain(true);
+              setLaunchError(outcome.error);
+              return;
+            case 'refused':
+            case 'changed':
+            case 'mismatch':
+              setLaunchError({
+                code: 'launch_target_changed',
+                class: 'needs_action',
+                title: 'Nothing was sent',
+                summary: outcome.reason,
+              } as CanonicalError);
+              return;
+          }
+        })
+        .catch((err: unknown) => setLaunchError(parseIpcError(err)))
+        .finally(finish);
+    },
+    [launchBlocker, draft, checkEligibility, featureId, onDispatched, onBack, serverKey, snapshot],
+  );
+  const launch = useCallback((): void => dispatch(false), [dispatch]);
 
   const launchLabel =
     saveFailure !== null
@@ -908,11 +1006,29 @@ export function ReviewFeedbackWorkspace({
               </div>
               <LaunchGate
                 gate={gate}
+                parentName={snapshot.name}
                 disabled={launching || frozen}
+                acknowledged={gateAck}
+                onAcknowledge={setGateAck}
                 onChoose={chooseGate}
                 onRetry={loadGate}
               />
               <div className="review-feedback-launch">
+                <div className="review-feedback-launch__effects" aria-label="What launching does">
+                  <p>
+                    <b>
+                      {affectedRepos.length === 0
+                        ? 'No repository selected yet'
+                        : `Affects ${affectedRepos.join(', ')}`}
+                    </b>
+                  </p>
+                  <p>
+                    The pass uses each comment’s latest text, omits comments deleted before launch
+                    and leaves newer comments for a later pass. After integration the server can
+                    push to the existing pull requests and reply to and resolve the addressed
+                    threads, even when {snapshot.name} publishes manually.
+                  </p>
+                </div>
                 <button
                   type="button"
                   className="launcher-modal__primary"
@@ -927,6 +1043,15 @@ export function ReviewFeedbackWorkspace({
                 {launchBlocker !== null && !launching ? (
                   <p id="review-feedback-launch-blocker" className="review-feedback-launch__reason">
                     {launchBlocker}
+                    {recoverable ? (
+                      <button
+                        type="button"
+                        className="review-feedback-launch__recheck"
+                        onClick={() => dispatch(true)}
+                      >
+                        Recover the earlier launch
+                      </button>
+                    ) : null}
                     {eligibility.phase === 'failed' ? (
                       <button
                         type="button"

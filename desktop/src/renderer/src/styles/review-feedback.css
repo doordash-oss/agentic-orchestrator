@@ -1217,6 +1217,61 @@ limitations under the License.
   margin-left: var(--space-2);
 }
 
+/* What a launch does beyond the selection: affected repositories and the
+   server's publishing effects, read before the single deliberate launch. */
+.review-feedback-launch__effects {
+  display: grid;
+  gap: var(--space-1);
+  justify-self: stretch;
+  color: var(--muted);
+  font: 12px / 1.45 var(--bench-font-text);
+  text-align: end;
+
+  & p {
+    margin: 0;
+  }
+
+  & b {
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+}
+
+.review-feedback-gate__group {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.review-feedback-gate__effect {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-inline-start: 3px solid var(--hairline);
+  font: 12px / 1.45 var(--bench-font-text);
+
+  &[data-change='true'] {
+    border-inline-start-color: var(--attention);
+  }
+
+  & p {
+    margin: 0;
+  }
+}
+
+.review-feedback-gate__ack {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--hit-target-min);
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .review-feedback-gate__effect[data-change='true'] {
+    border-inline-start-color: CanvasText;
+  }
+}
+
 .review-feedback-workspace__footer .review-feedback-gate,
 .review-feedback-workspace__footer .review-feedback-workspace__gate {
   min-width: 0;

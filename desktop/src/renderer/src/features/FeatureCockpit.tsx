@@ -3410,6 +3410,7 @@ export function FeatureCockpit({
           <ReviewFeedbackWorkspace
             featureId={featureId}
             snapshot={snapshot}
+            serverKey={serverKey}
             {...defined('fileScope', feedbackOrigin?.target)}
             {...(feedbackOrigin === null ? {} : { backLabel: 'Back to changes' })}
             onBack={leaveFeedback}
@@ -3903,6 +3904,7 @@ export function FeatureCockpit({
             <ReviewFeedbackWorkspace
               featureId={featureId}
               snapshot={snapshot}
+              serverKey={serverKey}
               {...defined('fileScope', feedbackOrigin?.target)}
               {...(feedbackOrigin === null ? {} : { backLabel: 'Back to changes' })}
               onBack={leaveFeedback}

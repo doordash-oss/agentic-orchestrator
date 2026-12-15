@@ -80,6 +80,12 @@ export interface PassLaunchRequest<R extends PassLaunchReply> {
   send(): Promise<R>;
   /** Called after the check is saved, immediately before the single send. */
   onSending?(): void;
+  /**
+   * Feedback only: a deliberate recovery of an identical launch (same parent,
+   * revision and gate) against the parent's pending or active feedback pass.
+   * The server decides whether it is a replay; the reply must name that pass.
+   */
+  replay?: boolean;
 }
 
 /** The first reason the launch's catalogue action is unavailable, if any. */
@@ -124,7 +130,13 @@ export async function runPassLaunch<R extends PassLaunchReply>(
         reason: `${fresh.name} moved from Run ${parent.activeRun} to Run ${fresh.activeRun}. Review it again.`,
       };
     }
-    const unavailable = launchUnavailableReason(fresh, effect);
+    const replayOf =
+      request.replay === true &&
+      effect === 'launch-feedback' &&
+      fresh.activeChild?.kind === 'review-feedback'
+        ? fresh.activeChild
+        : undefined;
+    const unavailable = replayOf === undefined ? launchUnavailableReason(fresh, effect) : null;
     if (unavailable !== null) return { kind: 'changed', reason: unavailable };
 
     let check: OperationCheck;
@@ -160,6 +172,13 @@ export async function runPassLaunch<R extends PassLaunchReply>(
         reason: `The server answered for a different feature. ${parent.name} was not confirmed.`,
       };
     }
+    if (replayOf !== undefined && reply.childId !== replayOf.id) {
+      return {
+        kind: 'mismatch',
+        reply,
+        reason: `The server answered with a pass other than ${replayOf.name}. Nothing is treated as a replay.`,
+      };
+    }
     let child: FeatureSnapshot | null = null;
     try {
       child = await window.agentico.getFeature(reply.childId);
@@ -185,7 +204,9 @@ export function upToDateMessage(error: CanonicalError): string {
   const repos = error.context?.repositories ?? [];
   if (repos.length === 0) return 'Already up to date. Nothing to rebase, so no pass was created.';
   const named = repos
-    .map((repo) => (repo.rebase_target === undefined ? repo.name : `${repo.name} with ${repo.rebase_target}`))
+    .map((repo) =>
+      repo.rebase_target === undefined ? repo.name : `${repo.name} with ${repo.rebase_target}`,
+    )
     .join(', ');
   return `Already up to date: ${named}. Nothing to rebase, so no pass was created.`;
 }

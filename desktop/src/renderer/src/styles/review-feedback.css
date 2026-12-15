@@ -667,7 +667,7 @@ limitations under the License.
   }
 
   .review-feedback-workspace__body,
-  .review-feedback-selection {
+  .review-feedback-workspace .review-feedback-selection {
     flex: 1 0 260px;
   }
 }

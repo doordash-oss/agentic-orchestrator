@@ -54,6 +54,22 @@ interface LayoutMeasurements {
 }
 
 async function measureLayout(
+  shared: Page,
+  scene: LiveScene,
+  height: number,
+): Promise<LayoutMeasurements> {
+  // A fresh page per measurement: repeated dev-server navigations in one
+  // renderer pile up hundreds of unbundled module requests until Chromium
+  // refuses them (net::ERR_INSUFFICIENT_RESOURCES).
+  const page = await shared.context().newPage();
+  try {
+    return await measureLayoutOn(page, scene, height);
+  } finally {
+    await page.close();
+  }
+}
+
+async function measureLayoutOn(
   page: Page,
   scene: LiveScene,
   height: number,

@@ -103,14 +103,23 @@ function routedItem(
 
 function featureItem(command: (typeof FEATURE_COMMANDS)[number], deps: MenuTemplateDeps) {
   const id = command.id as FeatureCommandId;
+  const details = deps.uiState.featureCommandDetails?.[id];
+  // Captured when the menu is built from the pushed state, so the click
+  // carries what the item said at the time it was shown.
+  const featureId = deps.uiState.activeFeatureId;
   return {
     id,
-    label: command.label,
+    label: details?.label ?? command.label,
     enabled: featureCommandEnabled(deps.uiState, id),
-    // The route carries the command's identity only — the renderer funnel
-    // resolves the target from the live selection, so a click racing a
-    // selection change can never act on a stale feature.
-    click: () => deps.route({ target: 'feature-command', command: id }),
+    // The renderer funnel resolves the target from the live selection and
+    // refuses the click unless the feature and the effect still match.
+    click: () =>
+      deps.route({
+        target: 'feature-command',
+        command: id,
+        ...(featureId === null ? {} : { featureId }),
+        ...(details === undefined ? {} : { effect: details.effect }),
+      }),
   } satisfies MenuItemConstructorOptions;
 }
 

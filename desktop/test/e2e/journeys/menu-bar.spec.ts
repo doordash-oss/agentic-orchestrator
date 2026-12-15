@@ -24,7 +24,7 @@ limitations under the License.
  *  - File ▸ New Feature opens the creation sheet from any pane;
  *  - the View toggles drive the real sidebar and inspector state, and their
  *    Show/Hide labels flip with it;
- *  - the Feature menu carries all fifteen verbs always — disabled and visible,
+ *  - the Feature menu carries all sixteen verbs always — disabled and visible,
  *    never hidden — matching the selected feature's action catalogue, and the
  *    whole group is disabled on the Supervisor page;
  *  - Feature ▸ Stop surfaces the cockpit's own confirmation before anything is
@@ -60,6 +60,13 @@ import { FEATURE_COMMAND_IDS, commandById } from '../../../src/shared/commands';
 test.use({ actionTimeout: 30_000 });
 
 const EXPECTED_FEATURE_LABELS = FEATURE_COMMAND_IDS.map((id) => commandById(id).label);
+/**
+ * With a feature selected, each item says what it will do for that feature:
+ * setup that has not failed reads Run setup rather than Retry setup.
+ */
+const EXPECTED_SELECTED_LABELS = EXPECTED_FEATURE_LABELS.map((label) =>
+  label === 'Retry setup' ? 'Run setup' : label,
+);
 
 /**
  * Bounds one round trip into the app. `page.evaluate`/`app.evaluate` have no
@@ -282,7 +289,7 @@ test(
       );
       expect(initial.file.find((item) => item.id === 'global.new-feature')?.enabled).toBe(true);
       transcript.step(
-        'all fifteen verbs present and dimmed on Supervisor, with Show Inspector dimmed too',
+        'all sixteen verbs present and dimmed on Supervisor, with Show Inspector dimmed too',
       );
 
       transcript.section('File ▸ New Feature opens the creation sheet');
@@ -307,7 +314,7 @@ test(
         60_000,
       );
       const selected = await menuState(handle);
-      expect(selected.feature.map((item) => item.label)).toEqual(EXPECTED_FEATURE_LABELS);
+      expect(selected.feature.map((item) => item.label)).toEqual(EXPECTED_SELECTED_LABELS);
       expect(selected.feature.every((item) => item.visible)).toBe(true);
       const enabledById = new Map(selected.feature.map((item) => [item.id, item.enabled]));
       // Configuration is a local editor: available whenever a feature is selected.
@@ -444,7 +451,7 @@ test(
         handle.page.getByRole('region', { name: 'Supervisor', exact: true }),
       ).toBeVisible();
       await expect(cockpit).toHaveCount(0);
-      // Back on Supervisor the Feature menu goes dark again, still listing fifteen.
+      // Back on Supervisor the Feature menu goes dark again, still listing sixteen.
       await waitFor(
         async () => (await menuState(handle!)).feature.every((item) => !item.enabled),
         'the Feature menu to go dark on the Supervisor page',

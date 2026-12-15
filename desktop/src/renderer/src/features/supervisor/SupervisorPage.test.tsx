@@ -814,6 +814,20 @@ describe('SupervisorPage explain drafts', () => {
     });
   });
 
+  it('drops an explain routed from a server this page no longer shows', async () => {
+    const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
+
+    mock.compose({
+      id: 1,
+      draft: 'From another server',
+      errorReference: RUN_REFERENCE,
+      serverKey: 'superseded-server',
+    });
+    await waitFor(() => expect(mock.handled).toHaveBeenCalled());
+    expect(composer()).toHaveValue('');
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+  });
+
   it('drops the attached reference when the person empties the composer', async () => {
     const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
     const user = userEvent.setup();

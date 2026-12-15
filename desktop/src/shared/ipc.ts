@@ -849,8 +849,9 @@ export const AppRouteEventSchema = z
       'new-feature',
       'toggle-sidebar',
       'toggle-inspector',
-      // Carries a feature command's identity — never a feature id, so a menu
-      // click that raced a selection change cannot act on a stale target.
+      // Carries a feature command's identity, plus the feature and effect the
+      // menu displayed: the renderer runs it only if both still hold, so a
+      // click that raced a selection or availability change is a no-op.
       'feature-command',
       // Selects the feature named by `featureId` in the sidebar.
       'select-feature',
@@ -864,6 +865,10 @@ export const AppRouteEventSchema = z
     settingsFocus: SettingsFocusSchema.optional(),
     /** The `feature.*` command id a 'feature-command' route asks the renderer to run. */
     command: z.string().min(1).max(64).optional(),
+    /** The effect the invoking menu item displayed, checked again before dispatch. */
+    effect: z.string().min(1).max(64).optional(),
+    /** Opens the palette at one group (“Why unavailable?” opens it at Feature). */
+    paletteGroup: z.literal('feature').optional(),
     /** Text drafted into the Supervisor composer unsent; 'supervisor' routes only. */
     draft: z.string().min(1).max(2000).optional(),
     /** Error-home reference the drafted message carries hidden; 'supervisor' routes only. */
@@ -4427,6 +4432,17 @@ const MainWindowUiStateSchema = z.strictObject({
   canGoForward: z.boolean(),
   /** `feature.*` command id → enabled, from the same catalogue the palette reads. */
   featureCommands: z.record(z.string().min(1).max(64), z.boolean()),
+  /**
+   * `feature.*` command id → the label the visible owner gives it and the
+   * effect that label promises. A menu click carries the effect back, so a
+   * verb whose effect changed in between is refused rather than retargeted.
+   */
+  featureCommandDetails: z
+    .record(
+      z.string().min(1).max(64),
+      z.strictObject({ label: z.string().min(1).max(80), effect: z.string().min(1).max(64) }),
+    )
+    .optional(),
 });
 
 export type MainWindowUiState = z.output<typeof MainWindowUiStateSchema>;
@@ -4452,6 +4468,15 @@ export function sameMainWindowUiState(a: MainWindowUiState, b: MainWindowUiState
   const keys = new Set([...Object.keys(a.featureCommands), ...Object.keys(b.featureCommands)]);
   for (const key of keys) {
     if (a.featureCommands[key] !== b.featureCommands[key]) return false;
+  }
+  const details = new Set([
+    ...Object.keys(a.featureCommandDetails ?? {}),
+    ...Object.keys(b.featureCommandDetails ?? {}),
+  ]);
+  for (const key of details) {
+    const left = a.featureCommandDetails?.[key];
+    const right = b.featureCommandDetails?.[key];
+    if (left?.label !== right?.label || left?.effect !== right?.effect) return false;
   }
   return true;
 }

@@ -18,8 +18,13 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '../../../shared/ipc';
-import { FEATURE_COMMAND_IDS, commandById } from '../../../shared/commands';
-import { registerFeatureCommandExecutor } from '../features/featureCommands';
+import { FEATURE_COMMAND_IDS, featureCommandViews } from '../../../shared/commands';
+import {
+  featureCommandOwnerOf,
+  notifyFeatureCommandsChanged,
+  openFeatureCommandReasons,
+  registerFeatureCommandExecutor,
+} from '../features/featureCommands';
 import { featureSnapshot, installAgenticoMock } from '../test/agenticoMock';
 import { CommandPalette } from './CommandPalette';
 import { SessionNavigation, SessionNavigationContext } from '../navigation/sessionNavigation';
@@ -39,7 +44,13 @@ function registerCockpit(featureId: string, actions: Parameters<typeof featureSn
   const run = vi.fn();
   unregister = registerFeatureCommandExecutor({
     featureId,
-    actions: () => featureSnapshot({ id: featureId, ...actions }).actions,
+    commands: () => {
+      const snapshot = featureSnapshot({ id: featureId, ...actions });
+      return featureCommandViews(snapshot.actions, featureCommandOwnerOf(snapshot), {
+        hasSelection: true,
+      });
+    },
+    busy: () => false,
     run,
     toggleInspector: vi.fn(),
   });
@@ -75,7 +86,7 @@ function renderPalette(options: { selectedRowId?: string | null } = {}) {
 }
 
 describe('CommandPalette feature group', () => {
-  it('lists all fifteen verbs with catalogue labels, mixed enablement, and reasons', async () => {
+  it('lists all sixteen verbs with the owner’s labels, mixed enablement, and reasons', async () => {
     const mock = installAgenticoMock({
       settings: {
         ...defaultSettings(),
@@ -95,8 +106,11 @@ describe('CommandPalette feature group', () => {
       expect(within(group).getByRole('option', { name: /^Start/ })).toBeEnabled(),
     );
     expect(within(group).getAllByRole('option')).toHaveLength(FEATURE_COMMAND_IDS.length);
-    for (const id of FEATURE_COMMAND_IDS) {
-      expect(within(group).getByText(commandById(id).label)).toBeInTheDocument();
+    const snapshot = featureSnapshot({ id: ACTIVE_FEATURE_ID, actions: MIXED_ACTIONS });
+    for (const view of featureCommandViews(MIXED_ACTIONS, featureCommandOwnerOf(snapshot), {
+      hasSelection: true,
+    })) {
+      expect(within(group).getByText(view.label)).toBeInTheDocument();
     }
     expect(within(group).getByRole('option', { name: /^Delete/ })).toBeEnabled();
     // Configuration is always available once a feature is selected.
@@ -115,7 +129,9 @@ describe('CommandPalette feature group', () => {
     renderPalette();
 
     const group = await screen.findByRole('region', { name: 'Feature' });
-    await waitFor(() => expect(within(group).getAllByRole('option')).toHaveLength(15));
+    await waitFor(() =>
+      expect(within(group).getAllByRole('option')).toHaveLength(FEATURE_COMMAND_IDS.length),
+    );
     for (const option of within(group).getAllByRole('option')) {
       expect(option).toBeDisabled();
       expect(option).toHaveTextContent('No feature is selected.');
@@ -202,6 +218,98 @@ describe('CommandPalette feature group', () => {
 
     expect(run).not.toHaveBeenCalled();
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('CommandPalette follows the visible owner', () => {
+  it('relabels and re-enables open rows when the owner changes, and a late read cannot override it', async () => {
+    let resolveRead: (value: ReturnType<typeof featureSnapshot>) => void = () => {};
+    const mock = installAgenticoMock({
+      settings: {
+        ...defaultSettings(),
+        shell: {
+          featureByServer: { 'default-runtime': ACTIVE_FEATURE_ID },
+          sidebarCollapsed: false,
+        },
+      },
+    });
+    mock.api.getFeature.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRead = resolve;
+      }),
+    );
+    let autoResume = false;
+    const run = vi.fn();
+    const actions = [{ id: 'pause-stop', enabled: true, disabledReasons: [] }];
+    unregister = registerFeatureCommandExecutor({
+      featureId: ACTIVE_FEATURE_ID,
+      commands: () =>
+        featureCommandViews(actions, { autoResumePending: autoResume }, { hasSelection: true }),
+      busy: () => false,
+      run,
+      toggleInspector: vi.fn(),
+    });
+    renderPalette({ selectedRowId: ACTIVE_FEATURE_ID });
+    const group = await screen.findByRole('region', { name: 'Feature' });
+    expect(within(group).getByRole('option', { name: /^Stop/ })).toBeEnabled();
+
+    autoResume = true;
+    act(() => notifyFeatureCommandsChanged());
+    const cancel = await within(group).findByRole('option', { name: /^Cancel auto-resume/ });
+    expect(cancel).toHaveTextContent('The feature stays Interrupted until you resume it.');
+
+    // An independent read that lands late says nothing is enabled; the
+    // mounted owner still decides.
+    await act(async () => {
+      resolveRead(featureSnapshot({ id: ACTIVE_FEATURE_ID, actions: [] }));
+      await Promise.resolve();
+    });
+    expect(within(group).getByRole('option', { name: /^Cancel auto-resume/ })).toBeEnabled();
+
+    await userEvent.click(within(group).getByRole('option', { name: /^Cancel auto-resume/ }));
+    expect(run).toHaveBeenCalledWith('feature.pause-stop');
+  });
+
+  it('opens at the feature commands for “Why unavailable?”, with every reason reachable by keyboard', async () => {
+    installAgenticoMock({
+      settings: {
+        ...defaultSettings(),
+        shell: {
+          featureByServer: { 'default-runtime': ACTIVE_FEATURE_ID },
+          sidebarCollapsed: false,
+        },
+      },
+    });
+    const noneEnabled = [
+      {
+        id: 'start',
+        enabled: false,
+        disabledReasons: [{ code: 'setup', message: 'setup must finish first' }],
+      },
+    ];
+    registerCockpit(ACTIVE_FEATURE_ID, { actions: noneEnabled });
+    render(<CommandPalette ready routeRequest={null} onRoute={() => undefined} />);
+    act(() => {
+      expect(openFeatureCommandReasons()).toBe(true);
+    });
+
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    const groups = within(dialog).getAllByRole('region');
+    expect(groups[0]).toHaveAccessibleName('Feature');
+    const input = screen.getByLabelText('Search features and commands');
+    // The first feature verb is highlighted and announced, disabled or not.
+    const start = within(groups[0]!).getByRole('option', { name: /^Start/ });
+    expect(start).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', start.id);
+    expect(start).toHaveTextContent('setup must finish first');
+    input.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    const stop = within(groups[0]!).getByRole('option', { name: /^Stop/ });
+    expect(stop).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', stop.id);
+    // Enter on a disabled verb runs nothing.
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
   });
 });
 
@@ -450,9 +558,8 @@ describe('CommandPalette keyboard selection', () => {
       );
       scrollIntoView.mockClear();
 
-      const enabled = within(dialog)
-        .getAllByRole('option')
-        .filter((option) => !(option as HTMLButtonElement).disabled);
+      // Disabled rows are walked too, so their reasons can be read in place.
+      const enabled = within(dialog).getAllByRole('option');
       expect(enabled.length).toBeGreaterThan(3);
       const input = screen.getByLabelText('Search features and commands');
       input.focus();
@@ -460,7 +567,7 @@ describe('CommandPalette keyboard selection', () => {
         await userEvent.keyboard('{ArrowDown}');
       }
 
-      // The walk ended on the last enabled entry, and every step asked for the
+      // The walk ended on the last entry, and every step asked for the
       // newly highlighted row.
       const selected = within(dialog).getByRole('option', { selected: true });
       expect(selected).toBe(enabled[enabled.length - 1]);

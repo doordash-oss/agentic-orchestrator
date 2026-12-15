@@ -43,6 +43,7 @@ import { CurrentRunInspection } from '../../../src/renderer/src/features/Current
 import { WorkspaceShell } from '../../../src/renderer/src/features/WorkspaceShell';
 import { SidebarChromeControls } from '../../../src/renderer/src/features/SidebarChromeControls';
 import { FeatureCockpit } from '../../../src/renderer/src/features/FeatureCockpit';
+import { DRAWER_MEDIA_QUERY } from '../../../src/renderer/src/features/sidebar/sidebarWidth';
 import { MonacoBuffer } from '../../../src/renderer/src/components/monaco';
 import { emptyAttentionDrafts } from '../../../src/renderer/src/features/AttentionInbox';
 import { classifyHold, railSegments, railTrio } from '../../../src/renderer/src/features/phaseRail';
@@ -532,6 +533,34 @@ function AftercareScene() {
   );
 }
 
+/** The real cockpit over a fixture feature, for the first-view header scenes. */
+function CockpitFirstViewScene(): React.ReactElement {
+  const [drafts, setDrafts] = React.useState(emptyAttentionDrafts);
+  return (
+    <div className="app-frame">
+      <div className="workspace">
+        {/* Below the drawer breakpoint the app's sidebar is a drawer, not a column. */}
+        {window.matchMedia(DRAWER_MEDIA_QUERY).matches ? null : (
+          <div className="sidebar" aria-hidden="true" />
+        )}
+        <div className="content-column">
+          <header className="toolbar" aria-hidden="true" />
+          <FeatureCockpit
+            featureId="abcd1234ef567890"
+            titleHint="History and Rewind"
+            onClose={() => undefined}
+            onLoadedName={() => undefined}
+            attentionItems={[]}
+            refreshAttention={() => Promise.resolve(currentResult([]))}
+            attentionDrafts={drafts}
+            setAttentionDrafts={setDrafts}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FeatureQuestionScene(): React.ReactElement {
   const [drafts, setDrafts] = React.useState(emptyAttentionDrafts);
   const attentionItems: AttentionItem[] = [FEATURE_QUESTION_ITEM];
@@ -633,6 +662,9 @@ function CaptureApp() {
   }
   if (scene === 'feature-question') {
     return <FeatureQuestionScene />;
+  }
+  if (scene === 'cockpit-first-view') {
+    return <CockpitFirstViewScene />;
   }
   if (scene === 'settings') {
     return <SettingsWindow />;

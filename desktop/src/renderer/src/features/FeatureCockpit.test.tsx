@@ -30,7 +30,12 @@ import { dispatchMediaChange, matchMediaState } from '../test/setup';
 import { ExplainChatProvider } from '../explainChat';
 import { emptyAttentionDrafts } from './AttentionInbox';
 import { FeatureCockpit } from './FeatureCockpit';
-import { runFeatureCommand, toggleActiveInspector } from './featureCommands';
+import {
+  registerFeaturePaletteOpener,
+  runFeatureCommand,
+  toggleActiveInspector,
+} from './featureCommands';
+import { FEATURE_COMMAND_GATE_REASONS } from '../../../shared/commands';
 import { currentResult as current } from './attention/attentionRead';
 
 // The Review doc surface instantiates Monaco, which needs no real editor in
@@ -200,8 +205,13 @@ describe('FeatureCockpit snapshot rendering', () => {
 
     await screen.findByRole('region', { name: 'Feature Search revamp' });
 
-    // Fixed segments never hide — the unavailable one renders disabled.
-    expect(screen.getByRole('tab', { name: 'Changes' })).toBeDisabled();
+    // Fixed segments never hide — the unavailable one stays focusable, marked
+    // disabled, and says why.
+    const changesTab = screen.getByRole('tab', { name: 'Changes' });
+    expect(changesTab).toHaveAttribute('aria-disabled', 'true');
+    expect(changesTab).toHaveAccessibleDescription(
+      'Changes open once the run has work ready to deliver.',
+    );
     expect(screen.queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Merge' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clean up' })).not.toBeInTheDocument();
@@ -314,8 +324,13 @@ describe('FeatureCockpit snapshot rendering', () => {
     // The four segments are fixed and never hidden; Changes has no surface
     // to show yet, so it renders present-but-disabled. Files shares Live's
     // availability, so it stays enabled even though Live isn't selected.
-    expect(within(tablist).getByRole('tab', { name: 'Changes' })).toBeDisabled();
-    expect(within(tablist).getByRole('tab', { name: 'Files' })).toBeEnabled();
+    expect(within(tablist).getByRole('tab', { name: 'Changes' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(within(tablist).getByRole('tab', { name: 'Files' })).not.toHaveAttribute(
+      'aria-disabled',
+    );
     expect(documentTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('region', { name: 'Review editor' })).toBeInTheDocument();
 
@@ -1444,8 +1459,10 @@ describe('FeatureCockpit failure and retry', () => {
     // An unavailable verb lives in the overflow menu, greyed, carrying its reason.
     await user.click(screen.getByLabelText('More actions'));
     expect(screen.getByRole('menuitem', { name: 'Start' })).toBeDisabled();
+    // The first reason only — the same one the palette, the Feature menu and
+    // the canonical card give.
     expect(screen.getByText('setup must succeed first')).toBeInTheDocument();
-    expect(screen.getByText('refresh the current run')).toBeInTheDocument();
+    expect(screen.queryByText('refresh the current run')).not.toBeInTheDocument();
   });
 });
 
@@ -2568,6 +2585,36 @@ describe('FeatureCockpit convergence', () => {
     await waitFor(() => expect(result).toHaveFocus());
   });
 
+  it('opens Live once for a jump and lets a deliberate tab choice leave it', async () => {
+    installAgenticoMock({
+      feature: featureSnapshot({
+        status: 'Implementing',
+        currentPhase: 'Implement',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [],
+      }),
+    });
+    render(
+      <FeatureCockpit
+        featureId={FEATURE_ID}
+        titleHint="Search revamp"
+        onClose={vi.fn()}
+        onLoadedName={vi.fn()}
+        attentionItems={[helpAttention]}
+        refreshAttention={() => Promise.resolve(current([helpAttention]))}
+        attentionDrafts={emptyAttentionDrafts()}
+        setAttentionDrafts={vi.fn()}
+        attentionPreviewRequest={{ requestId: 7, attentionId: helpAttention.id }}
+      />,
+    );
+    const user = userEvent.setup();
+    const live = await screen.findByRole('tab', { name: /^Live/ });
+    expect(live).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('tab', { name: 'Files' }));
+    expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Files' })).toBeInTheDocument();
+  });
+
   it('answers a pending feature request from the embedded live preview', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
@@ -2702,7 +2749,9 @@ describe('FeatureCockpit Restart', () => {
     await user.click(await screen.findByLabelText('More actions'));
     await user.click(screen.getByRole('menuitem', { name: 'Restart' }));
     const dialog = await screen.findByRole('dialog', { name: 'Restart Search revamp?' });
-    expect(dialog).toHaveTextContent('maximum-iteration restart');
+    // The dialog states the actual increase; planning iterations only during Plan.
+    expect(dialog).toHaveTextContent('Adds 10 more iterations.');
+    expect(dialog).not.toHaveTextContent('planning');
     await user.click(within(dialog).getByRole('button', { name: 'Confirm restart' }));
 
     await waitFor(() =>
@@ -2736,9 +2785,11 @@ describe('FeatureCockpit Restart', () => {
     const user = userEvent.setup();
     await screen.findByRole('region', { name: 'Feature Search revamp' });
 
-    // The card follows the catalog's primary retry action.
+    // The card follows the catalog's primary retry action, named by its
+    // effect and stating the actual increase beside the error.
     const alert = screen.getByRole('alert');
-    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(within(alert).getByText('Adds 10 more iterations.')).toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: 'Retry with more iterations' }));
 
     await waitFor(() =>
       expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
@@ -3515,6 +3566,142 @@ describe('FeatureCockpit feature-command funnel', () => {
   function withFeature(snapshot: FeatureSnapshot) {
     return installAgenticoMock({ feature: snapshot });
   }
+
+  it('runs one Start when the page button and the funnel fire together', async () => {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({
+        status: 'Created',
+        actions: [{ id: 'start', enabled: true, disabledReasons: [] }],
+      }),
+    });
+    let accept: () => void = () => {};
+    mock.api.dispatchFeatureAction.mockReturnValue(
+      new Promise((resolve) => {
+        accept = () => resolve({ featureId: FEATURE_ID, action: 'start' } as never);
+      }),
+    );
+    await mounted(mock);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: 'Start' }));
+    await act(async () => {
+      // Held by the busy gate once rendered, and by the in-flight check before.
+      expect(runFeatureCommand('feature.start', { featureId: FEATURE_ID })).not.toBe('executed');
+    });
+    // The page label stays steady and shows progress while the read settles.
+    expect(screen.getByRole('button', { name: 'Starting…' })).toBeDisabled();
+    await act(async () => accept());
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a palette or menu Stop that was shown before an auto-resume was scheduled', async () => {
+    const mock = await mounted(
+      withFeature(
+        featureSnapshot({
+          status: 'Failed',
+          autoResume: {
+            provider: 'claude',
+            resetAt: '2026-12-14T10:00:00Z',
+            resumeAt: '2026-12-14T10:01:00Z',
+            scheduledAt: '2026-12-14T09:00:00Z',
+          },
+          actions: [{ id: 'pause-stop', enabled: true, disabledReasons: [] }],
+        }),
+      ),
+    );
+    await act(async () => {
+      expect(
+        runFeatureCommand('feature.pause-stop', {
+          featureId: FEATURE_ID,
+          effect: 'pause-stop:stop',
+        }),
+      ).toBe('changed');
+    });
+    expect(mock.api.listSessions).not.toHaveBeenCalled();
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(
+        runFeatureCommand('feature.pause-stop', {
+          featureId: FEATURE_ID,
+          effect: 'pause-stop:cancel-auto-resume',
+        }),
+      ).toBe('executed');
+    });
+    await waitFor(() =>
+      expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
+        featureId: FEATURE_ID,
+        action: 'pause-stop',
+      }),
+    );
+  });
+
+  it('keeps a manual Retry secondary while an auto-resume is scheduled, saying it replaces it', async () => {
+    const mock = await mounted(
+      withFeature(
+        featureSnapshot({
+          status: 'Failed',
+          autoResume: {
+            provider: 'claude',
+            resetAt: '2026-12-14T10:00:00Z',
+            resumeAt: '2026-12-14T10:01:00Z',
+            scheduledAt: '2026-12-14T09:00:00Z',
+          },
+          actions: [
+            { id: 'pause-stop', enabled: true, disabledReasons: [] },
+            { id: 'retry', enabled: true, disabledReasons: [] },
+          ],
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    const actions = screen.getByRole('group', { name: 'Feature actions' });
+    expect(within(actions).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('More actions'));
+    expect(
+      screen.getByText('Retries now instead of waiting for the scheduled resume.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
+        featureId: FEATURE_ID,
+        action: 'retry',
+      }),
+    );
+  });
+
+  it('holds live verbs while the stream is stale, says why, and links to every reason', async () => {
+    const mock = await mounted(
+      withFeature(
+        featureSnapshot({
+          status: 'Created',
+          actions: [{ id: 'start', enabled: true, disabledReasons: [] }],
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Why unavailable?' })).not.toBeInTheDocument();
+
+    act(() => mock.emitAppEvent({ type: 'status', stream: 'stale' }));
+    expect(await screen.findByText(FEATURE_COMMAND_GATE_REASONS.stale)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled();
+    await act(async () => {
+      expect(runFeatureCommand('feature.start', { featureId: FEATURE_ID })).toBe('not-enabled');
+    });
+
+    const open = vi.fn();
+    const release = registerFeaturePaletteOpener(open);
+    try {
+      await user.click(screen.getByRole('button', { name: 'Why unavailable?' }));
+      expect(open).toHaveBeenCalledWith('feature');
+    } finally {
+      release();
+    }
+
+    act(() => mock.emitAppEvent({ type: 'status', stream: 'live' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled());
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+  });
 
   it('presents the cockpit confirmation for Stop rather than dispatching straight away', async () => {
     const mock = installAgenticoMock({

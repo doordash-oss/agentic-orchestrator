@@ -39,6 +39,8 @@ export interface ErrorSurfaceAction {
   label: string;
   /** Shown as text instead of a button when the action is disabled. */
   disabledReason?: string;
+  /** The action's consequence beside an enabled button, e.g. what a retry adds. */
+  detail?: string;
 }
 
 /**
@@ -311,9 +313,18 @@ export function ErrorSurface({
     );
   const resolvedActionSlot =
     resolvedAction != null && actionId != null && resolvedAction.enabled ? (
-      <button type="button" className="error-surface__action" onClick={() => onAction?.(actionId)}>
-        {resolvedAction.label}
-      </button>
+      <>
+        <button
+          type="button"
+          className="error-surface__action"
+          onClick={() => onAction?.(actionId)}
+        >
+          {resolvedAction.label}
+        </button>
+        {resolvedAction.detail !== undefined ? (
+          <span className="error-surface__action-detail">{resolvedAction.detail}</span>
+        ) : null}
+      </>
     ) : resolvedAction != null && resolvedAction.disabledReason != null ? (
       <span className="error-surface__action-reason">{resolvedAction.disabledReason}</span>
     ) : null;

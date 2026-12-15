@@ -5990,6 +5990,110 @@ body {
   margin-inline-start: auto;
 }
 
+/* Which repository the work is about and its own branch, leading the status
+ * row. Names truncate in place (full text on hover); the disclosure lists
+ * every repository in full. */
+.cockpit__repo-line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: min(100%, 56ch);
+  font: var(--type-meta);
+}
+
+.cockpit__repo-line-repo,
+.cockpit__repo-line-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cockpit__repo-line-repo {
+  max-width: 24ch;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cockpit__repo-line-branch {
+  max-width: 28ch;
+  color: var(--muted);
+  font-family: var(--bench-font-mono);
+}
+
+.cockpit__repo-line-more {
+  flex: 0 0 auto;
+  min-height: var(--hit-target);
+  border: 0;
+  padding: 0 var(--space-1);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.cockpit__repo-line-more:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cockpit__repo-line-list {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-1));
+  inset-inline-start: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  background: var(--raised);
+  list-style: none;
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+}
+
+/* Why the verbs are held: one quiet line of plain language, then the way
+ * to every verb's own reason. Never a second call to action. */
+.cockpit__status-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.cockpit__held-reason {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+  max-width: 48ch;
+}
+
+.cockpit__why-unavailable {
+  min-height: var(--hit-target);
+  border: 0;
+  padding: 0 var(--space-1);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font: var(--type-meta);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.cockpit__why-unavailable:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* Closed by default: a single content column until the wide-layout
  * inspector toggle opens the trailing split-view pane, which adds the second
  * track rather than reserving space for it up front. */
@@ -6149,6 +6253,7 @@ body {
  * surface doesn't exist yet render disabled — the control itself never
  * hides or reorders them. */
 .cockpit__segmented {
+  position: relative;
   display: inline-flex;
   gap: 2px;
   flex: 0 0 auto;
@@ -6162,6 +6267,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: 24px;
   border: none;
   border-radius: calc(var(--radius) - 2px);
   padding: var(--space-1) var(--space-4);
@@ -6177,9 +6283,44 @@ body {
   box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
 }
 
-.cockpit__segment:disabled {
-  color: color-mix(in srgb, var(--muted) 55%, transparent);
+.cockpit__segment[aria-disabled='true'] {
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
   cursor: not-allowed;
+}
+
+/* An unavailable tab says why on hover and on keyboard focus, below the
+ * track and anchored to its start, so the note never leaves a narrow window. */
+.cockpit__segment-slot {
+  display: inline-flex;
+}
+
+.cockpit__segment-reason {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-2));
+  inset-inline-start: 0;
+  z-index: 5;
+  display: none;
+  width: max-content;
+  max-width: min(32ch, calc(100vw - 2 * var(--space-4)));
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  padding: var(--space-1) var(--space-2);
+  background: var(--raised);
+  color: var(--text);
+  font: var(--type-meta);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  pointer-events: none;
+}
+
+.cockpit__segment-slot:hover .cockpit__segment-reason,
+.cockpit__segment:focus-visible + .cockpit__segment-reason {
+  display: block;
+}
+
+@media (forced-colors: active) {
+  .cockpit__segment-reason {
+    border-color: CanvasText;
+  }
 }
 
 .cockpit__segment:focus-visible {
@@ -6316,6 +6457,15 @@ body {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.35;
+}
+
+.cockpit__overflow-detail {
+  margin: 0;
+  padding-inline: var(--space-2);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  max-width: 36ch;
 }
 
 .cockpit__run-totals {
@@ -13100,6 +13250,12 @@ body {
 .error-surface__action-reason {
   color: var(--muted);
   font: var(--type-meta);
+}
+
+.error-surface__action-detail {
+  color: var(--muted);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
 }
 
 .error-surface__details,

@@ -185,6 +185,11 @@ export interface SupervisorComposeRequest {
   id: number;
   draft?: string;
   errorReference?: ErrorReference;
+  /**
+   * The server whose surface asked. A request superseded by a server switch
+   * is dropped rather than written into another server's draft.
+   */
+  serverKey?: string;
 }
 
 /** One routed "New conversation" intent; the page applies its confirmation rule. */
@@ -710,6 +715,10 @@ export function SupervisorPage({
   useEffect(() => {
     if (composeRequest === null || handledComposeRequest.current === composeRequest.id) return;
     handledComposeRequest.current = composeRequest.id;
+    if (composeRequest.serverKey !== undefined && composeRequest.serverKey !== serverKey) {
+      onComposeRequestHandled?.();
+      return;
+    }
     drafts.appendDraft(serverKey, composeRequest.draft, composeRequest.errorReference);
     setFocusToken((token) => token + 1);
     onComposeRequestHandled?.();

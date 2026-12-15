@@ -371,6 +371,108 @@ const FEATURE_SNAPSHOT: FeatureSnapshot = {
   ],
 };
 
+/**
+ * The first-view header scenes (`?view=budget|autoresume|ready`): a long
+ * multi-repository identity, the effect-named Retry and the scheduled
+ * auto-resume, all from fixture state.
+ */
+function firstViewSnapshot(): FeatureSnapshot {
+  const view = new URLSearchParams(window.location.search).get('view') ?? 'budget';
+  const repos = [
+    'orchestrator-core-with-a-rather-long-repository-name',
+    'signal-lab',
+    'desktop-shell',
+  ];
+  const setup = {
+    status: 'done' as const,
+    attempt: 1,
+    tasks: [
+      {
+        key: 'worktree:orchestrator-core',
+        kind: 'worktree',
+        label: 'Worktree',
+        repo: repos[0]!,
+        status: 'done' as const,
+        branch: 'agentico/history-and-rewind-sealed-run-evidence',
+        attempt: 1,
+      },
+    ],
+  };
+  const base = {
+    ...FEATURE_SNAPSHOT,
+    repos,
+    setup,
+    reviewGate: { ...FEATURE_SNAPSHOT.reviewGate, reviewingGate: false },
+  };
+  if (view === 'ready') {
+    return {
+      ...base,
+      status: 'Created',
+      currentPhase: 'Plan',
+      actions: [
+        { id: 'start', enabled: true, disabledReasons: [] },
+        {
+          id: 'pause-stop',
+          enabled: false,
+          disabledReasons: [{ code: 'not_running', message: 'Nothing is running.' }],
+        },
+      ],
+    };
+  }
+  // A scheduled auto-resume only ever follows a provider usage limit.
+  const failure =
+    view === 'autoresume'
+      ? {
+          code: 'provider_usage_limit',
+          class: 'blocking' as const,
+          title: 'Provider usage limit reached',
+          summary: 'Claude reported a usage limit during Implement.',
+          remediation: { hint: 'Wait for the reset or retry now.', actions: ['retry'] },
+        }
+      : {
+          code: 'iteration_budget_exhausted',
+          class: 'blocking' as const,
+          title: 'Iteration budget exhausted',
+          summary: 'The Implement phase exhausted its iteration budget without converging.',
+          remediation: {
+            hint: 'Retry the phase with an extended iteration budget, or revise the plan so the work converges.',
+            actions: ['retry', 'restart'],
+          },
+        };
+  return {
+    ...base,
+    status: 'Failed',
+    currentPhase: 'Implement',
+    failure,
+    errors: [{ ref: { scope: 'run', code: failure.code, featureId: base.id }, error: failure }],
+    ...(view === 'autoresume'
+      ? {
+          autoResume: {
+            provider: 'claude' as const,
+            resetAt: '2026-12-14T21:00:00Z',
+            resumeAt: '2026-12-14T21:01:00Z',
+            scheduledAt: '2026-12-14T19:00:00Z',
+          },
+        }
+      : {}),
+    actions: [
+      {
+        id: 'start',
+        enabled: false,
+        disabledReasons: [{ code: 'failed', message: 'Retry or restart the failed phase first.' }],
+      },
+      {
+        id: 'pause-stop',
+        enabled: view === 'autoresume',
+        disabledReasons:
+          view === 'autoresume' ? [] : [{ code: 'not_running', message: 'Nothing is running.' }],
+      },
+      { id: 'retry', enabled: true, disabledReasons: [] },
+      { id: 'restart', enabled: true, disabledReasons: [] },
+    ],
+  };
+}
+
 /** Fixtures for the Overview lanes capture: three in-flight runs and a
  * shipped ledger, exercising live, needs-you, and published treatments. */
 function overviewLaneSnapshot(
@@ -1677,6 +1779,9 @@ function makeMockApi(
       }
       if (scene.startsWith('aftercare')) {
         return Promise.resolve(AFTERCARE_FEATURE_SNAPSHOT);
+      }
+      if (scene === 'cockpit-first-view') {
+        return Promise.resolve(firstViewSnapshot());
       }
       return Promise.resolve(FEATURE_SNAPSHOT);
     },

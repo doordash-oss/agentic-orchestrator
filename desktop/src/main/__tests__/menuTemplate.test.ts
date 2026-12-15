@@ -266,7 +266,7 @@ describe('application menu structure', () => {
     expect(down.find((entry) => entry.id === 'global.setup')?.enabled).toBe(false);
   });
 
-  it('lists the fifteen feature verbs in catalogue order', () => {
+  it('lists the sixteen feature verbs in catalogue order', () => {
     const feature = submenuOf(
       buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
       'Feature',
@@ -342,13 +342,40 @@ describe('application menu enablement matrix', () => {
 });
 
 describe('application menu dispatch', () => {
-  it('routes a feature click by command identity, never by feature id', () => {
+  it('routes a feature click with the feature it was built for, so a raced click is refused', () => {
     const route = vi.fn<(event: AppRouteEvent) => void>();
     const template = buildApplicationMenuTemplate(deps(selected(['start']), { route }));
     const start = itemById(template, 'feature.start');
     start?.click?.(undefined as never, undefined as never, undefined as never);
-    expect(route).toHaveBeenCalledWith({ target: 'feature-command', command: 'feature.start' });
-    expect(JSON.stringify(route.mock.calls)).not.toContain(FEATURE_ID);
+    expect(route).toHaveBeenCalledWith({
+      target: 'feature-command',
+      command: 'feature.start',
+      featureId: FEATURE_ID,
+    });
+  });
+
+  it('shows the visible owner’s label and carries the effect it promised', () => {
+    const route = vi.fn<(event: AppRouteEvent) => void>();
+    const uiState: MainWindowUiState = {
+      ...selected(['pause-stop']),
+      featureCommandDetails: {
+        'feature.pause-stop': {
+          label: 'Cancel auto-resume',
+          effect: 'pause-stop:cancel-auto-resume',
+        },
+      },
+    };
+    const template = buildApplicationMenuTemplate(deps(uiState, { route }));
+    const stop = itemById(template, 'feature.pause-stop');
+    expect(stop?.label).toBe('Cancel auto-resume');
+    expect(stop?.enabled).toBe(true);
+    stop?.click?.(undefined as never, undefined as never, undefined as never);
+    expect(route).toHaveBeenCalledWith({
+      target: 'feature-command',
+      command: 'feature.pause-stop',
+      featureId: FEATURE_ID,
+      effect: 'pause-stop:cancel-auto-resume',
+    });
   });
 
   it('routes the global items to their catalogue targets and keeps Show and Quit direct', () => {

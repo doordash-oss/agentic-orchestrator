@@ -22,15 +22,21 @@ import {
   commandAccelerator,
   commandById,
   displayAccelerator,
-  featureCommandState,
+  featureCommandViews,
   isMacPlatform,
   type CommandDescriptor,
   type CommandGroup,
   type CommandId,
-  type FeatureActionLike,
   type FeatureCommandId,
+  type FeatureCommandView,
 } from '../../../shared/commands';
-import { activeFeatureCommandTarget, runFeatureCommand } from '../features/featureCommands';
+import {
+  activeFeatureCommandTarget,
+  featureCommandOwnerOf,
+  registerFeaturePaletteOpener,
+  runFeatureCommand,
+  subscribeFeatureCommandTarget,
+} from '../features/featureCommands';
 import { displayPhaseLabel, displayStatusLabel } from '../features/featureView';
 import { DEFAULT_RUNTIME_ID } from '../../../shared/ipc';
 import type { AppRouteEvent, FeatureSummaryView, RoutedRequest } from '../../../shared/ipc';
@@ -106,8 +112,11 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [activeFeatureId, setActiveFeatureId] = useState<string | null>(null);
-  // The selected feature's live action catalogue, or null while it is unknown.
-  const [activeActions, setActiveActions] = useState<readonly FeatureActionLike[] | null>(null);
+  // The selected feature's verbs as its visible owner presents them, or null
+  // while they are unknown.
+  const [activeCommands, setActiveCommands] = useState<readonly FeatureCommandView[] | null>(null);
+  // “Why unavailable?” opens at the Feature group, its first row highlighted.
+  const [openAtFeature, setOpenAtFeature] = useState(false);
   const [features, setFeatures] = useState<readonly FeatureSummaryView[]>([]);
   const [activeId, setActiveId] = useState<PaletteEntry['id'] | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -117,6 +126,7 @@ export function CommandPalette({
 
   const close = useCallback((options: { restoreFocus?: boolean } = {}) => {
     setOpen(false);
+    setOpenAtFeature(false);
     setQuery('');
     // A successful route to a feature hands focus to that destination; the
     // closing palette must not pull it back to the opener.
@@ -190,9 +200,19 @@ export function CommandPalette({
 
   useEffect(() => {
     if (routeRequest?.event.target === 'palette') {
+      setOpenAtFeature(routeRequest.event.paletteGroup === 'feature');
       openPalette();
     }
   }, [openPalette, routeRequest]);
+
+  useEffect(
+    () =>
+      registerFeaturePaletteOpener(() => {
+        setOpenAtFeature(true);
+        openPalette();
+      }),
+    [openPalette],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -207,29 +227,55 @@ export function CommandPalette({
     const mounted = activeFeatureCommandTarget();
     const seededId = selectedFeatureId ?? mounted?.featureId ?? null;
     setActiveFeatureId(seededId);
-    setActiveActions(mounted !== null && mounted.featureId === seededId ? mounted.actions : null);
-    window.agentico
-      .getSettings()
-      .then((settings) => {
-        // The selection is scoped to the connected server's identity key.
-        const scoped = settings.shell.featureByServer[connection.serverKey ?? DEFAULT_RUNTIME_ID];
-        const activeId = selectedFeatureId ?? scoped ?? null;
-        if (alive) setActiveFeatureId(activeId);
-        if (activeId === null) return null;
-        return window.agentico.getFeature(activeId);
-      })
-      .then((feature) => {
-        if (alive) setActiveActions(feature === null ? null : feature.actions);
-      })
-      .catch(() => {
-        if (alive) setActiveActions(null);
-      });
+    // The visible owner is authoritative: while it is mounted for the
+    // selection, its verbs follow every change it announces, and neither the
+    // saved selection nor a late independent read can replace them.
+    const ownerShown = (): boolean => {
+      const current = activeFeatureCommandTarget();
+      return current !== null && current.featureId === seededId;
+    };
+    const followOwner = (): void => {
+      const current = activeFeatureCommandTarget();
+      if (current !== null && current.featureId === seededId) {
+        setActiveCommands(current.commands);
+      }
+    };
+    setActiveCommands(ownerShown() ? (mounted?.commands ?? null) : null);
+    const unsubscribeOwner = subscribeFeatureCommandTarget(() => {
+      if (alive) followOwner();
+    });
+    if (seededId === null || !ownerShown()) {
+      window.agentico
+        .getSettings()
+        .then((settings) => {
+          // The selection is scoped to the connected server's identity key.
+          const scoped = settings.shell.featureByServer[connection.serverKey ?? DEFAULT_RUNTIME_ID];
+          const activeId = selectedFeatureId ?? scoped ?? null;
+          if (alive && !ownerShown()) setActiveFeatureId(activeId);
+          if (activeId === null) return null;
+          return window.agentico.getFeature(activeId);
+        })
+        .then((feature) => {
+          if (!alive || ownerShown()) return;
+          setActiveCommands(
+            feature === null
+              ? null
+              : featureCommandViews(feature.actions, featureCommandOwnerOf(feature), {
+                  hasSelection: true,
+                }),
+          );
+        })
+        .catch(() => {
+          if (alive && !ownerShown()) setActiveCommands(null);
+        });
+    }
     // Navigating to a feature by name needs the whole list, not just the
     // selection; the runtime owns it, so it is fetched per open.
     setFeatures([]);
     refreshFeatures();
     return () => {
       alive = false;
+      unsubscribeOwner();
       featureReadRef.current += 1;
     };
   }, [open, connection.serverKey, refreshFeatures]);
@@ -241,11 +287,21 @@ export function CommandPalette({
         setupIncomplete,
         history,
         activeFeatureId,
-        activeActions,
+        activeCommands,
+        openAtFeature,
         onRoute,
         close,
       }),
-    [activeFeatureId, activeActions, close, history, onRoute, ready, setupIncomplete],
+    [
+      activeFeatureId,
+      activeCommands,
+      close,
+      history,
+      onRoute,
+      openAtFeature,
+      ready,
+      setupIncomplete,
+    ],
   );
 
   const featureEntries = useMemo(
@@ -271,9 +327,14 @@ export function CommandPalette({
     setActiveId(null);
   }, [query, open]);
 
-  const selectable = useMemo(() => filtered.filter((entry) => entry.disabled !== true), [filtered]);
-  const activeEntry =
-    selectable.find((entry) => entry.id === activeId) ?? selectable[0] ?? undefined;
+  // Arrow keys walk every row, disabled ones included, so a disabled verb's
+  // reason is read where it stands; the default highlight is the first row
+  // that can run (or, opened at Feature, the first feature verb).
+  const selectable = filtered;
+  const defaultEntry = openAtFeature
+    ? (filtered.find((entry) => entry.group === 'feature') ?? filtered[0])
+    : (filtered.find((entry) => entry.disabled !== true) ?? filtered[0]);
+  const activeEntry = selectable.find((entry) => entry.id === activeId) ?? defaultEntry;
   const activeIndex = activeEntry === undefined ? 0 : selectable.indexOf(activeEntry);
   const setActiveIndex = (update: (current: number) => number): void => {
     const next = selectable[update(activeIndex)];
@@ -329,13 +390,26 @@ export function CommandPalette({
         <input
           ref={inputRef}
           className="command-palette__input"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="command-palette-list"
+          aria-autocomplete="list"
+          {...defined(
+            'aria-activedescendant',
+            activeEntry === undefined ? undefined : paletteOptionId(activeEntry.id),
+          )}
           aria-label="Search features and commands"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onInputKeyDown}
           placeholder="Search features and commands"
         />
-        <div className="command-palette__list" role="listbox" aria-label="Commands">
+        <div
+          id="command-palette-list"
+          className="command-palette__list"
+          role="listbox"
+          aria-label="Commands"
+        >
           {filtered.length === 0 ? (
             <p className="command-palette__empty">No features or commands match.</p>
           ) : (
@@ -351,6 +425,7 @@ export function CommandPalette({
                   return (
                     <button
                       key={entry.id}
+                      id={paletteOptionId(entry.id)}
                       ref={selected ? selectedRef : undefined}
                       type="button"
                       role="option"
@@ -359,7 +434,7 @@ export function CommandPalette({
                       disabled={entry.disabled === true || busy}
                       data-selected={selected}
                       onMouseEnter={() => {
-                        if (selectable.includes(entry)) setActiveId(entry.id);
+                        setActiveId(entry.id);
                       }}
                       onClick={() => void runEntry(entry)}
                     >
@@ -460,16 +535,18 @@ function buildEntries({
   ready,
   setupIncomplete,
   history,
-  activeActions,
+  activeCommands,
   activeFeatureId,
+  openAtFeature,
   onRoute,
   close,
 }: {
   ready: boolean;
   setupIncomplete: boolean;
   history: { back: boolean; forward: boolean; blocked: boolean };
-  activeActions: readonly FeatureActionLike[] | null;
+  activeCommands: readonly FeatureCommandView[] | null;
   activeFeatureId: string | null;
+  openAtFeature: boolean;
   onRoute(event: AppRouteEvent): void;
   close(): void;
 }): PaletteEntry[] {
@@ -482,10 +559,13 @@ function buildEntries({
   ).map((command) => globalEntry(command, { ready, activeFeatureId, history }, onRoute, close));
 
   const featureEntries = FEATURE_COMMANDS.map((command) =>
-    featureEntry(command, activeFeatureId, activeActions, close),
+    featureEntry(command, activeFeatureId, activeCommands, close),
   );
 
-  return [globalPaletteEntry(close), ...globalEntries, ...featureEntries];
+  // Opened to explain unavailable verbs, the Feature group comes first.
+  return openAtFeature
+    ? [...featureEntries, globalPaletteEntry(close), ...globalEntries]
+    : [globalPaletteEntry(close), ...globalEntries, ...featureEntries];
 }
 
 function globalPaletteEntry(close: () => void): PaletteEntry {
@@ -551,31 +631,41 @@ function globalEntry(
 }
 
 /**
- * A feature entry: enablement straight from the shared catalogue rule (so the
- * palette and the Feature menu can never disagree), dispatch straight through
- * the shared funnel (so Stop, Restart, and Delete get the cockpit's
- * confirmations rather than the raw action they used to fire).
+ * A feature entry: the visible owner's own label, eligibility, first reason
+ * and effect detail (so the palette, the page and the Feature menu can never
+ * disagree), dispatched straight through the shared funnel with the effect it
+ * showed, so Stop, Restart and Delete get the cockpit's confirmations and a
+ * verb whose effect changed meanwhile is refused.
  */
 function featureEntry(
   command: CommandDescriptor,
   activeFeatureId: string | null,
-  activeActions: readonly FeatureActionLike[] | null,
+  activeCommands: readonly FeatureCommandView[] | null,
   close: () => void,
 ): PaletteEntry {
   const id = command.id as FeatureCommandId;
-  const state = featureCommandState(id, activeActions, {
-    hasSelection: activeFeatureId !== null,
-  });
+  const view =
+    activeCommands?.find((entry) => entry.id === id) ??
+    featureCommandViews(null, {}, { hasSelection: activeFeatureId !== null }).find(
+      (entry) => entry.id === id,
+    )!;
   return {
     ...command,
-    disabled: !state.enabled,
-    ...defined('disabledReason', state.reason),
+    label: view.label,
+    ...defined('detail', view.enabled ? view.detail : undefined),
+    disabled: !view.enabled,
+    ...defined('disabledReason', view.reason),
     run: () => {
       if (activeFeatureId === null) return;
-      runFeatureCommand(id, { featureId: activeFeatureId });
+      runFeatureCommand(id, { featureId: activeFeatureId, effect: view.effect });
       close();
     },
   };
+}
+
+/** A stable DOM id for a palette row, for the search box's active descendant. */
+function paletteOptionId(id: PaletteEntry['id']): string {
+  return `command-palette-option-${id.replace(/[^\w-]/g, '-')}`;
 }
 
 function grouped(entries: PaletteEntry[]): Array<[PaletteGroup, PaletteEntry[]]> {

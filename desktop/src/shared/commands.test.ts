@@ -32,6 +32,8 @@ import {
   featureActionId,
   featureCommandEnablement,
   featureCommandState,
+  featureCommandViews,
+  FEATURE_COMMAND_GATE_REASONS,
   isFeatureCommandId,
   type CommandId,
 } from './commands';
@@ -50,12 +52,13 @@ describe('command catalogue parity', () => {
     }
   });
 
-  it('lists exactly the fifteen feature verbs in catalogue order', () => {
+  it('lists exactly the sixteen feature verbs in catalogue order', () => {
     expect(FEATURE_COMMAND_IDS).toEqual([
       'feature.start',
       'feature.pause-stop',
       'feature.resume',
       'feature.retry',
+      'feature.setup',
       'feature.restart',
       'feature.rewind',
       'feature.publish',
@@ -73,6 +76,7 @@ describe('command catalogue parity', () => {
       'Stop',
       'Resume',
       'Retry',
+      'Retry setup',
       'Restart',
       'Rewind',
       'Publish',
@@ -199,10 +203,51 @@ describe('featureCommandState', () => {
     }
   });
 
-  it('disables without a reason while a selected feature has no snapshot yet', () => {
+  it('says the feature is loading while a selected feature has no snapshot yet', () => {
     expect(featureCommandState('feature.start', null, { hasSelection: true })).toEqual({
       enabled: false,
+      reason: FEATURE_COMMAND_GATE_REASONS.loading,
     });
+  });
+
+  it('holds every live verb with a plain reason while stale, busy or sealed', () => {
+    for (const gate of ['stale', 'busy', 'sealed'] as const) {
+      expect(featureCommandState('feature.start', actions, { hasSelection: true, gate })).toEqual({
+        enabled: false,
+        reason: FEATURE_COMMAND_GATE_REASONS[gate],
+      });
+    }
+    // The local editor is only held by a missing snapshot or a sealed run.
+    expect(
+      featureCommandState('feature.configuration', actions, { hasSelection: true, gate: 'stale' }),
+    ).toEqual({ enabled: true });
+    expect(
+      featureCommandState('feature.configuration', actions, { hasSelection: true, gate: 'busy' }),
+    ).toEqual({ enabled: true });
+  });
+
+  it('gives the first catalogue reason in friendly copy', () => {
+    const reasons = [
+      {
+        id: 'start',
+        enabled: false,
+        disabledReasons: [
+          { code: 'worktree_state_unknown', message: 'worktree_state_unknown: raw' },
+          { code: 'second', message: 'never shown' },
+        ],
+      },
+      {
+        id: 'merge',
+        enabled: false,
+        disabledReasons: [{ code: 'status', message: 'feature must be CodeReady' }],
+      },
+    ];
+    expect(featureCommandState('feature.start', reasons, { hasSelection: true }).reason).toMatch(
+      /^Could not read the repository worktrees/,
+    );
+    expect(featureCommandState('feature.merge', reasons, { hasSelection: true }).reason).toBe(
+      'feature must be Code ready',
+    );
   });
 
   it('mirrors the action catalogue and carries its first disabled reason', () => {
@@ -226,6 +271,7 @@ describe('featureCommandState', () => {
     });
     expect(featureCommandState('feature.configuration', null, { hasSelection: true })).toEqual({
       enabled: false,
+      reason: FEATURE_COMMAND_GATE_REASONS.loading,
     });
   });
 
@@ -235,5 +281,78 @@ describe('featureCommandState', () => {
     expect(map['feature.start']).toBe(true);
     expect(map['feature.pause-stop']).toBe(false);
     expect(map['feature.configuration']).toBe(true);
+  });
+});
+
+describe('featureCommandViews', () => {
+  const actions = [
+    { id: 'pause-stop', enabled: true, disabledReasons: [] },
+    { id: 'retry', enabled: true, disabledReasons: [] },
+    { id: 'restart', enabled: true, disabledReasons: [] },
+    { id: 'setup', enabled: false, disabledReasons: [{ code: 'x', message: 'no setup work' }] },
+  ];
+  const view = (
+    owner: Parameters<typeof featureCommandViews>[1],
+    id: (typeof FEATURE_COMMAND_IDS)[number],
+  ) =>
+    featureCommandViews(actions, owner, { hasSelection: true }).find((entry) => entry.id === id)!;
+
+  it('lists every verb in menu order with the catalogue labels by default', () => {
+    const views = featureCommandViews(actions, {}, { hasSelection: true });
+    expect(views.map((entry) => entry.id)).toEqual(FEATURE_COMMAND_IDS);
+    expect(view({}, 'feature.pause-stop')).toMatchObject({
+      label: 'Stop',
+      effect: 'pause-stop:stop',
+    });
+    expect(view({}, 'feature.retry')).toMatchObject({ label: 'Retry', effect: 'retry:retry' });
+    expect(view({}, 'feature.setup')).toMatchObject({
+      label: 'Run setup',
+      enabled: false,
+      reason: 'no setup work',
+    });
+  });
+
+  it('names the effect a pending auto-resume gives Stop and Retry', () => {
+    expect(view({ autoResumePending: true }, 'feature.pause-stop')).toMatchObject({
+      label: 'Cancel auto-resume',
+      effect: 'pause-stop:cancel-auto-resume',
+      detail: 'The feature stays Interrupted until you resume it.',
+    });
+    expect(view({ autoResumePending: true }, 'feature.retry')).toMatchObject({
+      label: 'Retry',
+      effect: 'retry:now',
+      detail: 'Retries now instead of waiting for the scheduled resume.',
+    });
+  });
+
+  it('states the actual budget increase, planning iterations only during Plan', () => {
+    expect(view({ iterationBudgetExhausted: true }, 'feature.retry')).toMatchObject({
+      label: 'Retry with more iterations',
+      effect: 'retry:extend-budget',
+      detail: 'Adds 10 more iterations.',
+    });
+    expect(view({ iterationBudgetExhausted: true, planPhase: true }, 'feature.retry').detail).toBe(
+      'Adds 10 more iterations and 2 more planning iterations.',
+    );
+    expect(view({ iterationBudgetExhausted: true }, 'feature.restart')).toMatchObject({
+      label: 'Restart',
+      effect: 'restart:extend-budget',
+    });
+  });
+
+  it('calls a failed setup Retry setup', () => {
+    expect(view({ setupFailed: true }, 'feature.setup')).toMatchObject({
+      label: 'Retry setup',
+      effect: 'setup:retry',
+    });
+  });
+
+  it('keeps labels steady while a gate holds the verbs', () => {
+    const held = view({ autoResumePending: true, gate: 'busy' }, 'feature.pause-stop');
+    expect(held).toMatchObject({
+      label: 'Cancel auto-resume',
+      enabled: false,
+      reason: FEATURE_COMMAND_GATE_REASONS.busy,
+    });
   });
 });

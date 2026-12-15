@@ -211,7 +211,9 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     await expect(failureCard).toBeFocused({ timeout: 30_000 });
     await expect(handle.page.getByRole('dialog', { name: 'Live agent preview' })).toHaveCount(0);
     transcript.step('the click landed on the failure card without opening the Live preview');
-    const retryButton = failureCard.getByRole('button', { name: 'Retry' });
+    // A budget failure's Retry is named by its effect and states the increase.
+    const retryButton = failureCard.getByRole('button', { name: 'Retry with more iterations' });
+    await expect(failureCard.getByText(/^Adds 10 more iterations/)).toBeVisible();
     await expect(retryButton).toBeEnabled({ timeout: 30_000 });
     await retryButton.click();
     await expect

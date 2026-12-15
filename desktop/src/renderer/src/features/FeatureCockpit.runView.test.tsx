@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { FEATURE_COMMAND_GATE_REASONS } from '../../../shared/commands';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -211,7 +212,17 @@ describe('FeatureCockpit return to the right run', () => {
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument();
     expect(runFeatureCommand('feature.pause-stop', { featureId: FEATURE_A })).toBe('not-enabled');
     expect(again.onUiStateChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ featureId: FEATURE_A, actions: null }),
+      expect.objectContaining({ featureId: FEATURE_A }),
+    );
+    // Every live verb is held with the sealed-run reason; nothing is enabled.
+    const sealedCommands = again.onUiStateChange.mock.lastCall![0].commands as {
+      id: string;
+      enabled: boolean;
+      reason?: string;
+    }[];
+    expect(sealedCommands.every((command) => !command.enabled)).toBe(true);
+    expect(sealedCommands.find((command) => command.id === 'feature.start')?.reason).toBe(
+      FEATURE_COMMAND_GATE_REASONS.sealed,
     );
 
     await user.click(screen.getByRole('button', { name: 'Return to current' }));

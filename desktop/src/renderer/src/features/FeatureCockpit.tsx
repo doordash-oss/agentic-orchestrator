@@ -22,10 +22,13 @@ limitations under the License.
  * files are read here.
  */
 import { attentionOccurrenceKey } from './attention/attentionModel';
+import { FeatureIdentityLine } from './FeatureIdentityLine';
+import { StageTabs, stageTabIds, type StageSurfaceId, type StageTab } from './StageTabs';
 import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -117,6 +120,8 @@ import {
   displayPhaseLabel,
   displayStatusLabel,
   featureBranch,
+  featureIdentity,
+  type FeatureIdentity,
   isReadyToStart,
   isRunAtRest,
   showsRun,
@@ -125,9 +130,21 @@ import {
   createFeatureRefreshScheduler,
   type FeatureRefreshScheduler,
 } from './featureRefreshScheduler';
-import { registerFeatureCommandExecutor } from './featureCommands';
+import {
+  featureCommandOwnerOf,
+  notifyFeatureCommandsChanged,
+  openFeatureCommandReasons,
+  registerFeatureCommandExecutor,
+} from './featureCommands';
 import type { CreationFollowUpState } from './creationSubmission';
-import type { FeatureCommandId } from '../../../shared/commands';
+import {
+  ITERATION_BUDGET_EXTENSION,
+  featureCommandViews,
+  iterationBudgetExtensionCopy,
+  type FeatureCommandGate,
+  type FeatureCommandId,
+  type FeatureCommandView,
+} from '../../../shared/commands';
 import { defined } from '../../../shared/defined';
 import {
   resolveRunRestore,
@@ -194,13 +211,13 @@ interface FeatureCockpitProps {
    */
   onUiStateChange?(state: {
     featureId: string;
-    actions: readonly FeatureActionView[] | null;
+    commands: readonly FeatureCommandView[] | null;
     inspectorOpen: boolean;
   }): void;
 }
 
-const MAX_ITERATIONS_RESTART_DELTA = 10;
-const MAX_PLAN_ITERATIONS_RESTART_DELTA = 2;
+const MAX_ITERATIONS_RESTART_DELTA = ITERATION_BUDGET_EXTENSION.iterations;
+const MAX_PLAN_ITERATIONS_RESTART_DELTA = ITERATION_BUDGET_EXTENSION.planIterations;
 
 function isArchiveRunSelected(runNumber: number | null | undefined): boolean {
   return runNumber !== undefined && runNumber !== null && runNumber > 0;
@@ -295,6 +312,8 @@ interface CockpitMenuAction {
   onClick(): void;
   enabled: boolean;
   reasons?: string[];
+  /** The consequence of an enabled entry, e.g. that it replaces a schedule. */
+  detail?: string;
   variant?: 'default' | 'danger';
 }
 
@@ -318,6 +337,9 @@ function CockpitActionBar({
   onOpenInspector,
   inspectorOpen,
   onToggleInspector,
+  heldReason,
+  onExplainUnavailable,
+  identity,
 }: {
   status: FeatureSnapshot['status'];
   /** Replaces the raw status label (e.g. an owned-error chip while one is present). */
@@ -340,6 +362,12 @@ function CockpitActionBar({
   inspectorOpen: boolean;
   /** Wide-only: flips the trailing split-view pane open/close. */
   onToggleInspector(): void;
+  /** Why every live verb is held right now (stale data, a running command). */
+  heldReason?: string;
+  /** “Why unavailable?”: the palette at the feature commands and their reasons. */
+  onExplainUnavailable?: () => void;
+  /** Repository, its own branch and the rest, leading the row. */
+  identity?: FeatureIdentity;
 }) {
   const menuRef = useRef<HTMLDetailsElement>(null);
   const closeMenu = () => {
@@ -397,6 +425,22 @@ function CockpitActionBar({
         {extraControls}
       </div>
     ) : null;
+  const held =
+    heldReason !== undefined || onExplainUnavailable !== undefined ? (
+      <div className="cockpit__status-held">
+        {heldReason !== undefined ? <p className="cockpit__held-reason">{heldReason}</p> : null}
+        {onExplainUnavailable !== undefined ? (
+          <button
+            type="button"
+            className="cockpit__why-unavailable"
+            aria-haspopup="dialog"
+            onClick={onExplainUnavailable}
+          >
+            Why unavailable?
+          </button>
+        ) : null}
+      </div>
+    ) : null;
 
   const overflow =
     menuActions.length > 0 ? (
@@ -431,6 +475,9 @@ function CockpitActionBar({
               >
                 {action.label}
               </button>
+              {action.enabled && action.detail !== undefined ? (
+                <p className="cockpit__overflow-detail">{action.detail}</p>
+              ) : null}
               {!action.enabled && action.reasons !== undefined && action.reasons.length > 0 ? (
                 <ul className="cockpit__overflow-reasons">
                   {action.reasons.map((reason) => (
@@ -488,8 +535,10 @@ function CockpitActionBar({
 
   return (
     <div className="cockpit__status-row" role="group" aria-label="Feature actions">
+      {identity !== undefined ? <FeatureIdentityLine identity={identity} /> : null}
       {statusChip}
       {commands}
+      {held}
       <div className="cockpit__status-view">
         {overflow}
         {inspectorToggle}
@@ -797,8 +846,8 @@ function RestartConfirmDialog({
         </p>
         {extendsIterationBudget ? (
           <p className="impact-dialog__note">
-            A maximum-iteration restart applies the established extra iteration budget increments
-            for this phase.
+            The phase restarts with a larger budget.{' '}
+            {iterationBudgetExtensionCopy(snapshot.currentPhase === 'Plan')}
           </p>
         ) : (
           <p className="impact-dialog__note">
@@ -966,6 +1015,7 @@ export function FeatureCockpit({
   onUiStateChange,
 }: FeatureCockpitProps) {
   const [state, setState] = useState<CockpitState>({ phase: 'loading' });
+  const stageIdPrefix = `cockpit-stage-${useId().replace(/:/g, '')}`;
   const [liveExpandHost, setLiveExpandHost] = useState<HTMLDivElement | null>(null);
   // The Live surface has no frame of its own, so its view toggle and refresh
   // ride the stage bar alongside the expand control.
@@ -1114,35 +1164,60 @@ export function FeatureCockpit({
    * hooks) and read at invocation time so a stale command can never dispatch.
    */
   const commandTargetRef = useRef<{
-    actions: readonly FeatureActionView[] | null;
+    commands: readonly FeatureCommandView[] | null;
+    /** A confirmation, launcher or editor this cockpit owns is open. */
+    modalOpen: boolean;
     run(id: FeatureCommandId): void;
-  }>({ actions: null, run: () => {} });
+  }>({ commands: null, modalOpen: false, run: () => {} });
 
   useEffect(
     () =>
       registerFeatureCommandExecutor({
         featureId,
-        actions: () => commandTargetRef.current.actions,
+        commands: () => commandTargetRef.current.commands,
+        busy: () =>
+          actionInFlightRef.current ||
+          followUpPendingRef.current ||
+          commandTargetRef.current.modalOpen,
         run: (id) => commandTargetRef.current.run(id),
         toggleInspector: () => setInspectorOpen((current) => !current),
       }),
     [featureId],
   );
 
-  // A sealed run is read-only everywhere: the menu and palette see no live
-  // actions while one is shown.
+  // The visible owner's verbs, shared verbatim with the palette and the
+  // native Feature menu. A sealed run is read-only everywhere, and a stale
+  // read or a running command holds every live verb with its reason.
   const showingSealedRun = isArchiveRunSelected(selectedRunNumber);
+  const commandGate: FeatureCommandGate | undefined = showingSealedRun
+    ? 'sealed'
+    : busy || rebaseLaunchBusy
+      ? 'busy'
+      : stale
+        ? 'stale'
+        : undefined;
+  const commandViews = useMemo(() => {
+    if (state.phase !== 'loaded') return null;
+    const snapshot = state.snapshot;
+    return featureCommandViews(
+      snapshot.actions,
+      { ...featureCommandOwnerOf(snapshot), ...defined('gate', commandGate) },
+      { hasSelection: true },
+    );
+  }, [commandGate, state]);
+  const commandViewsKey = commandViews === null ? '' : JSON.stringify(commandViews);
   useEffect(() => {
-    onUiStateChangeRef.current?.({
-      featureId,
-      actions: state.phase === 'loaded' && !showingSealedRun ? state.snapshot.actions : null,
-      inspectorOpen,
-    });
-  }, [featureId, inspectorOpen, showingSealedRun, state]);
+    onUiStateChangeRef.current?.({ featureId, commands: commandViews, inspectorOpen });
+    notifyFeatureCommandsChanged();
+    // The key captures every field the views carry, so an identical refresh
+    // neither re-renders the shell nor re-reads the palette.
+  }, [featureId, inspectorOpen, commandViewsKey]);
 
   // A review row lands on the review; an expired checkpoint is explained
   // rather than opening whatever review is there now.
   const [reviewJumpNotice, setReviewJumpNotice] = useState<string | null>(null);
+  // The jump whose forced Live view the reader has since left by choice.
+  const [releasedJumpId, setReleasedJumpId] = useState<number | null>(null);
   useEffect(() => {
     if (attentionPreviewRequest === null || attentionPreviewRequest.attentionId !== undefined) {
       return;
@@ -1604,6 +1679,8 @@ export function FeatureCockpit({
       ? {
           featureId,
           action: 'restart',
+          // The server grows the planning budget only during Plan, which is
+          // what the dialog states.
           body: {
             max_iterations_delta: MAX_ITERATIONS_RESTART_DELTA,
             max_plan_iterations_delta: MAX_PLAN_ITERATIONS_RESTART_DELTA,
@@ -1748,7 +1825,7 @@ export function FeatureCockpit({
   if (state.phase !== 'loaded') {
     // No authoritative catalogue, no funnel target: every feature command
     // resolves to a no-op until the snapshot lands.
-    commandTargetRef.current = { actions: null, run: () => {} };
+    commandTargetRef.current = { commands: null, modalOpen: false, run: () => {} };
   }
 
   // The funnel's completion-modal opener lives above the early returns so
@@ -1950,16 +2027,38 @@ export function FeatureCockpit({
   const documentAvailable = hasPendingReview && !isArchiveMode;
   const liveAvailable = showsRun(snapshot) && !isArchiveMode;
   const filesAvailable = liveAvailable;
-  const stageSurfaces: {
-    id: 'live' | 'changes' | 'document' | 'files';
-    label: string;
-    available: boolean;
-  }[] = [
-    { id: 'live', label: 'Live', available: liveAvailable },
-    { id: 'changes', label: 'Changes', available: completionEnabled && !isArchiveMode },
-    { id: 'document', label: 'Review doc', available: documentAvailable },
-    { id: 'files', label: 'Files', available: filesAvailable },
+  const sealedReason = 'A sealed run is read-only. Return to current to open live work.';
+  const stageSurfaces: StageTab[] = [
+    {
+      id: 'live',
+      label: 'Live',
+      available: liveAvailable,
+      reason: isArchiveMode ? sealedReason : 'Live opens once the run starts.',
+    },
+    {
+      id: 'changes',
+      label: 'Changes',
+      available: completionEnabled && !isArchiveMode,
+      reason: isArchiveMode ? sealedReason : 'Changes open once the run has work ready to deliver.',
+    },
+    {
+      id: 'document',
+      label: 'Review doc',
+      available: documentAvailable,
+      reason: isArchiveMode ? sealedReason : 'No review is waiting for you.',
+    },
+    {
+      id: 'files',
+      label: 'Files',
+      available: filesAvailable,
+      reason: isArchiveMode ? sealedReason : 'Files open once the run starts.',
+    },
   ];
+  const surfacePanel = (id: StageSurfaceId) => ({
+    role: 'tabpanel' as const,
+    id: stageTabIds(stageIdPrefix, id).panel,
+    'aria-labelledby': stageTabIds(stageIdPrefix, id).tab,
+  });
   const availableSurfaceIds = stageSurfaces
     .filter((surface) => surface.available)
     .map((surface) => surface.id);
@@ -1968,8 +2067,12 @@ export function FeatureCockpit({
   const errorJump =
     attentionPreviewRequest?.attentionKind === 'error' ||
     (attentionPreviewRequest?.attentionKind === undefined && routedErrorItem !== undefined);
+  // A jump opens Live once; a deliberate tab choice afterwards wins.
   const forcedLive =
-    attentionPreviewRequest?.attentionId !== undefined && !errorJump && liveAvailable;
+    attentionPreviewRequest?.attentionId !== undefined &&
+    attentionPreviewRequest.requestId !== releasedJumpId &&
+    !errorJump &&
+    liveAvailable;
   const resolvedSurface: 'live' | 'changes' | 'document' | 'files' | null = forcedLive
     ? 'live'
     : ready
@@ -2010,25 +2113,21 @@ export function FeatureCockpit({
   const stageBarRow =
     !ready || isArchiveMode ? (
       <div className="cockpit__stage-bar">
-        <div className="cockpit__segmented" role="tablist" aria-label="Stage view">
-          {stageSurfaces.map((surface) => (
-            <button
-              key={surface.id}
-              type="button"
-              role="tab"
-              aria-selected={resolvedSurface === surface.id}
-              disabled={!surface.available}
-              className="cockpit__segment"
-              data-active={resolvedSurface === surface.id}
-              onClick={() => setActiveSurface(surface.id)}
-            >
-              {surface.label}
-              {surface.id === 'live' && resolvedSurface !== 'live' && stopAction !== undefined ? (
-                <span className="cockpit__segment-dot" aria-label="Live activity in progress" />
-              ) : null}
-            </button>
-          ))}
-        </div>
+        <StageTabs
+          tabs={stageSurfaces}
+          selected={resolvedSurface}
+          idPrefix={stageIdPrefix}
+          onSelect={(id) => {
+            setActiveSurface(id);
+            if (attentionPreviewRequest !== null)
+              setReleasedJumpId(attentionPreviewRequest.requestId);
+          }}
+          decoration={(id) =>
+            id === 'live' && resolvedSurface !== 'live' && stopAction !== undefined ? (
+              <span className="cockpit__segment-dot" aria-label="Live activity in progress" />
+            ) : null
+          }
+        />
         {runSwitcher !== null || showsLiveExpand ? (
           <div className="cockpit__stage-bar-trailing">
             {runSwitcher}
@@ -2043,16 +2142,34 @@ export function FeatureCockpit({
       </div>
     ) : null;
 
-  const reasonsOf = (action: ReturnType<typeof actionById>): string[] =>
-    action?.disabledReasons.map((reason) => displayFeatureMessage(disabledReasonCopy(reason))) ??
-    [];
+  // Every disabled verb shows its first reason — the same one the palette,
+  // the Feature menu and the canonical card give.
+  const reasonsOf = (action: ReturnType<typeof actionById>): string[] => {
+    const first = action?.disabledReasons[0];
+    return first === undefined ? [] : [displayFeatureMessage(disabledReasonCopy(first))];
+  };
+  const commandView = (id: FeatureCommandId): FeatureCommandView | undefined =>
+    commandViews?.find((view) => view.id === id);
+  const restartLabel = commandView('feature.restart')?.label ?? 'Restart';
+  const retryLabel = commandView('feature.retry')?.label ?? 'Retry';
+  const commandHeld = commandGate !== undefined && commandGate !== 'sealed';
+  const heldReason = commandHeld ? commandView('feature.start')?.reason : undefined;
 
   // The durable failure surface resolves the error's referenced action
   // against the feature's action catalog: the card's own primary button and
   // its disabled-reason text come from the server's enabled state.
   const resolveFailureAction = (actionId: string): ErrorSurfaceAction | undefined => {
-    const label = actionId === 'setup' ? 'Retry setup' : actionId === 'retry' ? 'Retry' : 'Restart';
-    return catalogErrorAction(snapshot, actionId, label);
+    const label =
+      actionId === 'setup' ? 'Retry setup' : actionId === 'retry' ? retryLabel : restartLabel;
+    const action = catalogErrorAction(snapshot, actionId, label);
+    // A budget extension states its actual increase beside the error.
+    const detail =
+      restartExtendsIterationBudget && (actionId === 'retry' || actionId === 'restart')
+        ? commandView(actionId === 'retry' ? 'feature.retry' : 'feature.restart')?.detail
+        : undefined;
+    return action === undefined || detail === undefined || !action.enabled
+      ? action
+      : { ...action, detail };
   };
 
   const handleFailureAction = (actionId: string): void => {
@@ -2089,7 +2206,7 @@ export function FeatureCockpit({
       variant: 'setup',
       onClick: retrySetup,
       busy,
-      disabled: busy,
+      disabled: busy || commandHeld,
     });
   }
   if (startAction?.enabled === true) {
@@ -2100,7 +2217,7 @@ export function FeatureCockpit({
       variant: 'primary',
       onClick: start,
       busy,
-      disabled: busy,
+      disabled: busy || commandHeld,
     });
   }
   if (stopAction?.enabled === true && !autoResumePending) {
@@ -2109,7 +2226,7 @@ export function FeatureCockpit({
       label: 'Stop',
       variant: 'stop',
       onClick: () => void openStopDialog(),
-      disabled: busy,
+      disabled: busy || commandHeld,
       buttonRef: stopButtonRef,
     });
   }
@@ -2121,21 +2238,32 @@ export function FeatureCockpit({
       variant: 'resume',
       onClick: resume,
       busy,
-      disabled: busy,
+      disabled: busy || commandHeld,
     });
   }
-  if (retryAction?.enabled === true) {
+  // While an auto-resume is scheduled, a manual Retry is the secondary
+  // choice: it lives in Actions and says it replaces the schedule.
+  if (retryAction?.enabled === true && !autoResumePending) {
     primaryActions.push({
       key: 'retry',
-      label: 'Retry',
+      label: retryLabel,
       busyLabel: 'Retrying',
       variant: 'resume',
       onClick: retry,
       busy,
-      disabled: busy,
+      disabled: busy || commandHeld,
     });
   }
   const menuActions: CockpitMenuAction[] = [];
+  if (retryAction?.enabled === true && autoResumePending) {
+    menuActions.push({
+      key: 'retry',
+      label: retryLabel,
+      enabled: !busy && !commandHeld,
+      ...defined('detail', commandView('feature.retry')?.detail),
+      onClick: retry,
+    });
+  }
   if (startAction !== undefined && !startAction.enabled) {
     menuActions.push({
       key: 'start',
@@ -2164,7 +2292,7 @@ export function FeatureCockpit({
     });
   }
   if (restartAction?.enabled === true) {
-    menuActions.push({ key: 'restart', label: 'Restart', enabled: true, onClick: restart });
+    menuActions.push({ key: 'restart', label: restartLabel, enabled: true, onClick: restart });
   }
   menuActions.push({
     key: 'edit-config',
@@ -2262,6 +2390,7 @@ export function FeatureCockpit({
       autoResumePending ? void cancelAutoResume() : void openStopDialog(),
     'feature.resume': resume,
     'feature.retry': retry,
+    'feature.setup': retrySetup,
     'feature.restart': restart,
     'feature.rewind': () => {
       setRewindSourceRunNumber(snapshot.activeRun);
@@ -2278,7 +2407,15 @@ export function FeatureCockpit({
     'feature.delete': () => setDeleteDialog(true),
   };
   commandTargetRef.current = {
-    actions: isArchiveMode ? null : snapshot.actions,
+    commands: commandViews,
+    modalOpen:
+      stopDialog ||
+      restartDialog ||
+      deleteDialog ||
+      rewindDialog ||
+      configOpen ||
+      completionModal !== null ||
+      launcherModal !== null,
     run: (id) => featureCommandFlows[id](),
   };
   const renderCompletionControls = (
@@ -2858,6 +2995,11 @@ export function FeatureCockpit({
             onOpenInspector={() => setInspectorOpen(true)}
             inspectorOpen={inspectorOpen}
             onToggleInspector={toggleInspector}
+            {...defined('heldReason', heldReason)}
+            identity={featureIdentity(snapshot)}
+            {...((primaryActions.length === 0 && completionControls === null) || commandHeld
+              ? { onExplainUnavailable: () => void openFeatureCommandReasons() }
+              : {})}
           />
 
           <PhaseRail
@@ -2910,7 +3052,10 @@ export function FeatureCockpit({
                 {!hasPendingReview ? <ReviewClosedMarker featureId={featureId} /> : null}
 
                 {resolvedSurface === 'document' ? (
-                  <div className="cockpit__surface cockpit__surface--document">
+                  <div
+                    className="cockpit__surface cockpit__surface--document"
+                    {...surfacePanel('document')}
+                  >
                     <ReviewSurface
                       featureId={featureId}
                       onResolved={() => refreshFeature({ silent: true })}
@@ -2922,6 +3067,7 @@ export function FeatureCockpit({
                   <div
                     className="cockpit__surface cockpit__surface--live"
                     data-scroll-region="surface"
+                    {...surfacePanel('live')}
                   >
                     <CurrentRunInspection
                       featureId={featureId}
@@ -2997,7 +3143,10 @@ export function FeatureCockpit({
                 ) : null}
 
                 {resolvedSurface === 'changes' ? (
-                  <div className="cockpit__surface cockpit__surface--live">
+                  <div
+                    className="cockpit__surface cockpit__surface--live"
+                    {...surfacePanel('changes')}
+                  >
                     <ChangesSurface
                       featureId={featureId}
                       preflight={completion.preflight}
@@ -3024,6 +3173,7 @@ export function FeatureCockpit({
                   <div
                     className="cockpit__surface cockpit__surface--live"
                     data-scroll-region="surface"
+                    {...surfacePanel('files')}
                   >
                     <CurrentRunInspection
                       featureId={featureId}

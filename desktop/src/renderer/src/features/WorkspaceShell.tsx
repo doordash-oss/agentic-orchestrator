@@ -60,7 +60,6 @@ import {
 } from 'react';
 import type {
   AttentionItem,
-  FeatureActionView,
   FeatureSnapshot,
   FeatureSummaryView,
   MainWindowUiState,
@@ -79,7 +78,11 @@ import {
   type ShellPatch,
 } from '../../../shared/ipc';
 import type { CanonicalError } from '../../../shared/api/parse';
-import { featureCommandEnablement, isFeatureCommandId } from '../../../shared/commands';
+import {
+  featureCommandEnablement,
+  isFeatureCommandId,
+  type FeatureCommandView,
+} from '../../../shared/commands';
 import { runFeatureCommand, toggleActiveInspector } from './featureCommands';
 import { parseIpcError } from '../wizard/ipcError';
 import { ErrorSurface } from '../components/ErrorSurface';
@@ -473,7 +476,7 @@ export function WorkspaceShell({
   const [cockpitUi, setCockpitUi] = useState<{
     serverKey: string;
     featureId: string;
-    actions: readonly FeatureActionView[] | null;
+    commands: readonly FeatureCommandView[] | null;
     inspectorOpen: boolean;
   } | null>(null);
   const pushedUiStateRef = useRef<MainWindowUiState | null>(null);
@@ -1253,9 +1256,10 @@ export function WorkspaceShell({
       setupIncomplete,
       canGoBack: !modalOpen && navigation.backTarget(scopeKey) !== null,
       canGoForward: !modalOpen && navigation.forwardTarget(scopeKey) !== null,
-      featureCommands: featureCommandEnablement(cockpitMatches ? cockpitUi.actions : null, {
-        hasSelection: liveSelectedFeatureId !== null,
-      }),
+      ...menuFeatureCommands(
+        cockpitMatches ? cockpitUi.commands : null,
+        liveSelectedFeatureId !== null,
+      ),
     };
   }, [
     cockpitUi,
@@ -1306,6 +1310,7 @@ export function WorkspaceShell({
       const { draft, errorReference } = routeRequest.event;
       setSupervisorCompose({
         id: routeRequest.id,
+        serverKey: scopeKey,
         ...defined('draft', draft),
         ...defined('errorReference', errorReference),
       });
@@ -1341,10 +1346,17 @@ export function WorkspaceShell({
       // The route carries only the command's identity; the funnel resolves the
       // target from the live selection and re-checks its live enablement, so a
       // click that raced a selection change is a no-op.
-      const command = routeRequest.event.command;
+      const { command, effect } = routeRequest.event;
       const featureId = liveSelectedFeatureIdRef.current;
-      if (command !== undefined && isFeatureCommandId(command) && featureId !== null) {
-        runFeatureCommand(command, { featureId });
+      const shownFeatureId = routeRequest.event.featureId ?? featureId;
+      // A click the menu built for another feature never runs on this one.
+      if (
+        command !== undefined &&
+        isFeatureCommandId(command) &&
+        featureId !== null &&
+        shownFeatureId === featureId
+      ) {
+        runFeatureCommand(command, { featureId, ...defined('effect', effect) });
       }
     }
   }, [
@@ -1967,4 +1979,24 @@ function modalOpenBesidesDrawer(): boolean {
   return Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).some(
     (element) => element.id !== DRAWER_ID,
   );
+}
+
+/**
+ * The native Feature menu's half of the summary: enablement, labels and
+ * effects straight from the visible owner's verbs, or the catalogue's dimmed
+ * defaults when no owner is mounted for the selection.
+ */
+function menuFeatureCommands(
+  commands: readonly FeatureCommandView[] | null,
+  hasSelection: boolean,
+): Pick<MainWindowUiState, 'featureCommands' | 'featureCommandDetails'> {
+  if (commands === null) {
+    return { featureCommands: featureCommandEnablement(null, { hasSelection }) };
+  }
+  return {
+    featureCommands: Object.fromEntries(commands.map((command) => [command.id, command.enabled])),
+    featureCommandDetails: Object.fromEntries(
+      commands.map((command) => [command.id, { label: command.label, effect: command.effect }]),
+    ),
+  };
 }

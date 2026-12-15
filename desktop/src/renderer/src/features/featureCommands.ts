@@ -28,17 +28,39 @@ limitations under the License.
  * one cockpit is mounted at a time (the shell renders one content pane), so a
  * module-level registration is the whole registry.
  */
-import {
-  featureCommandState,
-  type FeatureActionLike,
-  type FeatureCommandId,
+import type {
+  FeatureCommandId,
+  FeatureCommandOwner,
+  FeatureCommandView,
 } from '../../../shared/commands';
+import type { FeatureSnapshot } from '../../../shared/ipc';
+
+/** The effect-shaping facts a feature snapshot reports about its verbs. */
+export function featureCommandOwnerOf(
+  snapshot: Pick<FeatureSnapshot, 'autoResume' | 'failure' | 'currentPhase' | 'setup'>,
+): FeatureCommandOwner {
+  return {
+    autoResumePending: snapshot.autoResume !== undefined,
+    iterationBudgetExhausted: snapshot.failure?.code === 'iteration_budget_exhausted',
+    planPhase: snapshot.currentPhase === 'Plan',
+    setupFailed: snapshot.setup?.status === 'failed',
+  };
+}
 
 interface FeatureCommandExecutor {
   /** The feature this executor acts on; a mismatched target is a no-op. */
   featureId: string;
-  /** Read at invocation time, never captured — staleness is the whole risk. */
-  actions(): readonly FeatureActionLike[] | null;
+  /**
+   * The visible owner's verbs — label, effect, eligibility and first reason —
+   * read at invocation time, never captured: staleness is the whole risk.
+   * Null until the owner's snapshot has loaded.
+   */
+  commands(): readonly FeatureCommandView[] | null;
+  /**
+   * True while a command is dispatching, a confirmation is open or the owner
+   * is otherwise not ready for another one: a second invocation is refused.
+   */
+  busy(): boolean;
   /** Runs the cockpit's own flow for the command. */
   run(id: FeatureCommandId): void;
   /** Flips the cockpit's inspector (wide split-view pane or narrow drawer). */
@@ -46,54 +68,102 @@ interface FeatureCommandExecutor {
 }
 
 let executor: FeatureCommandExecutor | null = null;
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const listener of [...listeners]) listener();
+}
 
 /** Registers the mounted cockpit; the returned function unregisters it. */
 export function registerFeatureCommandExecutor(next: FeatureCommandExecutor): () => void {
   executor = next;
+  notify();
   return () => {
     if (executor === next) {
       executor = null;
+      notify();
     }
   };
 }
 
-type FeatureCommandOutcome = 'executed' | 'no-target' | 'not-enabled';
+/**
+ * The mounted cockpit announces that its verbs changed (a refresh, a gate, a
+ * new label), so an open palette re-reads them from the visible owner.
+ */
+export function notifyFeatureCommandsChanged(): void {
+  notify();
+}
+
+/** Subscribes to registration and verb changes; returns the unsubscribe. */
+export function subscribeFeatureCommandTarget(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+type FeatureCommandOutcome = 'executed' | 'no-target' | 'not-enabled' | 'changed' | 'busy';
 
 /**
  * Runs `id` against the live registration. `featureId`, when supplied, must
  * match it — that is how a menu click that raced a selection change resolves
- * to a no-op instead of acting on the feature the user just left.
+ * to a no-op instead of acting on the feature the user just left. `effect`,
+ * when supplied, is the effect the invoking surface displayed: a verb whose
+ * effect changed since (Stop became Cancel auto-resume, Restart began
+ * extending the budget) is refused rather than silently retargeted.
  */
 export function runFeatureCommand(
   id: FeatureCommandId,
-  options: { featureId?: string } = {},
+  options: { featureId?: string; effect?: string } = {},
 ): FeatureCommandOutcome {
   const target = executor;
   if (target === null) return 'no-target';
   if (options.featureId !== undefined && options.featureId !== target.featureId) {
     return 'no-target';
   }
-  const state = featureCommandState(id, target.actions(), { hasSelection: true });
-  if (!state.enabled) return 'not-enabled';
+  const command = target.commands()?.find((entry) => entry.id === id);
+  if (command === undefined) return 'not-enabled';
+  if (options.effect !== undefined && options.effect !== command.effect) return 'changed';
+  if (!command.enabled) return 'not-enabled';
+  if (target.busy()) return 'busy';
   target.run(id);
   return 'executed';
 }
 
 /**
- * The mounted cockpit's feature and its catalogue as of right now, or null when
+ * The mounted cockpit's feature and its verbs as of right now, or null when
  * none is mounted. The palette reads this when it opens so its Feature group is
  * right on the first frame, rather than a round trip later.
  */
 export function activeFeatureCommandTarget(): {
   featureId: string;
-  actions: readonly FeatureActionLike[] | null;
+  commands: readonly FeatureCommandView[] | null;
 } | null {
-  return executor === null ? null : { featureId: executor.featureId, actions: executor.actions() };
+  return executor === null
+    ? null
+    : { featureId: executor.featureId, commands: executor.commands() };
 }
 
 /** Flips the mounted cockpit's inspector; a no-op when none is mounted. */
 export function toggleActiveInspector(): boolean {
   if (executor === null) return false;
   executor.toggleInspector();
+  return true;
+}
+
+let paletteOpener: ((scope: 'feature') => void) | null = null;
+
+/** The mounted palette registers how to open itself at a group. */
+export function registerFeaturePaletteOpener(open: (scope: 'feature') => void): () => void {
+  paletteOpener = open;
+  return () => {
+    if (paletteOpener === open) paletteOpener = null;
+  };
+}
+
+/** “Why unavailable?”: opens the palette at the feature commands and their reasons. */
+export function openFeatureCommandReasons(): boolean {
+  if (paletteOpener === null) return false;
+  paletteOpener('feature');
   return true;
 }

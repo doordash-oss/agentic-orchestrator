@@ -317,7 +317,7 @@ export function StopSheet({
       }
     >
       {phase.kind === 'refused' ? (
-        <p className="operation-sheet__notice" role="alert">
+        <p className="operation-sheet__notice" role="status">
           {phase.reason}
         </p>
       ) : null}

@@ -285,7 +285,7 @@ export function RestartSheet({
       }
     >
       {phase.kind === 'refused' ? (
-        <p className="operation-sheet__notice" role="alert">
+        <p className="operation-sheet__notice" role="status">
           {phase.reason}
         </p>
       ) : null}
@@ -341,7 +341,7 @@ export function RestartSheet({
         onRetry={() => void edits.secure()}
       />
       {phase.kind === 'edits-unsaved' ? (
-        <p className="operation-sheet__notice" role="alert">
+        <p className="operation-sheet__notice" role="status">
           Restart was not sent because an unsent review edit could not be saved locally.
         </p>
       ) : null}

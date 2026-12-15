@@ -89,7 +89,7 @@ export function UnsentReviewEditsGroup({
     >
       <p className="operation-ledger__empty">{RECOVERY_COPY[operation]}</p>
       {state.failure !== null ? (
-        <p className="operation-sheet__notice" role="alert">
+        <p className="operation-sheet__notice" role="status">
           {state.failure.title}. The latest text is only in memory.{' '}
           <button type="button" className="operation-sheet__button" onClick={onRetry}>
             Retry saving edits

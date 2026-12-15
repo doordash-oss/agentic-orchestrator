@@ -471,7 +471,7 @@ export function RewindJourney(props: RewindJourneyProps) {
   ];
   const noticeNode =
     notice !== null ? (
-      <p className="operation-sheet__notice" role="alert">
+      <p className="operation-sheet__notice" role="status">
         {notice}
       </p>
     ) : null;
@@ -493,7 +493,7 @@ export function RewindJourney(props: RewindJourneyProps) {
     }));
   } else if (step.kind === 'ended') {
     body = (
-      <p className="operation-sheet__notice" role="alert">
+      <p className="operation-sheet__notice" role="status">
         {step.message}
       </p>
     );

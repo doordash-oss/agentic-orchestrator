@@ -29,6 +29,15 @@ import { ReviewEditStore } from '../reviewDraft/reviewEditStore';
 import { ContinueDeletionAction, DeleteSheet, resetDeleteSheetForTests } from './DeleteSheet';
 import { resetOperationLedgerForTests, unresolvedChecks } from './operationLedger';
 
+/** The sheet's state notice (a polite status; alerts belong to ErrorSurface). */
+async function findNotice(): Promise<HTMLElement> {
+  return waitFor(() => {
+    const notice = document.querySelector<HTMLElement>('.operation-sheet__notice');
+    expect(notice).not.toBeNull();
+    return notice!;
+  });
+}
+
 const SERVER = 'server-a';
 const ID = 'abcd1234ef567890';
 const deletable = [{ id: 'delete', enabled: true, disabledReasons: [] }];
@@ -258,7 +267,7 @@ describe('DeleteSheet', () => {
       ],
     });
     renderSheet(snapshot);
-    const alert = await screen.findByRole('alert');
+    const alert = await findNotice();
     expect(alert).toHaveTextContent('describes “Other feature”, not this feature');
     expect(within(alert).getByRole('button', { name: 'Refresh' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Delete feature and 1 pass' })).toBeDisabled();

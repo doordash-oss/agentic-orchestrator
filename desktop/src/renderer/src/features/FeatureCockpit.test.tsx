@@ -3411,7 +3411,7 @@ describe('FeatureCockpit delete', () => {
     // desktop-local catalog code, and the specific reason beside Refresh.
     expect(await within(dialog).findByText('E_IMPACT_PROJECTION_STALE')).toBeVisible();
     expect(within(dialog).getByText('Impact projection is missing or stale')).toBeVisible();
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(/This is a pass/);
+    expect(dialog.querySelector('.operation-sheet__notice')).toHaveTextContent(/This is a pass/);
     expect(within(dialog).getByRole('button', { name: 'Refresh' })).toBeEnabled();
     expect(within(dialog).getByRole('button', { name: 'Delete feature' })).toBeDisabled();
   });

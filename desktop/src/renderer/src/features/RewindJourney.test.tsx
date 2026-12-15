@@ -28,6 +28,15 @@ import { resetOperationLedgerForTests } from './operations/operationLedger';
 import { resetRewindAttemptsForTests } from './operations/rewindAttempt';
 import { RewindJourney } from './RewindJourney';
 
+/** The sheet's state notice (a polite status; alerts belong to ErrorSurface). */
+async function findNotice(): Promise<HTMLElement> {
+  return waitFor(() => {
+    const notice = document.querySelector<HTMLElement>('.operation-sheet__notice');
+    expect(notice).not.toBeNull();
+    return notice!;
+  });
+}
+
 const FEATURE_ID = 'abcd1234ef567890';
 const SERVER = 'server-a';
 
@@ -437,9 +446,7 @@ describe('RewindJourney confirmation', () => {
     );
     await confirmRewind(user);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      /What this rewind would change is different now/,
-    );
+    expect(await findNotice()).toHaveTextContent(/What this rewind would change is different now/);
     expect(mock.api.executeRewind).not.toHaveBeenCalled();
     const prs = screen.getByRole('region', { name: 'Pull requests to close (2)' });
     const added = within(prs).getByText('repo-b #7').closest('li')!;

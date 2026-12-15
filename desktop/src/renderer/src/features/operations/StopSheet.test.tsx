@@ -24,6 +24,15 @@ import { featureCommandContextOf } from '../featureCommands';
 import { resetOperationLedgerForTests, unresolvedChecks } from './operationLedger';
 import { StopSheet } from './StopSheet';
 
+/** The sheet's state notice (a polite status; alerts belong to ErrorSurface). */
+async function findNotice(): Promise<HTMLElement> {
+  return waitFor(() => {
+    const notice = document.querySelector<HTMLElement>('.operation-sheet__notice');
+    expect(notice).not.toBeNull();
+    return notice!;
+  });
+}
+
 const SERVER = 'server-a';
 
 function running(overrides: Partial<FeatureSnapshot> = {}): FeatureSnapshot {
@@ -172,7 +181,7 @@ describe('StopSheet', () => {
     const confirm = await screen.findByRole('button', { name: 'Stop feature' });
     mock.api.getFeature.mockResolvedValue(running({ activeRun: 3 }));
     await user.click(confirm);
-    expect(await screen.findByRole('alert')).toHaveTextContent('The feature changed');
+    expect(await findNotice()).toHaveTextContent('The feature changed');
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
@@ -191,7 +200,7 @@ describe('StopSheet', () => {
     });
     mock.api.getFeature.mockResolvedValue(scheduled);
     await user.click(confirm);
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(await findNotice()).toBeInTheDocument();
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
   });
 

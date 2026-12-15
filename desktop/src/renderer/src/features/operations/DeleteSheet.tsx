@@ -523,7 +523,7 @@ export function DeleteSheet({
       }
     >
       {phase.kind === 'refused' ? (
-        <p className="operation-sheet__notice" role="alert">
+        <p className="operation-sheet__notice" role="status">
           {phase.reason}
         </p>
       ) : null}
@@ -585,7 +585,7 @@ export function DeleteSheet({
             />
           ) : null}
           {impact.blockers.length > 0 ? (
-            <div className="operation-sheet__notice delete-sheet__blockers" role="alert">
+            <div className="operation-sheet__notice delete-sheet__blockers" role="status">
               <p>Delete is unavailable:</p>
               <ul>
                 {impact.blockers.map((blocker) => (

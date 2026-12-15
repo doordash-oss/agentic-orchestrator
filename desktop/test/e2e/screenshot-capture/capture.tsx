@@ -27,6 +27,9 @@ import '../../../src/renderer/src/styles/conversation-reading.css';
 import '../../../src/renderer/src/styles/phase-handoff.css';
 import '../../../src/renderer/src/styles/supervisor-direct.css';
 import '../../../src/renderer/src/styles/repository-preparation.css';
+import '../../../src/renderer/src/styles/run-evidence.css';
+import '../../../src/renderer/src/styles/evidence-viewer.css';
+import '../../../src/renderer/src/styles/recorded-session.css';
 
 import {
   installMockApi,
@@ -43,6 +46,8 @@ import { CurrentRunInspection } from '../../../src/renderer/src/features/Current
 import { WorkspaceShell } from '../../../src/renderer/src/features/WorkspaceShell';
 import { SidebarChromeControls } from '../../../src/renderer/src/features/SidebarChromeControls';
 import { FeatureCockpit } from '../../../src/renderer/src/features/FeatureCockpit';
+import { ArchiveMode } from '../../../src/renderer/src/features/ArchiveMode';
+import { RunSwitcher } from '../../../src/renderer/src/features/RunSwitcher';
 import { DRAWER_MEDIA_QUERY } from '../../../src/renderer/src/features/sidebar/sidebarWidth';
 import { MonacoBuffer } from '../../../src/renderer/src/components/monaco';
 import { emptyAttentionDrafts } from '../../../src/renderer/src/features/AttentionInbox';
@@ -247,11 +252,20 @@ function CockpitRedesignScene() {
         </button>
       </div>
       <div className="cockpit__stage-bar-trailing">
-        <details className="cockpit__run-switcher">
-          <summary className="cockpit__run-switcher-summary">
-            Implement #3 <span aria-hidden="true">▾</span>
-          </summary>
-        </details>
+        <div className="run-switcher">
+          <button
+            type="button"
+            className="run-switcher__trigger"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-label="Switch run. Showing current Run 3"
+          >
+            <span className="run-switcher__trigger-text">Run 3 · Implement · Iteration 3</span>
+            <span aria-hidden="true" className="run-switcher__chevron">
+              ▾
+            </span>
+          </button>
+        </div>
         {/* The Live transcript is frameless, so its view toggle and refresh
          * ride the stage bar exactly as the shell portals them. */}
         <div className="cockpit__stage-bar-controls">
@@ -534,6 +548,51 @@ function AftercareScene() {
 }
 
 /** The real cockpit over a fixture feature, for the first-view header scenes. */
+/**
+ * The sealed-run record and the run switcher: the persistent read-only
+ * heading, the outcome lead with its three evidence choices and the
+ * recorded facts. Specs open the switcher, a file and a session from here.
+ */
+function RunEvidenceScene(): React.ReactElement {
+  const [selected, setSelected] = React.useState<number | null>(7);
+  return (
+    <div className="app-shell" style={{ height: '100vh', overflow: 'auto' }}>
+      <section className="cockpit" aria-label="Feature Search revamp">
+        <div className="cockpit__archive" data-scroll-region="archive">
+          <div className="cockpit__stage-bar" style={{ justifyContent: 'flex-end' }}>
+            <div className="cockpit__stage-bar-trailing">
+              <RunSwitcher
+                owner={{
+                  featureId: 'abcd1234ef567890',
+                  label: 'Search revamp',
+                  currentRunNumber: 8,
+                  currentPhase: 'Implement',
+                  currentIteration: 2,
+                }}
+                selection={{ featureId: 'abcd1234ef567890', runNumber: selected }}
+                onSelect={(choice) => setSelected(choice.runNumber)}
+              />
+            </div>
+          </div>
+          {selected === null ? (
+            <p>Current run</p>
+          ) : (
+            <ArchiveMode
+              key={selected}
+              featureId="abcd1234ef567890"
+              ownerLabel="Search revamp"
+              selectedRunNumber={selected}
+              pipeline="medium"
+              currentRunBadges={{ changed: true, attention: false }}
+              onReturnToCurrent={() => setSelected(null)}
+            />
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function CockpitFirstViewScene(): React.ReactElement {
   const [drafts, setDrafts] = React.useState(emptyAttentionDrafts);
   return (
@@ -662,6 +721,9 @@ function CaptureApp() {
   }
   if (scene === 'feature-question') {
     return <FeatureQuestionScene />;
+  }
+  if (scene === 'run-evidence') {
+    return <RunEvidenceScene />;
   }
   if (scene === 'cockpit-first-view') {
     return <CockpitFirstViewScene />;

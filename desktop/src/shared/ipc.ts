@@ -3946,6 +3946,29 @@ const RunReadingPositionSchema = z.strictObject({
  * the docked inspector, the cohort session, the preview's view and expansion,
  * the reading positions and opened details. Identities and positions only.
  */
+/** Most sealed runs whose places one feature remembers in a session. */
+export const MAX_REMEMBERED_RUN_PLACES = 12;
+
+/**
+ * Where the reader was inside one sealed run's evidence: the section, the
+ * session and its view and record anchor, or the open file. Identifiers and
+ * positions only, never record or file bodies.
+ */
+export const RunPlaceSchema = z.strictObject({
+  run: z.number().int().positive().max(1_000_000),
+  section: z.enum(['sessions', 'artifacts', 'logs']).optional(),
+  sessionId: z.string().min(1).max(200).optional(),
+  view: z.enum(['timeline', 'conversation']).optional(),
+  anchorIndex: z.number().int().nonnegative().max(100_000_000).optional(),
+  source: z
+    .strictObject({
+      kind: z.enum(['artifact', 'log']),
+      id: z.string().min(1).max(500),
+    })
+    .optional(),
+});
+export type RunPlace = z.output<typeof RunPlaceSchema>;
+
 export const FeatureRunViewSchema = z.strictObject({
   run: z.number().int().positive().max(1_000_000).nullable(),
   liveRun: z.number().int().nonnegative().max(1_000_000).optional(),
@@ -3957,6 +3980,8 @@ export const FeatureRunViewSchema = z.strictObject({
   reading: z.array(RunReadingPositionSchema).max(4).optional(),
   /** Rows whose details the reader opened. */
   openDetails: z.array(RunAnchorKeySchema).max(50).optional(),
+  /** Each sealed run's own place, most recent first. */
+  runPlaces: z.array(RunPlaceSchema).max(MAX_REMEMBERED_RUN_PLACES).optional(),
 });
 export type FeatureRunView = z.output<typeof FeatureRunViewSchema>;
 

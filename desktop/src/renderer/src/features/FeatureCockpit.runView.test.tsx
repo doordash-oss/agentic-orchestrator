@@ -144,7 +144,7 @@ describe('FeatureCockpit return to the right run', () => {
     await waitFor(() => expect(again.onSelectRun).toHaveBeenCalledWith(1));
     expect((await screen.findAllByText('Sealed run · Read only')).length).toBeGreaterThan(0);
     expect(mock.api.getRun).toHaveBeenCalledWith({ featureId: FEATURE_A, runNumber: 1 });
-    await user.click(await screen.findByRole('button', { name: 'Return to current run' }));
+    await user.click(await screen.findByRole('button', { name: 'Return to current' }));
     expect(
       await screen.findByRole('complementary', { name: 'Feature inspector' }),
     ).toBeInTheDocument();

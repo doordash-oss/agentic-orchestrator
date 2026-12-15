@@ -72,7 +72,7 @@ test('history: paginated sealed runs, restored archive selection, immutable insp
     const cockpit = handle.page.getByLabel('Feature History Journey');
 
     transcript.section('Open run history via the run/iteration popup');
-    const runSwitcher = handle.page.locator('.cockpit__run-switcher-summary');
+    const runSwitcher = handle.page.getByRole('button', { name: /^Switch run/ });
     await expect(runSwitcher).toBeVisible();
     const seededRuns = await handle.page.evaluate(
       (id) => window.agentico.listRuns({ featureId: id, page: 1, pageSize: 20 }),
@@ -83,33 +83,55 @@ test('history: paginated sealed runs, restored archive selection, immutable insp
       true,
     );
     await runSwitcher.click();
-    await handle.page.getByRole('menuitem', { name: 'Run 6 · sealed' }).click();
+    await handle.page.getByRole('menuitemradio', { name: /^Run 6 · / }).click();
 
     transcript.section('Verify archive mode renders the read-only band');
-    await expect(handle.page.locator('.archive-mode__band')).toContainText('Sealed run');
-    await expect(handle.page.locator('.archive-mode__band')).toContainText('Read only');
+    await expect(handle.page.getByRole('region', { name: 'Sealed run' })).toContainText(
+      'Sealed run',
+    );
+    await expect(handle.page.getByRole('region', { name: 'Sealed run' })).toContainText(
+      'Read only',
+    );
 
     transcript.section('Verify the run/iteration popup lists every seeded sealed run');
     await runSwitcher.click();
     for (let runNumber = 1; runNumber <= 6; runNumber += 1) {
       await expect(
-        handle.page.getByRole('menuitem', { name: `Run ${runNumber} · sealed` }),
+        handle.page.getByRole('menuitemradio', { name: new RegExp(`^Run ${runNumber} · `) }),
       ).toBeVisible();
     }
 
     transcript.section('Switch between sealed runs without losing read-only mode');
-    await handle.page.getByRole('menuitem', { name: 'Run 1 · sealed' }).click();
-    await expect(handle.page.locator('.archive-mode__band')).toContainText('Run 1');
+    await handle.page.getByRole('menuitemradio', { name: /^Run 1 · / }).click();
+    await expect(handle.page.getByRole('region', { name: 'Sealed run' })).toContainText('Run 1');
     await handle.page.getByRole('button', { name: /Return to current/ }).click();
     await runSwitcher.click();
-    await handle.page.getByRole('menuitem', { name: 'Run 6 · sealed' }).click();
-    await expect(handle.page.locator('.archive-mode__band')).toContainText('Run 6');
+    await handle.page.getByRole('menuitemradio', { name: /^Run 6 · / }).click();
+    await expect(handle.page.getByRole('region', { name: 'Sealed run' })).toContainText('Run 6');
 
     transcript.section('Inspect a run-authentic artifact and bounded historical log');
-    await handle.page.getByRole('button', { name: /history-6/ }).click();
-    await expect(handle.page.getByLabel('Artifact content')).toContainText('belongs only to Run 6');
-    await handle.page.getByRole('button', { name: 'Open log logs/session.log' }).click();
-    await expect(handle.page.getByLabel('Historical log content')).toContainText('sealed run 6');
+    await expect(
+      handle.page.getByRole('heading', { name: /^Run 6 (ended|was sealed)/ }),
+    ).toBeVisible();
+    await handle.page.getByRole('button', { name: /^Artifacts: / }).click();
+    await handle.page.getByRole('button', { name: /Open artifact history-6/ }).click();
+    const artifactViewer = handle.page.getByRole('region', { name: /^Artifact viewer: / });
+    await expect(artifactViewer).toContainText('belongs only to Run 6');
+    await expect(artifactViewer).toContainText('Run 6');
+    await artifactViewer.getByRole('button', { name: 'Close' }).click();
+    await expect(
+      handle.page.getByRole('button', { name: /Open artifact history-6/ }),
+    ).toBeFocused();
+    await handle.page.getByRole('button', { name: /^Logs: / }).click();
+    // Several channels start collapsed; the reader opens the logs/ channel first.
+    const logRow = handle.page.getByRole('button', { name: 'Open log logs/session.log' });
+    if (!(await logRow.isVisible())) {
+      await handle.page.getByRole('button', { name: /^logs channel/ }).click();
+    }
+    await logRow.click();
+    await expect(handle.page.getByRole('region', { name: /^Log viewer: / })).toContainText(
+      'sealed run 6',
+    );
 
     transcript.section('Keep history pinned while the current run changes');
     await handle.app.evaluate(({ BrowserWindow }, id) => {
@@ -120,8 +142,10 @@ test('history: paginated sealed runs, restored archive selection, immutable insp
         featureId: id,
       });
     }, featureId);
-    await expect(handle.page.getByText('Current run changed')).toBeVisible();
-    await expect(handle.page.locator('.archive-mode__band')).toContainText('Sealed run');
+    await expect(handle.page.getByText('Current run changed', { exact: true })).toBeVisible();
+    await expect(handle.page.getByRole('region', { name: 'Sealed run' })).toContainText(
+      'Sealed run',
+    );
 
     transcript.section('Verify no mutation controls are mounted in archive mode');
     await expect(handle.page.getByRole('button', { name: 'Start', exact: true })).not.toBeVisible();
@@ -170,7 +194,7 @@ test('history: paginated sealed runs, restored archive selection, immutable insp
 
     transcript.section('Capture constrained-layout archive screenshots at 760x900');
     await runSwitcher.click();
-    await handle.page.getByRole('menuitem', { name: 'Run 6 · sealed' }).click();
+    await handle.page.getByRole('menuitemradio', { name: /^Run 6 · / }).click();
     await setWindowSize(handle, 760, 900);
     await setTheme(handle, 'light');
     await evidenceShot(
@@ -200,7 +224,7 @@ test('history: paginated sealed runs, restored archive selection, immutable insp
     await expect(
       relaunchedCockpit.getByRole('heading', { name: 'The work is ready to go out' }),
     ).toBeVisible({ timeout: 15_000 });
-    await expect(handle.page.locator('.archive-mode__band')).toHaveCount(0);
+    await expect(handle.page.getByRole('region', { name: 'Sealed run' })).toHaveCount(0);
 
     transcript.section('Journey complete');
   } finally {

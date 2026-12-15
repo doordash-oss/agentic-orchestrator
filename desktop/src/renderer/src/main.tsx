@@ -29,6 +29,9 @@ import './styles/conversation-reading.css';
 import './styles/phase-handoff.css';
 import './styles/supervisor-direct.css';
 import './styles/repository-preparation.css';
+import './styles/run-evidence.css';
+import './styles/evidence-viewer.css';
+import './styles/recorded-session.css';
 
 // Set before first paint so platform-conditional CSS (Bench material,
 // traffic-light drag region) never flashes the wrong variant.

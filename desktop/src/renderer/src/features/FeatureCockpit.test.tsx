@@ -947,6 +947,41 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(screen.getByRole('dialog', { name: 'Run record' })).toBeInTheDocument();
   });
 
+  it('opens the same Run record when Current is chosen deliberately on delivery', async () => {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({ status: 'Published', activeRun: 8 }),
+    });
+    mock.api.getRun.mockResolvedValue({ runNumber: 8, artifactCount: 1 });
+    mock.api.listRuns.mockResolvedValue({
+      runs: [],
+      page: 1,
+      pageSize: 8,
+      total: 1,
+      totalPages: 1,
+    });
+    const onSelectRun = vi.fn();
+    render(
+      <FeatureCockpit
+        featureId={FEATURE_ID}
+        titleHint="Search revamp"
+        onClose={vi.fn()}
+        onLoadedName={vi.fn()}
+        attentionItems={[]}
+        refreshAttention={() => Promise.resolve(current([]))}
+        attentionDrafts={emptyAttentionDrafts()}
+        setAttentionDrafts={vi.fn()}
+        onSelectRun={onSelectRun}
+      />,
+    );
+    const user = userEvent.setup();
+    // Ordinary entry keeps the delivery landing.
+    expect(screen.queryByRole('dialog', { name: 'Run record' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /^Switch run/ }));
+    await user.click(await screen.findByRole('menuitemradio', { name: /^Current · Run 8/ }));
+    expect(await screen.findByRole('dialog', { name: 'Run record' })).toBeInTheDocument();
+    expect(onSelectRun).not.toHaveBeenCalled();
+  });
+
   it('keeps the aftercare facts behind the inspector toggle, closed by default', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
@@ -3454,81 +3489,65 @@ describe('FeatureCockpit run switcher popup', () => {
 
   async function openSwitcher() {
     const user = userEvent.setup();
-    const summary = await screen.findByText('Plan', { selector: '.cockpit__run-switcher-summary' });
-    await user.click(summary);
+    await user.click(await screen.findByRole('button', { name: /^Switch run/ }));
     return { user, menu: await screen.findByRole('menu', { name: 'Switch run' }) };
   }
 
-  it('appends older sealed runs on Load older and drops the control at the last page', async () => {
-    const mock = installAgenticoMock();
+  const choiceNames = (menu: HTMLElement) =>
+    within(menu)
+      .getAllByRole('menuitemradio')
+      .map((item) => item.getAttribute('aria-label'));
+
+  it('pins Current and reveals older sealed runs on Load older until the end', async () => {
+    const mock = installAgenticoMock({ feature: featureSnapshot({ activeRun: 10 }) });
     mock.api.listRuns.mockImplementation(({ page }: { page: number }) =>
       Promise.resolve(
         page === 1
-          ? { runs: [runSummary(9), runSummary(8)], page: 1, pageSize: 8, total: 3, totalPages: 2 }
-          : { runs: [runSummary(7)], page: 2, pageSize: 8, total: 3, totalPages: 2 },
+          ? {
+              runs: [10, 9, 8, 7, 6, 5, 4, 3].map(runSummary),
+              page: 1,
+              pageSize: 8,
+              total: 10,
+              totalPages: 2,
+            }
+          : {
+              runs: [2, 1].map(runSummary),
+              page: 2,
+              pageSize: 8,
+              total: 10,
+              totalPages: 2,
+            },
       ),
     );
     renderWithSwitcher();
 
     const { user, menu } = await openSwitcher();
-    expect((await within(menu).findAllByRole('menuitem')).map((item) => item.textContent)).toEqual([
-      'Plan · current',
-      'Run 9 · sealed',
-      'Run 8 · sealed',
-    ]);
+    // Current plus eight predecessors: the first step needed both server pages.
+    await waitFor(() => expect(choiceNames(menu)).toHaveLength(9));
+    expect(within(menu).getByRole('menuitem', { name: 'Load older' })).toBeVisible();
+    expect(choiceNames(menu)[0]).toMatch(/^Current · Run \d+ · Plan/);
+    expect(choiceNames(menu)[1]).toMatch(/^Run 9 · sealed · /);
+    expect(choiceNames(menu)[8]).toMatch(/^Run 2 · sealed/);
 
-    await user.click(within(menu).getByRole('button', { name: 'Load older' }));
-
+    await user.click(within(menu).getByRole('menuitem', { name: 'Load older' }));
     await waitFor(() =>
-      expect(
-        within(menu)
-          .getAllByRole('menuitem')
-          .map((item) => item.textContent),
-      ).toEqual(['Plan · current', 'Run 9 · sealed', 'Run 8 · sealed', 'Run 7 · sealed']),
+      expect(within(menu).queryByRole('menuitem', { name: 'Load older' })).not.toBeInTheDocument(),
     );
-    // Last page reached: the affordance retires rather than requesting page 3.
-    expect(within(menu).queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument();
+    expect(choiceNames(menu)).toHaveLength(10);
+    expect(choiceNames(menu)[9]).toMatch(/^Run 1 · sealed/);
+    expect(within(menu).getByText('Oldest run reached.')).toBeVisible();
     expect(mock.api.listRuns).toHaveBeenCalledTimes(2);
   });
 
-  it('resets to the first page when the menu is reopened', async () => {
-    const mock = installAgenticoMock();
-    mock.api.listRuns.mockImplementation(({ page }: { page: number }) =>
-      Promise.resolve(
-        page === 1
-          ? { runs: [runSummary(9)], page: 1, pageSize: 8, total: 2, totalPages: 2 }
-          : { runs: [runSummary(8)], page: 2, pageSize: 8, total: 2, totalPages: 2 },
-      ),
-    );
-    renderWithSwitcher();
-
-    const { user, menu } = await openSwitcher();
-    await user.click(within(menu).getByRole('button', { name: 'Load older' }));
-    await waitFor(() => expect(within(menu).getAllByRole('menuitem')).toHaveLength(3));
-
-    const summary = screen.getByText('Plan', { selector: '.cockpit__run-switcher-summary' });
-    await user.click(summary);
-    await user.click(summary);
-
-    await waitFor(() =>
-      expect(
-        within(menu)
-          .getAllByRole('menuitem')
-          .map((item) => item.textContent),
-      ).toEqual(['Plan · current', 'Run 9 · sealed']),
-    );
-    expect(within(menu).getByRole('button', { name: 'Load older' })).toBeInTheDocument();
-  });
-
-  it('renders a compact ErrorSurface with Retry inside the menu when the run-history read fails', async () => {
+  it('keeps loaded choices and retries the failed page inside the menu', async () => {
     const mock = installAgenticoMock();
     mock.api.listRuns
       .mockRejectedValueOnce(ipcError('E_INTERNAL', 'history unavailable'))
       .mockImplementation(({ page }: { page: number }) =>
         Promise.resolve(
           page === 1
-            ? { runs: [runSummary(9)], page: 1, pageSize: 8, total: 2, totalPages: 2 }
-            : { runs: [runSummary(8)], page: 2, pageSize: 8, total: 2, totalPages: 2 },
+            ? { runs: [runSummary(9)], page: 1, pageSize: 8, total: 1, totalPages: 1 }
+            : { runs: [], page: 2, pageSize: 8, total: 1, totalPages: 1 },
         ),
       );
     renderWithSwitcher();
@@ -3536,19 +3555,11 @@ describe('FeatureCockpit run switcher popup', () => {
     const { user, menu } = await openSwitcher();
     const surface = await within(menu).findByRole('alert');
     expect(within(surface).getByText('E_INTERNAL')).toBeVisible();
-    expect(within(surface).getByText('history unavailable')).toBeVisible();
     // The current run stays reachable while the history read is unusable.
-    expect(within(menu).getByRole('menuitem', { name: 'Plan · current' })).toBeVisible();
+    expect(within(menu).getByRole('menuitemradio', { name: /^Current/ })).toBeVisible();
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
 
-    // Retry re-reads the page that failed: the first page.
-    await waitFor(() =>
-      expect(
-        within(menu)
-          .getAllByRole('menuitem')
-          .map((item) => item.textContent),
-      ).toEqual(['Plan · current', 'Run 9 · sealed']),
-    );
+    await waitFor(() => expect(choiceNames(menu)).toHaveLength(2));
     expect(within(menu).queryByRole('alert')).not.toBeInTheDocument();
   });
 });

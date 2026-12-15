@@ -518,6 +518,9 @@ export function WorkspaceShell({
   // Keyed by server and feature; the cockpit also remembers the choice in the
   // session navigation store, which survives this shell remounting.
   const [selectedRuns, setSelectedRuns] = useState<Record<string, number | null>>({});
+  // The pass a reader came from when they opened its shipped parent's runs,
+  // keyed like selectedRuns by server + parent; offered as Return to pass.
+  const [passOrigins, setPassOrigins] = useState<Record<string, string>>({});
   const [creationWarnings, setCreationWarnings] = useState<
     Record<string, readonly CanonicalError[]>
   >({});
@@ -1932,6 +1935,26 @@ export function WorkspaceShell({
                 const runKey = `${scopeKey}\u0000${selection.featureId}`;
                 setSelectedRuns((current) => ({ ...current, [runKey]: runNumber }));
               }}
+              onSelectOwnerRun={(ownerId, runNumber) => {
+                const ownerKey = `${scopeKey}\u0000${ownerId}`;
+                setSelectedRuns((current) => ({ ...current, [ownerKey]: runNumber }));
+                setPassOrigins((current) => ({ ...current, [ownerKey]: selection.featureId }));
+                selectFeature(ownerId);
+              }}
+              featureLabelOf={featureLabel}
+              {...(passOrigins[`${scopeKey}\u0000${selection.featureId}`] !== undefined
+                ? {
+                    passOrigin: {
+                      featureId: passOrigins[`${scopeKey}\u0000${selection.featureId}`]!,
+                      label: featureLabel(passOrigins[`${scopeKey}\u0000${selection.featureId}`]),
+                    },
+                    onReturnToPass: (passId: string) => {
+                      const passKey = `${scopeKey}\u0000${passId}`;
+                      setSelectedRuns((current) => ({ ...current, [passKey]: null }));
+                      selectFeature(passId);
+                    },
+                  }
+                : {})}
               onUiStateChange={(state) => setCockpitUi({ ...state, serverKey: scopeKey })}
             />
           )}

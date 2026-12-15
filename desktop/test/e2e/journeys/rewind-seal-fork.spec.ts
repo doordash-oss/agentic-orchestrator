@@ -161,7 +161,7 @@ test('rewind: full-phase preview, typed confirmation, atomic fork, provenance, w
 
     transcript.section('Verify sealed-source navigation enters read-only history');
     await handle.page.getByRole('button', { name: 'Run 7' }).click();
-    await expect(handle.page.locator('.archive-mode__band')).toContainText('Sealed run');
+    await expect(handle.page.locator('.archive-mode__heading')).toContainText('Sealed run');
 
     transcript.section('Journey complete');
   } finally {

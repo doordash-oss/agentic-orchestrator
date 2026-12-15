@@ -45,7 +45,7 @@ import {
   type ErrorReference,
   type FeatureSnapshot,
   type RunDetailView,
-  type RunSummaryView,
+  type RunPlace,
   type FeatureActionRequest,
   type FeatureActionView,
 } from '../../../shared/ipc';
@@ -65,7 +65,8 @@ import { PhaseRail } from './PhaseRailRow';
 import { ReviewSurface } from './ReviewSurface';
 import { ReviewClosedMarker } from './reviewDraft/ReviewDraftNotices';
 import { FeatureConfigPanel } from './ConfigEditor';
-import { ArchiveMode } from './ArchiveMode';
+import { ArchiveMode, type ArchivePlace } from './ArchiveMode';
+import { RunSwitcher } from './RunSwitcher';
 import { RewindJourney } from './RewindJourney';
 import { AftercareWorkspace } from './AftercareWorkspace';
 import { AftercareFacts } from './AftercareFacts';
@@ -205,6 +206,16 @@ interface FeatureCockpitProps {
   /** Persist a new selected run number (or null to return to current). */
   onSelectRun?(runNumber: number | null): void;
   /**
+   * Opens another owner's run (a pass's shipped parent), its `runNumber` null
+   * for that owner's Current. Supplied by the shell, which owns navigation.
+   */
+  onSelectOwnerRun?(featureId: string, runNumber: number | null): void;
+  /** Names another feature (the parent of a pass) for owner-scoped labels. */
+  featureLabelOf?(featureId: string): string;
+  /** The pass the reader came from into this parent's history, offered as Return to pass. */
+  passOrigin?: { featureId: string; label: string };
+  onReturnToPass?(passId: string): void;
+  /**
    * Reports the cockpit-owned half of the shell's UI-state summary — the live
    * action catalogue behind every feature command's enablement, and the
    * deliberately-unpersisted inspector state behind the View menu's Show/Hide
@@ -222,6 +233,13 @@ interface FeatureCockpitProps {
 
 const MAX_ITERATIONS_RESTART_DELTA = ITERATION_BUDGET_EXTENSION.iterations;
 const MAX_PLAN_ITERATIONS_RESTART_DELTA = ITERATION_BUDGET_EXTENSION.planIterations;
+
+/** A remembered run place as the archive's own place (without its run key). */
+function archivePlaceOf(place: RunPlace | undefined): ArchivePlace | undefined {
+  if (place === undefined) return undefined;
+  const { run: _run, ...rest } = place;
+  return rest;
+}
 
 function isArchiveRunSelected(runNumber: number | null | undefined): boolean {
   return runNumber !== undefined && runNumber !== null && runNumber > 0;
@@ -548,135 +566,6 @@ function CockpitActionBar({
         {inspectorToggle}
       </div>
     </div>
-  );
-}
-
-const RUN_SWITCHER_PAGE_SIZE = 8;
-
-/**
- * The sole run switcher: a popup on the stage bar's trailing side. Its label
- * follows the viewed run — live: phase + iteration, absent parts omitted;
- * sealed: `Run N · sealed`. Its menu lists the current run first, then
- * sealed runs newest-first, with a load-older affordance replacing the old
- * archive selector's paging.
- */
-function RunSwitcherPopup({
-  featureId,
-  currentRunNumber,
-  liveLabel,
-  isArchiveMode,
-  selectedRunNumber,
-  onSelectRun,
-}: {
-  featureId: string;
-  currentRunNumber: number;
-  /** The live run's own label (phase + iteration), used for the button and menu. */
-  liveLabel: string;
-  isArchiveMode: boolean;
-  selectedRunNumber: number | null;
-  onSelectRun(runNumber: number | null): void;
-}) {
-  const menuRef = useRef<HTMLDetailsElement>(null);
-  const [runs, setRuns] = useState<RunSummaryView[]>([]);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(false);
-  // The failed page rides with the error so Retry re-invokes exactly the
-  // history load that failed — the first page or an older-pages append.
-  const [loadError, setLoadError] = useState<{ error: CanonicalError; page: number } | null>(null);
-  const loadRequestRef = useRef(0);
-
-  const load = useCallback(
-    (nextPage: number) => {
-      const request = ++loadRequestRef.current;
-      setLoading(true);
-      setLoadError(null);
-      window.agentico
-        .listRuns({ featureId, page: nextPage, pageSize: RUN_SWITCHER_PAGE_SIZE })
-        .then((result) => {
-          if (request !== loadRequestRef.current) return;
-          setRuns((current) => (nextPage === 1 ? result.runs : [...current, ...result.runs]));
-          setPage(result.page);
-          setTotalPages(result.totalPages);
-        })
-        .catch((err: unknown) => {
-          if (request !== loadRequestRef.current) return;
-          setLoadError({ error: parseIpcError(err), page: nextPage });
-        })
-        .finally(() => {
-          if (request === loadRequestRef.current) setLoading(false);
-        });
-    },
-    [featureId],
-  );
-
-  const closeMenu = () => {
-    if (menuRef.current !== null) menuRef.current.open = false;
-  };
-
-  useDetailsDismiss(menuRef);
-
-  const buttonLabel = isArchiveMode ? `Run ${selectedRunNumber} · sealed` : liveLabel;
-  const sealedRuns = runs.filter((run) => run.runNumber !== currentRunNumber);
-
-  return (
-    <details
-      ref={menuRef}
-      className="cockpit__run-switcher"
-      onToggle={(event) => {
-        if ((event.target as HTMLDetailsElement).open) load(1);
-      }}
-    >
-      <summary className="cockpit__run-switcher-summary">
-        {buttonLabel} <span aria-hidden="true">▾</span>
-      </summary>
-      <div className="cockpit__run-switcher-menu" role="menu" aria-label="Switch run">
-        <button
-          type="button"
-          role="menuitem"
-          className="cockpit__run-switcher-item"
-          aria-current={!isArchiveMode}
-          onClick={() => {
-            closeMenu();
-            onSelectRun(null);
-          }}
-        >
-          {liveLabel} · current
-        </button>
-        {sealedRuns.map((run) => (
-          <button
-            key={run.runNumber}
-            type="button"
-            role="menuitem"
-            className="cockpit__run-switcher-item"
-            aria-current={isArchiveMode && selectedRunNumber === run.runNumber}
-            onClick={() => {
-              closeMenu();
-              onSelectRun(run.runNumber);
-            }}
-          >
-            Run {run.runNumber} · sealed
-          </button>
-        ))}
-        {page < totalPages ? (
-          <button
-            type="button"
-            className="cockpit__run-switcher-more"
-            disabled={loading}
-            onClick={() => load(page + 1)}
-          >
-            {loading ? 'Loading…' : 'Load older'}
-          </button>
-        ) : null}
-        {loadError !== null ? (
-          <ErrorSurface
-            error={loadError.error}
-            variant="compact"
-            localAction={retryLoadAction(() => load(loadError.page))}
-          />
-        ) : null}
-      </div>
-    </details>
   );
 }
 
@@ -1015,6 +904,10 @@ export function FeatureCockpit({
   onAttentionPreviewClose,
   selectedRunNumber,
   onSelectRun,
+  onSelectOwnerRun,
+  featureLabelOf,
+  passOrigin,
+  onReturnToPass,
   active = true,
   onUiStateChange,
 }: FeatureCockpitProps) {
@@ -1087,6 +980,7 @@ export function FeatureCockpit({
   const [completionModal, setCompletionModal] = useState<CompletionVerb | null>(null);
   const [publishTimeoutLocked, setPublishTimeoutLocked] = useState(false);
   const [runRecordOpen, setRunRecordOpen] = useState(false);
+  const showsAftercareRef = useRef(false);
   const [changesOpen, setChangesOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
@@ -2153,27 +2047,41 @@ export function FeatureCockpit({
         ? activeSurface
         : (availableSurfaceIds[0] ?? null);
 
-  // The run/iteration popup's label while live: phase + iteration, absent
-  // parts omitted (e.g. "Implement #3").
-  const liveLabel = [
-    displayPhaseLabel(snapshot.currentPhase),
-    snapshot.currentIteration !== undefined ? `#${snapshot.currentIteration}` : undefined,
-  ]
-    .filter((part): part is string => part !== undefined && part.trim() !== '')
-    .join(' ');
-
   // One home for the switcher's wiring: the persistent stage bar and the
   // aftercare bar mount the same popup. Aftercare only renders outside archive
   // mode, so the shared archive state is correct at both sites.
+  const ownerLabel = snapshot.name !== '' ? snapshot.name : (titleHint ?? 'This feature');
   const runSwitcher =
     onSelectRun === undefined ? null : (
-      <RunSwitcherPopup
-        featureId={featureId}
-        currentRunNumber={snapshot.activeRun}
-        liveLabel={liveLabel}
-        isArchiveMode={isArchiveMode}
-        selectedRunNumber={selectedRunNumber ?? null}
-        onSelectRun={onSelectRun}
+      <RunSwitcher
+        owner={{
+          featureId,
+          label: ownerLabel,
+          currentRunNumber: snapshot.activeRun,
+          ...(snapshot.currentPhase !== '' ? { currentPhase: snapshot.currentPhase } : {}),
+          ...(snapshot.currentIteration !== undefined
+            ? { currentIteration: snapshot.currentIteration }
+            : {}),
+        }}
+        {...(snapshot.parentId !== undefined && onSelectOwnerRun !== undefined
+          ? {
+              parent: {
+                featureId: snapshot.parentId,
+                label: featureLabelOf?.(snapshot.parentId) ?? 'Parent feature',
+                currentRunNumber: 0,
+              },
+            }
+          : {})}
+        selection={{ featureId, runNumber: isArchiveMode ? selectedRunNumber! : null }}
+        onSelect={(choice) => {
+          if (choice.featureId === featureId) onSelectRun(choice.runNumber);
+          else onSelectOwnerRun?.(choice.featureId, choice.runNumber);
+        }}
+        onChooseCurrentAgain={() => {
+          // On the delivery summary, Current opens the completed run's record;
+          // ordinary first entry still lands on the summary.
+          if (showsAftercareRef.current) setRunRecordOpen(true);
+        }}
       />
     );
   const showsLiveExpand = !isArchiveMode && resolvedSurface === 'live';
@@ -2560,6 +2468,7 @@ export function FeatureCockpit({
   }
   const showsAftercare =
     !isArchiveMode && postImplementationMode.kind !== 'regular' && !holdingPassage;
+  showsAftercareRef.current = showsAftercare;
   const showsPassage =
     !showsAftercare &&
     !isArchiveMode &&
@@ -3131,7 +3040,11 @@ export function FeatureCockpit({
         <div className="cockpit__archive" data-scroll-region="archive">
           {stageBarRow}
           <ArchiveMode
+            // Each run keeps its own place: remounting per run restores it fresh.
+            key={selectedRunNumber!}
             featureId={featureId}
+            ownerLabel={ownerLabel}
+            serverKey={serverKey}
             selectedRunNumber={selectedRunNumber!}
             active={retainedEffectsActive}
             pipeline={snapshot.pipeline}
@@ -3145,8 +3058,24 @@ export function FeatureCockpit({
               restoreNotice?.kind === 'sealedWhileAway' &&
               restoreNotice.runNumber === selectedRunNumber
             }
-            {...defined('preferredSessionId', previewMemory?.sessionId)}
-            onSessionChange={(sessionId) => rememberRun({ sessionId })}
+            {...defined(
+              'initialPlace',
+              archivePlaceOf(runMemory.recallRunPlace(selectedRunNumber!)),
+            )}
+            onPlaceChange={(place) =>
+              runMemory.rememberRunPlace({ run: selectedRunNumber!, ...place })
+            }
+            {...(passOrigin !== undefined && onReturnToPass !== undefined
+              ? {
+                  passOrigin: {
+                    label: passOrigin.label,
+                    open:
+                      snapshot.activeChild?.id === passOrigin.featureId &&
+                      snapshot.activeChild.closedAt === undefined,
+                  },
+                  onReturnToPass: () => onReturnToPass(passOrigin.featureId),
+                }
+              : {})}
             onMissing={handleArchiveMissing}
           />
         </div>

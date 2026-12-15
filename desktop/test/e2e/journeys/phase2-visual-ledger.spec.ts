@@ -1298,18 +1298,18 @@ test('phase 2 ledger: sealed run read-only band and the sealed-while-away notice
     const row = page.getByRole('option', { name: /Ledger sealed/ });
     await expect(row).toBeVisible({ timeout: 60_000 });
     await row.click();
-    const runSwitcher = page.locator('.cockpit__run-switcher-summary');
+    const runSwitcher = page.getByRole('button', { name: /^Switch run/ });
     await expect(runSwitcher).toBeVisible({ timeout: 30_000 });
     await runSwitcher.click();
-    await page.getByRole('menuitem', { name: 'Run 6 · sealed' }).click();
-    await expect(page.locator('.archive-mode__band')).toContainText('Read only');
+    await page.getByRole('menuitemradio', { name: /^Run 6 · / }).click();
+    await expect(page.locator('.archive-mode__heading')).toContainText('Read only');
     await sweep(handle, ledger, 'sealed-run-archive-band', {
-      subjects: ['.archive-mode__band'],
+      subjects: ['.archive-mode__heading'],
       interaction: 'Run 6 · sealed chosen from the run switcher',
     });
     await setWindowSize(handle, 1080, 720);
     await page.getByRole('button', { name: /Return to current/ }).click();
-    await expect(page.locator('.archive-mode__band')).toHaveCount(0);
+    await expect(page.locator('.archive-mode__heading')).toHaveCount(0);
 
     // Watch the live run, leave, seal it with a real rewind, then come Back.
     await page.getByRole('option', { name: 'Supervisor', exact: true }).click();
@@ -1338,12 +1338,12 @@ test('phase 2 ledger: sealed run read-only band and the sealed-while-away notice
     ledger.notes.push(`sealed-while-away notice shown: ${String(sealedShown)}`);
     if (sealedShown) {
       await sweep(handle, ledger, 'sealed-while-away-notice', {
-        subjects: [...NOTICE, '.archive-mode__band'],
+        subjects: [...NOTICE, '.archive-mode__heading'],
         interaction: 'watched Run 7 live → Supervisor → rewind sealed Run 7 → title Back',
       });
       await setWindowSize(handle, 1080, 720);
       await page
-        .locator('.history-notice')
+        .getByRole('region', { name: 'Sealed run' })
         .getByRole('button', { name: 'Return to current' })
         .click();
       await expect.soft(sealedNotice).toHaveCount(0);

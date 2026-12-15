@@ -22,7 +22,12 @@ limitations under the License.
  * against fresh feature and run data before applying any of it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FeatureRunViewSchema, type FeatureRunView } from '../../../shared/ipc';
+import {
+  FeatureRunViewSchema,
+  MAX_REMEMBERED_RUN_PLACES,
+  type FeatureRunView,
+  type RunPlace,
+} from '../../../shared/ipc';
 import { useSessionNavigation, type Destination } from '../navigation/sessionNavigation';
 
 export const FEATURE_RUN_VIEW_SLOT = 'featureRun';
@@ -60,6 +65,19 @@ export function resolveRunRestore(
   return { kind: 'current' };
 }
 
+/** One sealed run's remembered place, if any. */
+export function runPlaceOf(view: FeatureRunView | undefined, run: number): RunPlace | undefined {
+  return view?.runPlaces?.find((place) => place.run === run);
+}
+
+/** Records one run's place first, keeping each run's own and the list bounded. */
+export function withRunPlace(places: readonly RunPlace[] | undefined, place: RunPlace): RunPlace[] {
+  return [place, ...(places ?? []).filter((entry) => entry.run !== place.run)].slice(
+    0,
+    MAX_REMEMBERED_RUN_PLACES,
+  );
+}
+
 /** The remembered value when it is still a valid run view, else undefined. */
 export function parseFeatureRunView(value: unknown): FeatureRunView | undefined {
   const parsed = FeatureRunViewSchema.safeParse(value);
@@ -77,6 +95,8 @@ export function useFeatureRunMemory(
 ): {
   initial: FeatureRunView | undefined;
   remember(patch: Partial<FeatureRunView>): void;
+  rememberRunPlace(place: RunPlace): void;
+  recallRunPlace(run: number): RunPlace | undefined;
 } {
   const navigation = useSessionNavigation();
   const destination = useMemo<Destination>(() => ({ kind: 'feature', featureId }), [featureId]);
@@ -100,7 +120,26 @@ export function useFeatureRunMemory(
     },
     [destination, navigation, serverKey],
   );
-  return { initial, remember };
+  /** Records one sealed run's place without touching any other run's. */
+  const rememberRunPlace = useCallback(
+    (place: RunPlace) => {
+      const latest = parseFeatureRunView(
+        navigation.recallView(serverKey, destination, FEATURE_RUN_VIEW_SLOT),
+      ) ?? { run: null };
+      remember({ runPlaces: withRunPlace(latest.runPlaces, place) });
+    },
+    [destination, navigation, remember, serverKey],
+  );
+  /** The latest remembered place of one run (read fresh, not from mount). */
+  const recallRunPlace = useCallback(
+    (run: number) =>
+      runPlaceOf(
+        parseFeatureRunView(navigation.recallView(serverKey, destination, FEATURE_RUN_VIEW_SLOT)),
+        run,
+      ),
+    [destination, navigation, serverKey],
+  );
+  return { initial, remember, rememberRunPlace, recallRunPlace };
 }
 
 const ANCHOR_SELECTOR = '[data-anchor-key]';

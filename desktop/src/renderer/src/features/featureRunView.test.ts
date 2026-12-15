@@ -15,8 +15,10 @@ limitations under the License.
 */
 
 import { describe, expect, it } from 'vitest';
-import { SESSION_VIEW_SLOT_SCHEMAS } from '../../../shared/ipc';
+import { MAX_REMEMBERED_RUN_PLACES, SESSION_VIEW_SLOT_SCHEMAS } from '../../../shared/ipc';
 import {
+  runPlaceOf,
+  withRunPlace,
   applyReading,
   captureReading,
   parseFeatureRunView,
@@ -114,5 +116,40 @@ describe('reading positions', () => {
       }),
     ).toBe(true);
     expect(container.scrollTop).toBe(120);
+  });
+});
+
+describe('per-run places', () => {
+  it('keeps each run its own place, most recent first and bounded', () => {
+    let places = withRunPlace(undefined, {
+      run: 3,
+      section: 'logs',
+      source: { kind: 'log', id: 'l1' },
+    });
+    places = withRunPlace(places, {
+      run: 5,
+      section: 'sessions',
+      sessionId: 's-1',
+      anchorIndex: 900,
+    });
+    places = withRunPlace(places, { run: 3, section: 'artifacts' });
+    expect(places.map((place) => place.run)).toEqual([3, 5]);
+    expect(runPlaceOf({ run: null, runPlaces: places }, 5)?.anchorIndex).toBe(900);
+    expect(runPlaceOf({ run: null, runPlaces: places }, 3)?.section).toBe('artifacts');
+    for (let run = 10; run < 40; run += 1) places = withRunPlace(places, { run });
+    expect(places).toHaveLength(MAX_REMEMBERED_RUN_PLACES);
+  });
+
+  it('validates only identifiers and positions, never bodies', () => {
+    const schema = SESSION_VIEW_SLOT_SCHEMAS.featureRun;
+    expect(schema.safeParse({ run: null, runPlaces: [{ run: 2, section: 'logs' }] }).success).toBe(
+      true,
+    );
+    expect(
+      schema.safeParse({ run: null, runPlaces: [{ run: 2, text: 'file body' }] }).success,
+    ).toBe(false);
+    expect(schema.safeParse({ run: null, runPlaces: [{ run: 0, section: 'logs' }] }).success).toBe(
+      false,
+    );
   });
 });

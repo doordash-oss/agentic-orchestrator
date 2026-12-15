@@ -81,8 +81,10 @@ export function LaunchGate({
   onRetry(): void;
 }): React.ReactElement {
   const effect = gateEffect(gate, parentName);
+  // Without a change the effect rides the source line; only a change, or an
+  // unknown previous value, earns its own consent block.
   const effectNote =
-    effect === null ? null : (
+    effect === null || !effect.needsAck ? null : (
       <div className="review-feedback-gate__effect" data-change={effect.needsAck}>
         <p>{effect.text}</p>
         {gate.parent === null && gate.source === 'chosen' ? (
@@ -156,6 +158,7 @@ export function LaunchGate({
         <span>{EXPLANATION}</span>
         <span className="review-feedback-gate__source">
           {gate.source === 'chosen' ? 'Your choice for this pass' : 'From this feature’s settings'}
+          {effect !== null && !effect.needsAck ? ` · ${effect.text}` : null}
         </span>
       </span>
     </label>

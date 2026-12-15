@@ -666,7 +666,8 @@ limitations under the License.
     overflow-y: auto;
   }
 
-  .review-feedback-workspace__body {
+  .review-feedback-workspace__body,
+  .review-feedback-selection {
     flex: 1 0 260px;
   }
 }

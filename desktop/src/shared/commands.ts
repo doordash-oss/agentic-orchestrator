@@ -333,15 +333,18 @@ export const UNAVAILABLE_ACTION_REASON = 'Action is not available.';
 /**
  * Why every live verb of the visible owner is held, ahead of the catalogue:
  * the snapshot has not arrived, the data on screen may be out of date, a
- * command is already running, or a sealed run is shown.
+ * command is already running, a sealed run is shown, or an earlier
+ * operation's outcome is still being determined.
  */
-export type FeatureCommandGate = 'loading' | 'stale' | 'busy' | 'sealed';
+export type FeatureCommandGate = 'loading' | 'stale' | 'busy' | 'sealed' | 'unresolved';
 
 export const FEATURE_COMMAND_GATE_REASONS: Readonly<Record<FeatureCommandGate, string>> = {
   loading: 'This feature is still loading.',
   stale: 'The feature may have changed since it was last read. Refresh before acting.',
   busy: 'Another action on this feature is still running.',
   sealed: 'A sealed run is read-only. Return to current to act on the feature.',
+  unresolved:
+    'An earlier change to this feature has an unknown outcome. Check it again before changing it.',
 };
 
 const PREFLIGHTED_COMMANDS: ReadonlySet<FeatureCommandId> = new Set([

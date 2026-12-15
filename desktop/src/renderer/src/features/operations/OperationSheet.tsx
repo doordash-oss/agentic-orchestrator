@@ -93,7 +93,7 @@ export function OperationSheet({
         <header className="operation-sheet__header">
           <span className="operation-sheet__eyebrow">{eyebrow}</span>
           <h2 className="operation-sheet__title">{title}</h2>
-          <dl className="operation-sheet__target" aria-label="Target">
+          <dl className="operation-sheet__target" role="group" aria-label="Target">
             {target.map((fact) => (
               <div key={fact.label} className="operation-sheet__target-fact">
                 <dt>{fact.label}</dt>

@@ -32,6 +32,10 @@ const EFFECT_TITLE: Readonly<Record<OperationCheck['effect'], string>> = {
   'restart-extend': 'Restart outcome unknown',
   delete: 'Deletion outcome unknown',
   rewind: 'Rewind outcome unknown',
+  publish: 'Publish outcome unknown',
+  merge: 'Merge outcome unknown',
+  'mark-done': 'Mark done outcome unknown',
+  cleanup: 'Clean up outcome unknown',
 };
 
 const INCOMPLETE_TITLE: Readonly<Record<'cleanup_pending' | 'attention_required', string>> = {
@@ -44,8 +48,11 @@ export function OperationCheckNotice({
   checkOnMount = true,
   onResolved,
   extraAction,
+  guidance,
 }: {
   check: OperationCheck;
+  /** Standing guidance that holds whatever the check finds (the Publish restart rule). */
+  guidance?: string;
   /** Recheck on arrival before conflicting commands are offered again. */
   checkOnMount?: boolean;
   /** A verified outcome or supersession cleared the check; refresh the owner. */
@@ -96,6 +103,7 @@ export function OperationCheckNotice({
           <strong>{check.error.title}.</strong> {check.error.summary}
         </p>
       ) : null}
+      {guidance === undefined ? null : <p className="operation-check__guidance">{guidance}</p>}
       <p role="status" aria-live="polite">
         {checking
           ? 'Checking the server…'

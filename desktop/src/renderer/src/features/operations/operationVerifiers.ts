@@ -27,6 +27,7 @@ import type { FeatureSnapshot, OperationCheck, SessionSummary } from '../../../.
 import { parseIpcError } from '../../wizard/ipcError';
 import { isTerminalSessionStatus } from '../liveCohort';
 import { verifyRewind } from './rewindOutcome';
+import { DELIVERY_VERIFIERS } from '../delivery/deliveryVerifiers';
 
 export type VerifyOutcome =
   /** The requested effect is verified; the check can be cleared. */
@@ -144,6 +145,7 @@ const VERIFIERS: Readonly<
   'restart-extend': verifyRestart,
   delete: verifyDelete,
   rewind: verifyRewind,
+  ...DELIVERY_VERIFIERS,
 };
 
 /** Runs the read-only check for `check`; a failed read is inconclusive, never a retry. */

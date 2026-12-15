@@ -361,6 +361,8 @@ function makeServices(): IpcServices {
     recordOperationCheck: vi.fn(),
     updateOperationCheck: vi.fn(() => null),
     clearOperationCheck: vi.fn(() => false),
+    listPublishLocks: vi.fn(() => []),
+    lockPublish: vi.fn(() => true),
     readReview: vi.fn(() => Promise.reject(new Error('unused'))),
     openReview: vi.fn(() => Promise.reject(new Error('unused'))),
     saveReview: vi.fn(() => Promise.reject(new Error('unused'))),

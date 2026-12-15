@@ -166,6 +166,9 @@ const PUBLISH_DESCRIPTION_TIMEOUT_MS = 6 * 60_000;
 // legitimately takes minutes. The 30-second default would abort a request whose
 // server-side work is still progressing, so these carry their own bound.
 const LONG_MUTATION_TIMEOUT_MS = 10 * 60_000;
+/** Publish, Merge, Mark done and Clean up: fenced to the server they were reviewed on. */
+const DELIVERY_ACTIONS: ReadonlySet<string> = new Set(['publish', 'merge', 'mark-done', 'cleanup']);
+
 const LONG_MUTATION_ACTIONS: ReadonlySet<string> = new Set(['publish', 'merge']);
 
 // Source acceptance and setup serialize with in-flight origin checks on the
@@ -844,7 +847,11 @@ export class FeatureService {
 
   private async runOperationalAction(input: FeatureActionRequest): Promise<FeatureActionResult> {
     try {
-      const body = await this.api(`/api/v1/features/${input.featureId}/actions/${input.action}`, {
+      // Delivery commands are fenced by server identity and connection
+      // generation: a reply that crosses a switch or reconnect is reported as
+      // an unknown outcome, never attributed to the server now attached.
+      const call = DELIVERY_ACTIONS.has(input.action) ? this.fencedCall : this.api;
+      const body = await call.call(this, `/api/v1/features/${input.featureId}/actions/${input.action}`, {
         method: 'POST',
         body: 'body' in input ? input.body : {},
         ...(LONG_MUTATION_ACTIONS.has(input.action) ? { timeoutMs: LONG_MUTATION_TIMEOUT_MS } : {}),

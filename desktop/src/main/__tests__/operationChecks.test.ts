@@ -168,4 +168,58 @@ describe('OperationCheckStore', () => {
     expect(warn).toHaveBeenCalledOnce();
     expect(fs.existsSync(path.join(dir, 'operation-checks.json.bak-1'))).toBe(true);
   });
+  it('stores delivery targets by repository name only and refuses file lists or text', () => {
+    make().record({
+      id: ID_A,
+      serverKey: 'server-a',
+      featureId: 'feat-1',
+      sourceRun: 2,
+      effect: 'publish',
+      targets: [
+        { repo: 'api', kind: 'publish-new' },
+        { repo: 'web', kind: 'publish-update' },
+      ],
+    });
+    expect(make().list('server-a')[0]).toMatchObject({
+      effect: 'publish',
+      targets: [
+        { repo: 'api', kind: 'publish-new' },
+        { repo: 'web', kind: 'publish-update' },
+      ],
+    });
+    expect(() =>
+      make().record({
+        id: ID_B,
+        serverKey: 'server-a',
+        featureId: 'feat-1',
+        sourceRun: 2,
+        effect: 'publish',
+        targets: [{ repo: 'api', kind: 'publish-new', title: 'My PR' }],
+      } as never),
+    ).toThrow(CanonicalErrorException);
+    expect(() =>
+      make().record({
+        id: ID_B,
+        serverKey: 'server-a',
+        featureId: 'feat-1',
+        sourceRun: 2,
+        effect: 'cleanup',
+        dirtyFiles: ['a.txt'],
+      } as never),
+    ).toThrow(CanonicalErrorException);
+  });
+
+  it('keeps a Publish lock for the life of the process only, fenced by server', () => {
+    const store = make();
+    expect(store.listPublishLocks('server-a')).toEqual([]);
+    store.lockPublish({ serverKey: 'server-a', featureId: 'feat-1' });
+    expect(store.listPublishLocks('server-a')).toEqual(['feat-1']);
+    expect(store.listPublishLocks('server-b')).toEqual([]);
+    // Nothing reaches disk: a full quit and reopen is the documented remedy.
+    expect(fs.existsSync(path.join(dir, 'operation-checks.json'))).toBe(false);
+    expect(make().listPublishLocks('server-a')).toEqual([]);
+    expect(() => store.lockPublish({ serverKey: 'server-a' } as never)).toThrow(
+      CanonicalErrorException,
+    );
+  });
 });

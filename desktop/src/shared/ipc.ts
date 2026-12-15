@@ -1869,6 +1869,10 @@ export const OperationCheckEffectSchema = z.enum([
   'restart-extend',
   'delete',
   'rewind',
+  'publish',
+  'merge',
+  'mark-done',
+  'cleanup',
 ]);
 export type OperationCheckEffect = z.output<typeof OperationCheckEffectSchema>;
 
@@ -1889,6 +1893,17 @@ const OperationCheckErrorSchema = z.strictObject({
 const OperationCheckIdSchema = z.string().uuid();
 
 /**
+ * One repository a delivery command was sent for and what it was asked to
+ * do there: open a new pull request, update an existing one, or merge
+ * locally. Names only — never paths, text or file lists.
+ */
+const OperationCheckDeliveryTargetSchema = z.strictObject({
+  repo: CompletionRepoNameSchema,
+  kind: z.enum(['publish-new', 'publish-update', 'merge']),
+});
+export type OperationCheckDeliveryTarget = z.output<typeof OperationCheckDeliveryTargetSchema>;
+
+/**
  * Written before a consequential command is sent. Deliberately minimal: the
  * server identity, the feature or pass, the run it acted on, the operation
  * identity and the requested effect. Consent, typed text, session lists,
@@ -1902,6 +1917,8 @@ export const OperationCheckRecordRequestSchema = z.strictObject({
   sourceRun: z.number().int().nonnegative(),
   effect: OperationCheckEffectSchema,
   rewind: OperationCheckRewindSchema.optional(),
+  /** Publish and Merge only: the repositories the command named. */
+  targets: z.array(OperationCheckDeliveryTargetSchema).max(200).optional(),
 });
 export type OperationCheckRecordRequest = z.output<typeof OperationCheckRecordRequestSchema>;
 
@@ -1938,6 +1955,13 @@ export const OperationCheckClearRequestSchema = z.strictObject({
   serverKey: z.string().min(1).max(500),
 });
 export type OperationCheckClearRequest = z.output<typeof OperationCheckClearRequestSchema>;
+
+/** A Publish whose reply timed out: publishing stays locked until the app quits. */
+export const PublishLockRequestSchema = z.strictObject({
+  serverKey: z.string().min(1).max(500),
+  featureId: FeatureIdSchema,
+});
+export type PublishLockRequest = z.output<typeof PublishLockRequestSchema>;
 
 export const MAX_OPERATION_CHECKS = 50;
 export const OperationCheckStoreSchema = z.strictObject({
@@ -5287,6 +5311,14 @@ export const ipcContracts = {
     request: z.tuple([OperationCheckClearRequestSchema]),
     response: z.boolean(),
   },
+  listPublishLocks: {
+    request: z.tuple([z.string().min(1).max(500)]),
+    response: z.array(FeatureIdSchema).max(500),
+  },
+  lockPublish: {
+    request: z.tuple([PublishLockRequestSchema]),
+    response: z.boolean(),
+  },
   readReview: { request: z.tuple([ReviewReadRequestSchema]), response: ReviewSessionSchema },
   openReview: { request: z.tuple([ReviewReadRequestSchema]), response: ReviewSessionSchema },
   saveReview: { request: z.tuple([ReviewSaveRequestSchema]), response: ReviewSaveResultSchema },
@@ -5659,6 +5691,10 @@ export interface AgenticoApi {
   recordOperationCheck(request: OperationCheckRecordRequest): Promise<OperationCheck>;
   updateOperationCheck(request: OperationCheckUpdateRequest): Promise<OperationCheck | null>;
   clearOperationCheck(request: OperationCheckClearRequest): Promise<boolean>;
+  /** Features whose Publish timed out in this app process, for one server. */
+  listPublishLocks(serverKey: string): Promise<string[]>;
+  /** Locks publishing for a feature until the app fully quits. */
+  lockPublish(request: PublishLockRequest): Promise<boolean>;
   readReview(request: ReviewReadRequest): Promise<ReviewSession>;
   openReview(request: ReviewReadRequest): Promise<ReviewSession>;
   saveReview(request: ReviewSaveRequest): Promise<ReviewSaveResult>;

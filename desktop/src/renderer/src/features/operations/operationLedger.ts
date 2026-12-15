@@ -176,6 +176,7 @@ export interface BeginOperationRequest {
   sourceRun: number;
   effect: OperationCheckEffect;
   rewind?: OperationCheckRecordRequest['rewind'];
+  targets?: OperationCheckRecordRequest['targets'];
 }
 
 /**
@@ -191,6 +192,7 @@ export async function recordOperation(request: BeginOperationRequest): Promise<O
     sourceRun: request.sourceRun,
     effect: request.effect,
     ...(request.rewind === undefined ? {} : { rewind: request.rewind }),
+    ...(request.targets === undefined ? {} : { targets: request.targets }),
   });
   setChecks(request.serverKey, [
     ...unresolvedChecks(request.serverKey).filter((existing) => existing.id !== check.id),

@@ -1080,6 +1080,8 @@ export function installAgenticoMock(
     ),
     updateOperationCheck: vi.fn(() => Promise.resolve(null)),
     clearOperationCheck: vi.fn(() => Promise.resolve(true)),
+    listPublishLocks: vi.fn(() => Promise.resolve([] as string[])),
+    lockPublish: vi.fn(() => Promise.resolve(true)),
     readReview: vi.fn(() => Promise.reject(new Error('unused'))),
     openReview: vi.fn(() => Promise.reject(new Error('unused'))),
     saveReview: vi.fn(() => Promise.reject(new Error('unused'))),

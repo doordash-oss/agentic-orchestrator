@@ -1742,6 +1742,8 @@ if (!hasSingleInstanceLock) {
       recordOperationCheck: (request) => operationChecks.record(request),
       updateOperationCheck: (request) => operationChecks.update(request),
       clearOperationCheck: (request) => operationChecks.clear(request),
+      listPublishLocks: (serverKey) => operationChecks.listPublishLocks(serverKey),
+      lockPublish: (request) => operationChecks.lockPublish(request),
       readReview: async (request) => toReviewSession(await reviews.read(request.featureId)),
       openReview: async (request) => toReviewSession(await reviews.open(request.featureId)),
       saveReview: async (request) => {

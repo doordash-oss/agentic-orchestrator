@@ -90,6 +90,8 @@ export const IPC_CHANNELS = {
   recordOperationCheck: 'agentico:operation-checks:record',
   updateOperationCheck: 'agentico:operation-checks:update',
   clearOperationCheck: 'agentico:operation-checks:clear',
+  listPublishLocks: 'agentico:publish-locks:list',
+  lockPublish: 'agentico:publish-locks:lock',
   readReview: 'agentico:reviews:read',
   openReview: 'agentico:reviews:open',
   saveReview: 'agentico:reviews:save',

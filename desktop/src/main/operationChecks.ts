@@ -35,10 +35,12 @@ import {
   OperationCheckRecordRequestSchema,
   OperationCheckStoreSchema,
   OperationCheckUpdateRequestSchema,
+  PublishLockRequestSchema,
   type OperationCheck,
   type OperationCheckClearRequest,
   type OperationCheckRecordRequest,
   type OperationCheckUpdateRequest,
+  type PublishLockRequest,
 } from '../shared/ipc';
 import {
   assertNoPrototypePollution,
@@ -64,6 +66,12 @@ export class OperationCheckStore {
   private readonly warn: (message: string) => void;
   private readonly now: () => Date;
   private checks: OperationCheck[];
+  /**
+   * Features whose Publish reply timed out during this process. Held in
+   * memory only, on purpose: the documented remedy is a full quit and
+   * reopen, so the lock must outlive windows and sheets but not the app.
+   */
+  private readonly publishLocks = new Set<string>();
 
   constructor(
     private readonly dir: string,
@@ -126,6 +134,20 @@ export class OperationCheckStore {
     );
     if (next.length === this.checks.length) return false;
     this.commit(next);
+    return true;
+  }
+
+  listPublishLocks(serverKey: string): string[] {
+    const prefix = `${serverKey}\u0000`;
+    return [...this.publishLocks]
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length));
+  }
+
+  lockPublish(request: PublishLockRequest): boolean {
+    const parsed = PublishLockRequestSchema.safeParse(request);
+    if (!parsed.success) throw invalid();
+    this.publishLocks.add(`${parsed.data.serverKey}\u0000${parsed.data.featureId}`);
     return true;
   }
 

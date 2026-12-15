@@ -1982,6 +1982,8 @@ function makeMockApi(
       Promise.resolve({ ...request, recordedAt: new Date(0).toISOString(), status: 'pending' }),
     updateOperationCheck: () => Promise.resolve(null),
     clearOperationCheck: () => Promise.resolve(true),
+    listPublishLocks: () => Promise.resolve([]),
+    lockPublish: () => Promise.resolve(true),
     readReview: () => Promise.reject(new Error('unused')),
     openReview: () => Promise.reject(new Error('unused')),
     saveReview: () => Promise.reject(new Error('unused')),

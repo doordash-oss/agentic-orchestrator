@@ -107,6 +107,37 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: testInfo.outputPath(`run-evidence-session-${tag}.png`) });
     });
 
+    if (size.width >= 1080) {
+      test(`signal source takes the docked inspector's place (${tag})`, async ({
+        page,
+      }, testInfo) => {
+        await page.setViewportSize(size);
+        await page.goto(`http://localhost:9871/?scene=cockpit-first-view&theme=${theme}`);
+        const toggle = page.getByRole('button', { name: 'Toggle inspector' });
+        if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+        const dock = page.getByRole('complementary', { name: 'Feature inspector' });
+        await expect(dock).toBeVisible();
+        const facts = dock.getByRole('heading', { level: 2 });
+        await expect(facts).toBeVisible();
+        await page.getByRole('button', { name: 'Signal trace' }).first().click();
+        const opener = page.getByRole('button', { name: /^Inspect raw record / }).last();
+        await opener.scrollIntoViewIfNeeded();
+        await opener.click();
+        const source = dock.getByRole('complementary', { name: 'Validated source' });
+        await expect(source).toBeVisible();
+        await expect(page.getByRole('complementary', { name: 'Validated source' })).toHaveCount(1);
+        await expect(facts).toBeHidden();
+        await targetAtLeast24(source.getByRole('button', { name: 'Close validated source' }));
+        await noHorizontalOverflow(page);
+        await page.screenshot({ path: testInfo.outputPath(`run-evidence-dock-source-${tag}.png`) });
+        await source.getByRole('button', { name: 'Close validated source' }).focus();
+        await page.keyboard.press('Escape');
+        await expect(source).toHaveCount(0);
+        await expect(facts).toBeVisible();
+        await expect(opener).toBeFocused();
+      });
+    }
+
     test(`signal source opens beside the event or as a drawer (${tag})`, async ({
       page,
     }, testInfo) => {

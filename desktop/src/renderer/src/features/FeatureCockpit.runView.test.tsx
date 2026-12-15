@@ -383,6 +383,87 @@ describe('FeatureCockpit return to the right run', () => {
     expect(screen.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('offers Return to Run N beside the final result after an explicit request, revalidated on use', async () => {
+    const user = userEvent.setup();
+    const navigation = new SessionNavigation();
+    const mock = installMock();
+    const reading = mount(navigation);
+    await cockpit();
+    reading.selectRun(1);
+    await screen.findAllByText('Sealed run · Read only');
+
+    const help: AttentionItem = {
+      kind: 'help',
+      id: `${FEATURE_A}:help-session`,
+      featureId: FEATURE_A,
+      sessionId: 'help-session',
+      waitingSince: '2026-07-15T10:00:00.000Z',
+      prompt: 'Feature waiting for guidance.',
+    };
+    reading.rerender({
+      attentionItems: [help],
+      attentionPreviewRequest: { requestId: 9, attentionId: help.id },
+    });
+    await waitFor(() => expect(sealedBand()).not.toBeInTheDocument());
+    // Not while the request still waits on the reader.
+    expect(screen.queryByRole('button', { name: 'Return to Run 1' })).toBeNull();
+
+    // The request resolves: its result keeps focus, and the way back sits beside it.
+    reading.rerender({
+      attentionItems: [],
+      attentionPreviewRequest: { requestId: 9, attentionId: help.id },
+    });
+    const back = await screen.findByRole('button', { name: 'Return to Run 1' });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    // Never jumps back by itself.
+    expect(sealedBand()).not.toBeInTheDocument();
+    expect(reading.onSelectRun).toHaveBeenLastCalledWith(null);
+
+    mock.api.getRun.mockRejectedValueOnce(ipcError('unavailable', 'offline'));
+    await user.click(back);
+    expect(await screen.findByText(/Run 1 couldn’t be checked/)).toBeVisible();
+
+    const calls = mock.api.getRun.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: 'Return to Run 1' }));
+    await waitFor(() => expect(reading.onSelectRun).toHaveBeenLastCalledWith(1));
+    expect(mock.api.getRun.mock.calls.length).toBeGreaterThan(calls);
+    expect(mock.api.getRun).toHaveBeenCalledWith({ featureId: FEATURE_A, runNumber: 1 });
+    await screen.findAllByText('Sealed run · Read only');
+    expect(screen.queryByRole('button', { name: 'Return to Run 1' })).toBeNull();
+  });
+
+  it('names a run that is gone when Return to Run N is used', async () => {
+    const user = userEvent.setup();
+    const mock = installMock();
+    const reading = mount(new SessionNavigation());
+    await cockpit();
+    reading.selectRun(1);
+    await screen.findAllByText('Sealed run · Read only');
+    const help: AttentionItem = {
+      kind: 'help',
+      id: `${FEATURE_A}:help-session`,
+      featureId: FEATURE_A,
+      sessionId: 'help-session',
+      waitingSince: '2026-07-15T10:00:00.000Z',
+      prompt: 'Feature waiting for guidance.',
+    };
+    reading.rerender({
+      attentionItems: [help],
+      attentionPreviewRequest: { requestId: 3, attentionId: help.id },
+    });
+    await waitFor(() => expect(sealedBand()).not.toBeInTheDocument());
+    reading.rerender({
+      attentionItems: [],
+      attentionPreviewRequest: { requestId: 3, attentionId: help.id },
+    });
+    mock.api.getRun.mockRejectedValueOnce(ipcError('not_found', 'run 1 not found'));
+    await user.click(await screen.findByRole('button', { name: 'Return to Run 1' }));
+    expect(await screen.findByText('Run 1 is no longer available.')).toBeVisible();
+    expect(reading.onSelectRun).toHaveBeenLastCalledWith(null);
+  });
+
   it('restores the reading position once late content loads, and stops when the reader scrolls', async () => {
     const navigation = new SessionNavigation();
     navigation.rememberView(

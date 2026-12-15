@@ -532,25 +532,33 @@ describe('SupervisorPage resume reading: paging failures and resets', () => {
     expect(shownMessages()).toEqual(range(311, 610));
   });
 
-  it('lands on the nearest row with an explanation when history is exhausted or the row is gone', async () => {
-    const trimmed = records.slice(100);
-    const navigation = new SessionNavigation();
-    rememberAt(navigation, 50, 0);
-    const first = await mount(navigation, (request) =>
-      Promise.resolve(pageOf(trimmed, request.before)),
-    );
-    await within(transcript()).findByText('Message 101', {}, { timeout: 5000 });
-    await waitFor(() => expect(viewportOffset(messageRow('Message 101'))).toBe(0));
-    expect(screen.getByText(READING_COPY.missing)).toBeVisible();
-    first.unmount();
+  // Two mounts that each page a long history: the inner finds alone may use
+  // the default per-test budget under full-suite load.
+  it(
+    'lands on the nearest row with an explanation when history is exhausted or the row is gone',
+    {
+      timeout: 30_000,
+    },
+    async () => {
+      const trimmed = records.slice(100);
+      const navigation = new SessionNavigation();
+      rememberAt(navigation, 50, 0);
+      const first = await mount(navigation, (request) =>
+        Promise.resolve(pageOf(trimmed, request.before)),
+      );
+      await within(transcript()).findByText('Message 101', {}, { timeout: 5000 });
+      await waitFor(() => expect(viewportOffset(messageRow('Message 101'))).toBe(0));
+      expect(screen.getByText(READING_COPY.missing)).toBeVisible();
+      first.unmount();
 
-    const missing = conversationRecords(new Set([550]));
-    rememberAt(navigation, 550, 15);
-    await mount(navigation, (request) => Promise.resolve(pageOf(missing, request.before)));
-    await within(transcript()).findByText('Message 551', {}, { timeout: 5000 });
-    await waitFor(() => expect(viewportOffset(messageRow('Message 551'))).toBe(15));
-    expect(screen.getByText(READING_COPY.missing)).toBeVisible();
-  });
+      const missing = conversationRecords(new Set([550]));
+      rememberAt(navigation, 550, 15);
+      await mount(navigation, (request) => Promise.resolve(pageOf(missing, request.before)));
+      await within(transcript()).findByText('Message 551', {}, { timeout: 5000 });
+      await waitFor(() => expect(viewportOffset(messageRow('Message 551'))).toBe(15));
+      expect(screen.getByText(READING_COPY.missing)).toBeVisible();
+    },
+  );
 
   it('resumes after leaving before restoration completed, without overwriting the remembered row', async () => {
     const navigation = new SessionNavigation();

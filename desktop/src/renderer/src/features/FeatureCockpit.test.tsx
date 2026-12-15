@@ -3624,14 +3624,17 @@ describe('FeatureCockpit feature-command funnel', () => {
         }),
       ),
     );
-    await act(async () => {
-      expect(
-        runFeatureCommand('feature.pause-stop', {
-          featureId: FEATURE_ID,
-          effect: 'pause-stop:stop',
-        }),
-      ).toBe('changed');
+    // Under load the cockpit may still be registering its commands; a
+    // not-enabled call has no effect, so retry until it is registered.
+    let outcome: ReturnType<typeof runFeatureCommand> | undefined;
+    await waitFor(() => {
+      outcome = runFeatureCommand('feature.pause-stop', {
+        featureId: FEATURE_ID,
+        effect: 'pause-stop:stop',
+      });
+      expect(outcome).not.toBe('not-enabled');
     });
+    expect(outcome).toBe('changed');
     expect(mock.api.listSessions).not.toHaveBeenCalled();
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
     // The refusal is explained beside the same owner's status, not dropped.

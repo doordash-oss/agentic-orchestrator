@@ -19,6 +19,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TranscriptMessage } from '../../../shared/ipc';
 import { HistoricalTimeline } from './RunTimeline';
+import { SourceDetailHost, SourceDetailSlot, WithoutSourceDetailHost } from './sourceDetailHost';
 
 afterEach(() => {
   cleanup();
@@ -140,6 +141,92 @@ describe('HistoricalTimeline', () => {
         screen.getByRole('button', { name: 'Inspect raw record 0' }),
       ),
     );
+  });
+
+  it('takes the place of the docked inspector facts while open and restores them on close', async () => {
+    const user = userEvent.setup();
+    render(
+      <SourceDetailHost>
+        <HistoricalTimeline messages={MESSAGES} sessionId="impl-1" />
+        <aside aria-label="Feature inspector">
+          <SourceDetailSlot>
+            <p>Branch facts</p>
+          </SourceDetailSlot>
+        </aside>
+      </SourceDetailHost>,
+    );
+    const dock = screen.getByRole('complementary', { name: 'Feature inspector' });
+    expect(screen.getByText('Branch facts')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Inspect raw record 1' }));
+    const source = within(dock).getByRole('complementary', { name: 'Validated source' });
+    expect(source).toHaveAttribute('data-signal-source', 'dock');
+    expect(source).toHaveTextContent('Session impl-1');
+    // One detail pane: the facts step aside rather than sitting beside it.
+    expect(screen.getByText('Branch facts')).not.toBeVisible();
+    expect(screen.getAllByRole('complementary', { name: 'Validated source' })).toHaveLength(1);
+
+    within(source).getByRole('button', { name: 'Close validated source' }).focus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('complementary', { name: 'Validated source' })).toBeNull();
+    expect(screen.getByText('Branch facts')).toBeVisible();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Inspect raw record 1' }),
+      ),
+    );
+  });
+
+  it('lets a newer source displace an older one from the dock', async () => {
+    const user = userEvent.setup();
+    render(
+      <SourceDetailHost>
+        <section aria-label="First">
+          <HistoricalTimeline messages={MESSAGES} sessionId="impl-1" />
+        </section>
+        <section aria-label="Second">
+          <HistoricalTimeline messages={MESSAGES} sessionId="review-2" />
+        </section>
+        <aside aria-label="Feature inspector">
+          <SourceDetailSlot>
+            <p>Branch facts</p>
+          </SourceDetailSlot>
+        </aside>
+      </SourceDetailHost>,
+    );
+    const first = screen.getByRole('region', { name: 'First' });
+    const second = screen.getByRole('region', { name: 'Second' });
+    await user.click(within(first).getByRole('button', { name: 'Inspect raw record 0' }));
+    await user.click(within(second).getByRole('button', { name: 'Inspect raw record 0' }));
+    await waitFor(() =>
+      expect(screen.getAllByRole('complementary', { name: 'Validated source' })).toHaveLength(1),
+    );
+    expect(screen.getByRole('complementary', { name: 'Validated source' })).toHaveTextContent(
+      'Session review-2',
+    );
+    expect(screen.getByText('Branch facts')).not.toBeVisible();
+  });
+
+  it('keeps its own pane above the dock, as in expanded preview', async () => {
+    const user = userEvent.setup();
+    render(
+      <SourceDetailHost>
+        <WithoutSourceDetailHost>
+          <HistoricalTimeline messages={MESSAGES} sessionId="impl-1" />
+        </WithoutSourceDetailHost>
+        <aside aria-label="Feature inspector">
+          <SourceDetailSlot>
+            <p>Branch facts</p>
+          </SourceDetailSlot>
+        </aside>
+      </SourceDetailHost>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Inspect raw record 0' }));
+    expect(screen.getByRole('complementary', { name: 'Validated source' })).toHaveAttribute(
+      'data-signal-source',
+      'pane',
+    );
+    expect(screen.getByText('Branch facts')).toBeVisible();
   });
 
   it('shows an empty state when the session has no records', () => {

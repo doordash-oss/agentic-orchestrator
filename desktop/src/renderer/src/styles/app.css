@@ -3822,6 +3822,38 @@ body {
   font-size: 12px;
 }
 
+/* The way back to the sealed run a request pulled the reader from. */
+.request-sequence__return {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-sequence__return-button {
+  min-height: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-control);
+  padding: var(--space-1) var(--space-3);
+  background: var(--raised);
+  color: var(--text);
+  font: 600 12px var(--bench-font-text);
+  cursor: pointer;
+}
+
+.request-sequence__return-button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.request-sequence__return-button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
 @media (forced-colors: active) {
   .request-sequence__heading::before {
     background: CanvasText;
@@ -6163,19 +6195,27 @@ body {
 /* The stage bar's row: the fixed segmented control leading, the run/
  * iteration popup and full-screen expand trailing. Persistent across live
  * and sealed runs — the archive surface renders below it. */
+/* Wraps rather than spilling into the inspector dock when the main column is
+ * narrow: the trailing controls drop to their own row, still end-aligned. */
 .cockpit__stage-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
   flex: 0 0 auto;
+  min-width: 0;
 }
 
 .cockpit__stage-bar-trailing {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  margin-left: auto;
+  min-width: 0;
 }
 
 .cockpit__stage-bar-expand {
@@ -7115,6 +7155,34 @@ body {
 }
 
 .signal-source__drawer .raw-inspector__fields {
+  max-height: none;
+}
+
+/* While a validated source holds the dock, the inspector facts step aside
+ * (hidden, not unmounted) and the source fills the same column. */
+.cockpit__inspector-facts {
+  display: contents;
+}
+
+.cockpit__inspector-facts[hidden] {
+  display: none;
+}
+
+.cockpit__source-slot:empty {
+  display: none;
+}
+
+/* Doubled class: outranks the stacked layout's capped .raw-inspector height.
+ * The dock already draws the hairline, so the source drops its own frame. */
+.raw-inspector.raw-inspector[data-signal-source='dock'] {
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-1) var(--space-4) var(--space-4) 0;
+}
+
+.raw-inspector[data-signal-source='dock'] .raw-inspector__fields {
   max-height: none;
 }
 

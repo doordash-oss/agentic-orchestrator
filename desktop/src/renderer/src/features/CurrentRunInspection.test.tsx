@@ -1020,6 +1020,65 @@ describe('CurrentRunInspection', () => {
     expect(mock.sessionOutputListenerCount()).toBe(0);
   });
 
+  it('keeps a chosen agent readable after it leaves the group, with a way to the live group', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock();
+    const planner = (id: string, label: string, status: SessionSummary['status']) =>
+      validator({ id, label, phase: 'Plan', kind: 'phase', status });
+    mock.api.getLivePreview.mockResolvedValue({
+      featureId: 'abcd1234ef567890',
+      activity: 'Planning',
+      transcript: [],
+    });
+    mock.api.listRunArtifacts.mockResolvedValue({ artifacts: [] });
+    mock.api.listRunSessions.mockResolvedValue({
+      runNumber: 8,
+      sessions: [
+        planner('plan-1', 'Planner one', 'running'),
+        planner('plan-2', 'Planner two', 'running'),
+      ],
+    });
+    mock.api.getSessionTranscript.mockImplementation(({ sessionId }: { sessionId: string }) =>
+      Promise.resolve({
+        sessionId,
+        cursor: { total: 1, start: 0, end: 1 },
+        messages: [{ index: 0, role: 'assistant', type: 'text', text: `Passage of ${sessionId}.` }],
+      }),
+    );
+    const view = (phase: string) => (
+      <CurrentRunInspection
+        featureId="abcd1234ef567890"
+        runNumber={8}
+        currentPhase={phase}
+        reviewGate={REVIEW_GATE}
+      />
+    );
+    const { rerender } = render(view('Plan'));
+    await user.click(await screen.findByRole('tab', { name: /Planner two/ }));
+    expect(await screen.findByText('Passage of plan-2.')).toBeVisible();
+
+    mock.api.listRunSessions.mockResolvedValue({
+      runNumber: 8,
+      sessions: [
+        planner('plan-1', 'Planner one', 'completed'),
+        planner('plan-2', 'Planner two', 'completed'),
+        validator({ id: 'impl-1', label: 'Implementer', phase: 'Implement', kind: 'repo-impl' }),
+      ],
+    });
+    rerender(view('Implement'));
+    await user.click(screen.getByRole('button', { name: 'Refresh current run inspection' }));
+
+    const follow = await screen.findByRole('button', { name: 'Go to the live group' });
+    expect(screen.getByText(/Planner two left the active group/)).toBeVisible();
+    expect(screen.getByText('Passage of plan-2.')).toBeVisible();
+    // The roster is the new group; the departed session is not placed in it.
+    expect(screen.queryByRole('tab', { name: /Planner two/ })).toBeNull();
+
+    await user.click(follow);
+    expect(await screen.findByText('Passage of impl-1.')).toBeVisible();
+    expect(screen.queryByText(/left the active group/)).toBeNull();
+  });
+
   it('opens the full-screen overlay and closes it on Escape', async () => {
     const user = userEvent.setup();
     renderCohort();

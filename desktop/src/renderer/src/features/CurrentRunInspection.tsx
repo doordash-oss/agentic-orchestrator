@@ -48,6 +48,7 @@ import { CloseIcon, MaximizeIcon, MinimizeIcon } from '../components/icons';
 import { useModalDismiss } from '../components/useModalDismiss';
 import { defined } from '../../../shared/defined';
 import { SourceViewer } from './evidence/SourceViewer';
+import { WithoutSourceDetailHost } from './sourceDetailHost';
 import {
   LogChannelGroup,
   artifactStageLabel,
@@ -1145,55 +1146,57 @@ function LivePreviewOverlay({
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header className="live-preview__overlay-header">
-          <p className="cockpit__caption">Live activity</p>
-          <div className="live-preview__overlay-controls">
-            <ViewToggle view={view} onChange={onChangeView} showFiles={showFiles} />
-            <button
-              type="button"
-              className="live-preview__icon-button"
-              aria-label="Exit full screen"
-              data-hint="Exit full screen"
-              onClick={onClose}
-            >
-              <MinimizeIcon />
-            </button>
-            <button
-              type="button"
-              className="live-preview__icon-button"
-              aria-label="Close live preview"
-              data-hint="Close"
-              onClick={onClose}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-        </header>
-        {view === 'files' ? (
-          filesSurface
-        ) : (
-          <TranscriptStage
-            stage={stage}
-            view={view}
-            selectedId={selectedId}
-            selectSession={selectSession}
-            attentionTurn={attentionTurn}
-          />
-        )}
-        {preview !== null || attentionFooter !== undefined ? (
-          <footer className="live-preview__overlay-footer">
-            {preview !== null ? (
-              <div className="live-preview__overlay-status">
-                <p className="current-inspection__activity">{preview.activity}</p>
-              </div>
-            ) : null}
-            {attentionFooter !== undefined ? (
-              <section className="live-preview__attention" aria-label="Agent request">
-                {attentionFooter}
-              </section>
-            ) : null}
-          </footer>
-        ) : null}
+        <WithoutSourceDetailHost>
+          <header className="live-preview__overlay-header">
+            <p className="cockpit__caption">Live activity</p>
+            <div className="live-preview__overlay-controls">
+              <ViewToggle view={view} onChange={onChangeView} showFiles={showFiles} />
+              <button
+                type="button"
+                className="live-preview__icon-button"
+                aria-label="Exit full screen"
+                data-hint="Exit full screen"
+                onClick={onClose}
+              >
+                <MinimizeIcon />
+              </button>
+              <button
+                type="button"
+                className="live-preview__icon-button"
+                aria-label="Close live preview"
+                data-hint="Close"
+                onClick={onClose}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          </header>
+          {view === 'files' ? (
+            filesSurface
+          ) : (
+            <TranscriptStage
+              stage={stage}
+              view={view}
+              selectedId={selectedId}
+              selectSession={selectSession}
+              attentionTurn={attentionTurn}
+            />
+          )}
+          {preview !== null || attentionFooter !== undefined ? (
+            <footer className="live-preview__overlay-footer">
+              {preview !== null ? (
+                <div className="live-preview__overlay-status">
+                  <p className="current-inspection__activity">{preview.activity}</p>
+                </div>
+              ) : null}
+              {attentionFooter !== undefined ? (
+                <section className="live-preview__attention" aria-label="Agent request">
+                  {attentionFooter}
+                </section>
+              ) : null}
+            </footer>
+          ) : null}
+        </WithoutSourceDetailHost>
       </div>
     </div>
   );

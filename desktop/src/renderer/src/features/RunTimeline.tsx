@@ -24,8 +24,10 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import type { TranscriptMessage } from '../../../shared/ipc';
 import { useModalDismiss } from '../components/useModalDismiss';
+import { useSourceDetailDock } from './sourceDetailHost';
 import {
   MAX_RENDERED_ENTRIES,
   recordKey,
@@ -79,9 +81,10 @@ function useElementWidth(element: HTMLElement | null): number {
 
 /**
  * The readable event timeline shared by live Signals and recorded sessions.
- * Choosing a record opens its validated source beside the timeline, or in a
- * focused drawer when the timeline is too narrow; Close or Escape restores
- * focus to the event that opened it.
+ * Choosing a record opens its validated source in the docked inspector's
+ * place when a dock is visible, otherwise beside the timeline, or in a
+ * focused drawer when the timeline is too narrow. Close or Escape restores
+ * the inspector facts and focus to the event that opened it.
  */
 export function HistoricalTimeline({
   messages,
@@ -158,8 +161,37 @@ export function HistoricalTimeline({
     [sessionId, sourceGeneration],
   );
 
+  const dock = useSourceDetailDock(selected !== null);
+  // Another timeline's source took the dock: one detail pane at a time.
+  useEffect(() => {
+    if (dock.displaced) setSelection(null);
+  }, [dock.displaced]);
+
   const presentation =
-    selected === null ? null : width > 0 && width < SOURCE_PANE_MIN_PX ? 'drawer' : 'pane';
+    selected === null
+      ? null
+      : dock.target !== null
+        ? 'dock'
+        : width > 0 && width < SOURCE_PANE_MIN_PX
+          ? 'drawer'
+          : 'pane';
+
+  const pane =
+    selected === null ? null : (
+      <aside
+        className="raw-inspector"
+        aria-label="Validated source"
+        data-signal-source={presentation === 'dock' ? 'dock' : 'pane'}
+        onKeyDown={(event: KeyboardEvent) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }}
+      >
+        <SourceBody record={selected} sessionId={sessionId} onClose={close} />
+      </aside>
+    );
 
   return (
     <div
@@ -200,20 +232,10 @@ export function HistoricalTimeline({
         <SourceDrawer onClose={close}>
           <SourceBody record={selected} sessionId={sessionId} onClose={close} />
         </SourceDrawer>
+      ) : presentation === 'dock' && dock.target !== null ? (
+        createPortal(pane, dock.target)
       ) : (
-        <aside
-          className="raw-inspector"
-          aria-label="Validated source"
-          data-signal-source="pane"
-          onKeyDown={(event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
-            event.preventDefault();
-            event.stopPropagation();
-            close();
-          }}
-        >
-          <SourceBody record={selected} sessionId={sessionId} onClose={close} />
-        </aside>
+        pane
       )}
     </div>
   );

@@ -298,11 +298,14 @@ export function useRequestSequence(
 export function RequestSequenceHeader({
   state,
   showHeading = true,
+  outcomeAction,
   children,
 }: {
   state: RequestSequence;
   /** False when the owner renders its own heading (attached to `headingRef`). */
   showHeading?: boolean;
+  /** Offered beside a final result only, e.g. a way back to the run the reader left. */
+  outcomeAction?: ReactNode;
   children?: ReactNode;
 }) {
   const { sequence, active, position } = state;
@@ -319,6 +322,7 @@ export function RequestSequenceHeader({
           {state.outcome.label}
         </p>
       )}
+      {state.outcome === null || outcomeAction === undefined ? null : outcomeAction}
       {state.outcome?.kind === 'resolved-elsewhere' && state.outcome.unsent !== undefined ? (
         <DisplacedText text={state.outcome.unsent} onDismiss={state.dismissOutcome} />
       ) : null}

@@ -74,6 +74,7 @@ import { useAftercareEvidence } from './useAftercareEvidence';
 import { InspectorContent } from './CockpitInspector';
 import { RepositoryInstrument } from './RepositoryInstrument';
 import { InspectorDrawer } from './InspectorDrawer';
+import { SourceDetailHost, SourceDetailSlot } from './sourceDetailHost';
 import {
   captureFocusCarry,
   restoreFocusCarry,
@@ -1014,6 +1015,11 @@ export function FeatureCockpit({
    * What the return changed, explained once: the watched run was sealed while
    * away (shown read-only), or the remembered run no longer exists.
    */
+  // The sealed run an explicit request pulled the reader away from.
+  const [requestDetour, setRequestDetour] = useState<{
+    runNumber: number;
+    state: 'idle' | 'checking' | 'missing' | 'failed';
+  } | null>(null);
   const [restoreNotice, setRestoreNotice] = useState<{
     kind: 'sealedWhileAway' | 'missing';
     runNumber: number;
@@ -1503,13 +1509,48 @@ export function FeatureCockpit({
   }, [selectedRunNumber]);
 
   // An explicit jump while reading lands on the current run's live work; a
-  // refresh or a new item never moves the reader.
+  // refresh or a new item never moves the reader. The sealed run it left is
+  // offered back beside the request's final result, never reopened on its own.
   useEffect(() => {
     if (attentionPreviewRequest === null) return;
     setReadingRestore(null);
     setRestoreNotice(null);
-    if (isArchiveRunSelected(selectedRunNumberRef.current)) onSelectRunRef.current?.(null);
+    const left = selectedRunNumberRef.current;
+    if (isArchiveRunSelected(left)) {
+      setRequestDetour({ runNumber: left!, state: 'idle' });
+      onSelectRunRef.current?.(null);
+    }
   }, [attentionPreviewRequest]);
+
+  // Choosing any sealed run deliberately makes the offer moot.
+  useEffect(() => {
+    if (isArchiveRunSelected(selectedRunNumber)) setRequestDetour(null);
+  }, [selectedRunNumber]);
+
+  const requestDetourRef = useRef(requestDetour);
+  requestDetourRef.current = requestDetour;
+  // Revalidates the run before reopening it: a run that is gone is named,
+  // and a failed check keeps the offer with a retry.
+  const returnFromDetour = useCallback(() => {
+    const detour = requestDetourRef.current;
+    if (detour === null || detour.state === 'checking') return;
+    const { runNumber } = detour;
+    setRequestDetour({ runNumber, state: 'checking' });
+    window.agentico
+      .getRun({ featureId, runNumber })
+      .then(() => {
+        if (requestDetourRef.current?.runNumber !== runNumber) return;
+        setRequestDetour(null);
+        onSelectRunRef.current?.(runNumber);
+      })
+      .catch((error: unknown) => {
+        if (requestDetourRef.current?.runNumber !== runNumber) return;
+        setRequestDetour({
+          runNumber,
+          state: parseIpcError(error).code === 'not_found' ? 'missing' : 'failed',
+        });
+      });
+  }, [featureId]);
 
   const handleArchiveMissing = useCallback((runNumber: number) => {
     const restore = runRestoreRef.current;
@@ -1791,6 +1832,31 @@ export function FeatureCockpit({
     routedChildItem === undefined ? attentionPreviewRequest : null,
     (item) => unsentAttentionText(item, attentionDrafts),
   );
+  // Beside the final result only, once no request is waiting on the reader.
+  const detourReturn =
+    requestDetour === null || requestSequence.active !== undefined ? undefined : (
+      <p className="request-sequence__return" data-state={requestDetour.state}>
+        {requestDetour.state === 'missing' ? (
+          <span role="status">Run {requestDetour.runNumber} is no longer available.</span>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="request-sequence__return-button"
+              disabled={requestDetour.state === 'checking'}
+              onClick={returnFromDetour}
+            >
+              Return to Run {requestDetour.runNumber}
+            </button>
+            {requestDetour.state === 'failed' ? (
+              <span role="status">
+                Run {requestDetour.runNumber} couldn’t be checked. Try again.
+              </span>
+            ) : null}
+          </>
+        )}
+      </p>
+    );
   const routedErrorItem =
     attentionPreviewRequest === null || attentionPreviewRequest.attentionId === undefined
       ? undefined
@@ -2637,14 +2703,14 @@ export function FeatureCockpit({
     activeAttentionItem === undefined ? (
       requestSequence.outcome === null ? null : (
         <section className="live-preview__attention" aria-label="Agent request">
-          <RequestSequenceHeader state={requestSequence} />
+          <RequestSequenceHeader state={requestSequence} outcomeAction={detourReturn} />
         </section>
       )
     ) : (
       <OwnerAwareAttention item={activeAttentionItem}>
         <section className="live-preview__attention" aria-label="Agent request">
           {activeAttentionItem.kind === 'error' ? null : (
-            <RequestSequenceHeader state={requestSequence} />
+            <RequestSequenceHeader state={requestSequence} outcomeAction={detourReturn} />
           )}
           <AttentionDetail
             key={`${activeAttentionItem.kind}:${activeAttentionItem.id}`}
@@ -3166,274 +3232,289 @@ export function FeatureCockpit({
             </InspectorDrawer>
           ) : null}
 
-          <div
-            className={
-              !isNarrow && inspectorOpen
-                ? 'cockpit__content cockpit__content--inspector-open'
-                : 'cockpit__content'
-            }
-          >
-            <main className="cockpit__stage">
-              <>
-                {resolvedSurface !== 'live' ? standaloneAttention : null}
+          <SourceDetailHost>
+            <div
+              className={
+                !isNarrow && inspectorOpen
+                  ? 'cockpit__content cockpit__content--inspector-open'
+                  : 'cockpit__content'
+              }
+            >
+              <main className="cockpit__stage">
+                <>
+                  {resolvedSurface !== 'live' ? standaloneAttention : null}
 
-                {stageBarRow}
+                  {stageBarRow}
 
-                {/* Unsaved text of a review that closed elsewhere stays readable. */}
-                {!hasPendingReview ? <ReviewClosedMarker featureId={featureId} /> : null}
+                  {/* Unsaved text of a review that closed elsewhere stays readable. */}
+                  {!hasPendingReview ? <ReviewClosedMarker featureId={featureId} /> : null}
 
-                {resolvedSurface === 'document' ? (
-                  <div
-                    className="cockpit__surface cockpit__surface--document"
-                    {...surfacePanel('document')}
-                  >
-                    <ReviewSurface
-                      featureId={featureId}
-                      onResolved={() => refreshFeature({ silent: true })}
-                    />
-                  </div>
-                ) : null}
+                  {resolvedSurface === 'document' ? (
+                    <div
+                      className="cockpit__surface cockpit__surface--document"
+                      {...surfacePanel('document')}
+                    >
+                      <ReviewSurface
+                        featureId={featureId}
+                        onResolved={() => refreshFeature({ silent: true })}
+                      />
+                    </div>
+                  ) : null}
 
-                {resolvedSurface === 'live' ? (
-                  <div
-                    className="cockpit__surface cockpit__surface--live"
-                    data-scroll-region="surface"
-                    {...surfacePanel('live')}
-                  >
-                    <CurrentRunInspection
-                      featureId={featureId}
-                      runNumber={snapshot.activeRun}
-                      active={retainedEffectsActive}
-                      {...defined('initialView', previewMemory)}
-                      onViewChange={rememberPreview}
-                      currentPhase={snapshot.currentPhase}
-                      currentRoadmapPhase={snapshot.currentRoadmapPhase}
-                      currentIteration={snapshot.currentIteration}
-                      reviewGate={snapshot.reviewGate}
-                      shouldStream={stopAction !== undefined}
-                      expandHost={liveExpandHost}
-                      controlsHost={liveControlsHost}
-                      attentionRequestId={
-                        attentionPreviewRequest?.attentionId === undefined || errorJump
-                          ? undefined
-                          : attentionPreviewRequest.requestId
-                      }
-                      onAttentionPreviewClose={onAttentionPreviewClose}
-                      onRunMetrics={setRunMetrics}
-                      onSessionSettled={scheduleCompletionSettle}
-                      suppressQuestion={suppressQuestion}
-                      attentionTurn={
-                        questionsAttention === undefined ? undefined : (
-                          <QuestionConversationTurn
-                            key={`${questionsAttention.kind}:${questionsAttention.id}`}
-                            item={questionsAttention}
-                            busy={attentionBusy === questionsAttention.id}
-                            drafts={attentionDrafts}
-                            setDrafts={setAttentionDrafts}
-                            onSubmit={submitQuestionAnswers}
-                          />
-                        )
-                      }
-                      attentionFooter={
-                        activeAttentionItem === undefined ? (
-                          requestSequence.outcome === null ? undefined : (
-                            <RequestSequenceHeader state={requestSequence} />
-                          )
-                        ) : activeAttentionOwnerIsVisible ? undefined : questionsAttention !==
-                          undefined ? (
-                          <RequestSequenceHeader state={requestSequence}>
-                            <QuestionComposer
+                  {resolvedSurface === 'live' ? (
+                    <div
+                      className="cockpit__surface cockpit__surface--live"
+                      data-scroll-region="surface"
+                      {...surfacePanel('live')}
+                    >
+                      <CurrentRunInspection
+                        featureId={featureId}
+                        runNumber={snapshot.activeRun}
+                        active={retainedEffectsActive}
+                        {...defined('initialView', previewMemory)}
+                        onViewChange={rememberPreview}
+                        currentPhase={snapshot.currentPhase}
+                        currentRoadmapPhase={snapshot.currentRoadmapPhase}
+                        currentIteration={snapshot.currentIteration}
+                        reviewGate={snapshot.reviewGate}
+                        shouldStream={stopAction !== undefined}
+                        expandHost={liveExpandHost}
+                        controlsHost={liveControlsHost}
+                        attentionRequestId={
+                          attentionPreviewRequest?.attentionId === undefined || errorJump
+                            ? undefined
+                            : attentionPreviewRequest.requestId
+                        }
+                        onAttentionPreviewClose={onAttentionPreviewClose}
+                        onRunMetrics={setRunMetrics}
+                        onSessionSettled={scheduleCompletionSettle}
+                        suppressQuestion={suppressQuestion}
+                        attentionTurn={
+                          questionsAttention === undefined ? undefined : (
+                            <QuestionConversationTurn
+                              key={`${questionsAttention.kind}:${questionsAttention.id}`}
                               item={questionsAttention}
                               busy={attentionBusy === questionsAttention.id}
                               drafts={attentionDrafts}
                               setDrafts={setAttentionDrafts}
                               onSubmit={submitQuestionAnswers}
                             />
-                          </RequestSequenceHeader>
-                        ) : (
-                          <OwnerAwareAttention item={activeAttentionItem}>
-                            {activeAttentionItem.kind === 'error' ? null : (
-                              <RequestSequenceHeader state={requestSequence} />
-                            )}
-                            <AttentionDetail
-                              key={`${activeAttentionItem.kind}:${activeAttentionItem.id}`}
-                              item={activeAttentionItem}
-                              busy={attentionBusy === activeAttentionItem.id}
-                              drafts={attentionDrafts}
-                              setDrafts={setAttentionDrafts}
-                              submit={(action, options) =>
-                                void submitAttention(activeAttentionItem, action, options)
-                              }
-                              onJump={openAttentionOwner}
-                            />
-                          </OwnerAwareAttention>
-                        )
-                      }
-                    />
-                  </div>
-                ) : null}
-
-                {resolvedSurface === 'changes' ? (
-                  <div
-                    className="cockpit__surface cockpit__surface--live"
-                    {...surfacePanel('changes')}
-                  >
-                    <ChangesSurface
-                      featureId={featureId}
-                      preflight={completion.preflight}
-                      loading={completion.loading}
-                      error={completion.error}
-                      onRetry={() => void completion.refresh()}
-                      getRepositoryDiff={(id, repo, filePath) =>
-                        window.agentico.getRepositoryDiff({
-                          featureId: id,
-                          repo,
-                          ...defined('filePath', filePath),
-                        })
-                      }
-                      openExternal={(url) => window.agentico.openExternal({ url })}
-                      revealPath={(id, repo) => window.agentico.revealPath({ featureId: id, repo })}
-                      copyText={(text) => window.agentico.writeClipboardText(text)}
-                      {...defined('initialView', changesMemory.recall())}
-                      onViewChange={changesMemory.remember}
-                    />
-                  </div>
-                ) : null}
-
-                {resolvedSurface === 'files' ? (
-                  <div
-                    className="cockpit__surface cockpit__surface--live"
-                    data-scroll-region="surface"
-                    {...surfacePanel('files')}
-                  >
-                    <CurrentRunInspection
-                      featureId={featureId}
-                      runNumber={snapshot.activeRun}
-                      active={retainedEffectsActive}
-                      currentPhase={snapshot.currentPhase}
-                      currentRoadmapPhase={snapshot.currentRoadmapPhase}
-                      currentIteration={snapshot.currentIteration}
-                      reviewGate={snapshot.reviewGate}
-                      // The files surface renders no transcript, so it never
-                      // subscribes to cohort output.
-                      shouldStream={false}
-                      mode="files"
-                    />
-                  </div>
-                ) : null}
-
-                {resolvedSurface === null && ready ? (
-                  <div className="cockpit__empty-state" role="status">
-                    <span aria-hidden="true">●</span> Ready to start
-                    <p>Start runs the {snapshot.currentPhase} phase for this feature.</p>
-                  </div>
-                ) : null}
-
-                <div className="cockpit__stage-status">
-                  {/* A usage-limit failure with a pending auto-resume is not
-                   * a dead end: the countdown card replaces the failure card
-                   * until the server resumes the feature or the user cancels. */}
-                  {snapshot.autoResume !== undefined ? (
-                    <AutoResumeCard
-                      autoResume={snapshot.autoResume}
-                      cancelEnabled={stopAction?.enabled === true}
-                      {...(reasonsOf(stopAction)[0] === undefined
-                        ? {}
-                        : { cancelDisabledReason: reasonsOf(stopAction)[0] })}
-                      busy={busy}
-                      onCancel={cancelAutoResume}
-                    />
-                  ) : durableError !== undefined ? (
-                    <ErrorSurface
-                      error={durableError}
-                      variant="full"
-                      expandDiagnostics={durableError.code === 'safety_rail_tripped'}
-                      caption={durableErrorCaption}
-                      resolveAction={resolveFailureAction}
-                      onAction={handleFailureAction}
-                      explain={{
-                        // The reference names the durable home the server
-                        // resolves: the owning setup task when the card is
-                        // fed by it, otherwise the run's failure record.
-                        reference:
-                          owningSetupTask !== undefined
-                            ? {
-                                scope: 'setup',
-                                code: durableError.code,
-                                featureId,
-                                taskKey: owningSetupTask.key,
-                              }
-                            : { scope: 'run', code: durableError.code, featureId },
-                        featureName: snapshot.name,
-                      }}
-                    />
+                          )
+                        }
+                        attentionFooter={
+                          activeAttentionItem === undefined ? (
+                            requestSequence.outcome === null ? undefined : (
+                              <RequestSequenceHeader
+                                state={requestSequence}
+                                outcomeAction={detourReturn}
+                              />
+                            )
+                          ) : activeAttentionOwnerIsVisible ? undefined : questionsAttention !==
+                            undefined ? (
+                            <RequestSequenceHeader
+                              state={requestSequence}
+                              outcomeAction={detourReturn}
+                            >
+                              <QuestionComposer
+                                item={questionsAttention}
+                                busy={attentionBusy === questionsAttention.id}
+                                drafts={attentionDrafts}
+                                setDrafts={setAttentionDrafts}
+                                onSubmit={submitQuestionAnswers}
+                              />
+                            </RequestSequenceHeader>
+                          ) : (
+                            <OwnerAwareAttention item={activeAttentionItem}>
+                              {activeAttentionItem.kind === 'error' ? null : (
+                                <RequestSequenceHeader
+                                  state={requestSequence}
+                                  outcomeAction={detourReturn}
+                                />
+                              )}
+                              <AttentionDetail
+                                key={`${activeAttentionItem.kind}:${activeAttentionItem.id}`}
+                                item={activeAttentionItem}
+                                busy={attentionBusy === activeAttentionItem.id}
+                                drafts={attentionDrafts}
+                                setDrafts={setAttentionDrafts}
+                                submit={(action, options) =>
+                                  void submitAttention(activeAttentionItem, action, options)
+                                }
+                                onJump={openAttentionOwner}
+                              />
+                            </OwnerAwareAttention>
+                          )
+                        }
+                      />
+                    </div>
                   ) : null}
 
-                  {actionError !== null ? (
-                    <ErrorSurface
-                      error={actionError.error}
-                      variant="compact"
-                      caption={`${actionError.action} was rejected`}
-                      explain={{ featureName: snapshot.name }}
-                    />
+                  {resolvedSurface === 'changes' ? (
+                    <div
+                      className="cockpit__surface cockpit__surface--live"
+                      {...surfacePanel('changes')}
+                    >
+                      <ChangesSurface
+                        featureId={featureId}
+                        preflight={completion.preflight}
+                        loading={completion.loading}
+                        error={completion.error}
+                        onRetry={() => void completion.refresh()}
+                        getRepositoryDiff={(id, repo, filePath) =>
+                          window.agentico.getRepositoryDiff({
+                            featureId: id,
+                            repo,
+                            ...defined('filePath', filePath),
+                          })
+                        }
+                        openExternal={(url) => window.agentico.openExternal({ url })}
+                        revealPath={(id, repo) =>
+                          window.agentico.revealPath({ featureId: id, repo })
+                        }
+                        copyText={(text) => window.agentico.writeClipboardText(text)}
+                        {...defined('initialView', changesMemory.recall())}
+                        onViewChange={changesMemory.remember}
+                      />
+                    </div>
                   ) : null}
 
-                  {snapshot.warnings.map((warning, index) => (
-                    <ErrorSurface
-                      key={`${warning.code}:${index}`}
-                      error={warning}
-                      variant="compact"
-                    />
-                  ))}
+                  {resolvedSurface === 'files' ? (
+                    <div
+                      className="cockpit__surface cockpit__surface--live"
+                      data-scroll-region="surface"
+                      {...surfacePanel('files')}
+                    >
+                      <CurrentRunInspection
+                        featureId={featureId}
+                        runNumber={snapshot.activeRun}
+                        active={retainedEffectsActive}
+                        currentPhase={snapshot.currentPhase}
+                        currentRoadmapPhase={snapshot.currentRoadmapPhase}
+                        currentIteration={snapshot.currentIteration}
+                        reviewGate={snapshot.reviewGate}
+                        // The files surface renders no transcript, so it never
+                        // subscribes to cohort output.
+                        shouldStream={false}
+                        mode="files"
+                      />
+                    </div>
+                  ) : null}
 
-                  {creationFollowUp?.state === 'pending' ? (
-                    <p className="cockpit__follow-up" role="status">
-                      {creationFollowUp.action === 'start'
-                        ? 'Starting the new feature: setup, then the first phase…'
-                        : 'Running setup for the new feature…'}
+                  {resolvedSurface === null && ready ? (
+                    <div className="cockpit__empty-state" role="status">
+                      <span aria-hidden="true">●</span> Ready to start
+                      <p>Start runs the {snapshot.currentPhase} phase for this feature.</p>
+                    </div>
+                  ) : null}
+
+                  <div className="cockpit__stage-status">
+                    {/* A usage-limit failure with a pending auto-resume is not
+                     * a dead end: the countdown card replaces the failure card
+                     * until the server resumes the feature or the user cancels. */}
+                    {snapshot.autoResume !== undefined ? (
+                      <AutoResumeCard
+                        autoResume={snapshot.autoResume}
+                        cancelEnabled={stopAction?.enabled === true}
+                        {...(reasonsOf(stopAction)[0] === undefined
+                          ? {}
+                          : { cancelDisabledReason: reasonsOf(stopAction)[0] })}
+                        busy={busy}
+                        onCancel={cancelAutoResume}
+                      />
+                    ) : durableError !== undefined ? (
+                      <ErrorSurface
+                        error={durableError}
+                        variant="full"
+                        expandDiagnostics={durableError.code === 'safety_rail_tripped'}
+                        caption={durableErrorCaption}
+                        resolveAction={resolveFailureAction}
+                        onAction={handleFailureAction}
+                        explain={{
+                          // The reference names the durable home the server
+                          // resolves: the owning setup task when the card is
+                          // fed by it, otherwise the run's failure record.
+                          reference:
+                            owningSetupTask !== undefined
+                              ? {
+                                  scope: 'setup',
+                                  code: durableError.code,
+                                  featureId,
+                                  taskKey: owningSetupTask.key,
+                                }
+                              : { scope: 'run', code: durableError.code, featureId },
+                          featureName: snapshot.name,
+                        }}
+                      />
+                    ) : null}
+
+                    {actionError !== null ? (
+                      <ErrorSurface
+                        error={actionError.error}
+                        variant="compact"
+                        caption={`${actionError.action} was rejected`}
+                        explain={{ featureName: snapshot.name }}
+                      />
+                    ) : null}
+
+                    {snapshot.warnings.map((warning, index) => (
+                      <ErrorSurface
+                        key={`${warning.code}:${index}`}
+                        error={warning}
+                        variant="compact"
+                      />
+                    ))}
+
+                    {creationFollowUp?.state === 'pending' ? (
+                      <p className="cockpit__follow-up" role="status">
+                        {creationFollowUp.action === 'start'
+                          ? 'Starting the new feature: setup, then the first phase…'
+                          : 'Running setup for the new feature…'}
+                      </p>
+                    ) : creationFollowUp?.state === 'failed' ? (
+                      <ErrorSurface
+                        error={creationFollowUp.error}
+                        variant="compact"
+                        caption={
+                          creationFollowUp.action === 'start'
+                            ? 'The feature was created, but starting it failed'
+                            : 'The feature was created, but setup failed to start'
+                        }
+                        explain={{ featureName: snapshot.name }}
+                      />
+                    ) : null}
+
+                    {creationWarnings.map((warning, index) => (
+                      <ErrorSurface
+                        key={`creation:${warning.code}:${index}`}
+                        error={warning}
+                        variant="compact"
+                      />
+                    ))}
+
+                    <p className="cockpit__announcement" role="status" aria-live="polite">
+                      {announcement}
                     </p>
-                  ) : creationFollowUp?.state === 'failed' ? (
-                    <ErrorSurface
-                      error={creationFollowUp.error}
-                      variant="compact"
-                      caption={
-                        creationFollowUp.action === 'start'
-                          ? 'The feature was created, but starting it failed'
-                          : 'The feature was created, but setup failed to start'
-                      }
-                      explain={{ featureName: snapshot.name }}
+                  </div>
+                </>
+              </main>
+              {!isNarrow && inspectorOpen ? (
+                <aside className="cockpit__inspector" aria-label="Feature inspector">
+                  <SourceDetailSlot>
+                    <InspectorContent
+                      snapshot={snapshot}
+                      branch={branch}
+                      stale={stale}
+                      runMetrics={runMetrics}
+                      onOpenPullRequest={(url) => {
+                        void window.agentico.openExternal({ url });
+                      }}
+                      onOpenPublish={() => openCompletionModal('publish')}
                     />
-                  ) : null}
-
-                  {creationWarnings.map((warning, index) => (
-                    <ErrorSurface
-                      key={`creation:${warning.code}:${index}`}
-                      error={warning}
-                      variant="compact"
-                    />
-                  ))}
-
-                  <p className="cockpit__announcement" role="status" aria-live="polite">
-                    {announcement}
-                  </p>
-                </div>
-              </>
-            </main>
-            {!isNarrow && inspectorOpen ? (
-              <aside className="cockpit__inspector" aria-label="Feature inspector">
-                <InspectorContent
-                  snapshot={snapshot}
-                  branch={branch}
-                  stale={stale}
-                  runMetrics={runMetrics}
-                  onOpenPullRequest={(url) => {
-                    void window.agentico.openExternal({ url });
-                  }}
-                  onOpenPublish={() => openCompletionModal('publish')}
-                />
-              </aside>
-            ) : null}
-          </div>
+                  </SourceDetailSlot>
+                </aside>
+              ) : null}
+            </div>
+          </SourceDetailHost>
 
           {configOpen ? (
             <CockpitModal

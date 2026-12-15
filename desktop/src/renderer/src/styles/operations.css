@@ -1,0 +1,286 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * Operations: the shared sheet for Stop, Restart, Delete and Rewind, the
+ * consequence ledger inside it and the unresolved-check notice on the
+ * feature. The sheet is a docket: a pinned identity strip names the target,
+ * a body scrolls on its own, and the decision footer never moves. Movement
+ * in the server's answer is marked in a diff-style gutter (+ − ~) with its
+ * meaning in text beside it. Danger colour lives on the removal rail and the
+ * destructive verb only; buttons come from the shared family in controls.css.
+ */
+
+.operation-sheet__backdrop {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: var(--color-scrim);
+}
+
+.operation-sheet {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(560px, 100%);
+  max-height: min(720px, calc(100vh - 2 * var(--space-4)));
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+  box-shadow: var(--sheet-shadow);
+  overflow: hidden;
+  position: relative;
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.operation-sheet__header {
+  padding: var(--space-5) var(--space-5) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.operation-sheet__eyebrow {
+  color: var(--muted);
+  font: var(--type-meta);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.operation-sheet[data-tone='destructive'] .operation-sheet__eyebrow {
+  color: var(--bad);
+}
+
+.operation-sheet__title {
+  margin: var(--space-1) 0 var(--space-3);
+  font: var(--type-heading);
+  overflow-wrap: anywhere;
+}
+
+/* The docket line: label over value, tab-aligned, values in mono so ids
+ * and run numbers read as identifiers. */
+.operation-sheet__target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+
+.operation-sheet__target-fact {
+  min-width: 0;
+
+  & dt {
+    color: var(--faint);
+    font: var(--type-meta);
+  }
+
+  & dd {
+    margin: 0;
+    color: var(--text);
+    font: var(--type-meta-mono);
+    overflow-wrap: anywhere;
+  }
+}
+
+.operation-sheet__body {
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow: auto;
+  font: var(--type-prose);
+  font-size: var(--type-control-size);
+  line-height: 1.5;
+
+  & > p {
+    margin: 0 0 var(--space-3);
+  }
+}
+
+.operation-sheet__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  /* Room for the 2px offset focus ring above the footer edge. */
+  padding: var(--space-3) var(--space-5) var(--space-4);
+  border-top: 1px solid var(--hairline);
+  background: var(--raised);
+}
+
+.operation-sheet__footer-note {
+  flex: 1 1 200px;
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.operation-sheet__live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.operation-sheet__notice {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--attention);
+  border-radius: var(--bench-radius-control);
+  color: var(--text);
+  font: var(--type-meta);
+}
+
+/* --- Consequence ledger ------------------------------------------------------ */
+
+.operation-ledger__group {
+  margin: 0 0 var(--space-4);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--hairline);
+
+  &[data-rail='removed'] {
+    border-left-color: var(--bad);
+  }
+
+  &[data-rail='kept'] {
+    border-left-color: var(--ok);
+  }
+
+  &[data-rail='warning'] {
+    border-left-color: var(--attention);
+  }
+}
+
+.operation-ledger__heading {
+  margin: 0 0 var(--space-1);
+  color: var(--muted);
+  font: var(--type-meta);
+  font-weight: 600;
+}
+
+.operation-ledger__empty {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.operation-ledger__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.operation-ledger__entry {
+  display: grid;
+  grid-template-columns: 1.25ch minmax(0, 1fr);
+  column-gap: var(--space-2);
+  padding: var(--space-1) 0;
+
+  & + & {
+    border-top: 1px solid var(--hairline);
+  }
+
+  &[data-mark='removed'] .operation-ledger__primary {
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+}
+
+.operation-ledger__gutter {
+  grid-row: span 3;
+  color: var(--attention);
+  font: var(--type-meta-mono);
+  font-weight: 700;
+}
+
+.operation-ledger__primary {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+
+.operation-ledger__secondary,
+.operation-ledger__mark-text {
+  grid-column: 2;
+  color: var(--muted);
+  font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
+}
+
+.operation-ledger__mark-text {
+  color: var(--attention);
+  font: var(--type-meta);
+}
+
+/* Long name and path lists stay keyboard-reachable through a disclosure. */
+.operation-ledger__more > summary {
+  margin-top: var(--space-1);
+  color: var(--accent);
+  font: var(--type-meta);
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* --- Unresolved check on the feature ------------------------------------------- */
+
+.operation-check {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--attention);
+  border-left-width: 3px;
+  border-radius: var(--bench-radius-control);
+  background: var(--raised);
+
+  & h3 {
+    margin: 0;
+    font: var(--type-section);
+  }
+
+  & p {
+    margin: 0;
+    font: var(--type-meta);
+    color: var(--muted);
+  }
+}
+
+.operation-check__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+@media (forced-colors: active) {
+  .operation-ledger__group,
+  .operation-check {
+    border-color: CanvasText;
+  }
+
+  .operation-ledger__gutter,
+  .operation-ledger__mark-text {
+    color: CanvasText;
+  }
+}

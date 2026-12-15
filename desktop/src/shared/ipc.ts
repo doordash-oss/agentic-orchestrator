@@ -1849,6 +1849,94 @@ const DeleteFeatureCascadeResultSchema = z.strictObject({
 });
 export type DeleteFeatureCascadeResult = z.output<typeof DeleteFeatureCascadeResultSchema>;
 
+// --- Operation checks ---------------------------------------------------------
+
+/**
+ * The consequential feature operations whose outcome the desktop must be
+ * able to determine after a lost reply, a reload or a relaunch.
+ */
+export const OperationCheckEffectSchema = z.enum([
+  'stop',
+  'restart',
+  'restart-extend',
+  'delete',
+  'rewind',
+]);
+export type OperationCheckEffect = z.output<typeof OperationCheckEffectSchema>;
+
+/** The exact rewind choices that were sent, so a later check can match the successor. */
+const OperationCheckRewindSchema = z.strictObject({
+  targetPhase: z.string().min(1).max(200),
+  roadmapPhase: z.number().int().positive().optional(),
+  upgradePipeline: z.string().min(1).max(200).optional(),
+});
+
+/** The canonical error that made the outcome uncertain, without diagnostics. */
+const OperationCheckErrorSchema = z.strictObject({
+  code: z.string().min(1).max(200),
+  title: z.string().min(1).max(500),
+  summary: z.string().min(1).max(2000),
+});
+
+const OperationCheckIdSchema = z.string().uuid();
+
+/**
+ * Written before a consequential command is sent. Deliberately minimal: the
+ * server identity, the feature or pass, the run it acted on, the operation
+ * identity and the requested effect. Consent, typed text, session lists,
+ * paths, drafts and diagnostics are never part of it.
+ */
+export const OperationCheckRecordRequestSchema = z.strictObject({
+  id: OperationCheckIdSchema,
+  serverKey: z.string().min(1).max(500),
+  featureId: FeatureIdSchema,
+  passId: FeatureIdSchema.optional(),
+  sourceRun: z.number().int().nonnegative(),
+  effect: OperationCheckEffectSchema,
+  rewind: OperationCheckRewindSchema.optional(),
+});
+export type OperationCheckRecordRequest = z.output<typeof OperationCheckRecordRequestSchema>;
+
+/**
+ * `pending` — recorded, the command may be in flight; `uncertain` — the reply
+ * was lost or ambiguous and a read-only check is due; `incomplete` — the
+ * server reported a known unfinished deletion.
+ */
+export const OperationCheckStatusSchema = z.enum(['pending', 'uncertain', 'incomplete']);
+export type OperationCheckStatus = z.output<typeof OperationCheckStatusSchema>;
+
+export const OperationCheckSchema = OperationCheckRecordRequestSchema.extend({
+  recordedAt: z.string().min(1).max(100),
+  status: OperationCheckStatusSchema,
+  error: OperationCheckErrorSchema.optional(),
+  /** The server's own identity for a known unfinished deletion. */
+  serverOperationId: z.string().min(1).max(200).optional(),
+  deletionStatus: z.enum(['cleanup_pending', 'attention_required']).optional(),
+});
+export type OperationCheck = z.output<typeof OperationCheckSchema>;
+
+export const OperationCheckUpdateRequestSchema = z.strictObject({
+  id: OperationCheckIdSchema,
+  serverKey: z.string().min(1).max(500),
+  status: OperationCheckStatusSchema,
+  error: OperationCheckErrorSchema.optional(),
+  serverOperationId: z.string().min(1).max(200).optional(),
+  deletionStatus: z.enum(['cleanup_pending', 'attention_required']).optional(),
+});
+export type OperationCheckUpdateRequest = z.output<typeof OperationCheckUpdateRequestSchema>;
+
+export const OperationCheckClearRequestSchema = z.strictObject({
+  id: OperationCheckIdSchema,
+  serverKey: z.string().min(1).max(500),
+});
+export type OperationCheckClearRequest = z.output<typeof OperationCheckClearRequestSchema>;
+
+export const MAX_OPERATION_CHECKS = 50;
+export const OperationCheckStoreSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  checks: z.array(OperationCheckSchema).max(MAX_OPERATION_CHECKS),
+});
+
 // --- Recovery ---------------------------------------------------------------
 
 export const RecoveryItemViewSchema = z.strictObject({
@@ -5175,6 +5263,22 @@ export const ipcContracts = {
     request: z.tuple([LocalReviewDraftDiscardRequestSchema]),
     response: z.boolean(),
   },
+  listOperationChecks: {
+    request: z.tuple([z.string().min(1).max(500)]),
+    response: z.array(OperationCheckSchema).max(MAX_OPERATION_CHECKS),
+  },
+  recordOperationCheck: {
+    request: z.tuple([OperationCheckRecordRequestSchema]),
+    response: OperationCheckSchema,
+  },
+  updateOperationCheck: {
+    request: z.tuple([OperationCheckUpdateRequestSchema]),
+    response: OperationCheckSchema.nullable(),
+  },
+  clearOperationCheck: {
+    request: z.tuple([OperationCheckClearRequestSchema]),
+    response: z.boolean(),
+  },
   readReview: { request: z.tuple([ReviewReadRequestSchema]), response: ReviewSessionSchema },
   openReview: { request: z.tuple([ReviewReadRequestSchema]), response: ReviewSessionSchema },
   saveReview: { request: z.tuple([ReviewSaveRequestSchema]), response: ReviewSaveResultSchema },
@@ -5541,6 +5645,12 @@ export interface AgenticoApi {
   loadLocalReviewDraft(request: LocalReviewDraftLookupRequest): Promise<LocalReviewDraft | null>;
   saveLocalReviewDraft(request: LocalReviewDraftSaveRequest): Promise<LocalReviewDraft>;
   discardLocalReviewDraft(request: LocalReviewDraftDiscardRequest): Promise<boolean>;
+  /** Unresolved operation checks recorded for one server, oldest first. */
+  listOperationChecks(serverKey: string): Promise<OperationCheck[]>;
+  /** Durably records a check before a consequential command is sent. */
+  recordOperationCheck(request: OperationCheckRecordRequest): Promise<OperationCheck>;
+  updateOperationCheck(request: OperationCheckUpdateRequest): Promise<OperationCheck | null>;
+  clearOperationCheck(request: OperationCheckClearRequest): Promise<boolean>;
   readReview(request: ReviewReadRequest): Promise<ReviewSession>;
   openReview(request: ReviewReadRequest): Promise<ReviewSession>;
   saveReview(request: ReviewSaveRequest): Promise<ReviewSaveResult>;

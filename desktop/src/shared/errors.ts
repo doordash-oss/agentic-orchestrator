@@ -611,6 +611,21 @@ export const ERROR_CATALOG = {
     title: 'Invalid local draft',
     summary: () => 'The local draft did not match the supported schema.',
   }),
+  /** The pending-operation record could not be written, so the command was not sent. */
+  E_OPERATION_CHECK_SAVE_FAILED: entry({
+    class: 'needs_action',
+    title: 'Could not save the pending check',
+    summary: () =>
+      'The app could not record this operation before sending it, so nothing was sent.',
+    remediationHint: () => 'Retry saving. If it keeps failing, check free disk space.',
+  }),
+  /** A pending-operation record belongs to another server than the one now connected. */
+  E_OPERATION_CHECK_SERVER_CHANGED: entry({
+    class: 'warning',
+    title: 'Server changed',
+    summary: () => 'The connected server changed, so this operation was not recorded or sent.',
+    remediationHint: () => 'Reopen the feature on its server and check it again.',
+  }),
   E_LOCAL_DRAFT_LIMIT: entry({
     class: 'needs_action',
     title: 'Too many local drafts',

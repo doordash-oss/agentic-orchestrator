@@ -86,6 +86,7 @@ import {
 } from './security';
 import { SettingsStore } from './settings';
 import { LocalDraftStore } from './localDraftStore';
+import { OperationCheckStore } from './operationChecks';
 import { ReviewService } from './reviews';
 import { ConfigService } from './configService';
 import { RunHistoryService } from './runHistory';
@@ -487,6 +488,11 @@ if (!hasSingleInstanceLock) {
 
     const settings = new SettingsStore(app.getPath('userData'));
     const localDrafts = new LocalDraftStore(app.getPath('userData'));
+    // Assigned once the gateway exists; a record is fenced to the connected server.
+    let operationCheckServerKey: () => string | null = () => null;
+    const operationChecks = new OperationCheckStore(app.getPath('userData'), {
+      currentServerKey: () => operationCheckServerKey(),
+    });
     const { gateway, logBuffer, scanRegistry, remoteTokens } = createRuntimeGateway({
       getRuntimeSelection: () => settings.get().runtime.selection,
       getServersPrefs: () => settings.get().servers,
@@ -500,6 +506,12 @@ if (!hasSingleInstanceLock) {
       safeStorage,
       userDataDir: app.getPath('userData'),
     });
+    // The renderer scopes work by `serverKey ?? DEFAULT_RUNTIME_ID`; only a
+    // ready connection can accept a record for that scope.
+    operationCheckServerKey = () => {
+      const state = gateway.getState();
+      return state.status === 'ready' ? (state.serverKey ?? DEFAULT_RUNTIME_ID) : null;
+    };
     const diagnostics = new DiagnosticsService({
       userDataDir: app.getPath('userData'),
       version: app.getVersion(),
@@ -1726,6 +1738,10 @@ if (!hasSingleInstanceLock) {
       loadLocalReviewDraft: (request) => localDrafts.load(request),
       saveLocalReviewDraft: (request) => localDrafts.save(request),
       discardLocalReviewDraft: (request) => localDrafts.discard(request),
+      listOperationChecks: (serverKey) => operationChecks.list(serverKey),
+      recordOperationCheck: (request) => operationChecks.record(request),
+      updateOperationCheck: (request) => operationChecks.update(request),
+      clearOperationCheck: (request) => operationChecks.clear(request),
       readReview: async (request) => toReviewSession(await reviews.read(request.featureId)),
       openReview: async (request) => toReviewSession(await reviews.open(request.featureId)),
       saveReview: async (request) => {

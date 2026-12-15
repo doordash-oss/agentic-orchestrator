@@ -62,6 +62,7 @@ import type {
   ServerUpdateInstallRequest,
   ServerUpdateState,
   WindowPurpose,
+  OperationCheckRecordRequest,
 } from '../../../shared/ipc';
 import { defaultSettings, SupervisorMessageRequestSchema } from '../../../shared/ipc';
 import { defined } from '../../../shared/defined';
@@ -1069,6 +1070,12 @@ export function installAgenticoMock(
       }),
     ),
     discardLocalReviewDraft: vi.fn(() => Promise.resolve(false)),
+    listOperationChecks: vi.fn(() => Promise.resolve([])),
+    recordOperationCheck: vi.fn((request: OperationCheckRecordRequest) =>
+      Promise.resolve({ ...request, recordedAt: '2026-12-15T00:00:00.000Z', status: 'pending' as const }),
+    ),
+    updateOperationCheck: vi.fn(() => Promise.resolve(null)),
+    clearOperationCheck: vi.fn(() => Promise.resolve(true)),
     readReview: vi.fn(() => Promise.reject(new Error('unused'))),
     openReview: vi.fn(() => Promise.reject(new Error('unused'))),
     saveReview: vi.fn(() => Promise.reject(new Error('unused'))),

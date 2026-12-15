@@ -71,7 +71,8 @@ limitations under the License.
   .review-doc__button,
   .changes__action,
   .changes__step,
-  .changes__toggle
+  .changes__toggle,
+  .operation-sheet__button
 ) {
   display: inline-flex;
   align-items: center;
@@ -168,7 +169,8 @@ limitations under the License.
   .supervisor-composer__send,
   .history-notice__route,
   .toolbar__new-feature,
-  .review-doc__primary
+  .review-doc__primary,
+  .operation-sheet__button--primary
 ) {
   --control-fill: var(--control-primary-fill);
   --control-ink: var(--control-primary-ink);
@@ -205,7 +207,7 @@ limitations under the License.
 }
 
 /* Error tone at rest: destructive verbs. */
-.cockpit__delete-button {
+:is(.cockpit__delete-button, .operation-sheet__button--destructive) {
   --control-ink: var(--control-error-ink);
   --control-edge: var(--control-error-ink);
   --control-hover-fill: var(--control-error-fill);

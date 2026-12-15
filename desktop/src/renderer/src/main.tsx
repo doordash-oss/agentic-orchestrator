@@ -35,6 +35,7 @@ import './styles/recorded-session.css';
 import './styles/review-document.css';
 import './styles/changes.css';
 import './styles/review-feedback.css';
+import './styles/operations.css';
 
 // Set before first paint so platform-conditional CSS (Bench material,
 // traffic-light drag region) never flashes the wrong variant.

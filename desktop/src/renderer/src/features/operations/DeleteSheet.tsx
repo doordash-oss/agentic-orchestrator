@@ -546,11 +546,17 @@ export function DeleteSheet({
           error={phase.error}
           variant="compact"
           caption="The deletion was not accepted"
+          explain={{ featureName: snapshot.name }}
         />
       ) : null}
       {phase.kind === 'uncertain' ? (
         <>
-          <ErrorSurface error={phase.error} variant="compact" caption="Deletion outcome unknown" />
+          <ErrorSurface
+            error={phase.error}
+            variant="compact"
+            caption="Deletion outcome unknown"
+            explain={{ featureName: snapshot.name }}
+          />
           <p>{phase.message}</p>
           <p>
             The deletion will not be sent again. The feature keeps this status with Check again

@@ -480,6 +480,7 @@ export function RewindJourney(props: RewindJourneyProps) {
   let footer: ReactNode;
   if (attempt !== undefined) {
     ({ body, footer } = rewindAttemptView(attempt, {
+      featureName,
       progressRef,
       onCheckAgain: () => recheckRewind(serverKey, featureId),
       onBackToReview: () => {

@@ -27,6 +27,8 @@ import type { RewindAttempt } from './rewindAttempt';
 export function rewindAttemptView(
   attempt: RewindAttempt,
   handlers: {
+    /** Names the feature when an error offers Explain in chat. */
+    featureName: string;
     progressRef: RefObject<HTMLParagraphElement | null>;
     onCheckAgain(): void;
     onBackToReview(): void;
@@ -70,6 +72,7 @@ export function rewindAttemptView(
                 error={state.error}
                 variant="compact"
                 caption="Rewind outcome unknown"
+                explain={{ featureName: handlers.featureName }}
               />
             ) : null}
             <p
@@ -94,6 +97,7 @@ export function rewindAttemptView(
                 error={state.error}
                 variant="compact"
                 caption="Rewind outcome unknown"
+                explain={{ featureName: handlers.featureName }}
               />
             ) : null}
             <p>{state.message}</p>
@@ -127,7 +131,12 @@ export function rewindAttemptView(
         body: (
           <>
             {state.error !== null ? (
-              <ErrorSurface error={state.error} variant="compact" caption="Rewind reply lost" />
+              <ErrorSurface
+                error={state.error}
+                variant="compact"
+                caption="Rewind reply lost"
+                explain={{ featureName: handlers.featureName }}
+              />
             ) : null}
             <p>{state.message}</p>
             <p>The run history shows which rewind sealed it.</p>
@@ -138,7 +147,12 @@ export function rewindAttemptView(
     case 'rejected':
       return {
         body: (
-          <ErrorSurface error={state.error} variant="compact" caption="Rewind was not accepted" />
+          <ErrorSurface
+            error={state.error}
+            variant="compact"
+            caption="Rewind was not accepted"
+            explain={{ featureName: handlers.featureName }}
+          />
         ),
         footer: (
           <>

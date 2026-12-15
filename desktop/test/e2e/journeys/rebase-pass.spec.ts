@@ -548,16 +548,14 @@ test('rebase pass up-to-date: card click renders inline notice, stays in afterca
     await startRebase.click();
     transcript.step('clicked "Start rebase pass" on an up-to-date feature');
 
-    transcript.section('Assert inline already-up-to-date notice, cockpit stays in aftercare');
-    // The catalog renders the already-up-to-date rejection as a warning
-    // surface, so it reads as a status — not an alert. Scope past the
-    // cockpit's other live statuses by the stable code tag.
-    const errorStatus = seededCockpit
-      .getByRole('status')
-      .filter({ hasText: 'rebase_already_up_to_date' });
-    await expect(errorStatus).toBeVisible({ timeout: 30_000 });
-    await expect(errorStatus).toContainText('rebase_already_up_to_date');
-    transcript.step('inline already-up-to-date notice rendered near the aftercare surface');
+    transcript.section('Assert quiet already-up-to-date result, cockpit stays on delivery');
+    // Already up to date is a quiet result on the delivery summary, not an
+    // error: it names the repository and says no pass was created.
+    const upToDate = aftercare.getByText(/^Already up to date/);
+    await expect(upToDate).toBeVisible({ timeout: 30_000 });
+    await expect(upToDate).toContainText('no pass was created');
+    await expect(seededCockpit.getByRole('alert')).toHaveCount(0);
+    transcript.step('quiet already-up-to-date result rendered on the delivery summary');
 
     await expect(aftercare).toBeVisible({ timeout: 5_000 });
     await expect(seededCockpit.getByRole('region', { name: 'Rebase pass' })).not.toBeVisible({

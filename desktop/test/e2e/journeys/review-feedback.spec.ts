@@ -439,6 +439,10 @@ test('multi-repo review-feedback triage: sections → filtered bulk clear → re
       name: /Pause for Roadmap and Phase plan review/,
     });
     await gateToggle.check();
+    // Launching changes the review pause on both records when it differs
+    // from the parent's setting; that change needs explicit consent.
+    const gateAck = workspace.getByRole('checkbox', { name: /changes on both records/ });
+    if ((await gateAck.count()) > 0) await gateAck.check();
     transcript.step('toggled the Roadmap/Plan gate');
 
     const launchButton = workspace.getByRole('button', { name: /Address comments \(3\)/ });
@@ -679,6 +683,10 @@ test('review-feedback recovery: failed-save Retry/Reload → conflict convergenc
       name: /Pause for Roadmap and Phase plan review/,
     });
     await gateToggle.check();
+    // Launching changes the review pause on both records when it differs
+    // from the parent's setting; that change needs explicit consent.
+    const gateAck = workspace.getByRole('checkbox', { name: /changes on both records/ });
+    if ((await gateAck.count()) > 0) await gateAck.check();
     const originalLaunch = await handle.page.evaluate(
       ([id, revision]) => {
         const api = window.agentico as unknown as {
@@ -722,8 +730,12 @@ test('review-feedback recovery: failed-save Retry/Reload → conflict convergenc
     expect(replayLaunch.changed).toBe(originalLaunch.changed);
     transcript.step('transport-level replay returned the same child and counts');
 
-    const replayClick = workspace.getByRole('button', { name: /Address comments \(2\)/ });
-    await expect(replayClick).toBeEnabled();
+    // The parent now has an active feedback pass: the dispatch-time recheck
+    // sends nothing, and recovering the identical launch is a separate
+    // deliberate act.
+    await workspace.getByRole('button', { name: /Address comments \(2\)/ }).click();
+    const replayClick = workspace.getByRole('button', { name: 'Recover the earlier launch' });
+    await expect(replayClick).toBeEnabled({ timeout: 30_000 });
     await replayClick.click();
     // Replay transitions like the original dispatch: the workspace leaves,
     // the SAME child workspace opens, and the durable banner carries the
@@ -731,7 +743,9 @@ test('review-feedback recovery: failed-save Retry/Reload → conflict convergenc
     await expect(workspace).toHaveCount(0, { timeout: 30_000 });
     const pass = seededCockpit.getByRole('region', { name: 'Review feedback pass' });
     await expect(pass).toBeVisible({ timeout: 60_000 });
-    await expect(handle.page.getByText('1 changed since review')).toBeVisible({ timeout: 30_000 });
+    await expect(
+      handle.page.getByText('Recovered the earlier launch · 1 changed since review'),
+    ).toBeVisible({ timeout: 30_000 });
     transcript.step('replay transitioned to the child with the original reconciliation banner');
 
     // Exactly one child exists, carried on the parent's activeChild slot.

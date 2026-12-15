@@ -1837,7 +1837,15 @@ export type LaunchReviewFeedbackChildResult = z.output<
   typeof LaunchReviewFeedbackChildResultSchema
 >;
 
-export const DeleteFeatureCascadeRequestSchema = z.strictObject({ featureId: FeatureIdSchema });
+export const DeleteFeatureCascadeRequestSchema = z.strictObject({
+  featureId: FeatureIdSchema,
+  /**
+   * The worktree revision the confirmation reviewed (completion preflight
+   * `sourceRevision`), sent as the server's `source_revision` guard when
+   * known. It covers worktree state only.
+   */
+  sourceRevision: CompletionSourceRevisionSchema.optional(),
+});
 export type DeleteFeatureCascadeRequest = z.output<typeof DeleteFeatureCascadeRequestSchema>;
 const DeleteFeatureCascadeResultSchema = z.strictObject({
   featureId: FeatureIdSchema,

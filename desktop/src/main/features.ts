@@ -802,9 +802,10 @@ export class FeatureService {
     request: DeleteFeatureCascadeRequest,
   ): Promise<DeleteFeatureCascadeResult> {
     const input = validateWithSchema(request, DeleteFeatureCascadeRequestSchema);
+    // The optional guard rejects a delete whose reviewed worktree state moved.
     const body = await this.api(`/api/v1/features/${input.featureId}/actions/delete`, {
       method: 'POST',
-      body: {},
+      body: input.sourceRevision === undefined ? {} : { source_revision: input.sourceRevision },
     });
     const response = validateWithSchema(body, DeleteFeatureResponseSchema);
     return {

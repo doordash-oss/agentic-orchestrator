@@ -1656,6 +1656,21 @@ describe('FeatureService relationship operations', () => {
     });
   });
 
+  it('sends the reviewed worktree revision as the delete guard only when known', async () => {
+    const { service, calls } = makeService(() => ({
+      status: 200,
+      body: {
+        api_version: 'v1',
+        feature_id: 'abcd1234ef567890',
+        operation_id: 'cascade:abcd1234ef567890',
+        status: 'completed',
+      },
+    }));
+    await service.deleteFeatureCascade({ featureId: 'abcd1234ef567890' });
+    await service.deleteFeatureCascade({ featureId: 'abcd1234ef567890', sourceRevision: 'rev-1' });
+    expect(calls.map((call) => call.init?.body)).toEqual([{}, { source_revision: 'rev-1' }]);
+  });
+
   it('projects active child, immutable history, impact preview, and transaction diagnostics', async () => {
     const relationship = {
       id: 'child1234ef567890',

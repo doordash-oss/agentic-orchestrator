@@ -118,8 +118,12 @@ describe('ReviewSurface recovery and containment', () => {
     expect(within(alert).getByText('Draft validation failed')).toBeVisible();
     expect(within(alert).getByText('E_PAYLOAD_TOO_LARGE')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
-    expect(screen.getByText('Draft validation failed.')).toBeVisible();
-    expect(screen.queryByText('Validating the draft…')).toBeNull();
+    expect(
+      screen.getByText('The check failed. Retry validation.', {
+        selector: '.review-doc__blocker *',
+      }),
+    ).toBeVisible();
+    expect(screen.queryByText('Checking the saved draft…')).toBeNull();
 
     // The retry re-runs the check; the mock now resolves and Approve unlocks.
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry validation' }));
@@ -141,7 +145,17 @@ describe('ReviewSurface recovery and containment', () => {
     renderSurface();
     expect(await screen.findByText('Recovered unsaved draft')).toBeVisible();
 
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Discard recovered draft' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Discard recovered draft' }));
+    // The loss is confirmed first: the dialog names the document and the text.
+    const dialog = screen.getByRole('alertdialog', { name: 'Discard recovered draft?' });
+    expect(within(dialog).getByText('phase-plan.md')).toBeVisible();
+    expect(within(dialog).getByLabelText('Local text that will be removed')).toHaveTextContent(
+      '# Recovered plan',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(api.discardLocalReviewDraft).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Discard recovered draft' }));
     expect(api.discardLocalReviewDraft).toHaveBeenCalledWith({
       runtimeId: 'default-runtime',
       featureId: FEATURE_ID,
@@ -216,10 +230,15 @@ describe('ReviewSurface recovery and containment', () => {
       await screen.findByRole('region', { name: 'Reconcile stale review draft' }),
     ).toBeVisible();
     expect(screen.getByRole('button', { name: 'Take server draft' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Keep editing mine' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Replace server with mine' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Keep mine' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Replace server' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    // Each choice says what it changes.
+    expect(screen.getByRole('button', { name: 'Keep mine' })).toHaveAccessibleDescription(
+      'Keeps editing your text against this server draft. Writes nothing until you save.',
+    );
     // Base is unavailable for recovered-stale drafts — show honest note, not wrong text.
-    expect(screen.getByText(/base draft is unavailable/)).toBeVisible();
+    expect(screen.getByText(/original base isn’t kept with a recovered draft/)).toBeVisible();
   });
 
   it('take-server resolution discards the local draft with the correct 4-field key', async () => {
@@ -237,7 +256,11 @@ describe('ReviewSurface recovery and containment', () => {
     renderSurface();
 
     await screen.findByRole('region', { name: 'Reconcile stale review draft' });
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Take server draft' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Take server draft' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Take the server draft?' });
+    expect(api.discardLocalReviewDraft).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Take server draft' }));
 
     // The discard call must carry exactly the 4 key fields — no text or savedAt.
     expect(api.discardLocalReviewDraft).toHaveBeenCalledWith({
@@ -246,7 +269,10 @@ describe('ReviewSurface recovery and containment', () => {
       reviewId: session.reviewId,
       baseDraftRevision: 'revision-old',
     });
-    expect(await screen.findByText('Using the current server draft.')).toBeVisible();
+    expect(
+      await screen.findByText('Using the current server draft. Nothing was written to the server.'),
+    ).toBeVisible();
+    expect(api.saveReview).not.toHaveBeenCalled();
   });
 
   it('shows a disabled-reason when Approve is blocked by validation failure', async () => {
@@ -262,13 +288,27 @@ describe('ReviewSurface recovery and containment', () => {
     });
     renderSurface();
     await screen.findByLabelText('Review editor');
-    expect(await screen.findByText('Fix validation findings before approving.')).toBeVisible();
+    expect(
+      await screen.findByText('Fix 1 issue before approving.', {
+        selector: '.review-doc__blocker *',
+      }),
+    ).toBeVisible();
+    expect(screen.getByText(/^1 issue\.?$/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
-    // Findings render as visible messages in the labelled findings list.
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAccessibleDescription(
+      'Fix 1 issue before approving.',
+    );
+    // Findings open on demand above the strip, and closing returns focus.
+    const user = userEvent.setup();
+    const details = screen.getByRole('button', { name: 'Details' });
+    await user.click(details);
     const findings = screen.getByRole('list', { name: 'Validation findings' });
     expect(
       within(findings).getByText('Phase plans need a top-level Markdown title.'),
     ).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('list', { name: 'Validation findings' })).toBeNull();
+    expect(details).toHaveFocus();
   });
 
   it('completes the save and warns when the local draft discard fails', async () => {
@@ -338,11 +378,13 @@ describe('ReviewSurface recovery and containment', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Saving draft…');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-    rejectSave(ipcError('E_INTERNAL', 'the server refused the draft'));
+    // A definite answer from the server: no status check is needed.
+    rejectSave(ipcError('forbidden', 'the server refused the draft'));
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('Save failed')).toBeVisible();
-    expect(within(alert).getByText('E_INTERNAL')).toBeVisible();
+    expect(within(alert).getByText('forbidden')).toBeVisible();
     expect(within(alert).getByText('the server refused the draft')).toBeVisible();
+    expect(api.readReview).not.toHaveBeenCalled();
     expect(screen.queryByText('Saving draft…')).not.toBeInTheDocument();
   });
 
@@ -359,7 +401,9 @@ describe('ReviewSurface recovery and containment', () => {
     });
     renderSurface();
     await screen.findByText('Recovered unsaved draft');
-    expect(screen.getByText('Save the draft before iterating.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Iterate' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Iterate' })).toHaveAccessibleDescription(
+      'Save the draft before you iterate.',
+    );
   });
 });

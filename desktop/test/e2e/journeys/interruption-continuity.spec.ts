@@ -47,7 +47,7 @@ import {
 } from '../helpers/app';
 import { featureYamlPath, parseFeatureRepos } from '../helpers/completionFixture';
 import { seedPlanReview } from '../helpers/reviewFixture';
-import { findFeatureId } from '../helpers/reviewHelpers';
+import { findFeatureId, showReviewEditor } from '../helpers/reviewHelpers';
 import {
   readProviderLog,
   supervisorComposer,
@@ -649,7 +649,7 @@ function reviewEditorState(page: Page): Promise<EditorState | null> {
     };
     // The review buffer, never one side of the reconcile diff.
     const node = [...document.querySelectorAll('.monaco-editor')].find(
-      (candidate) => candidate.isConnected && candidate.closest('.review-surface__diff') === null,
+      (candidate) => candidate.isConnected && candidate.closest('.review-doc__diff') === null,
     );
     const editor = node === undefined ? null : instanceFor(node);
     if (editor === null) return null;
@@ -732,6 +732,8 @@ test('a review keystroke survives an immediate Back, a concurrent revision and a
     await expect(page.getByLabel('Review editor')).toBeVisible({ timeout: 30_000 });
     // A new app process starts on the Supervisor, so the history is [Supervisor, review].
     await expectHistoryTitles(page, 'Back to Supervisor', 'Nothing to go forward to');
+    // With no local text the document opens in Preview; Edit loads the editor.
+    await showReviewEditor(page);
     await expect
       .poll(async () => (await reviewEditorState(page))?.value ?? '', { timeout: 30_000 })
       .not.toBe('');
@@ -772,19 +774,20 @@ test('a review keystroke survives an immediate Back, a concurrent revision and a
     await expect(
       page.getByText('Your unsaved draft needs reconciliation with a newer server draft.'),
     ).toBeVisible();
-    for (const choice of [
-      'Cancel',
-      'Take server draft',
-      'Keep editing mine',
-      'Replace server with mine',
-    ]) {
+    for (const choice of ['Cancel', 'Take server draft', 'Keep mine', 'Replace server']) {
       await expect(reconcile.getByRole('button', { name: choice, exact: true })).toBeEnabled();
     }
     await evidenceShot(handle, 'continuity-review-reconcile');
-    await reconcile.getByRole('button', { name: 'Keep editing mine', exact: true }).click();
+    await reconcile.getByRole('button', { name: 'Keep mine', exact: true }).click();
     await expect(reconcile).toHaveCount(0);
     await expectEditorAt(page, mine, false);
     await page.getByRole('button', { name: 'Save draft' }).click();
+    // Kept text replaces a newer server draft only with consent that names it.
+    const overwrite = page.getByRole('alertdialog', { name: 'Save over the newer server draft?' });
+    await expect(overwrite.getByLabel('Server text that will be replaced')).toContainText(
+      CONCURRENT_LINE,
+    );
+    await overwrite.getByRole('button', { name: 'Save and replace' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved to the server.' })).toBeVisible({
       timeout: 30_000,
     });

@@ -63,6 +63,7 @@ import { CurrentRunInspection, type RunMetrics } from './CurrentRunInspection';
 import { classifyHold, railSegments, railTrio } from './phaseRail';
 import { PhaseRail } from './PhaseRailRow';
 import { ReviewSurface } from './ReviewSurface';
+import { ReviewSpaceClaim } from './sidebar/reviewSpace';
 import { ReviewClosedMarker } from './reviewDraft/ReviewDraftNotices';
 import { FeatureConfigPanel } from './ConfigEditor';
 import { ArchiveMode, type ArchivePlace } from './ArchiveMode';
@@ -1020,6 +1021,24 @@ export function FeatureCockpit({
     runNumber: number;
     state: 'idle' | 'checking' | 'missing' | 'failed';
   } | null>(null);
+  // The review document an answered request pulled the reader away from,
+  // within this feature: offered back beside the request's final result.
+  const [reviewDetour, setReviewDetour] = useState<{
+    reviewId: string | null;
+    state: 'idle' | 'checking' | 'gone' | 'failed';
+  } | null>(null);
+  // Returning puts focus back into the document once it has loaded.
+  const [reviewFocusOnOpen, setReviewFocusOnOpen] = useState(false);
+  // A recorded review decision, announced once and focused after the refresh.
+  const [decisionOutcome, setDecisionOutcome] = useState<string | null>(null);
+  const activeSurfaceRef = useRef(activeSurface);
+  activeSurfaceRef.current = activeSurface;
+  const attentionPreviewRequestRef = useRef(attentionPreviewRequest);
+  attentionPreviewRequestRef.current = attentionPreviewRequest;
+  const pendingReviewIdRef = useRef<string | null>(null);
+  pendingReviewIdRef.current =
+    attentionItems.find((item) => item.kind === 'review' && item.featureId === featureId)?.id ??
+    null;
   const [restoreNotice, setRestoreNotice] = useState<{
     kind: 'sealedWhileAway' | 'missing';
     runNumber: number;
@@ -1520,6 +1539,15 @@ export function FeatureCockpit({
       setRequestDetour({ runNumber: left!, state: 'idle' });
       onSelectRunRef.current?.(null);
     }
+    // Answering a request leaves the review document open underneath.
+    if (
+      attentionPreviewRequest.attentionId !== undefined &&
+      !isArchiveRunSelected(left) &&
+      activeSurfaceRef.current === 'document' &&
+      pendingReviewIdRef.current !== null
+    ) {
+      setReviewDetour({ reviewId: pendingReviewIdRef.current, state: 'idle' });
+    }
   }, [attentionPreviewRequest]);
 
   // Choosing any sealed run deliberately makes the offer moot.
@@ -1548,6 +1576,40 @@ export function FeatureCockpit({
         setRequestDetour({
           runNumber,
           state: parseIpcError(error).code === 'not_found' ? 'missing' : 'failed',
+        });
+      });
+  }, [featureId]);
+
+  const reviewDetourRef = useRef(reviewDetour);
+  reviewDetourRef.current = reviewDetour;
+  /**
+   * Back to the review document an answered request pulled the reader away
+   * from: the same checkpoint is revalidated first, and the document then
+   * restores its own place. No history step is added.
+   */
+  const returnToReview = useCallback(() => {
+    const detour = reviewDetourRef.current;
+    if (detour === null || detour.state === 'checking') return;
+    setReviewDetour({ ...detour, state: 'checking' });
+    window.agentico
+      .readReview({ featureId })
+      .then(() => {
+        if (reviewDetourRef.current?.reviewId !== detour.reviewId) return;
+        if (pendingReviewIdRef.current !== detour.reviewId) {
+          setReviewDetour({ ...detour, state: 'gone' });
+          return;
+        }
+        setReviewDetour(null);
+        setReviewFocusOnOpen(true);
+        setActiveSurface('document');
+        setReleasedJumpId(attentionPreviewRequestRef.current?.requestId ?? null);
+      })
+      .catch((error: unknown) => {
+        if (reviewDetourRef.current?.reviewId !== detour.reviewId) return;
+        const code = parseIpcError(error).code;
+        setReviewDetour({
+          ...detour,
+          state: code === 'not_found' || code === 'conflict' ? 'gone' : 'failed',
         });
       });
   }, [featureId]);
@@ -1857,6 +1919,30 @@ export function FeatureCockpit({
         )}
       </p>
     );
+  // The way back to the review document, beside the final result only.
+  const reviewReturn =
+    reviewDetour === null || requestSequence.active !== undefined ? undefined : (
+      <p className="request-sequence__return" data-state={reviewDetour.state}>
+        {reviewDetour.state === 'gone' || pendingReviewIdRef.current !== reviewDetour.reviewId ? (
+          <span role="status">The review you were reading is no longer waiting.</span>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="request-sequence__return-button"
+              disabled={reviewDetour.state === 'checking'}
+              onClick={returnToReview}
+            >
+              Return to review
+            </button>
+            {reviewDetour.state === 'failed' ? (
+              <span role="status">The review couldn’t be checked. Try again.</span>
+            ) : null}
+          </>
+        )}
+      </p>
+    );
+  const requestReturn = detourReturn ?? reviewReturn;
   const routedErrorItem =
     attentionPreviewRequest === null || attentionPreviewRequest.attentionId === undefined
       ? undefined
@@ -1933,6 +2019,34 @@ export function FeatureCockpit({
     handledErrorJumpRef.current = attentionPreviewRequest.requestId;
     focusErrorOwner(item.ref);
   });
+
+  const loadedSnapshot = 'snapshot' in state ? state.snapshot : null;
+  const reviewWaiting = loadedSnapshot !== null && isPendingReviewStatus(loadedSnapshot.status);
+  /**
+   * After a recorded decision and its refresh, focus stays with this owner:
+   * the next waiting request's heading if there is one (never an answer),
+   * otherwise the outcome. A reader who has already moved on keeps their place.
+   */
+  const decisionOutcomeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (decisionOutcome === null || reviewWaiting) return;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const root = cockpitRoot;
+      const free =
+        active === null ||
+        active === document.body ||
+        (root !== null && root.contains(active) && active.closest('.review-doc') !== null);
+      if (!free) return;
+      const heading = root?.querySelector<HTMLElement>('.request-sequence__heading') ?? null;
+      (heading ?? decisionOutcomeRef.current)?.focus({ preventScroll: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cockpitRoot, decisionOutcome, reviewWaiting]);
+  // A new checkpoint makes the last outcome moot.
+  useEffect(() => {
+    if (reviewWaiting) setDecisionOutcome((outcome) => (outcome === null ? outcome : null));
+  }, [reviewWaiting]);
 
   if (state.phase === 'loading') {
     return (
@@ -2197,6 +2311,10 @@ export function FeatureCockpit({
           idPrefix={stageIdPrefix}
           onSelect={(id) => {
             setActiveSurface(id);
+            // A deliberate tab choice replaces the reading context the
+            // request shortcut pointed back to.
+            setReviewDetour(null);
+            setDecisionOutcome(null);
             if (id === 'live') setLiveRoute(false);
             if (attentionPreviewRequest !== null)
               setReleasedJumpId(attentionPreviewRequest.requestId);
@@ -2703,14 +2821,14 @@ export function FeatureCockpit({
     activeAttentionItem === undefined ? (
       requestSequence.outcome === null ? null : (
         <section className="live-preview__attention" aria-label="Agent request">
-          <RequestSequenceHeader state={requestSequence} outcomeAction={detourReturn} />
+          <RequestSequenceHeader state={requestSequence} outcomeAction={requestReturn} />
         </section>
       )
     ) : (
       <OwnerAwareAttention item={activeAttentionItem}>
         <section className="live-preview__attention" aria-label="Agent request">
           {activeAttentionItem.kind === 'error' ? null : (
-            <RequestSequenceHeader state={requestSequence} outcomeAction={detourReturn} />
+            <RequestSequenceHeader state={requestSequence} outcomeAction={requestReturn} />
           )}
           <AttentionDetail
             key={`${activeAttentionItem.kind}:${activeAttentionItem.id}`}
@@ -3246,6 +3364,17 @@ export function FeatureCockpit({
 
                   {stageBarRow}
 
+                  {decisionOutcome !== null && !hasPendingReview ? (
+                    <p
+                      className="cockpit__decision-outcome"
+                      role="status"
+                      tabIndex={-1}
+                      ref={decisionOutcomeRef}
+                    >
+                      {decisionOutcome}
+                    </p>
+                  ) : null}
+
                   {/* Unsaved text of a review that closed elsewhere stays readable. */}
                   {!hasPendingReview ? <ReviewClosedMarker featureId={featureId} /> : null}
 
@@ -3254,8 +3383,15 @@ export function FeatureCockpit({
                       className="cockpit__surface cockpit__surface--document"
                       {...surfacePanel('document')}
                     >
+                      <ReviewSpaceClaim
+                        visitKey={`review:${featureId}:${snapshot.activeRun}:${snapshot.status}:${snapshot.currentRoadmapPhase ?? ''}`}
+                      />
                       <ReviewSurface
                         featureId={featureId}
+                        ownerLabel={ownerLabel}
+                        focusOnOpen={reviewFocusOnOpen}
+                        onOpened={() => setReviewFocusOnOpen(false)}
+                        onDecided={setDecisionOutcome}
                         onResolved={() => refreshFeature({ silent: true })}
                       />
                     </div>
@@ -3306,14 +3442,14 @@ export function FeatureCockpit({
                             requestSequence.outcome === null ? undefined : (
                               <RequestSequenceHeader
                                 state={requestSequence}
-                                outcomeAction={detourReturn}
+                                outcomeAction={requestReturn}
                               />
                             )
                           ) : activeAttentionOwnerIsVisible ? undefined : questionsAttention !==
                             undefined ? (
                             <RequestSequenceHeader
                               state={requestSequence}
-                              outcomeAction={detourReturn}
+                              outcomeAction={requestReturn}
                             >
                               <QuestionComposer
                                 item={questionsAttention}
@@ -3328,7 +3464,7 @@ export function FeatureCockpit({
                               {activeAttentionItem.kind === 'error' ? null : (
                                 <RequestSequenceHeader
                                   state={requestSequence}
-                                  outcomeAction={detourReturn}
+                                  outcomeAction={requestReturn}
                                 />
                               )}
                               <AttentionDetail

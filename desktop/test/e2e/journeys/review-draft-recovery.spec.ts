@@ -17,6 +17,7 @@ limitations under the License.
 import { expect, test } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
+  clickListRow,
   closeApp,
   createFeatureViaForm,
   launchApp,
@@ -52,13 +53,18 @@ test('packaged review recovers unsaved drafts and keeps hostile markdown inert',
     seedPlanReview(world, featureId, hostile);
     handle = await launchApp(world, testInfo, { traceName: 'review-draft-recovery-edit' });
     await openReview(handle, 'Packaged recovery review');
-    await handle.page.getByRole('button', { name: 'Preview' }).click();
+    // A document with no local text opens in Preview.
+    const views = handle.page.getByRole('group', { name: 'Review view' });
+    await expect(views.getByRole('button', { name: 'Preview' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     const preview = handle.page.getByLabel('Sanitized Markdown preview');
     await expect(preview).toContainText('window.__escaped = true');
     await expect(preview.locator('script')).toHaveCount(0);
     await expect(preview.locator('a[href^="javascript:"]')).toHaveCount(0);
     await expect(preview.locator('img')).toHaveCount(0);
-    await handle.page.getByRole('button', { name: 'Edit' }).click();
+    await views.getByRole('button', { name: 'Edit' }).click();
     await editMonaco(handle, `${hostile}\nRecovered after relaunch.\n`);
     const session = await handle.page.evaluate(
       (id) => window.agentico.readReview({ featureId: id }),
@@ -84,7 +90,14 @@ test('packaged review recovers unsaved drafts and keeps hostile markdown inert',
     );
 
     // Leave on the final keystroke: one real key, then Supervisor in the same
-    // interaction, before the 350 ms recovery debounce could fire.
+    // interaction, before the 350 ms recovery debounce could fire. A window
+    // with room for the docked list beside the review keeps Supervisor one
+    // click away (the default window tucks the list during a review).
+    await setWindowSize(handle, 1440, 900);
+    await expect(
+      handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
+    ).toBeVisible();
+    await handle.page.getByLabel('Review draft').click({ force: true });
     await handle.page.keyboard.press('Control+End');
     await handle.page.keyboard.type('Z');
     await handle.page.getByRole('option', { name: 'Supervisor', exact: true }).click();
@@ -124,9 +137,20 @@ test('packaged review recovers unsaved drafts and keeps hostile markdown inert',
     await setWindowSize(handle, 1440, 900);
     await captureBoth(handle, 'visual_423c997270af', 'visual_0e4c3aa31ec2');
     await setWindowSize(handle, 760, 900);
-    await expect(handle.page.getByRole('button', { name: 'Split' })).toHaveCount(0);
+    await expect(
+      handle.page
+        .getByRole('group', { name: 'Review view' })
+        .getByRole('button', { name: 'Split' }),
+    ).toHaveCount(0);
     await captureBoth(handle, 'visual_2227f2e34e7a', 'visual_096964bea111');
     await handle.page.getByRole('button', { name: 'Discard recovered draft' }).click();
+    // Discarding names the local text that goes and waits for consent.
+    const discard = handle.page.getByRole('alertdialog', { name: 'Discard recovered draft?' });
+    await expect(discard.getByLabel('Local text that will be removed')).toContainText(
+      'Recovered after relaunch.',
+    );
+    await discard.getByRole('button', { name: 'Discard recovered draft' }).click();
+    await expect(discard).toHaveCount(0);
     await expect(handle.page.getByText('Saved draft', { exact: true })).toBeVisible();
     await expect(handle.page.getByText('Recovered unsaved draft', { exact: true })).toHaveCount(0);
     // After discard the editor buffer must reflect the server draft, not the discarded text.
@@ -153,10 +177,14 @@ test('packaged review recovers unsaved drafts and keeps hostile markdown inert',
 });
 
 async function openReview(handle: AppHandle, name: string): Promise<void> {
-  await expect(handle.page.getByRole('option', { name })).toBeVisible({ timeout: 60_000 });
-  await handle.page.getByRole('option', { name }).click();
+  // Reachable even while an open review has tucked the list.
+  await clickListRow(handle.page, name, { timeout: 60_000 });
   await expect(handle.page.getByLabel('Review editor')).toBeVisible({ timeout: 30_000 });
-  await expect(handle.page.getByRole('button', { name: 'Preview' })).toBeVisible({
+  await expect(
+    handle.page
+      .getByRole('group', { name: 'Review view' })
+      .getByRole('button', { name: 'Preview' }),
+  ).toBeVisible({
     timeout: 30_000,
   });
 }

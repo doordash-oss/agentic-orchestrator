@@ -74,6 +74,47 @@ export interface CreateFeatureOptions {
   beforeSubmit?(): void | Promise<void>;
 }
 
+export interface ListRowOptions {
+  exact?: boolean;
+  timeout?: number;
+}
+
+/**
+ * A feature list row, made reachable first. A document review or multi-file
+ * comparison tucks the list away when the window lacks room for both (review
+ * space: the default 1080 px window does), so when the row is hidden the
+ * toolbar's list toggle opens it — the temporary drawer during a review,
+ * which closes once a row is chosen.
+ */
+export async function reachListRow(
+  page: Page,
+  name: string | RegExp,
+  { exact, timeout = 30_000 }: ListRowOptions = {},
+): Promise<Locator> {
+  const row = page
+    .locator('#feature-sidebar')
+    .getByRole('option', { name, ...(exact === undefined ? {} : { exact }) });
+  const toggle = page.locator('.toolbar').getByRole('button', { name: 'Show sidebar' });
+  const drawer = page.getByRole('dialog', { name: 'Feature list' });
+  await expect(async () => {
+    if (await row.isVisible()) return;
+    if ((await drawer.count()) === 0 && (await toggle.isVisible())) {
+      await toggle.click({ timeout: 2_000 });
+    }
+    await expect(row).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout });
+  return row;
+}
+
+/** Clicks a feature list row, reopening a tucked list first (see `reachListRow`). */
+export async function clickListRow(
+  page: Page,
+  name: string | RegExp,
+  options: ListRowOptions = {},
+): Promise<void> {
+  await (await reachListRow(page, name, options)).click();
+}
+
 /** Creates a feature through the focused form and returns its opened cockpit. */
 export async function createFeatureViaForm(
   handle: AppHandle,

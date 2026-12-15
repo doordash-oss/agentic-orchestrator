@@ -76,6 +76,14 @@ export interface ReviewEdit {
   selection: ReviewEditSelection | null;
   /** Why the edit was left behind: its review closed elsewhere or its feature was deleted. */
   orphan: 'closed' | 'deleted' | null;
+  /**
+   * The newer server revision the reviewer chose to keep this text against
+   * (Keep mine), while the key — and so the disk copy — stays on the
+   * original base until a save succeeds. Null when no such choice was made.
+   */
+  keptAgainst: string | null;
+  /** The server text this edit started from, when this session saw it. */
+  originBase: string | null;
 }
 
 export interface ReviewEditProblem {
@@ -180,6 +188,8 @@ export class ReviewEditStore {
       destinationFeatureId: context.destinationFeatureId,
       selection: existing?.selection ?? null,
       orphan: null,
+      keptAgainst: existing?.keptAgainst ?? null,
+      originBase: existing === undefined ? context.baseText : existing.originBase,
       order: this.order,
     });
     const lane = this.lane(id);
@@ -193,6 +203,18 @@ export class ReviewEditStore {
     if (existing === undefined) this.evict();
     if (structural) this.changed();
     else this.handoffChanged();
+  }
+
+  /**
+   * Records Keep mine: this key's text stays editable against `revision`
+   * without moving off its original base, so the disk copy still names the
+   * base it was written from and a full restart compares again.
+   */
+  keepAgainst(key: ReviewDraftKey, revision: string): void {
+    const entry = this.edits.get(reviewEditId(key));
+    if (entry === undefined || entry.keptAgainst === revision) return;
+    entry.keptAgainst = revision;
+    this.changed();
   }
 
   /** Remembers the caret as text offsets, for the read-only preserved view. */
@@ -406,6 +428,7 @@ export class ReviewEditStore {
           selection: entry.selection,
           orphan: entry.orphan,
           onDisk: this.lanes.get(entry.id)?.written === entry.text,
+          ...(entry.keptAgainst === null ? {} : { keptAgainst: entry.keptAgainst }),
         })),
       pendingDiscards: [...this.retired.values()]
         .slice(-this.maxEdits)
@@ -439,6 +462,9 @@ export class ReviewEditStore {
         destinationFeatureId: edit.destinationFeatureId,
         selection: edit.selection,
         orphan: edit.orphan,
+        keptAgainst: edit.keptAgainst ?? null,
+        // The base text is never handed across a reload.
+        originBase: null,
         order: this.order,
       });
       const lane = this.lane(id);

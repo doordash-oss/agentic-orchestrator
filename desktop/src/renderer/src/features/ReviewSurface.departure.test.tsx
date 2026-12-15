@@ -29,6 +29,7 @@ import {
   type ReviewWorld,
 } from '../test/reviewSurfaceFixture';
 import { dispatchMediaChange } from '../test/setup';
+import { setDocumentWidth } from '../test/reviewSurfaceFixture';
 import { REVIEW_VIEW_SLOT } from './ReviewSurface';
 import { LOCAL_RECOVERY_DEBOUNCE_MS } from './reviewDraft/reviewEditStore';
 
@@ -147,12 +148,7 @@ describe('ReviewSurface: leaving on the final keystroke', () => {
     expect(
       await screen.findByText('Your unsaved draft needs reconciliation with a newer server draft.'),
     ).toBeVisible();
-    for (const name of [
-      'Take server draft',
-      'Keep editing mine',
-      'Replace server with mine',
-      'Cancel',
-    ]) {
+    for (const name of ['Take server draft', 'Keep mine', 'Replace server', 'Cancel']) {
       expect(screen.getByRole('button', { name })).toBeVisible();
     }
   });
@@ -222,24 +218,108 @@ describe('ReviewSurface: returning to the same view', () => {
     expect(restored.focus).toHaveBeenCalled();
   });
 
-  it('ignores a remembered view from another revision', async () => {
-    const { unmount } = await world.open();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Preview' }));
+  it('opens a changed saved review at the nearest passage, explains it and offers a comparison', async () => {
+    const { editor, unmount } = await world.open();
+    act(() => {
+      editor.select({
+        selectionStartLineNumber: 1,
+        selectionStartColumn: 7,
+        positionLineNumber: 1,
+        positionColumn: 1,
+      });
+    });
     unmount();
-    world.api.openReview.mockResolvedValue({ ...reviewSession, draftRevision: 'rev-2' });
+    world.api.openReview.mockResolvedValue({
+      ...reviewSession,
+      text: '# P',
+      draftRevision: 'rev-2',
+    });
     render(world.surface());
-    await screen.findByText('Server draft loaded.');
+    expect(
+      await screen.findByText(
+        'This document changed since you last read it. You are at the nearest passage.',
+      ),
+    ).toBeVisible();
+    // The remembered mode comes back; a selection past the new text does not.
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
+    const reopened = await waitFor(() => {
+      const next = editors[editors.length - 1];
+      expect(next).not.toBe(editor);
+      return next!;
+    });
+    expect(reopened.setSelection).not.toHaveBeenCalled();
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Compare with what you read' }));
+    expect(screen.getByRole('region', { name: 'Compare drafts' })).toBeVisible();
+    expect(screen.getByText('What you last read')).toBeVisible();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Close comparison' }));
     expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('keeps Split as the preferred view through a narrow window', async () => {
+  it('offers Split only above 900 px of document space and brings it back with the room', async () => {
     await world.open();
+    setDocumentWidth(900);
+    expect(screen.queryByRole('button', { name: 'Split' })).toBeNull();
+    setDocumentWidth(901);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Split' }));
-    act(() => dispatchMediaChange('(max-width: 900px)', true));
+    expect(screen.getByLabelText('Sanitized Markdown preview')).toBeInTheDocument();
+    // Without room the last deliberate pane shows; Split stays preferred.
+    setDocumentWidth(700);
     expect(screen.queryByRole('button', { name: 'Split' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
-    act(() => dispatchMediaChange('(max-width: 900px)', false));
+    setDocumentWidth(1200);
     expect(screen.getByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('falls back to the pane last scrolled, and an explicit choice outlasts the room', async () => {
+    await world.open();
+    setDocumentWidth(1200);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Split' }));
+    const preview = screen.getByLabelText('Sanitized Markdown preview');
+    act(() => {
+      preview.dispatchEvent(new Event('scroll'));
+    });
+    setDocumentWidth(800);
+    expect(screen.getByRole('button', { name: 'Preview' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    setDocumentWidth(1200);
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('opens a fresh saved document in Preview and recovered text in Edit', async () => {
+    render(world.surface());
+    await screen.findByText('Server draft loaded.');
+    expect(screen.getByRole('button', { name: 'Preview' })).toHaveAttribute('aria-pressed', 'true');
+    expect(editors).toHaveLength(0);
+    cleanup();
+    world.disk.seed('# Plan recovered');
+    render(world.surface());
+    await screen.findByText('Recovered unsaved draft loaded.');
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('an unclaimed Escape in the editor moves to the strip’s status without acting', async () => {
+    const { editor } = await world.open();
+    typeInto(editor, '# Plan edited');
+    const host = document.getElementById('review-draft-editor')!;
+    host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const status = document.getElementById('review-doc-status')!;
+    expect(status).toHaveFocus();
+    expect(status).toHaveTextContent('Unsaved changes');
+    expect(world.api.saveReview).not.toHaveBeenCalled();
+    expect(screen.getByText(/leaves the editor/)).toBeVisible();
+    // An Escape the editor already handled stays with it.
+    host.focus();
+    const claimed = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    claimed.preventDefault();
+    host.dispatchEvent(claimed);
+    expect(status).not.toHaveFocus();
   });
 
   it('keeps keyboard Save and inert previews', async () => {

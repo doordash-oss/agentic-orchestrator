@@ -50,6 +50,8 @@ function renderInline(text: string): string {
 interface Block {
   tag: string;
   content: string;
+  /** The 1-based source line the block starts on. */
+  line: number;
 }
 
 /** Safe line accessor — returns '' for out-of-bounds indices. */
@@ -71,6 +73,8 @@ function parseBlocks(lines: string[]): Block[] {
       continue;
     }
 
+    const startLine = i + 1;
+
     // Fenced code block.
     if (line.startsWith('```')) {
       const codeLines: string[] = [];
@@ -80,7 +84,7 @@ function parseBlocks(lines: string[]): Block[] {
         i++;
       }
       i++; // consume closing fence
-      blocks.push({ tag: 'pre', content: `<code>${codeLines.join('\n')}</code>` });
+      blocks.push({ tag: 'pre', content: `<code>${codeLines.join('\n')}</code>`, line: startLine });
       continue;
     }
 
@@ -91,6 +95,7 @@ function parseBlocks(lines: string[]): Block[] {
       blocks.push({
         tag: `h${level}`,
         content: renderInline(heading[2]),
+        line: startLine,
       });
       i++;
       continue;
@@ -112,6 +117,7 @@ function parseBlocks(lines: string[]): Block[] {
       blocks.push({
         tag: 'table',
         content: `<thead><tr>${headerHtml}</tr></thead><tbody>${bodyHtml}</tbody>`,
+        line: startLine,
       });
       continue;
     }
@@ -123,7 +129,7 @@ function parseBlocks(lines: string[]): Block[] {
         items.push(`<li>${renderInline(at(lines, i).replace(/^\s*[-*]\s+/, ''))}</li>`);
         i++;
       }
-      blocks.push({ tag: 'ul', content: items.join('') });
+      blocks.push({ tag: 'ul', content: items.join(''), line: startLine });
       continue;
     }
 
@@ -134,7 +140,7 @@ function parseBlocks(lines: string[]): Block[] {
         items.push(`<li>${renderInline(at(lines, i).replace(/^\s*\d+\.\s+/, ''))}</li>`);
         i++;
       }
-      blocks.push({ tag: 'ol', content: items.join('') });
+      blocks.push({ tag: 'ol', content: items.join(''), line: startLine });
       continue;
     }
 
@@ -152,7 +158,7 @@ function parseBlocks(lines: string[]): Block[] {
       paraLines.push(at(lines, i));
       i++;
     }
-    blocks.push({ tag: 'p', content: renderInline(paraLines.join(' ')) });
+    blocks.push({ tag: 'p', content: renderInline(paraLines.join(' ')), line: startLine });
   }
 
   return blocks;
@@ -166,8 +172,21 @@ function splitTableRow(line: string): string[] {
     .map((cell) => cell.trim());
 }
 
-/** Renders untrusted Markdown text into a sanitized HTML string. */
-export function renderSanitizedMarkdown(text: string): string {
+/**
+ * Renders untrusted Markdown text into a sanitized HTML string. With
+ * `sourceLines`, each top-level block carries `data-line`, the 1-based source
+ * line it starts on, so a reader can align it with the editor.
+ */
+export function renderSanitizedMarkdown(
+  text: string,
+  options: { sourceLines?: boolean } = {},
+): string {
   const blocks = parseBlocks(text.split('\n'));
-  return blocks.map((block) => `<${block.tag}>${block.content}</${block.tag}>`).join('\n');
+  return blocks
+    .map((block) =>
+      options.sourceLines === true
+        ? `<${block.tag} data-line="${block.line}">${block.content}</${block.tag}>`
+        : `<${block.tag}>${block.content}</${block.tag}>`,
+    )
+    .join('\n');
 }

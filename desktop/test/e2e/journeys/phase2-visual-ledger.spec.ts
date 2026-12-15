@@ -42,6 +42,7 @@ import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
+  clickListRow,
   closeApp,
   createFeatureViaForm,
   evidenceDir,
@@ -55,8 +56,8 @@ import {
   type AppHandle,
   type SettingsPaneLabel,
 } from '../helpers/app';
-import { seedPlanReview } from '../helpers/reviewFixture';
-import { findFeatureId } from '../helpers/reviewHelpers';
+import { VALID_PLAN, seedPlanReview } from '../helpers/reviewFixture';
+import { findFeatureId, showReviewEditor } from '../helpers/reviewHelpers';
 import { Transcript } from '../helpers/transcript';
 import {
   createRepo,
@@ -218,7 +219,11 @@ function auditInPage(selectors: string[]): Audit {
         ...subject.querySelectorAll(interactive),
       ]),
     ),
-  ].filter(visible);
+  ]
+    .filter(visible)
+    // Monaco's composition helper is an invisible, aria-hidden textarea that
+    // follows the caret; it is not a control anyone sees or targets.
+    .filter((control) => !control.matches('textarea.ime-text-area'));
 
   const targets = controls
     .filter((control) => !(control instanceof HTMLTextAreaElement))
@@ -1109,8 +1114,9 @@ test('phase 2 ledger: title history, Navigate, palette, help, modal block, lost 
     transcript.section('Review draft only in memory');
     await setWindowSize(handle, 1080, 720);
     await reviewRow.click();
+    // The document opens in Preview; Edit loads the editor.
+    await showReviewEditor(page);
     const editor = page.getByLabel('Review draft');
-    await expect(editor).toBeVisible({ timeout: 30_000 });
     // The store writes through `<file>.tmp-<pid>`; a directory there makes
     // every write fail exactly as a full or read-only disk would.
     const mainPid = await handle.app.evaluate(() => process.pid);
@@ -1125,7 +1131,9 @@ test('phase 2 ledger: title history, Navigate, palette, help, modal block, lost 
       await settle(page);
       await evidenceShot(handle, `p2-review-write-failure-in-review-${theme}-1080x720`);
     }
-    await supervisorRow.click();
+    // The open review tucks the list at 1080 px: Supervisor is reached through
+    // the list toggle's temporary drawer.
+    await clickListRow(page, 'Supervisor', { exact: true });
     // The notice names the review by its own label (the plan document here).
     const memoryNotice = page.getByText(
       /^Your draft for .+ is only in memory — saving it to disk failed\.$/,
@@ -1264,6 +1272,215 @@ test('phase 2 ledger: title history, Navigate, palette, help, modal block, lost 
     transcript.write(testInfo);
     if (handle !== null) {
       persistAppLogs(handle, 'phase2-visual-ledger');
+      await closeApp(handle);
+    }
+    assertNoLeakedProcesses(world);
+    destroyWorld(world);
+  }
+});
+
+const REVIEW_DOC = ['.review-doc'];
+
+test('phase 12 ledger: review document — Preview, Edit, Split, findings, comparison, confirmation', async ({}, testInfo) => {
+  test.setTimeout(570_000);
+  const transcript = new Transcript(
+    'phase12-review-document-ledger',
+    'Phase 12 visual ledger — deciding on a document',
+  );
+  const ledger = new Ledger('phase12-review-document');
+  const world = createWorld('phase12-review-document-ledger', {
+    auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
+    presetWorkspaceRoot: true,
+  });
+  createRepo(world, 'document-lab', { commit: true });
+  let handle: AppHandle | null = null;
+  try {
+    handle = await launchApp(world, testInfo, { traceName: 'phase12-review-document-create' });
+    await createFeatureViaForm(handle, {
+      name: 'Ledger document review with a deliberately long feature name that must wrap',
+      description: 'A plan review captured across its document views.',
+      repoPatterns: [/document-lab/],
+    });
+    const featureId = await findFeatureId(
+      handle,
+      'Ledger document review with a deliberately long feature name that must wrap',
+    );
+    await closeApp(handle);
+    handle = null;
+    seedPlanReview(world, featureId);
+
+    handle = await launchApp(world, testInfo, { traceName: 'phase12-review-document' });
+    const page = handle.page;
+    await placeMainAtOrigin(handle);
+    await clickListRow(page, 'Ledger document review', { timeout: 60_000 });
+    const frame = page.getByLabel('Review editor');
+    await expect(frame).toBeVisible({ timeout: 30_000 });
+    const views = page.getByRole('group', { name: 'Review view' });
+
+    transcript.section('Preview by default, with the list tucked');
+    await expect(views.getByRole('button', { name: 'Preview' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await sweep(handle, ledger, 'review-preview-default', {
+      prefix: 'p12',
+      subjects: REVIEW_DOC,
+      interaction: 'review opened from the list after cold launch; no local text',
+      ensure: () => expect(page.getByLabel('Sanitized Markdown preview')).toBeVisible(),
+    });
+    await zoomSweep(
+      handle,
+      ledger,
+      'review-preview-default',
+      REVIEW_DOC,
+      'review preview at page zoom',
+      'p12',
+    );
+
+    transcript.section('Edit with unsaved text');
+    await showReviewEditor(page);
+    await page.getByLabel('Review draft').click({ force: true });
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\nA reviewer note.');
+    await sweep(handle, ledger, 'review-edit-unsaved', {
+      prefix: 'p12',
+      subjects: REVIEW_DOC,
+      interaction: 'Edit chosen, one line typed at the end',
+    });
+
+    transcript.section('Split above 900 px of document space');
+    await resizeMain(handle, 1440, 900);
+    const split = views.getByRole('button', { name: 'Split' });
+    const splitOffered = await shown(split, 5_000);
+    ledger.notes.push(`Split offered at 1440x900: ${String(splitOffered)}`);
+    if (splitOffered) {
+      await split.click();
+      await sweep(handle, ledger, 'review-split', {
+        prefix: 'p12',
+        subjects: REVIEW_DOC,
+        sizes: [[1440, 900]],
+        interaction: 'Split chosen at 1440 x 900',
+      });
+      await views.getByRole('button', { name: 'Edit' }).click();
+    }
+    for (const [width, height] of [
+      [400, 480],
+      [1080, 720],
+    ] as const) {
+      await resizeMain(handle, width, height);
+      ledger.notes.push(
+        `Split offered at ${width}x${height}: ${String(await split.isVisible().catch(() => false))}`,
+      );
+    }
+
+    transcript.section('Validation findings in Details');
+    await resizeMain(handle, 1080, 720);
+    await page.getByLabel('Review draft').click({ force: true });
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('# invalid');
+    const strip = page.getByRole('region', { name: 'Review decision' });
+    await expect(strip.locator('.review-doc__count')).toContainText(/^\d+ issues?/, {
+      timeout: 15_000,
+    });
+    const openDetails = async (): Promise<void> => {
+      const details = page.getByRole('region', { name: 'Review details' });
+      if (await details.isVisible().catch(() => false)) return;
+      await strip.getByRole('button', { name: 'Details' }).click();
+      await expect(details).toBeVisible();
+    };
+    await openDetails();
+    await sweep(handle, ledger, 'review-findings-details', {
+      prefix: 'p12',
+      subjects: REVIEW_DOC,
+      interaction: 'invalid text typed; Details opened from the decision strip',
+      ensure: openDetails,
+    });
+    await page.keyboard.press('Escape');
+
+    transcript.section('Comparison with a newer server draft: inline and wide');
+    await page.getByLabel('Review draft').click({ force: true });
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type(`${VALID_PLAN}\nMy local revision.\n`);
+    const session = await page.evaluate(
+      (id) => window.agentico.readReview({ featureId: id }),
+      featureId,
+    );
+    await page.evaluate(
+      ({ id, review }) =>
+        window.agentico.saveReview({
+          featureId: id,
+          reviewId: review.reviewId,
+          baseRevision: review.draftRevision,
+          text: `${review.text}\nA concurrent server change.\n`,
+        }),
+      { id: featureId, review: session },
+    );
+    await strip.getByRole('button', { name: 'Save draft' }).click();
+    const comparison = page.getByLabel('Reconcile stale review draft');
+    await expect(comparison).toBeVisible({ timeout: 30_000 });
+    await sweep(handle, ledger, 'review-comparison', {
+      prefix: 'p12',
+      subjects: REVIEW_DOC,
+      interaction:
+        'Save draft after a concurrent server save; inline below 900 px, side by side above',
+    });
+
+    // Structural evidence: the controls Monaco keeps inside the narrow inline diff.
+    await resizeMain(handle, 400, 480);
+    await settle(page);
+    const diffControls = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          '.review-doc__diff :is(button, a[href], [role="button"], summary, input, select, textarea)',
+        ),
+      ].map((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          tag: element.tagName.toLowerCase(),
+          className: String(element.getAttribute('class') ?? '').slice(0, 80),
+          label: element.getAttribute('aria-label'),
+          hidden: element.closest('[aria-hidden="true"]') !== null,
+          rect: [rect.x, rect.y, rect.width, rect.height].map((n) => Math.round(n)),
+        };
+      }),
+    );
+    ledger.notes.push(`inline diff controls at 400x480: ${JSON.stringify(diffControls)}`);
+
+    transcript.section('Replacement confirmation names the server text');
+    const openReplace = async (): Promise<void> => {
+      const dialog = page.getByRole('alertdialog', { name: 'Replace the server draft?' });
+      if (await dialog.isVisible().catch(() => false)) return;
+      await comparison.getByRole('button', { name: 'Replace server', exact: true }).click();
+      await expect(dialog).toBeVisible();
+    };
+    await openReplace();
+    await sweep(handle, ledger, 'review-replace-confirmation', {
+      prefix: 'p12',
+      subjects: ['.review-doc__confirm'],
+      interaction: 'Replace server chosen from the comparison',
+      ensure: openReplace,
+    });
+    await page
+      .getByRole('alertdialog', { name: 'Replace the server draft?' })
+      .getByRole('button', { name: 'Cancel' })
+      .click();
+
+    transcript.section('Forced colours and reduced motion over the comparison');
+    await resizeMain(handle, 1080, 720);
+    await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+    for (const theme of THEMES) {
+      await setTheme(handle, theme);
+      await settle(page);
+      await evidenceShot(handle, `p12-review-comparison-forced-colors-${theme}-1080x720`);
+    }
+    await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'no-preference' });
+    await setTheme(handle, 'light');
+    transcript.step('journey complete');
+  } finally {
+    ledger.write();
+    transcript.write(testInfo);
+    if (handle !== null) {
+      persistAppLogs(handle, 'phase12-review-document-ledger');
       await closeApp(handle);
     }
     assertNoLeakedProcesses(world);

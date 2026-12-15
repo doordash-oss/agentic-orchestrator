@@ -305,4 +305,24 @@ describe('ReviewEditStore', () => {
     await settle();
     expect(disk.calls).toEqual(['save:rev-1:# Plan!']);
   });
+
+  it('carries Keep mine through later edits and a same-process reload, but not to disk', async () => {
+    const disk = fakeDisk();
+    const store = new ReviewEditStore(disk.bridge);
+    store.edit(KEY, '# Mine', CTX);
+    store.keepAgainst(KEY, 'rev-2');
+    // Later edits are compared with the newer server text but stay on the original base.
+    store.edit(KEY, '# Mine, edited', { ...CTX, baseText: '# Theirs' });
+    expect(store.latest(KEY)).toMatchObject({
+      key: KEY,
+      keptAgainst: 'rev-2',
+      originBase: '# Plan',
+    });
+    await store.flush(KEY);
+    expect(disk.calls).toEqual(['save:rev-1:# Mine, edited']);
+
+    const reloaded = new ReviewEditStore(fakeDisk().bridge);
+    reloaded.importEdits(store.exportEdits());
+    expect(reloaded.latest(KEY)).toMatchObject({ keptAgainst: 'rev-2', originBase: null });
+  });
 });

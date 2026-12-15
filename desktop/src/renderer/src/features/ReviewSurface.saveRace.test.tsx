@@ -138,7 +138,7 @@ describe('ReviewSurface: saves and discards that finish later', () => {
     expect(
       await screen.findByRole('region', { name: 'Reconcile stale review draft' }),
     ).toBeVisible();
-    expect(screen.getByText('Show the base draft used when editing began')).toBeInTheDocument();
+    expect(screen.getByText('Show the original base draft')).toBeInTheDocument();
     expect(world.store.latest(REVIEW_LOOKUP)?.text).toBe('# Plan AB');
     expect(world.api.saveReview).toHaveBeenCalledTimes(1);
   });
@@ -200,7 +200,13 @@ describe('ReviewSurface: saves and discards that finish later', () => {
     world.disk.holdNext();
     await vi.advanceTimersByTimeAsync(LOCAL_RECOVERY_DEBOUNCE_MS);
     vi.useRealTimers();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Discard recovered draft' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Discard recovered draft' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Discard recovered draft',
+      }),
+    );
     expect(await screen.findByText('Saved draft')).toBeVisible();
     first.unmount();
 

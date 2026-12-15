@@ -4715,6 +4715,8 @@ export const ReviewEditsHandoffSchema = z.strictObject({
           .nullable(),
         orphan: z.enum(['closed', 'deleted']).nullable(),
         onDisk: z.boolean(),
+        /** Keep mine: the newer server revision this text is kept against. */
+        keptAgainst: DraftRevisionSchema.optional(),
       }),
     )
     .max(MAX_REVIEW_EDITS),

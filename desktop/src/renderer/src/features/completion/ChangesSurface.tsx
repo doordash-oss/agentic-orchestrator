@@ -41,8 +41,10 @@ import {
   fileContentChanged,
   findRememberedFile,
   nearestHunkElement,
+  revealsMultipleFiles,
   visibleHunk,
 } from './changesView';
+import { useReviewSpace } from '../sidebar/reviewSpace';
 
 type FocusPart = NonNullable<FeatureChangesView['focus']>;
 
@@ -138,6 +140,16 @@ export function ChangesSurface({
   const [worktreeActionError, setWorktreeActionError] = useState<CanonicalError | null>(null);
   const diffLayout: DiffLayout =
     diffLayoutOverride ?? (constrainedLayout ? 'unified' : 'side-by-side');
+
+  // Review space: once the selected repository reveals two or more files,
+  // the comparison keeps its room until this visit to Changes ends — through
+  // file changes, retries and a switch to a single-file repository.
+  const [multiFileFeature, setMultiFileFeature] = useState<string | null>(null);
+  const multiFile = revealsMultipleFiles(diff, featureId, selectedRepo);
+  useLayoutEffect(() => {
+    if (multiFile) setMultiFileFeature(featureId);
+  }, [featureId, multiFile]);
+  useReviewSpace(multiFile || multiFileFeature === featureId, `changes:${featureId}`);
 
   const loadRepoDiff = useCallback(
     async (repo: string) => {

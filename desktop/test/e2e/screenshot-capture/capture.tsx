@@ -30,6 +30,7 @@ import '../../../src/renderer/src/styles/repository-preparation.css';
 import '../../../src/renderer/src/styles/run-evidence.css';
 import '../../../src/renderer/src/styles/evidence-viewer.css';
 import '../../../src/renderer/src/styles/recorded-session.css';
+import '../../../src/renderer/src/styles/review-document.css';
 
 import {
   installMockApi,

@@ -173,3 +173,19 @@ export function nearestHunkElement(
   }
   return best?.element;
 }
+
+/**
+ * Whether a repository diff qualifies the comparison for review space: a
+ * current read (this feature, the selected repository) listing two or more
+ * distinct files. Repository count, one file, loading or a failed read never
+ * qualify on their own.
+ */
+export function revealsMultipleFiles(
+  diff: RepositoryDiffResult | null,
+  featureId: string,
+  repo: string | null,
+): boolean {
+  if (diff === null || repo === null) return false;
+  if (diff.featureId !== featureId || diff.repo !== repo) return false;
+  return new Set(diff.files.map((file) => file.path)).size >= 2;
+}

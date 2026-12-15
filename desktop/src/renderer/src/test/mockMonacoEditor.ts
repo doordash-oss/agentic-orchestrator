@@ -44,6 +44,7 @@ export function createMockEditor(initial: string) {
   const editor = {
     dispose: vi.fn(),
     focus: vi.fn(),
+    layout: vi.fn(),
     updateOptions: vi.fn(),
     getValue: () => value,
     setValue: vi.fn(),
@@ -94,8 +95,13 @@ export const monacoModule = {
       return editor;
     }),
     createModel: vi.fn(() => ({ dispose: vi.fn() })),
-    createDiffEditor: vi.fn(() => ({ dispose: vi.fn(), setModel: vi.fn() })),
+    createDiffEditor: vi.fn(() => ({
+      dispose: vi.fn(),
+      setModel: vi.fn(),
+      updateOptions: vi.fn(),
+    })),
     setTheme: vi.fn(),
+    defineTheme: vi.fn(),
   },
 };
 

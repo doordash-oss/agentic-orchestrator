@@ -123,6 +123,13 @@ import {
   dockBounds,
   useViewportWidth,
 } from './sidebar/sidebarWidth';
+import {
+  ReviewSpaceContext,
+  claimsKey,
+  reviewSpaceLayout,
+  type ReviewSpaceOverride,
+  type ReviewSpaceRegistry,
+} from './sidebar/reviewSpace';
 import { useModalDismiss } from '../components/useModalDismiss';
 import { RecoverySheet } from './RecoverySheet';
 import { SetupWizard } from '../components/wizard/SetupWizard';
@@ -332,9 +339,6 @@ export function WorkspaceShell({
   // across a widening until the user picks or dismisses.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
-  const drawerMode = dock === null || drawerOpen;
-  const drawerModeRef = useRef(drawerMode);
-  drawerModeRef.current = drawerMode;
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const connection = useConnectionState();
   const runtimeReady = connection.status === 'ready';
@@ -345,6 +349,62 @@ export function WorkspaceShell({
   const scopeKey = connection.serverKey ?? DEFAULT_RUNTIME_ID;
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
+
+  // Review space: a document review or a multi-file comparison claims room
+  // for its work (`useReviewSpace`). The visit key covers the server and
+  // every claim, so another server, owner, run or review starts fresh.
+  const [reviewClaims, setReviewClaims] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const reviewSpaceRegistry = useMemo<ReviewSpaceRegistry>(
+    () => ({
+      claim: (id, visitKey) =>
+        setReviewClaims((claims) =>
+          claims.get(id) === visitKey ? claims : new Map(claims).set(id, visitKey),
+        ),
+      release: (id) =>
+        setReviewClaims((claims) => {
+          if (!claims.has(id)) return claims;
+          const next = new Map(claims);
+          next.delete(id);
+          return next;
+        }),
+    }),
+    [],
+  );
+  const liveClaimKey = claimsKey(reviewClaims);
+  // An arrow scan through the docked list keeps the layout it started with
+  // (and focus in the list) until the reader enters a destination.
+  const [scanClaim, setScanClaim] = useState<{ key: string | null } | null>(null);
+  const appliedClaimKey = scanClaim === null ? liveClaimKey : scanClaim.key;
+  const reviewVisitKey = appliedClaimKey === null ? null : `${scopeKey}\u0001${appliedClaimKey}`;
+  // The reviewer's temporary list choices: session-only, never persisted,
+  // and only for the visit that made them.
+  const [reviewOverrideState, setReviewOverride] = useState<
+    (ReviewSpaceOverride & { visitKey: string }) | null
+  >(null);
+  const reviewOverride =
+    reviewOverrideState !== null && reviewOverrideState.visitKey === reviewVisitKey
+      ? reviewOverrideState
+      : null;
+  useEffect(() => {
+    setReviewOverride((current) =>
+      current !== null && current.visitKey !== reviewVisitKey ? null : current,
+    );
+  }, [reviewVisitKey]);
+  const reviewSpace = reviewSpaceLayout({
+    viewport: viewportWidth,
+    dock,
+    preferredWidth: shell?.sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH,
+    preferenceCollapsed: shell?.sidebarCollapsed ?? false,
+    claimed: reviewVisitKey !== null,
+    override: reviewOverride,
+  });
+  const reviewSpaceRef = useRef({ visitKey: reviewVisitKey, layout: reviewSpace });
+  reviewSpaceRef.current = { visitKey: reviewVisitKey, layout: reviewSpace };
+  // Without room to dock — a narrow window, or a review that needs the room —
+  // the list is a drawer, opened only on request.
+  const drawerMode = dock === null || reviewSpace.tucked || drawerOpen;
+  const drawerModeRef = useRef(drawerMode);
+  drawerModeRef.current = drawerMode;
   const navigation = useSessionNavigation();
   const reviewEdits = useReviewEdits();
   const navigationVersion = useSessionNavigationVersion(navigation);
@@ -943,7 +1003,22 @@ export function WorkspaceShell({
     // Without room to dock, the toggle opens and closes the drawer and never
     // touches the saved preference.
     if (drawerModeRef.current) {
-      setDrawerOpen((open) => !open);
+      // Another dialog keeps its single focus boundary: the list opens only
+      // once it closes (the Changes dialog, say).
+      const blocked = modalOpenBesidesDrawer();
+      setDrawerOpen((open) => (open ? false : !blocked));
+      return;
+    }
+    // During a review a docked toggle is temporary.
+    const review = reviewSpaceRef.current;
+    if (review.visitKey !== null) {
+      const visitKey = review.visitKey;
+      const collapsed = !review.layout.collapsed;
+      setReviewOverride((current) => ({
+        ...(current?.visitKey === visitKey ? current : {}),
+        visitKey,
+        collapsed,
+      }));
       return;
     }
     const base = shellStateRef.current ?? shell ?? defaultShellPrefs();
@@ -1179,7 +1254,7 @@ export function WorkspaceShell({
   // `isNarrowForSidebar`. Computed here, ahead of the restore gate below,
   // because the pushed summary carries what the user actually sees rather
   // than only what is stored.
-  const effectiveSidebarCollapsed = shell !== null && (shell.sidebarCollapsed || drawerMode);
+  const effectiveSidebarCollapsed = shell !== null && (reviewSpace.collapsed || drawerMode);
   // What the list toggle shows: hidden only while neither docked nor drawn.
   const listHidden = effectiveSidebarCollapsed && !drawerOpen;
   /** The rendered selection, for effects declared ahead of the restore gate. */
@@ -1213,6 +1288,7 @@ export function WorkspaceShell({
   // Another server's list is another list: its highlight never carries over.
   useEffect(() => {
     setDrawerOpen(false);
+    setScanClaim(null);
   }, [scopeKey]);
 
   // When the docked list goes away with focus inside it (a deliberate hide,
@@ -1647,7 +1723,7 @@ export function WorkspaceShell({
 
   // The saved preference, fitted to the window: docked within the dock's
   // bounds, drawn within the half-window cap (and the window itself, zoomed).
-  const preferredWidth = sidebarPreviewWidth ?? shell?.sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH;
+  const preferredWidth = sidebarPreviewWidth ?? reviewSpace.width;
   const listWidth =
     dock !== null && !drawerOpen
       ? clampWidth(preferredWidth, dock)
@@ -1695,7 +1771,8 @@ export function WorkspaceShell({
     </div>
   );
 
-  return (
+  // Review surfaces anywhere in the workspace claim space through context.
+  const workspace = (
     <section
       className="workspace"
       style={{ '--sidebar-width': `${listWidth}px` } as CSSProperties}
@@ -1737,6 +1814,7 @@ export function WorkspaceShell({
             onActivate={(destination, how) => {
               // Explicit activation commits the scan where it stands.
               navigation.endScan(scopeKey);
+              setScanClaim(null);
               // From the drawer the destination takes focus as the drawer goes;
               // Enter on a feature hands focus to its work once it shows.
               const landing = how === 'keyboard' && destination.kind === 'feature';
@@ -1749,9 +1827,16 @@ export function WorkspaceShell({
             }}
             onPreview={(destination) => {
               if (blockingModalOpen()) return;
+              // The docked list keeps its layout through the scan.
+              if (!drawerOpen) {
+                setScanClaim((scan) => scan ?? { key: liveClaimKey });
+              }
               previewDestination(destination);
             }}
-            onEndScan={() => navigation.endScan(scopeKey)}
+            onEndScan={() => {
+              navigation.endScan(scopeKey);
+              setScanClaim(null);
+            }}
             loadDetail={loadRowDetail}
             browsing={drawerOpen}
             hidden={listHidden}
@@ -1784,12 +1869,22 @@ export function WorkspaceShell({
           </div>
           {!effectiveSidebarCollapsed && dock !== null && (
             <SidebarResizeHandle
-              width={clampWidth(shell?.sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH, dock)}
+              width={clampWidth(reviewSpace.width, dock)}
               minimum={SIDEBAR_MIN_WIDTH}
               maximum={dock.max}
               onPreview={setSidebarPreviewWidth}
               onCommit={(sidebarWidth) => {
                 setSidebarPreviewWidth(null);
+                // During a review a resize is temporary.
+                if (reviewVisitKey !== null) {
+                  const visitKey = reviewVisitKey;
+                  setReviewOverride((current) => ({
+                    ...(current?.visitKey === visitKey ? current : {}),
+                    visitKey,
+                    width: sidebarWidth,
+                  }));
+                  return;
+                }
                 persistPatch({ sidebarWidth });
               }}
             />
@@ -2009,6 +2104,11 @@ export function WorkspaceShell({
         />
       ) : null}
     </section>
+  );
+  return (
+    <ReviewSpaceContext.Provider value={reviewSpaceRegistry}>
+      {workspace}
+    </ReviewSpaceContext.Provider>
   );
 }
 

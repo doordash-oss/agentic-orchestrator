@@ -58,6 +58,7 @@ import {
 } from '../QuestionTurn';
 import { CurrentRunInspection, type RunMetrics } from '../CurrentRunInspection';
 import { ReviewSurface } from '../ReviewSurface';
+import { ReviewSpaceClaim } from '../sidebar/reviewSpace';
 import { ReviewClosedMarker } from '../reviewDraft/ReviewDraftNotices';
 import { ImpactPreviewList } from '../ImpactPreviewList';
 import { InspectorContent } from '../CockpitInspector';
@@ -683,6 +684,9 @@ export function RefactorPassWorkspace({
           ) : null}
           {child !== null && isPendingReviewStatus(child.status) ? (
             <div className="cockpit__surface cockpit__surface--document">
+              <ReviewSpaceClaim
+                visitKey={`child-review:${parent.id}:${child.id}:${child.activeRun}:${child.status}`}
+              />
               <ReviewSurface
                 featureId={child.id}
                 destinationFeatureId={parent.id}

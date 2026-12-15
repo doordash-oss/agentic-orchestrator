@@ -17,6 +17,7 @@ limitations under the License.
 import { expect, test } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
+  clickListRow,
   closeApp,
   createFeatureViaForm,
   launchApp,
@@ -60,7 +61,7 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
 
     handle = await launchApp(world, testInfo, { traceName: 'planning-review' });
     await waitForReview(handle, 'Packaged planning review');
-    await handle.page.getByRole('option', { name: 'Supervisor', exact: true }).click();
+    await clickListRow(handle.page, 'Supervisor', { exact: true });
     await handle.page.getByRole('button', { name: /Attention inbox, 1 pending/ }).click();
     const inbox = handle.page.getByRole('complementary', { name: 'Attention inbox' });
     await inbox.getByRole('button', { name: /^Review:/ }).click();
@@ -70,12 +71,19 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
     await captureBoth(handle, 'visual_a86879bee8f1', 'visual_64bb02b54688');
 
     // Validation failure with findings and proceed disabled with reason.
+    // The strip names the count and the first blocker; Details lists the rest.
     await editMonaco(handle, '# invalid');
-    await expect(handle.page.getByLabel('Validation findings')).toBeVisible();
+    const strip = handle.page.getByRole('region', { name: 'Review decision' });
+    await expect(strip.locator('.review-doc__count')).toContainText(/^\d+ issues?/, {
+      timeout: 15_000,
+    });
     await expect(handle.page.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    await strip.getByRole('button', { name: 'Details' }).click();
+    await expect(handle.page.getByLabel('Validation findings')).toBeVisible();
     await setWindowSize(handle, 1440, 900);
-    await handle.page.getByLabel('Validation findings').scrollIntoViewIfNeeded();
     await captureBoth(handle, 'visual_f01a4f700061', 'visual_c1bd3b890004');
+    await handle.page.keyboard.press('Escape');
+    await expect(handle.page.getByLabel('Validation findings')).toHaveCount(0);
 
     // Edit mode with unsaved changes and dirty state.
     await editMonaco(handle, `${VALID_PLAN}\nUnsaved edit before capture.\n`);
@@ -83,10 +91,11 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
     await captureAtSize(handle, 1440, 900, 'visual_8bb6c56c9453', 'visual_de8458c48d42');
 
     // Sanitized Markdown preview of the plan artifact.
-    await handle.page.getByRole('button', { name: 'Preview' }).click();
+    const views = handle.page.getByRole('group', { name: 'Review view' });
+    await views.getByRole('button', { name: 'Preview' }).click();
     await expect(handle.page.getByLabel('Sanitized Markdown preview')).toBeVisible();
     await captureAtSize(handle, 1440, 900, 'visual_21029b374925', 'visual_917f1838402a');
-    await handle.page.getByRole('button', { name: 'Edit' }).click();
+    await views.getByRole('button', { name: 'Edit' }).click();
 
     // Save the draft with the expected revision.
     await handle.page.getByRole('button', { name: 'Save draft' }).click();
@@ -95,10 +104,11 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
     ).toBeVisible();
 
     // Side-by-side edit and preview split at wide width.
-    await handle.page.getByRole('button', { name: 'Split' }).click();
     await setWindowSize(handle, 1728, 1117);
+    await views.getByRole('button', { name: 'Split' }).click();
+    await expect(handle.page.getByRole('region', { name: 'Preview' })).toBeVisible();
     await captureBoth(handle, 'visual_59cf5a463325', 'visual_2282eb0674a2');
-    await handle.page.getByRole('button', { name: 'Edit' }).click();
+    await views.getByRole('button', { name: 'Edit' }).click();
     await editMonaco(handle, `${VALID_PLAN}\nLocal revision before conflict.\n`);
     const session = await handle.page.evaluate(
       (id) => window.agentico.readReview({ featureId: id }),
@@ -117,7 +127,14 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
     await handle.page.getByRole('button', { name: 'Save draft' }).click();
     await expect(handle.page.getByLabel('Reconcile stale review draft')).toBeVisible();
     await captureAtSize(handle, 1440, 900, 'visual_d77d4cf593b2', 'visual_0081a79aab16');
-    await handle.page.getByRole('button', { name: 'Replace server with mine' }).click();
+    // Replacing names what is lost and waits for consent.
+    await handle.page
+      .getByLabel('Reconcile stale review draft')
+      .getByRole('button', { name: 'Replace server', exact: true })
+      .click();
+    const replace = handle.page.getByRole('alertdialog', { name: 'Replace the server draft?' });
+    await expect(replace).toContainText('Concurrent server change.');
+    await replace.getByRole('button', { name: 'Replace server', exact: true }).click();
     await expect(
       handle.page.getByRole('status').filter({ hasText: 'replaced the server draft' }),
     ).toBeVisible();
@@ -132,7 +149,7 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
     // before writing its deterministic review fixture. The iterated feature
     // intentionally remains under live planning supervision; mutating its
     // run files while that session is active would violate server ownership.
-    await handle.page.getByRole('option', { name: 'Supervisor', exact: true }).click();
+    await clickListRow(handle.page, 'Supervisor', { exact: true });
     await createFeatureViaForm(handle, {
       name: 'Follow-up planning review',
       description: 'A fresh review gate after an iterate decision.',
@@ -180,12 +197,14 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
 });
 
 async function waitForReview(handle: AppHandle, featureName: string): Promise<void> {
-  await expect(handle.page.getByRole('option', { name: featureName })).toBeVisible({
-    timeout: 60_000,
-  });
-  await handle.page.getByRole('option', { name: featureName }).click();
+  // Reachable even while an open review has tucked the list.
+  await clickListRow(handle.page, featureName, { timeout: 60_000 });
   await expect(handle.page.getByLabel('Review editor')).toBeVisible({ timeout: 30_000 });
-  await expect(handle.page.getByRole('button', { name: 'Preview' })).toBeVisible({
+  await expect(
+    handle.page
+      .getByRole('group', { name: 'Review view' })
+      .getByRole('button', { name: 'Preview' }),
+  ).toBeVisible({
     timeout: 30_000,
   });
 }

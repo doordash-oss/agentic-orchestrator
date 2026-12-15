@@ -1,0 +1,724 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * Deciding on a review document (ReviewSurface.tsx, reviewDocument/*).
+ *
+ * The document is a sheet of paper (or ink) between two quiet bands: who
+ * and what above, the decision below. The body is the only thing that
+ * scrolls, and each pane scrolls on its own. The strip under it is the
+ * ledger line of the page: the save state is a word, never a colour alone,
+ * and Save draft, Iterate and Approve never leave it.
+ */
+
+.review-doc {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* One column that may shrink below the identity line's unwrapped width. */
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--content);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.review-doc[data-comparing='true'] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* --- identity and view controls ------------------------------------------ */
+
+.review-doc__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.review-doc__identity {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.review-doc__kind {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-doc__head h3,
+.review-doc__compare-head h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-section);
+}
+
+.review-doc__views {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.review-doc__hint {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.review-doc__hint kbd {
+  padding: 0 4px;
+  border: 1px solid var(--boundary);
+  border-radius: 4px;
+  font: var(--type-meta-mono);
+}
+
+.review-doc__button {
+  min-height: var(--hit-target-min);
+}
+
+/* --- the document body ---------------------------------------------------- */
+
+.review-doc__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+}
+
+.review-doc__body[data-view='split'] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.review-doc__body[hidden] {
+  display: none;
+}
+
+.review-doc__pane {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.review-doc__pane[hidden] {
+  display: none;
+}
+
+/* The one divider between panes: a hairline, not a frame. */
+.review-doc__body[data-view='split'] .review-doc__pane--preview {
+  border-left: 1px solid var(--hairline);
+}
+
+.review-doc__editor {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Reading the draft: prose on a 64–72 character measure at 15/24, in the
+ * local serif, so the preview reads as the document it will become. */
+.review-doc__preview {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  /* One 68ch measure for every block, centred by the padding: the measure
+   * is the prose's, so headings and code share the paragraphs' left edge. */
+  padding: var(--space-5) max(var(--space-5), calc((100% - 68ch) / 2)) var(--space-7);
+  color: var(--text);
+  font: 400 var(--type-prose-size) / var(--type-prose-line) var(--bench-font-serif);
+  scroll-padding-block: var(--space-4);
+}
+
+.review-doc__preview :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: var(--space-5) var(--space-2);
+  font-family: var(--bench-font-text);
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.review-doc__preview h1 {
+  font-size: 22px;
+}
+
+.review-doc__preview h2 {
+  font-size: 18px;
+}
+
+.review-doc__preview h3 {
+  font-size: 16px;
+}
+
+.review-doc__preview :is(h4, h5, h6) {
+  font-size: 15px;
+}
+
+.review-doc__preview > :first-child {
+  margin-top: 0;
+}
+
+.review-doc__preview p {
+  margin-block: 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.review-doc__preview :is(ul, ol) {
+  margin-block: 0 var(--space-3);
+  padding-left: var(--space-5);
+}
+
+.review-doc__preview li + li {
+  margin-top: var(--space-1);
+}
+
+/* Wide code and tables scroll in place instead of widening the page. */
+.review-doc__preview pre {
+  margin-block: 0 var(--space-4);
+  padding: var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--raised);
+  font: var(--type-code);
+}
+
+.review-doc__preview code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--raised);
+  font: var(--type-code);
+  font-size: 0.93em;
+}
+
+.review-doc__preview pre code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+.review-doc__preview table {
+  display: block;
+  margin-block: 0 var(--space-4);
+  overflow-x: auto;
+  border-collapse: collapse;
+  font: var(--type-control);
+}
+
+.review-doc__preview :is(th, td) {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+}
+
+.review-doc__preview th {
+  background: var(--raised);
+  font-weight: 600;
+}
+
+/* Links are inert text with their address beside them. */
+.review-doc__preview .md-link {
+  color: var(--muted);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+/* --- the decision strip --------------------------------------------------- */
+
+.review-doc__strip {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(160px, auto) minmax(0, 1fr) auto;
+  grid-template-areas:
+    'state gate actions'
+    'notice notice notice'
+    'problems problems problems';
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--boundary);
+  background: var(--material);
+}
+
+.review-doc__state {
+  grid-area: state;
+  min-width: 0;
+}
+
+.review-doc__save-state {
+  margin: 0;
+  font: var(--type-control);
+  font-weight: 650;
+}
+
+/* A word first; the mark beside it only repeats what the word says. */
+.review-doc__save-state::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+.review-doc__save-state[data-tone='saved']::before {
+  background: currentColor;
+}
+
+.review-doc__save-state:is([data-tone='unsaved'], [data-tone='recovered']) {
+  color: var(--attention);
+}
+
+.review-doc__save-state:focus-visible,
+.review-doc__save-state:focus {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--content);
+  border-radius: 2px;
+}
+
+.review-doc__copies {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.review-doc__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.review-doc__gate {
+  grid-area: gate;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.review-doc__blocker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.review-doc__blocker--clear {
+  color: var(--ok);
+}
+
+.review-doc__count {
+  color: var(--bad);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-doc__gate-tools {
+  display: flex;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.review-doc__actions {
+  grid-area: actions;
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+/* Secondary messages are bounded: the document above never shrinks for them. */
+.review-doc__notice {
+  grid-area: notice;
+  max-height: calc(var(--type-meta-line) * 2 + 4px);
+  min-width: 0;
+  overflow: auto;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.review-doc__notice p {
+  margin: 0;
+}
+
+.review-doc__notice:has(> p:empty) {
+  display: none;
+}
+
+.review-doc__problems {
+  grid-area: problems;
+  display: grid;
+  gap: var(--space-1);
+  max-height: 96px;
+  overflow: auto;
+}
+
+/* Findings, remedies and retries open over the document, never moving it. */
+.review-doc__details {
+  position: absolute;
+  inset: auto var(--space-3) calc(100% + var(--space-1));
+  z-index: 3;
+  max-height: min(320px, 55vh);
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--boundary);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  font: var(--type-control);
+}
+
+.review-doc__details-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.review-doc__details-head h4 {
+  margin: 0;
+  font: var(--type-section);
+}
+
+.review-doc__reasons {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.review-doc__reasons > div {
+  display: contents;
+}
+
+.review-doc__reasons dt {
+  font-weight: 600;
+}
+
+.review-doc__reasons dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+.review-doc__findings {
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--text);
+}
+
+.review-doc__findings li::marker {
+  color: var(--bad);
+}
+
+/* --- comparison ------------------------------------------------------------ */
+
+.review-doc__compare {
+  display: grid;
+  grid-template-rows: auto auto minmax(120px, 1fr) auto auto;
+  min-height: 0;
+  min-width: 0;
+  /* In a short frame the comparison scrolls as a whole, so every choice and
+   * its description stays reachable instead of being cut at the frame. */
+  overflow-y: auto;
+}
+
+.review-doc__compare-head {
+  padding: var(--space-2) var(--space-4) 0;
+}
+
+.review-doc__compare-intro {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font: var(--type-control);
+  font-weight: 400;
+}
+
+.review-doc__compare-labels {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  font: var(--type-control);
+  font-weight: 600;
+}
+
+.review-doc__compare-labels[data-layout='split'] {
+  grid-template-columns: 1fr 1fr;
+}
+
+.review-doc__compare-labels p {
+  margin: 0;
+}
+
+.review-doc__diff {
+  min-height: 0;
+  min-width: 0;
+  border-block: 1px solid var(--hairline);
+}
+
+.review-doc__base {
+  padding: var(--space-2) var(--space-4);
+  font: var(--type-control);
+}
+
+.review-doc__base summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: var(--hit-target-min);
+  cursor: pointer;
+}
+
+.review-doc__base pre,
+.review-doc__confirm-lost {
+  max-height: 160px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--raised);
+  font: var(--type-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.review-doc__base-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.review-doc__compare-foot {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid var(--boundary);
+  background: var(--material);
+}
+
+.review-doc__compare-foot > [role='status'] {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.review-doc__compare-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-2) var(--space-4);
+}
+
+.review-doc__choice {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-1);
+}
+
+.review-doc__choice-copy {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+/* --- confirming a loss ----------------------------------------------------- */
+
+.review-doc__confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: rgb(10 14 22 / 45%);
+}
+
+.review-doc__confirm {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 2 * var(--space-4));
+  overflow: auto;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--boundary);
+  border-radius: var(--bench-radius-window);
+  background: var(--raised);
+  box-shadow: var(--sheet-shadow);
+  font: var(--type-control);
+  font-weight: 400;
+}
+
+.review-doc__confirm h2 {
+  margin: 0 0 var(--space-2);
+  font: var(--type-heading);
+}
+
+.review-doc__confirm p {
+  margin: 0 0 var(--space-2);
+}
+
+.review-doc__confirm-doc {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.review-doc__confirm-lost-label {
+  color: var(--muted);
+}
+
+.review-doc__confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* --- unavailable and loading ----------------------------------------------- */
+
+.review-doc__unavailable,
+.review-doc__loading {
+  align-self: start;
+  margin: 0;
+  padding: var(--space-5);
+  color: var(--muted);
+  font: var(--type-control);
+}
+
+.review-doc__unavailable h3 {
+  margin: 0 0 var(--space-2);
+  color: var(--text);
+  font: var(--type-section);
+}
+
+/* A draft's preserved text inside its recovery dialog (ReviewDraftNotices). */
+.review-surface__preserved-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 240px;
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--content);
+  color: var(--text);
+  font: var(--type-code);
+  resize: vertical;
+}
+
+/* --- narrow and short windows ---------------------------------------------- */
+
+/* The strip folds to two rows: state and reasons, then the three actions,
+ * each at least a 24 px target. */
+@media (max-width: 760px) {
+  .review-doc__strip {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'state gate'
+      'actions actions'
+      'notice notice'
+      'problems problems';
+    padding-inline: var(--space-3);
+  }
+
+  .review-doc__actions {
+    justify-content: stretch;
+  }
+
+  .review-doc__actions > .review-doc__button {
+    flex: 1;
+  }
+
+  .review-doc__copies,
+  .review-doc__hint {
+    display: none;
+  }
+
+  .review-doc__head {
+    padding-inline: var(--space-3);
+  }
+
+  .review-doc__preview {
+    padding: var(--space-3) var(--space-3) var(--space-5);
+  }
+}
+
+@media (max-height: 560px) {
+  /* The cockpit's own bands leave little room: the frame keeps a usable
+   * minimum and the stage scrolls to it rather than cutting the strip. */
+  .cockpit__surface--document {
+    overflow: auto;
+  }
+
+  .cockpit__surface--document .review-doc {
+    min-height: 300px;
+  }
+
+  .review-doc__problems {
+    max-height: 48px;
+  }
+
+  .review-doc__notice {
+    max-height: var(--type-meta-line);
+  }
+
+  .review-doc__base pre,
+  .review-doc__confirm-lost {
+    max-height: 96px;
+  }
+
+  .review-doc__compare {
+    grid-template-rows: auto auto minmax(96px, 1fr) auto auto;
+  }
+
+  .review-doc__compare-intro {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .review-doc__save-state::before {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+  }
+
+  .review-doc__strip,
+  .review-doc__compare-foot {
+    border-top-color: CanvasText;
+  }
+}
+
+/* A recorded decision's outcome, kept on the owner page after it refreshes. */
+.cockpit__decision-outcome {
+  margin: 0;
+  padding: 8px 12px;
+  border-inline-start: 2px solid var(--ok);
+  background: var(--raised);
+  color: var(--text);
+}

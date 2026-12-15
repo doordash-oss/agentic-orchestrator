@@ -22,8 +22,7 @@ limitations under the License.
  * declare `vi.mock('monaco-editor', …)` with `mockMonacoEditor`.
  */
 import { act, render, screen, waitFor } from '@testing-library/react';
-import type { vi } from 'vitest';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import type {
   ConnectionState,
   LocalReviewDraft,
@@ -163,6 +162,8 @@ export interface ReviewWorld {
   disk: FakeDisk;
   store: ReviewEditStore;
   navigation: SessionNavigation;
+  /** What the surface calls once a decision is recorded. */
+  onResolved: ReturnType<typeof vi.fn<() => Promise<void>>>;
   surface(store?: ReviewEditStore): React.ReactElement;
   open(
     store?: ReviewEditStore,
@@ -170,8 +171,46 @@ export interface ReviewWorld {
   ): Promise<ReturnType<typeof render> & { editor: MockEditor }>;
 }
 
+let documentWidth = 0;
+let widthStubbed = false;
+
+/**
+ * Lays the review document's body out `width` CSS px wide (jsdom has no
+ * layout) and announces it as a window resize, as a real resize or zoom would.
+ */
+export function setDocumentWidth(width: number): void {
+  documentWidth = width;
+  if (!widthStubbed) {
+    widthStubbed = true;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (
+        this.classList.contains('review-doc__body') ||
+        this.classList.contains('review-doc__compare')
+      ) {
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: documentWidth,
+          bottom: 600,
+          width: documentWidth,
+          height: 600,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return original.call(this);
+    };
+  }
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
+}
+
 export function createReviewWorld(): ReviewWorld {
   editors.length = 0;
+  documentWidth = 0;
   const api = installAgenticoMock({ connection: connectionFor('server-a') })
     .api as unknown as ReviewApi;
   api.openReview.mockResolvedValue(reviewSession);
@@ -187,11 +226,12 @@ export function createReviewWorld(): ReviewWorld {
     disk: installDisk(api),
     store: newReviewEditStore(),
     navigation: new SessionNavigation(),
+    onResolved: vi.fn(() => Promise.resolve()),
     surface(store = world.store) {
       return (
         <SessionNavigationContext.Provider value={world.navigation}>
           <ReviewEditsContext.Provider value={store}>
-            <ReviewSurface featureId={FEATURE_ID} onResolved={() => Promise.resolve()} />
+            <ReviewSurface featureId={FEATURE_ID} onResolved={() => world.onResolved()} />
           </ReviewEditsContext.Provider>
         </SessionNavigationContext.Provider>
       );
@@ -200,6 +240,11 @@ export function createReviewWorld(): ReviewWorld {
       const before = editors.length;
       const view = render(world.surface(store));
       await screen.findByText(notice);
+      // A saved document opens in Preview: editing is an explicit choice.
+      const edit = screen.queryByRole('button', { name: 'Edit' });
+      if (edit !== null && edit.getAttribute('aria-pressed') !== 'true') {
+        act(() => edit.click());
+      }
       await waitFor(() => expect(editors.length).toBeGreaterThan(before));
       return { ...view, editor: editors[editors.length - 1]! };
     },

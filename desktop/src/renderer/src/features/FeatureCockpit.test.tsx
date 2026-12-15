@@ -2757,6 +2757,179 @@ describe('FeatureCockpit convergence', () => {
   });
 });
 
+describe('FeatureCockpit review return and decision', () => {
+  const reviewAttention: AttentionItem = {
+    kind: 'review',
+    id: `review:${FEATURE_ID}:1:Research:ResearchNeedsReview`,
+    featureId: FEATURE_ID,
+    waitingSince: '2026-07-15T10:00:00.000Z',
+    reviewKind: 'Phase plan',
+    phase: 'Research',
+  };
+  const session = {
+    featureId: FEATURE_ID,
+    reviewId: 'phase-research',
+    reviewMode: 'phase_plan',
+    targetPhase: 'Research',
+    runNumber: 1,
+    artifactId: 'research.md',
+    text: '# Research\n\nThe plan.',
+    draftRevision: 'r1',
+    sourceRevision: 's1',
+    canIterate: false,
+  } as const;
+
+  function reviewMock() {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({
+        status: 'ResearchNeedsReview',
+        currentPhase: 'Research',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [],
+      }),
+    });
+    vi.mocked(mock.api.openReview).mockResolvedValue({ ...session });
+    vi.mocked(mock.api.readReview).mockResolvedValue({ ...session });
+    vi.mocked(mock.api.validateReview).mockResolvedValue({
+      applicable: true,
+      valid: true,
+      revision: 'r1',
+      findings: [],
+    });
+    return mock;
+  }
+
+  it('offers Return to review after answering a request that left the document', async () => {
+    const mock = reviewMock();
+    let latest: AttentionItem[] = [reviewAttention, helpAttention];
+    mock.api.sendHelp.mockImplementation((request: unknown) => {
+      latest = [reviewAttention];
+      return Promise.resolve({ result: 'sent', request });
+    });
+    let jump: (() => void) | undefined;
+    function Harness() {
+      const [items, setItems] = useState<AttentionItem[]>(latest);
+      const [drafts, setDrafts] = useState(emptyAttentionDrafts);
+      const [request, setRequest] = useState<{ requestId: number; attentionId: string } | null>(
+        null,
+      );
+      jump = () => setRequest({ requestId: 1, attentionId: helpAttention.id });
+      return (
+        <FeatureCockpit
+          featureId={FEATURE_ID}
+          titleHint="Search revamp"
+          onClose={vi.fn()}
+          onLoadedName={vi.fn()}
+          attentionItems={items}
+          refreshAttention={() => {
+            setItems(latest);
+            return Promise.resolve(current(latest));
+          }}
+          attentionDrafts={drafts}
+          setAttentionDrafts={setDrafts}
+          attentionPreviewRequest={request}
+        />
+      );
+    }
+    render(<Harness />);
+    const user = userEvent.setup();
+
+    expect(await screen.findByRole('region', { name: 'Review editor' })).toBeInTheDocument();
+    act(() => jump?.());
+    const preview = await screen.findByRole('dialog', { name: 'Live agent preview' });
+    const request = within(preview).getByRole('region', { name: 'Agent request' });
+    await user.type(within(request).getByLabelText('Help reply'), 'Go ahead.');
+    await user.click(within(request).getByRole('button', { name: 'Send reply' }));
+
+    const back = await screen.findByRole('button', { name: 'Return to review' });
+    await user.click(back);
+    expect(mock.api.readReview).toHaveBeenCalledWith({ featureId: FEATURE_ID });
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Review doc' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    await waitFor(() => expect(screen.getByLabelText('Sanitized Markdown preview')).toHaveFocus());
+  });
+
+  it('names a review that stopped waiting instead of returning to it', async () => {
+    const mock = reviewMock();
+    let latest: AttentionItem[] = [reviewAttention, helpAttention];
+    mock.api.sendHelp.mockImplementation((request: unknown) => {
+      latest = [reviewAttention];
+      return Promise.resolve({ result: 'sent', request });
+    });
+    vi.mocked(mock.api.readReview).mockRejectedValue(ipcError('conflict', 'Review closed'));
+    let jump: (() => void) | undefined;
+    function Harness() {
+      const [items, setItems] = useState<AttentionItem[]>(latest);
+      const [drafts, setDrafts] = useState(emptyAttentionDrafts);
+      const [request, setRequest] = useState<{ requestId: number; attentionId: string } | null>(
+        null,
+      );
+      jump = () => setRequest({ requestId: 1, attentionId: helpAttention.id });
+      return (
+        <FeatureCockpit
+          featureId={FEATURE_ID}
+          titleHint="Search revamp"
+          onClose={vi.fn()}
+          onLoadedName={vi.fn()}
+          attentionItems={items}
+          refreshAttention={() => {
+            setItems(latest);
+            return Promise.resolve(current(latest));
+          }}
+          attentionDrafts={drafts}
+          setAttentionDrafts={setDrafts}
+          attentionPreviewRequest={request}
+        />
+      );
+    }
+    render(<Harness />);
+    const user = userEvent.setup();
+
+    await screen.findByRole('region', { name: 'Review editor' });
+    act(() => jump?.());
+    const preview = await screen.findByRole('dialog', { name: 'Live agent preview' });
+    const request = within(preview).getByRole('region', { name: 'Agent request' });
+    await user.type(within(request).getByLabelText('Help reply'), 'Go ahead.');
+    await user.click(within(request).getByRole('button', { name: 'Send reply' }));
+    await user.click(await screen.findByRole('button', { name: 'Return to review' }));
+
+    expect(
+      await screen.findByText('The review you were reading is no longer waiting.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Return to review' })).toBeNull();
+  });
+
+  it('focuses the decision outcome on the owner page after Approve refreshes it', async () => {
+    const mock = reviewMock();
+    vi.mocked(mock.api.decideReview).mockImplementation(() => {
+      vi.mocked(mock.api.getFeature).mockResolvedValue(
+        featureSnapshot({
+          status: 'Implementing',
+          currentPhase: 'Implement',
+          setup: { status: 'done', attempt: 1, tasks: [] },
+          actions: [],
+        }),
+      );
+      return Promise.resolve({ type: 'saved', result: 'Approved.' } as never);
+    });
+    renderCockpit(mock);
+    const user = userEvent.setup();
+
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    await waitFor(() => expect(approve).toBeEnabled());
+    await user.click(approve);
+
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Review editor' })).toBeNull());
+    const outcome = await screen.findByText(/Approved/, { selector: '.cockpit__decision-outcome' });
+    expect(outcome).toHaveAttribute('role', 'status');
+    await waitFor(() => expect(outcome).toHaveFocus());
+  });
+});
+
 describe('FeatureCockpit Restart', () => {
   function iterationBudgetFailure() {
     return {

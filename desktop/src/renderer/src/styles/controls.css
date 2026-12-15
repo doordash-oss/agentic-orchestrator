@@ -67,7 +67,8 @@ limitations under the License.
   .update-trigger,
   .history-notice__dismiss,
   .history-notice__route,
-  .help-overlay__close
+  .help-overlay__close,
+  .review-doc__button
 ) {
   display: inline-flex;
   align-items: center;
@@ -163,7 +164,8 @@ limitations under the License.
   .error-surface__action,
   .supervisor-composer__send,
   .history-notice__route,
-  .toolbar__new-feature
+  .toolbar__new-feature,
+  .review-doc__primary
 ) {
   --control-fill: var(--control-primary-fill);
   --control-ink: var(--control-primary-ink);
@@ -356,7 +358,8 @@ limitations under the License.
     .update-trigger,
     .supervisor-chip__trigger,
     .composer__attach-menu button,
-    .composer__mention-option
+    .composer__mention-option,
+    .review-doc__button
   ) {
     transition: none;
   }

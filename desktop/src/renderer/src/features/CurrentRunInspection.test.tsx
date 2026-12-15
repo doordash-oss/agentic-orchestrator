@@ -1040,11 +1040,12 @@ describe('CurrentRunInspection', () => {
     await screen.findByText('Security review underway.');
 
     await user.click(screen.getByRole('button', { name: 'Signal trace' }));
-    const inspector = screen.getByRole('complementary', { name: 'Raw record inspector' });
-    expect(inspector).toBeVisible();
+    expect(screen.getByRole('generic', { name: 'Semantic timeline' })).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Inspect raw record 0' }));
-    expect(inspector).toHaveTextContent('"index": 0');
+    expect(screen.getByRole('complementary', { name: 'Validated source' })).toHaveTextContent(
+      'Record0',
+    );
   });
 
   it('keeps the review summary in sealed record presentation', async () => {

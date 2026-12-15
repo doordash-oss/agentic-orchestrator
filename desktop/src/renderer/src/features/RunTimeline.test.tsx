@@ -14,31 +14,132 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TranscriptMessage } from '../../../shared/ipc';
 import { HistoricalTimeline } from './RunTimeline';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const MESSAGES: TranscriptMessage[] = [
+  { index: 0, role: 'assistant', type: 'text', text: 'Backfilled message' },
+  { index: 1, role: 'assistant', type: 'text', text: '<script>replacement</script>' },
+  { index: 2, role: 'tool', type: 'tool_use', tool: '\u001b[31mRead\u001b[0m' },
+  { index: 3, role: 'tool', type: 'tool_use', tool: 'Grep' },
+];
 
 describe('HistoricalTimeline', () => {
-  it('renders a semantic timeline and exposes the validated raw record on demand', async () => {
+  it('opens the validated source as inert fields beside the timeline', async () => {
     const user = userEvent.setup();
-    const messages: TranscriptMessage[] = [
-      { index: 0, role: 'assistant', type: 'text', text: 'Backfilled message' },
-      { index: 1, role: 'assistant', type: 'text', text: '<script>replacement</script>' },
-    ];
-    render(<HistoricalTimeline messages={messages} />);
+    render(<HistoricalTimeline messages={MESSAGES} sessionId="impl-1" />);
 
     expect(screen.getByText('Backfilled message')).toBeVisible();
     // Text is rendered as escaped content, never as live markup.
     expect(screen.getByText('<script>replacement</script>')).toBeVisible();
     expect(document.querySelector('script')).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Validated source' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Inspect raw record 1' }));
-    const inspector = screen.getByRole('complementary', { name: 'Raw record inspector' });
-    expect(inspector).toHaveTextContent('"index": 1');
+    const source = screen.getByRole('complementary', { name: 'Validated source' });
+    expect(source).toHaveTextContent('Session impl-1');
+    expect(source).toHaveTextContent('Record1');
+    expect(within(source).getByText('<script>replacement</script>')).toBeVisible();
+    expect(source.querySelector('script')).toBeNull();
+  });
+
+  it('groups a turn of routine work with keyboard disclosure and clean labels', async () => {
+    const user = userEvent.setup();
+    render(<HistoricalTimeline messages={MESSAGES} sessionId="impl-1" />);
+    const summary = screen.getByText('2 routine activities');
+    summary.focus();
+    await user.keyboard('{Enter}');
+    const read = screen.getByRole('button', { name: 'Read' });
+    expect(read.textContent).toBe('Read');
+    await user.click(read);
+    expect(screen.getByRole('complementary', { name: 'Validated source' })).toHaveTextContent(
+      'Tool' + 'Read',
+    );
+  });
+
+  it('restores the event focus on Escape and keeps a valid selection across updates', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<HistoricalTimeline messages={MESSAGES} sessionId="impl-1" />);
+    const opener = screen.getByRole('button', { name: 'Inspect raw record 0' });
+    await user.click(opener);
+    rerender(
+      <HistoricalTimeline
+        messages={[...MESSAGES, { index: 4, role: 'assistant', type: 'text', text: 'More' }]}
+        sessionId="impl-1"
+      />,
+    );
+    const source = screen.getByRole('complementary', { name: 'Validated source' });
+    expect(source).toHaveTextContent('Record0');
+    within(source).getByRole('button', { name: 'Close validated source' }).focus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('complementary', { name: 'Validated source' })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Inspect raw record 0' }),
+      ),
+    );
+  });
+
+  it('never substitutes by row number when the source is replaced or the session changes', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<HistoricalTimeline messages={MESSAGES} sessionId="impl-1" />);
+    await user.click(screen.getByRole('button', { name: 'Inspect raw record 1' }));
+    // Same index, different record: a reused row number.
+    rerender(
+      <HistoricalTimeline
+        messages={[MESSAGES[0]!, { index: 1, role: 'system', type: 'error', text: 'Other' }]}
+        sessionId="impl-1"
+      />,
+    );
+    expect(screen.queryByRole('complementary', { name: 'Validated source' })).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('That record changed or left this view');
+
+    await user.click(screen.getByRole('button', { name: 'Inspect raw record 0' }));
+    rerender(<HistoricalTimeline messages={MESSAGES} sessionId="review-2" />);
+    expect(screen.queryByRole('complementary', { name: 'Validated source' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Inspect raw record 0' }));
+    rerender(
+      <HistoricalTimeline messages={MESSAGES} sessionId="review-2" sourceGeneration="saved" />,
+    );
+    expect(screen.queryByRole('complementary', { name: 'Validated source' })).toBeNull();
+  });
+
+  it('opens one focused drawer when the timeline is narrow', async () => {
+    const observers: Array<(entries: Array<{ contentRect: { width: number } }>) => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: (typeof observers)[number]) {
+          observers.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const user = userEvent.setup();
+    render(<HistoricalTimeline messages={MESSAGES} sessionId="impl-1" />);
+    act(() => {
+      for (const observer of observers) observer([{ contentRect: { width: 400 } }]);
+    });
+    await user.click(screen.getByRole('button', { name: 'Inspect raw record 0' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Validated source' });
+    await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Validated source' })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Inspect raw record 0' }),
+      ),
+    );
   });
 
   it('shows an empty state when the session has no records', () => {

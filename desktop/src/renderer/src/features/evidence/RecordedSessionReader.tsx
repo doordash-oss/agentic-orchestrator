@@ -490,7 +490,11 @@ export function RecordedSessionReader({
         ) : null}
 
         {!hasContent ? null : view === 'timeline' ? (
-          <HistoricalTimeline messages={sliceRecords} />
+          <HistoricalTimeline
+            messages={sliceRecords}
+            sessionId={sessionId}
+            sourceGeneration="saved"
+          />
         ) : (
           <div
             className="recorded-session__prose-viewport"

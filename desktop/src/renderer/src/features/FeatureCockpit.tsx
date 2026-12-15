@@ -55,7 +55,7 @@ import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { useTransientPopover } from '../components/transientPopover';
 import { focusTip } from '../components/focusTip';
 import { useModalDismiss } from '../components/useModalDismiss';
-import { retryAction as retryLoadAction, useMediaQuery, type LoadState } from '../hooks';
+import { retryAction as retryLoadAction, type LoadState } from '../hooks';
 import { parseIpcError } from '../wizard/ipcError';
 import type { CanonicalError } from '../../../shared/ipc';
 import { AutoResumeCard } from './AutoResumeCard';
@@ -74,6 +74,13 @@ import { useAftercareEvidence } from './useAftercareEvidence';
 import { InspectorContent } from './CockpitInspector';
 import { RepositoryInstrument } from './RepositoryInstrument';
 import { InspectorDrawer } from './InspectorDrawer';
+import {
+  captureFocusCarry,
+  restoreFocusCarry,
+  useInspectorPresentation,
+  type FocusCarry,
+  type InspectorPresentation,
+} from './inspectorPresentation';
 import { ImpactPreviewList } from './ImpactPreviewList';
 import {
   resolvePostImplementationMode,
@@ -950,14 +957,26 @@ export function FeatureCockpit({
   const rememberRun = runMemory.remember;
   // An explicit jump present at mount outranks the remembered view.
   const [explicitJumpAtMount] = useState(() => attentionPreviewRequest !== null);
-  const isNarrow = useMediaQuery('(max-width: 900px)');
-  const isNarrowRef = useRef(isNarrow);
-  isNarrowRef.current = isNarrow;
+  const [cockpitRoot, setCockpitRoot] = useState<HTMLElement | null>(null);
   // The docked inspector is a remembered preference that survives width
   // changes; the narrow drawer is a transient overlay that never reopens on
-  // its own.
+  // its own. The one exception: a focused dock that stops fitting carries
+  // its focus into the drawer rather than dropping it.
   const [dockOpen, setDockOpen] = useState(rememberedRun?.inspectorOpen === true);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const inspectorCarryRef = useRef<{ to: InspectorPresentation; carry: FocusCarry } | null>(null);
+  const inspectorPresentation = useInspectorPresentation(cockpitRoot, (next) => {
+    const outgoing =
+      next === 'drawer'
+        ? (cockpitRoot?.querySelector('.cockpit__inspector') ?? null)
+        : document.querySelector('#cockpit-inspector-drawer [data-inspector-body]');
+    const carry = captureFocusCarry(outgoing);
+    inspectorCarryRef.current = carry === null ? null : { to: next, carry };
+    if (carry !== null && next === 'drawer') setDrawerOpen(true);
+  });
+  const isNarrow = inspectorPresentation === 'drawer';
+  const isNarrowRef = useRef(isNarrow);
+  isNarrowRef.current = isNarrow;
   const inspectorOpen = isNarrow ? drawerOpen : dockOpen;
   const setInspectorOpen = useCallback((next: boolean | ((current: boolean) => boolean)) => {
     (isNarrowRef.current ? setDrawerOpen : setDockOpen)(next);
@@ -1004,7 +1023,6 @@ export function FeatureCockpit({
       ? null
       : { reading: rememberedRun.reading ?? [], openDetails: rememberedRun.openDetails ?? [] },
   );
-  const [cockpitRoot, setCockpitRoot] = useState<HTMLElement | null>(null);
   useReadingPositions(cockpitRoot, readingRestore, (snapshot) =>
     rememberRun({ reading: snapshot.reading, openDetails: snapshot.openDetails }),
   );
@@ -1716,6 +1734,20 @@ export function FeatureCockpit({
   useEffect(() => {
     if (!isNarrow) setDrawerOpen(false);
   }, [isNarrow]);
+
+  // Runs after the drawer's own first-focus effect (parent effects follow
+  // children's), so the carried control wins. Widening lands on the dock's
+  // matching control when the dock is open, else on the one toggle.
+  useEffect(() => {
+    const pending = inspectorCarryRef.current;
+    if (pending === null || pending.to !== inspectorPresentation) return;
+    inspectorCarryRef.current = null;
+    const target =
+      pending.to === 'drawer'
+        ? document.querySelector('#cockpit-inspector-drawer [data-inspector-body]')
+        : (cockpitRoot?.querySelector('.cockpit__inspector') ?? null);
+    if (!restoreFocusCarry(target, pending.carry)) inspectorButtonRef.current?.focus();
+  }, [inspectorPresentation, drawerOpen, cockpitRoot]);
 
   // The aftercare receipt's on-demand facts. Gated on the surface actually
   // being aftercare so no other view pays for the fetches, and keyed on the

@@ -36,6 +36,7 @@ import {
 import { buildConversation, type BuildConversationOptions } from './transcript/conversation';
 import { ConversationTranscript } from './transcript/ConversationTranscript';
 import { HistoricalTimeline } from './RunTimeline';
+import { stripUnsafeAnsi } from './timelineModel';
 import { useCohortTranscripts } from './useCohortTranscripts';
 import {
   cohortSections,
@@ -357,17 +358,57 @@ export function CurrentRunInspection({
     },
     [selectLiveSession],
   );
+  // A deliberately chosen agent that left the group stays readable outside
+  // the roster until the reader follows the live group.
+  const readingDeparted =
+    live.departed !== null && live.departed.id === live.selectedId ? live.departed : null;
   const selectedSession =
-    presentedCohort.find((session) => session.id === live.selectedId) ?? presentedCohort[0] ?? null;
+    presentedCohort.find((session) => session.id === live.selectedId) ??
+    readingDeparted ??
+    presentedCohort[0] ??
+    null;
   const metricPhase = currentPhase;
   const metricRoadmapPhase = currentRoadmapPhase;
-  const stage = useTranscriptStage(
+  const baseStage = useTranscriptStage(
     presentedCohort,
     live.transcripts,
     selectedSession,
     preview,
     suppressQuestion,
   );
+  const { retrySaved, followLiveGroup } = live;
+  const selectedRecordState =
+    selectedSession === null ? undefined : live.recordStates[selectedSession.id];
+  const departedLabel =
+    readingDeparted === null
+      ? undefined
+      : stripUnsafeAnsi(readingDeparted.label ?? readingDeparted.repo ?? 'This agent');
+  const stage = useMemo<TranscriptStageModel>(() => {
+    let next = baseStage;
+    if (selectedSession !== null && selectedRecordState !== undefined) {
+      next = {
+        ...next,
+        recordState: selectedRecordState,
+        onRetrySaved: () => retrySaved(selectedSession.id),
+      };
+    }
+    if (departedLabel !== undefined) {
+      next = {
+        ...next,
+        departed: { label: departedLabel, hasLiveGroup: presentedCohort.length > 0 },
+        onFollowLiveGroup: followLiveGroup,
+      };
+    }
+    return next;
+  }, [
+    baseStage,
+    departedLabel,
+    followLiveGroup,
+    presentedCohort.length,
+    retrySaved,
+    selectedRecordState,
+    selectedSession,
+  ]);
   const initialLoading =
     preview === null &&
     presentedCohort.length === 0 &&
@@ -741,6 +782,16 @@ function FileOverlay({
 
 interface TranscriptStageModel {
   cohort: SessionSummary[];
+  /**
+   * For a finished selection: `saved` once its saved transcript replaced the
+   * live rows, `incomplete` while that read failed (the rows are its last
+   * live lines). Absent while live or not yet verified.
+   */
+  recordState?: 'saved' | 'incomplete';
+  onRetrySaved?(): void;
+  /** The selected agent left the group while being read. */
+  departed?: { label: string; hasLiveGroup: boolean };
+  onFollowLiveGroup?(): void;
   rows: TranscriptMessage[];
   items: ReturnType<typeof buildConversation>;
   waiting: boolean;
@@ -840,8 +891,15 @@ function TranscriptStage({
 
   const withRoster = stage.cohort.length > 1;
   const items = stage.items;
+  const className = [
+    'live-preview',
+    withRoster ? 'live-preview--cohort' : null,
+    stage.recordState === undefined && stage.departed === undefined ? null : 'live-preview--noted',
+  ]
+    .filter((part) => part !== null)
+    .join(' ');
   return (
-    <div className={withRoster ? 'live-preview live-preview--cohort' : 'live-preview'}>
+    <div className={className}>
       {withRoster ? (
         <CohortStrip
           cohort={stage.cohort}
@@ -850,6 +908,14 @@ function TranscriptStage({
           selectSession={selectSession}
         />
       ) : null}
+      {stage.recordState === undefined && stage.departed === undefined ? null : (
+        <div className="live-preview__notes">
+          {stage.departed === undefined ? null : (
+            <DepartedNote departed={stage.departed} onFollow={stage.onFollowLiveGroup} />
+          )}
+          <SavedRecordNote state={stage.recordState} onRetry={stage.onRetrySaved} />
+        </div>
+      )}
       {view === 'conversation' ? (
         <ConversationTranscript
           className="live-preview__transcript"
@@ -863,8 +929,69 @@ function TranscriptStage({
         />
       ) : (
         <div className="live-preview__trace">
-          <HistoricalTimeline messages={stage.rows} />
+          <HistoricalTimeline
+            messages={stage.rows}
+            sessionId={selectedId ?? ''}
+            sourceGeneration={stage.recordState ?? 'live'}
+          />
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Keeps a departed agent's passage readable with a way to the live group. */
+function DepartedNote({
+  departed,
+  onFollow,
+}: {
+  departed: NonNullable<TranscriptStageModel['departed']>;
+  onFollow?(): void;
+}): React.ReactElement {
+  return (
+    <div className="live-preview__record-note" data-record-state="departed">
+      <p>
+        {departed.label} left the active group. You’re reading its recorded passage
+        {departed.hasLiveGroup ? '; the group continues without it.' : '.'}
+      </p>
+      {departed.hasLiveGroup && onFollow !== undefined ? (
+        <button type="button" onClick={onFollow}>
+          Go to the live group
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Tells a finished session's final record apart from live output: the saved
+ * transcript once verified, or the last live lines marked incomplete with a
+ * Retry until it is.
+ */
+function SavedRecordNote({
+  state,
+  onRetry,
+}: {
+  state: TranscriptStageModel['recordState'];
+  onRetry?(): void;
+}): React.ReactElement | null {
+  if (state === undefined) return null;
+  if (state === 'saved') {
+    return (
+      <p className="live-preview__record-note" data-record-state="saved">
+        Saved record · this session finished
+      </p>
+    );
+  }
+  return (
+    <div className="live-preview__record-note" data-record-state="incomplete" role="status">
+      <p>
+        Incomplete · the saved record couldn’t be read, so these are this session’s last live lines.
+      </p>
+      {onRetry === undefined ? null : (
+        <button type="button" onClick={onRetry}>
+          Retry
+        </button>
       )}
     </div>
   );

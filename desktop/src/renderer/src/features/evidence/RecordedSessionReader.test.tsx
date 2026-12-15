@@ -229,7 +229,7 @@ describe('RecordedSessionReader', { timeout: 30_000 }, () => {
     ]);
     await waitFor(() =>
       expect(scrolled.map((element) => element.getAttribute('data-anchor-key'))).toContain(
-        'row-900',
+        'record-900:0',
       ),
     );
   });

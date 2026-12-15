@@ -106,5 +106,29 @@ for (const theme of ['light', 'dark'] as const) {
       await noHorizontalOverflow(page);
       await page.screenshot({ path: testInfo.outputPath(`run-evidence-session-${tag}.png`) });
     });
+
+    test(`signal source opens beside the event or as a drawer (${tag})`, async ({
+      page,
+    }, testInfo) => {
+      await page.setViewportSize(size);
+      await page.goto(`http://localhost:9871/?scene=run-evidence&theme=${theme}`);
+      await page.getByRole('button', { name: /^Sessions: / }).click();
+      await page.locator('[data-evidence-row]').first().click();
+      const opener = page.getByRole('button', { name: /^Inspect raw record / }).last();
+      await opener.scrollIntoViewIfNeeded();
+      await opener.click();
+      const source = page
+        .getByRole('complementary', { name: 'Validated source' })
+        .or(page.getByRole('dialog', { name: 'Validated source' }));
+      await expect(source).toBeVisible();
+      await expect(source).toContainText(/Record\s*\d+/);
+      await targetAtLeast24(source.getByRole('button', { name: 'Close validated source' }));
+      await noHorizontalOverflow(page);
+      await page.screenshot({ path: testInfo.outputPath(`run-evidence-source-${tag}.png`) });
+      await source.getByRole('button', { name: 'Close validated source' }).focus();
+      await page.keyboard.press('Escape');
+      await expect(source).toHaveCount(0);
+      await expect(opener).toBeFocused();
+    });
   }
 }

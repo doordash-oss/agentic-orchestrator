@@ -134,7 +134,7 @@ describe('FeatureCockpit return to the right run', () => {
     const mock = installMock();
     const first = mount(navigation);
     await cockpit();
-    await user.click(screen.getByRole('button', { name: 'Toggle inspector' }));
+    await user.click(await screen.findByRole('button', { name: 'Toggle inspector' }));
     expect(screen.getByRole('complementary', { name: 'Feature inspector' })).toBeInTheDocument();
     first.selectRun(1);
     await screen.findAllByText('Sealed run · Read only');
@@ -164,7 +164,7 @@ describe('FeatureCockpit return to the right run', () => {
     installMock();
     mount(new SessionNavigation());
     await cockpit();
-    await user.click(screen.getByRole('button', { name: 'Toggle inspector' }));
+    await user.click(await screen.findByRole('button', { name: 'Toggle inspector' }));
 
     act(() => dispatchMediaChange('(max-width: 900px)', true));
     expect(screen.queryByRole('dialog', { name: 'Feature inspector' })).not.toBeInTheDocument();
@@ -172,6 +172,89 @@ describe('FeatureCockpit return to the right run', () => {
     expect(
       await screen.findByRole('complementary', { name: 'Feature inspector' }),
     ).toBeInTheDocument();
+  });
+
+  it('carries a focused dock into the drawer by measured space, and back on widening', async () => {
+    const observers: Array<{
+      node: Element | null;
+      callback: (entries: Array<{ contentRect: { width: number } }>) => void;
+    }> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        record: (typeof observers)[number];
+        constructor(callback: (typeof observers)[number]['callback']) {
+          this.record = { node: null, callback };
+          observers.push(this.record);
+        }
+        observe(node: Element) {
+          this.record.node = node;
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    try {
+      const user = userEvent.setup();
+      installMock(
+        implementing({
+          repoStatus: [
+            { name: 'api', publishable: true, prUrl: 'https://example.test/api/pull/12' },
+          ],
+        }),
+      );
+      mount(new SessionNavigation());
+      await cockpit();
+      const resizeCockpit = (width: number) =>
+        act(() => {
+          for (const observer of observers) {
+            if (observer.node?.classList.contains('cockpit')) {
+              observer.callback([{ contentRect: { width } }]);
+            }
+          }
+        });
+      resizeCockpit(1200);
+      await user.click(await screen.findByRole('button', { name: 'Toggle inspector' }));
+      const dock = await screen.findByRole('complementary', { name: 'Feature inspector' });
+      const dockControls = within(dock).queryAllByRole('button');
+      expect(dockControls.length).toBeGreaterThan(0);
+      dockControls[0]!.focus();
+      resizeCockpit(600);
+      const drawer = await screen.findByRole('dialog', { name: 'Feature inspector' });
+      await waitFor(() =>
+        expect(
+          drawer.querySelector('[data-inspector-body]')?.contains(document.activeElement),
+        ).toBe(true),
+      );
+
+      resizeCockpit(1200);
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Feature inspector' })).toBeNull(),
+      );
+      const restored = await screen.findByRole('complementary', { name: 'Feature inspector' });
+      await waitFor(() => expect(restored.contains(document.activeElement)).toBe(true));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens no drawer on restore and returns focus to the toggle on dismissal', async () => {
+    const user = userEvent.setup();
+    matchMediaState.narrowCockpit = true;
+    installMock();
+    mount(new SessionNavigation());
+    await cockpit();
+    expect(screen.queryByRole('dialog', { name: 'Feature inspector' })).toBeNull();
+    const toggle = await screen.findByRole('button', { name: 'Inspector' });
+    await user.click(toggle);
+    const drawer = await screen.findByRole('dialog', { name: 'Feature inspector' });
+    // Tab wraps inside the one modal boundary.
+    const close = within(drawer).getByRole('button', { name: 'Close inspector' });
+    close.focus();
+    await user.tab({ shift: true });
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(document.activeElement).toBe(toggle));
   });
 
   it('remembers the stage and preview view through a remount', async () => {

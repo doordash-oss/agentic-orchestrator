@@ -6592,7 +6592,15 @@ body {
 }
 
 .cockpit__inspector-toggle {
-  display: none;
+  display: inline-flex;
+  align-self: center;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text);
+  background: var(--raised);
+  font: 700 12px var(--bench-font-text);
+  cursor: pointer;
 }
 
 /* Slide-over drawers (configuration, cycles, narrow inspector) overlay the
@@ -6614,6 +6622,10 @@ body {
   background: var(--raised);
   border-left: 1px solid var(--hairline);
   box-shadow: -16px 0 40px rgb(5 7 10 / 22%);
+}
+
+.cockpit__drawer-body {
+  display: contents;
 }
 
 .cockpit__drawer > header {
@@ -6893,35 +6905,17 @@ body {
 }
 
 @media (max-width: 900px) {
-  .cockpit__content,
-  .cockpit__content--inspector-open {
-    grid-template-columns: 1fr;
-  }
   .run-timeline__layout {
     grid-template-columns: 1fr;
   }
-  .raw-inspector:not([data-has-selection='true']) {
-    display: none;
-  }
-  .cockpit__inspector {
-    display: none;
-  }
-  .cockpit__inspector-toggle {
-    display: inline-flex;
-    align-self: center;
-    border: 1px solid var(--hairline);
-    border-radius: var(--radius);
-    padding: var(--space-2) var(--space-3);
-    color: var(--text);
-    background: var(--raised);
-    font: 700 12px var(--bench-font-text);
-    cursor: pointer;
-  }
-  .cockpit__drawer .cockpit__facts {
-    display: flex;
-    flex-direction: column;
-    margin: var(--space-5) 0;
-  }
+}
+
+/* The cockpit picks dock or drawer from the space it measures, so the drawer
+ * toggle and drawer facts are styled at every width. */
+.cockpit__drawer .cockpit__facts {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-5) 0;
 }
 
 /* --- Current-run signal trace ------------------------------------------------ */
@@ -6935,9 +6929,20 @@ body {
 }
 .run-timeline__layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(210px, 0.38fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-height: 280px;
+}
+
+/* The validated source takes a trailing column only while it is open. */
+.run-timeline__layout[data-detail='pane'] {
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 0.38fr);
+}
+
+.run-timeline__notice {
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+  font: 500 12px/1.5 var(--bench-font-text);
 }
 
 .run-timeline__reader {
@@ -7016,12 +7021,19 @@ body {
 
 .signal-trace__entry button,
 .raw-inspector button {
+  min-height: 24px;
+  padding: 0 var(--space-1);
   color: var(--accent);
   background: transparent;
   border: 0;
+  border-radius: var(--radius);
   font-family: var(--bench-font-mono);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
+}
+
+.signal-trace__entry button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .signal-trace__entry summary {
@@ -7056,15 +7068,54 @@ body {
   font-size: 11px;
 }
 
-.raw-inspector pre {
+.raw-inspector__origin code {
+  font-family: var(--bench-font-mono);
+}
+
+/* Validated fields read as inert, selectable text; long values scroll here. */
+.raw-inspector__fields {
+  display: grid;
+  gap: var(--space-2);
   max-height: 310px;
   overflow: auto;
   margin: var(--space-3) 0 0;
+}
+
+.raw-inspector__field dt {
   color: var(--muted);
-  font-family: var(--bench-font-mono);
-  font-size: 9px;
+  font: 600 11px var(--bench-font-text);
+}
+
+.raw-inspector__field dd {
+  margin: 0;
+  font: 12px/1.5 var(--bench-font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Tight space: one focused drawer over the timeline, even in expanded preview. */
+.signal-source__backdrop {
+  position: fixed;
+  z-index: 70;
+  inset: 0;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--color-scrim);
+}
+
+/* Doubled class: outranks the stacked layout's capped .raw-inspector height. */
+.raw-inspector.signal-source__drawer {
+  width: min(360px, calc(100vw - 32px));
+  height: 100%;
+  max-height: none;
+  overflow: auto;
+  border-radius: 0;
+  background: var(--raised);
+}
+
+.signal-source__drawer .raw-inspector__fields {
+  max-height: none;
 }
 
 /* --- Feature-scoped operational impact dialog ------------------------------ */
@@ -11593,6 +11644,53 @@ body {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+/* A finished session's record note sits between the strip and the reading. */
+.live-preview--noted {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.live-preview--cohort.live-preview--noted {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.live-preview__notes {
+  display: flex;
+  flex-direction: column;
+}
+
+.live-preview__record-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+  color: var(--muted);
+  font: 500 12px/1.5 var(--bench-font-text);
+}
+
+.live-preview__record-note p {
+  margin: 0;
+}
+
+.live-preview__record-note[data-record-state='incomplete'] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--attention) 8%, transparent);
+}
+
+.live-preview__record-note button {
+  min-height: 24px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--raised);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .live-preview__strip-row {
   display: flex;
   align-items: center;
@@ -11794,7 +11892,7 @@ body {
   height: 100%;
 }
 
-.live-preview__overlay[data-view='trace'] .run-timeline__layout {
+.live-preview__overlay[data-view='trace'] .run-timeline__layout[data-detail='pane'] {
   grid-template-columns: minmax(0, 1fr) clamp(14rem, 20vw, 19rem);
 }
 
@@ -11807,7 +11905,7 @@ body {
   overflow: auto;
 }
 
-.live-preview__overlay[data-view='trace'] .raw-inspector pre {
+.live-preview__overlay[data-view='trace'] .raw-inspector__fields {
   max-height: none;
 }
 

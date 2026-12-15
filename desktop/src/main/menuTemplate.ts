@@ -107,18 +107,20 @@ function featureItem(command: (typeof FEATURE_COMMANDS)[number], deps: MenuTempl
   // Captured when the menu is built from the pushed state, so the click
   // carries what the item said at the time it was shown.
   const featureId = deps.uiState.activeFeatureId;
+  const context = deps.uiState.featureCommandContext;
   return {
     id,
     label: details?.label ?? command.label,
     enabled: featureCommandEnabled(deps.uiState, id),
     // The renderer funnel resolves the target from the live selection and
-    // refuses the click unless the feature and the effect still match.
+    // refuses the click unless the feature, owner context and effect still match.
     click: () =>
       deps.route({
         target: 'feature-command',
         command: id,
         ...(featureId === null ? {} : { featureId }),
         ...(details === undefined ? {} : { effect: details.effect }),
+        ...(context === undefined ? {} : { context }),
       }),
   } satisfies MenuItemConstructorOptions;
 }

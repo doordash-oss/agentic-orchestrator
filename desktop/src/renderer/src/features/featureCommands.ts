@@ -35,6 +35,25 @@ import type {
 } from '../../../shared/commands';
 import type { FeatureSnapshot } from '../../../shared/ipc';
 
+/**
+ * The owner a displayed command belongs to: server, feature, run, visible
+ * pass and any automatic-resume schedule. A surface that showed a command
+ * hands this back on activation; a different value means the owner changed
+ * under the click and the command is refused, never retargeted.
+ */
+export function featureCommandContextOf(
+  serverKey: string,
+  snapshot: Pick<FeatureSnapshot, 'id' | 'activeRun' | 'activeChild' | 'autoResume'>,
+): string {
+  return [
+    serverKey,
+    snapshot.id,
+    `run:${snapshot.activeRun}`,
+    `pass:${snapshot.activeChild?.id ?? ''}`,
+    `resume:${snapshot.autoResume?.scheduledAt ?? ''}`,
+  ].join('|');
+}
+
 /** The effect-shaping facts a feature snapshot reports about its verbs. */
 export function featureCommandOwnerOf(
   snapshot: Pick<FeatureSnapshot, 'autoResume' | 'failure' | 'currentPhase' | 'setup'>,
@@ -56,6 +75,8 @@ interface FeatureCommandExecutor {
    * Null until the owner's snapshot has loaded.
    */
   commands(): readonly FeatureCommandView[] | null;
+  /** The owner context those verbs belong to (`featureCommandContextOf`); null until loaded. */
+  context?(): string | null;
   /**
    * True while a command is dispatching, a confirmation is open or the owner
    * is otherwise not ready for another one: a second invocation is refused.
@@ -63,6 +84,11 @@ interface FeatureCommandExecutor {
   busy(): boolean;
   /** Runs the cockpit's own flow for the command. */
   run(id: FeatureCommandId): void;
+  /**
+   * A deliberate invocation aimed at this owner did not run: the owner says
+   * so beside its own status, with why, instead of failing silently.
+   */
+  refused?(id: FeatureCommandId, outcome: 'not-enabled' | 'changed'): void;
   /** Flips the cockpit's inspector (wide split-view pane or narrow drawer). */
   toggleInspector(): void;
 }
@@ -110,21 +136,30 @@ type FeatureCommandOutcome = 'executed' | 'no-target' | 'not-enabled' | 'changed
  * to a no-op instead of acting on the feature the user just left. `effect`,
  * when supplied, is the effect the invoking surface displayed: a verb whose
  * effect changed since (Stop became Cancel auto-resume, Restart began
- * extending the budget) is refused rather than silently retargeted.
+ * extending the budget) is refused rather than silently retargeted, and so is
+ * one whose owner `context` (server, run, pass, schedule) changed.
  */
 export function runFeatureCommand(
   id: FeatureCommandId,
-  options: { featureId?: string; effect?: string } = {},
+  options: { featureId?: string; effect?: string; context?: string } = {},
 ): FeatureCommandOutcome {
   const target = executor;
   if (target === null) return 'no-target';
   if (options.featureId !== undefined && options.featureId !== target.featureId) {
     return 'no-target';
   }
+  const refuse = (outcome: 'not-enabled' | 'changed'): FeatureCommandOutcome => {
+    // Only a click aimed at this very feature is explained here.
+    if (options.featureId !== undefined) target.refused?.(id, outcome);
+    return outcome;
+  };
+  if (options.context !== undefined && options.context !== (target.context?.() ?? null)) {
+    return refuse('changed');
+  }
   const command = target.commands()?.find((entry) => entry.id === id);
-  if (command === undefined) return 'not-enabled';
-  if (options.effect !== undefined && options.effect !== command.effect) return 'changed';
-  if (!command.enabled) return 'not-enabled';
+  if (command === undefined) return refuse('not-enabled');
+  if (options.effect !== undefined && options.effect !== command.effect) return refuse('changed');
+  if (!command.enabled) return refuse('not-enabled');
   if (target.busy()) return 'busy';
   target.run(id);
   return 'executed';
@@ -138,10 +173,15 @@ export function runFeatureCommand(
 export function activeFeatureCommandTarget(): {
   featureId: string;
   commands: readonly FeatureCommandView[] | null;
+  context: string | null;
 } | null {
   return executor === null
     ? null
-    : { featureId: executor.featureId, commands: executor.commands() };
+    : {
+        featureId: executor.featureId,
+        commands: executor.commands(),
+        context: executor.context?.() ?? null,
+      };
 }
 
 /** Flips the mounted cockpit's inspector; a no-op when none is mounted. */

@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { matchMediaState } from '../test/setup';
 import { PhaseRail, PhaseRailTrack } from './PhaseRailRow';
@@ -218,7 +219,8 @@ describe('PhaseRail handoff at a phase transition', () => {
     const status = current.querySelector('svg.handoff-mark[data-kind="waiting"]');
     expect(status?.querySelector('.handoff-mark__notch')).not.toBeNull();
     expect(document.querySelector('svg.handoff-mark[data-kind="active"]')).toBeNull();
-    expect(screen.getByText('Waiting')).toBeInTheDocument();
+    const trio = document.querySelector('.phase-rail__trio') as HTMLElement;
+    expect(within(trio).getByText('Waiting')).toBeInTheDocument();
   });
 
   it('gives pause and failure their own shapes, never the check', () => {
@@ -327,5 +329,55 @@ describe('PhaseRail handoff at a phase transition', () => {
       'aria-current',
       'step',
     );
+  });
+});
+
+describe('PhaseRail compact summary', () => {
+  it('names the current phase and its position out of the actual total', () => {
+    const { container } = render(<PhaseRail segments={fourSegments} hold={null} trio={[]} />);
+    const summary = container.querySelector('.phase-rail__summary') as HTMLElement;
+    expect(within(summary).getByText('Implement')).toBeInTheDocument();
+    expect(within(summary).getByText('3 of 4')).toBeInTheDocument();
+  });
+
+  it('puts a hold and its known wait ahead of the measurements', () => {
+    const { container } = render(
+      <PhaseRail
+        segments={fourSegments}
+        hold={{ kind: 'waiting' }}
+        trio={[{ kind: 'waiting', label: 'Waiting', value: '4m', attention: true }]}
+      />,
+    );
+    const summary = container.querySelector('.phase-rail__summary') as HTMLElement;
+    expect(within(summary).getByText('Waiting 4m')).toBeInTheDocument();
+  });
+
+  it('opens the track and metrics on demand from one named disclosure', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<PhaseRail segments={fourSegments} hold={null} trio={[]} />);
+    const more = screen.getByRole('button', { name: 'Phases' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(more).toHaveAttribute(
+      'aria-controls',
+      container.querySelector('.phase-rail__details')!.id,
+    );
+
+    await user.click(more);
+    expect(screen.getByRole('button', { name: 'Hide phases' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(container.querySelector('.phase-rail')).toHaveAttribute('data-expanded', 'true');
+  });
+
+  it('has no summary when no phase is current or reached', () => {
+    const { container } = render(
+      <PhaseRail
+        segments={fourSegments.map((entry) => ({ ...entry, state: 'upcoming' as const }))}
+        hold={null}
+        trio={[]}
+      />,
+    );
+    expect(container.querySelector('.phase-rail__summary')).toBeNull();
   });
 });

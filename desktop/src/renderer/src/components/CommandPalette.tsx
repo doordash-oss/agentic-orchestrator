@@ -115,6 +115,8 @@ export function CommandPalette({
   // The selected feature's verbs as its visible owner presents them, or null
   // while they are unknown.
   const [activeCommands, setActiveCommands] = useState<readonly FeatureCommandView[] | null>(null);
+  // The owner those verbs were read from; a row hands it back on activation.
+  const [activeContext, setActiveContext] = useState<string | null>(null);
   // “Why unavailable?” opens at the Feature group, its first row highlighted.
   const [openAtFeature, setOpenAtFeature] = useState(false);
   const [features, setFeatures] = useState<readonly FeatureSummaryView[]>([]);
@@ -238,9 +240,11 @@ export function CommandPalette({
       const current = activeFeatureCommandTarget();
       if (current !== null && current.featureId === seededId) {
         setActiveCommands(current.commands);
+        setActiveContext(current.context);
       }
     };
     setActiveCommands(ownerShown() ? (mounted?.commands ?? null) : null);
+    setActiveContext(ownerShown() ? (mounted?.context ?? null) : null);
     const unsubscribeOwner = subscribeFeatureCommandTarget(() => {
       if (alive) followOwner();
     });
@@ -257,6 +261,7 @@ export function CommandPalette({
         })
         .then((feature) => {
           if (!alive || ownerShown()) return;
+          setActiveContext(null);
           setActiveCommands(
             feature === null
               ? null
@@ -288,6 +293,7 @@ export function CommandPalette({
         history,
         activeFeatureId,
         activeCommands,
+        activeContext,
         openAtFeature,
         onRoute,
         close,
@@ -295,6 +301,7 @@ export function CommandPalette({
     [
       activeFeatureId,
       activeCommands,
+      activeContext,
       close,
       history,
       onRoute,
@@ -536,6 +543,7 @@ function buildEntries({
   setupIncomplete,
   history,
   activeCommands,
+  activeContext,
   activeFeatureId,
   openAtFeature,
   onRoute,
@@ -545,6 +553,7 @@ function buildEntries({
   setupIncomplete: boolean;
   history: { back: boolean; forward: boolean; blocked: boolean };
   activeCommands: readonly FeatureCommandView[] | null;
+  activeContext: string | null;
   activeFeatureId: string | null;
   openAtFeature: boolean;
   onRoute(event: AppRouteEvent): void;
@@ -559,7 +568,7 @@ function buildEntries({
   ).map((command) => globalEntry(command, { ready, activeFeatureId, history }, onRoute, close));
 
   const featureEntries = FEATURE_COMMANDS.map((command) =>
-    featureEntry(command, activeFeatureId, activeCommands, close),
+    featureEntry(command, activeFeatureId, activeCommands, activeContext, close),
   );
 
   // Opened to explain unavailable verbs, the Feature group comes first.
@@ -641,6 +650,7 @@ function featureEntry(
   command: CommandDescriptor,
   activeFeatureId: string | null,
   activeCommands: readonly FeatureCommandView[] | null,
+  activeContext: string | null,
   close: () => void,
 ): PaletteEntry {
   const id = command.id as FeatureCommandId;
@@ -657,7 +667,11 @@ function featureEntry(
     ...defined('disabledReason', view.reason),
     run: () => {
       if (activeFeatureId === null) return;
-      runFeatureCommand(id, { featureId: activeFeatureId, effect: view.effect });
+      runFeatureCommand(id, {
+        featureId: activeFeatureId,
+        effect: view.effect,
+        ...defined('context', activeContext ?? undefined),
+      });
       close();
     },
   };

@@ -80,8 +80,11 @@ export interface FeatureSidebarProps {
   selection: Destination;
   /** Changes on each deliberate navigation: the selection is then revealed. */
   revealToken: number;
-  /** Click, Enter or Space on a destination. */
-  onActivate(destination: Destination): void;
+  /**
+   * Click, Enter or Space on a destination; `keyboard` marks Enter or Space,
+   * which may hand focus to the opened work's heading.
+   */
+  onActivate(destination: Destination, how?: 'keyboard'): void;
   /** An arrow, Home or End move: the docked list opens as you browse. */
   onPreview(destination: Destination): void;
   /** The scan is over (activation or leaving the list). */
@@ -282,7 +285,7 @@ export function FeatureSidebar({
     if ((event.key === 'Enter' || event.key === ' ') && onOption) {
       event.preventDefault();
       const destination = destinationOf(target.dataset['key'] ?? '');
-      if (destination !== null) onActivate(destination);
+      if (destination !== null) onActivate(destination, 'keyboard');
       return;
     }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;

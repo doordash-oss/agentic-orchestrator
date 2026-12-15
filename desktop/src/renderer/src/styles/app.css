@@ -335,6 +335,16 @@ body {
   flex-wrap: wrap;
 }
 
+/* A change that happened under the reader: the sentence names it and one
+ * filled route leads to the new work; the view itself never moves. */
+.history-notice--route {
+  flex-wrap: wrap;
+}
+
+.history-notice__route {
+  flex: 0 0 auto;
+}
+
 /* Inside a dialog or above the setup wizard, the same sentence as a plain
  * status line: it never takes focus, adds no control and leaves the form's
  * own focus boundary untouched. */
@@ -11766,6 +11776,92 @@ body {
 .phase-rail__trio-entry[data-attention='true'] dt,
 .phase-rail__trio-entry[data-attention='true'] dd {
   color: var(--attention);
+}
+
+/* The compact summary and its disclosure exist for narrow work columns only;
+ * at every other width the details wrapper is layout-transparent, so the
+ * track and trio sit in the row exactly as before. */
+.phase-rail__summary {
+  display: none;
+}
+
+.phase-rail__details {
+  display: contents;
+}
+
+@container workspace-content (max-width: 520px) {
+  .phase-rail[data-compact='true'] {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+    padding: var(--space-1) var(--space-4);
+  }
+
+  .phase-rail__summary {
+    display: flex;
+    flex: 1 1 100%;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .phase-rail__summary-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-2);
+    min-width: 0;
+    margin: 0;
+    font: var(--type-meta);
+    color: var(--muted);
+  }
+
+  .phase-rail__summary-phase {
+    font-weight: 600;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+
+  .phase-rail__summary-position,
+  .phase-rail__summary-hold {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .phase-rail__summary-hold {
+    color: var(--attention);
+  }
+
+  .phase-rail__more {
+    flex: 0 0 auto;
+    min-height: 24px;
+    padding: 0 var(--space-2);
+    border: 0;
+    border-radius: var(--bench-radius-control);
+    background: transparent;
+    color: var(--accent);
+    font: var(--type-meta);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .phase-rail[data-compact='true'] .phase-rail__details {
+    display: none;
+  }
+
+  .phase-rail[data-compact='true'][data-expanded='true'] .phase-rail__details {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+    padding-bottom: var(--space-1);
+  }
+
+  .phase-rail[data-expanded='true'] .phase-rail__track {
+    flex: 1 1 100%;
+    padding-top: var(--space-2);
+  }
 }
 
 /* --- Live agent preview --------------------------------------------------- */

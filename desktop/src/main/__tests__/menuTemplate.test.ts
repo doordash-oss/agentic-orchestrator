@@ -378,6 +378,26 @@ describe('application menu dispatch', () => {
     });
   });
 
+  it('carries the owner context the item was built for', () => {
+    const route = vi.fn<(event: AppRouteEvent) => void>();
+    const uiState: MainWindowUiState = {
+      ...selected(['resume']),
+      featureCommandContext: 'local|feature|run:3|pass:|resume:',
+    };
+    const template = buildApplicationMenuTemplate(deps(uiState, { route }));
+    itemById(template, 'feature.resume')?.click?.(
+      undefined as never,
+      undefined as never,
+      undefined as never,
+    );
+    expect(route).toHaveBeenCalledWith({
+      target: 'feature-command',
+      command: 'feature.resume',
+      featureId: FEATURE_ID,
+      context: 'local|feature|run:3|pass:|resume:',
+    });
+  });
+
   it('routes the global items to their catalogue targets and keeps Show and Quit direct', () => {
     const route = vi.fn<(event: AppRouteEvent) => void>();
     const showWindow = vi.fn();
@@ -458,5 +478,8 @@ describe('sameMainWindowUiState', () => {
     expect(sameMainWindowUiState(base, { ...base, inspectorOpen: true })).toBe(false);
     expect(sameMainWindowUiState(base, { ...base, inspectorAvailable: false })).toBe(false);
     expect(sameMainWindowUiState(base, { ...base, setupIncomplete: true })).toBe(false);
+    expect(sameMainWindowUiState(base, { ...base, featureCommandContext: 'local|f|run:2' })).toBe(
+      false,
+    );
   });
 });

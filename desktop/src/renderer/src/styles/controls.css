@@ -66,6 +66,7 @@ limitations under the License.
   .toolbar__new-feature,
   .update-trigger,
   .history-notice__dismiss,
+  .history-notice__route,
   .help-overlay__close
 ) {
   display: inline-flex;
@@ -161,6 +162,7 @@ limitations under the License.
   .completion-workspace__action,
   .error-surface__action,
   .supervisor-composer__send,
+  .history-notice__route,
   .toolbar__new-feature
 ) {
   --control-fill: var(--control-primary-fill);

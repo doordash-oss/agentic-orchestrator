@@ -77,7 +77,10 @@ export function AftercareWorkspace({
     <section className="post-workspace aftercare-workspace" aria-label="Feature aftercare">
       <div className="aftercare-workspace__main">
         <header className="aftercare-workspace__header">
-          <h2 className="aftercare-workspace__headline">{copy.headline}</h2>
+          {/* Focusable so a "delivery summary" route can land on it. */}
+          <h2 className="aftercare-workspace__headline" tabIndex={-1}>
+            {copy.headline}
+          </h2>
           <p className="aftercare-workspace__subline">{copy.subline}</p>
         </header>
 

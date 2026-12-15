@@ -79,6 +79,51 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: testInfo.outputPath(`first-view-autoresume-${tag}.png`) });
     });
 
+    test(`a run finishing under the reader keeps the passage (${tag})`, async ({
+      page,
+    }, testInfo) => {
+      await page.setViewportSize(size);
+      await page.goto(
+        `http://localhost:9871/?scene=cockpit-first-view&view=finished&theme=${theme}`,
+      );
+      const live = page.getByRole('tab', { name: 'Live' });
+      await expect(live).toHaveAttribute('aria-selected', 'true');
+      await page.evaluate(() => {
+        const scene = window as unknown as {
+          __firstViewFinished: boolean;
+          __agenticoMock: { emitAppEvent(event: unknown): void };
+        };
+        scene.__firstViewFinished = true;
+        scene.__agenticoMock.emitAppEvent({
+          type: 'invalidated',
+          kind: 'feature.updated',
+          featureId: 'abcd1234ef567890',
+        });
+      });
+      const route = page.getByRole('button', { name: 'Open delivery summary' });
+      await expect(route).toBeVisible();
+      await expect(live).toHaveAttribute('aria-selected', 'true');
+      const box = await route.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(24);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
+      if (size.width === 400) {
+        // Compact: the phase and its position lead; the track waits behind Phases.
+        await expect(page.locator('.phase-rail__summary')).toBeVisible();
+        await expect(page.getByRole('group', { name: 'Run phases' })).toBeHidden();
+        await page.getByRole('button', { name: 'Phases' }).click();
+        await expect(page.getByRole('group', { name: 'Run phases' })).toBeVisible();
+      } else {
+        await expect(page.locator('.phase-rail__summary')).toBeHidden();
+      }
+      await noHorizontalOverflow(page);
+      await page.screenshot({ path: testInfo.outputPath(`first-view-finished-${tag}.png`) });
+
+      await route.click();
+      await expect(page.getByRole('region', { name: 'Feature aftercare' })).toBeVisible();
+      await expect(page.locator('.aftercare-workspace__headline')).toBeFocused();
+      await page.screenshot({ path: testInfo.outputPath(`first-view-delivery-${tag}.png`) });
+    });
+
     test(`unavailable tabs say why on focus (${tag})`, async ({ page }, testInfo) => {
       await page.setViewportSize(size);
       await page.goto(`http://localhost:9871/?scene=cockpit-first-view&view=budget&theme=${theme}`);

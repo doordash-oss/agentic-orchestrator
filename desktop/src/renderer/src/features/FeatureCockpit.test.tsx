@@ -36,7 +36,11 @@ import {
   toggleActiveInspector,
 } from './featureCommands';
 import { FEATURE_COMMAND_GATE_REASONS } from '../../../shared/commands';
-import { currentResult as current } from './attention/attentionRead';
+import {
+  AttentionReadContext,
+  AttentionReadStore,
+  currentResult as current,
+} from './attention/attentionRead';
 
 // The Review doc surface instantiates Monaco, which needs no real editor in
 // jsdom; the stub keeps the segmented-control tests light.
@@ -3619,6 +3623,12 @@ describe('FeatureCockpit feature-command funnel', () => {
     });
     expect(mock.api.listSessions).not.toHaveBeenCalled();
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+    // The refusal is explained beside the same owner's status, not dropped.
+    expect(
+      screen.getByText(
+        'Cancel auto-resume didn’t run. The feature changed after it was offered. Check its current state, then choose again.',
+      ),
+    ).toBeInTheDocument();
     await act(async () => {
       expect(
         runFeatureCommand('feature.pause-stop', {
@@ -3633,6 +3643,31 @@ describe('FeatureCockpit feature-command funnel', () => {
         action: 'pause-stop',
       }),
     );
+  });
+
+  it('explains beside the status that a menu Resume did not run and why', async () => {
+    const mock = await mounted(
+      withFeature(
+        featureSnapshot({
+          status: 'Running',
+          actions: [
+            {
+              id: 'resume',
+              enabled: false,
+              disabledReasons: [{ code: 'not_paused', message: 'the feature is not paused' }],
+            },
+          ],
+        }),
+      ),
+    );
+    await act(async () => {
+      expect(runFeatureCommand('feature.resume', { featureId: FEATURE_ID })).toBe('not-enabled');
+    });
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+    const notice = screen.getByText(/^Resume didn’t run\./);
+    expect(notice).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/^Resume didn’t run\./)).not.toBeInTheDocument();
   });
 
   it('keeps a manual Retry secondary while an auto-resume is scheduled, saying it replaces it', async () => {
@@ -3890,5 +3925,135 @@ describe('FeatureCockpit feature-command funnel', () => {
     await mounted(withFeature(featureSnapshot()));
     cleanup();
     expect(runFeatureCommand('feature.configuration', { featureId: FEATURE_ID })).toBe('no-target');
+  });
+});
+
+describe('FeatureCockpit routes to newly relevant work', () => {
+  const running = (overrides: Partial<FeatureSnapshot> = {}) =>
+    featureSnapshot({
+      status: 'Implementing',
+      currentPhase: 'Implement',
+      activeRun: 4,
+      setup: { status: 'done', attempt: 1, tasks: [] },
+      actions: [{ id: 'pause-stop', enabled: true, disabledReasons: [] }],
+      ...overrides,
+    });
+  const finished = featureSnapshot({
+    status: 'CodeReady',
+    currentPhase: 'Final Review',
+    activeRun: 4,
+    setup: { status: 'done', attempt: 1, tasks: [] },
+    actions: [{ id: 'cleanup', enabled: true, disabledReasons: [] }],
+  });
+
+  function finishingMock(first: FeatureSnapshot) {
+    const mock = installAgenticoMock({ feature: first });
+    mock.api.getFeature.mockResolvedValueOnce(first).mockResolvedValue(finished);
+    mock.api.preflightCompletion.mockResolvedValue({
+      featureId: FEATURE_ID,
+      sourceRevision: 'rev-finish',
+      canMarkDone: true,
+      repos: [{ repo: 'repo-a', publishable: true, touched: true, status: 'eligible' }],
+    });
+    mock.api.getRun.mockResolvedValue({ runNumber: 4, artifactCount: 1 });
+    return mock;
+  }
+
+  it('keeps the finished run’s passage with a route to delivery that focuses its heading', async () => {
+    const mock = finishingMock(running());
+    renderCockpit(mock);
+    const user = userEvent.setup();
+    const liveTab = await screen.findByRole('tab', { name: 'Live' });
+    await user.click(liveTab);
+
+    mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: FEATURE_ID });
+
+    const route = await screen.findByRole('button', { name: 'Open delivery summary' });
+    expect(
+      screen.getByText('Run 4 finished. Its final activity stays here to read.'),
+    ).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('region', { name: 'Feature aftercare' })).not.toBeInTheDocument();
+
+    // Later refreshes of the same finished run never swap the view either.
+    mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: FEATURE_ID });
+    await waitFor(() => expect(mock.api.getFeature.mock.calls.length).toBeGreaterThanOrEqual(3));
+    expect(screen.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(route);
+    expect(await screen.findByRole('region', { name: 'Feature aftercare' })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: /./ })).toHaveFocus());
+    expect(screen.queryByRole('button', { name: 'Open delivery summary' })).not.toBeInTheDocument();
+  });
+
+  it('still leads a first visit to a finished run with delivery', async () => {
+    const mock = finishingMock(finished);
+    renderCockpit(mock);
+    expect(await screen.findByRole('region', { name: 'Feature aftercare' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Open delivery summary' })).not.toBeInTheDocument();
+  });
+
+  it('stays in Files after a successful Resume and offers Live once the run works again', async () => {
+    const interrupted = running({
+      status: 'Interrupted',
+      actions: [{ id: 'resume', enabled: true, disabledReasons: [] }],
+    });
+    const mock = installAgenticoMock({ feature: interrupted });
+    mock.api.getFeature.mockResolvedValueOnce(interrupted).mockResolvedValue(running());
+    const dispatch = vi.fn(() => Promise.resolve({ result: 'resumed' }));
+    (mock.api as unknown as { dispatchFeatureAction: typeof dispatch }).dispatchFeatureAction =
+      dispatch;
+    renderCockpit(mock);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Files' }));
+
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+
+    const openLive = await screen.findByRole('button', { name: 'Open Live' });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(openLive);
+    expect(screen.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('button', { name: 'Open Live' })).not.toBeInTheDocument();
+  });
+
+  it('shows verified work with a request-check warning and a local Retry', async () => {
+    const read = vi
+      .fn<() => Promise<{ items: AttentionItem[] }>>()
+      .mockRejectedValueOnce(ipcError('unavailable', 'server unreachable'))
+      .mockResolvedValue({ items: [] });
+    const store = new AttentionReadStore(read);
+    store.setServer('local');
+    await store.refresh();
+    installAgenticoMock({ feature: running() });
+    render(
+      <AttentionReadContext.Provider value={store}>
+        <FeatureCockpit
+          featureId={FEATURE_ID}
+          titleHint="Search revamp"
+          onClose={vi.fn()}
+          onLoadedName={vi.fn()}
+          attentionItems={[]}
+          refreshAttention={() => store.refresh()}
+          attentionDrafts={emptyAttentionDrafts()}
+          setAttentionDrafts={vi.fn()}
+        />
+      </AttentionReadContext.Provider>,
+    );
+    const user = userEvent.setup();
+
+    expect(
+      await screen.findByText(/Couldn’t check whether this feature is waiting for you/),
+    ).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Couldn’t check whether this feature is waiting for you/),
+      ).not.toBeInTheDocument(),
+    );
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

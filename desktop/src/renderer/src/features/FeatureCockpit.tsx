@@ -131,6 +131,7 @@ import {
   type FeatureRefreshScheduler,
 } from './featureRefreshScheduler';
 import {
+  featureCommandContextOf,
   featureCommandOwnerOf,
   notifyFeatureCommandsChanged,
   openFeatureCommandReasons,
@@ -139,6 +140,7 @@ import {
 import type { CreationFollowUpState } from './creationSubmission';
 import {
   ITERATION_BUDGET_EXTENSION,
+  commandById,
   featureCommandViews,
   iterationBudgetExtensionCopy,
   type FeatureCommandGate,
@@ -152,7 +154,7 @@ import {
   useReadingPositions,
   type ReadingSnapshot,
 } from './featureRunView';
-import { type RefreshAttention } from './attention/attentionRead';
+import { type RefreshAttention, useAttentionView } from './attention/attentionRead';
 import { RequestSequenceHeader, useRequestSequence } from './attention/RequestSequence';
 
 type CockpitState = LoadState<
@@ -212,6 +214,8 @@ interface FeatureCockpitProps {
   onUiStateChange?(state: {
     featureId: string;
     commands: readonly FeatureCommandView[] | null;
+    /** The owner those commands belong to; a menu click must hand it back. */
+    commandContext: string | null;
     inspectorOpen: boolean;
   }): void;
 }
@@ -1163,6 +1167,7 @@ export function FeatureCockpit({
    * calls are plain closures over the loaded snapshot, so they cannot be
    * hooks) and read at invocation time so a stale command can never dispatch.
    */
+  const commandContextRef = useRef<string | null>(null);
   const commandTargetRef = useRef<{
     commands: readonly FeatureCommandView[] | null;
     /** A confirmation, launcher or editor this cockpit owns is open. */
@@ -1175,11 +1180,22 @@ export function FeatureCockpit({
       registerFeatureCommandExecutor({
         featureId,
         commands: () => commandTargetRef.current.commands,
+        context: () => commandContextRef.current,
         busy: () =>
           actionInFlightRef.current ||
           followUpPendingRef.current ||
           commandTargetRef.current.modalOpen,
         run: (id) => commandTargetRef.current.run(id),
+        refused: (id, outcome) => {
+          const view = commandTargetRef.current.commands?.find((entry) => entry.id === id);
+          setRefusedCommand({
+            label: view?.label ?? commandById(id).label,
+            reason:
+              outcome === 'changed'
+                ? 'The feature changed after it was offered. Check its current state, then choose again.'
+                : (view?.reason ?? 'It is not available right now.'),
+          });
+        },
         toggleInspector: () => setInspectorOpen((current) => !current),
       }),
     [featureId],
@@ -1206,12 +1222,55 @@ export function FeatureCockpit({
     );
   }, [commandGate, state]);
   const commandViewsKey = commandViews === null ? '' : JSON.stringify(commandViews);
+  const commandContext =
+    state.phase === 'loaded' ? featureCommandContextOf(serverKey, state.snapshot) : null;
+  commandContextRef.current = commandContext;
   useEffect(() => {
-    onUiStateChangeRef.current?.({ featureId, commands: commandViews, inspectorOpen });
+    onUiStateChangeRef.current?.({
+      featureId,
+      commands: commandViews,
+      commandContext,
+      inspectorOpen,
+    });
     notifyFeatureCommandsChanged();
     // The key captures every field the views carry, so an identical refresh
     // neither re-renders the shell nor re-reads the palette.
-  }, [featureId, inspectorOpen, commandViewsKey]);
+  }, [featureId, inspectorOpen, commandViewsKey, commandContext]);
+
+  // A failed request check is never "nothing waiting": verified work stays
+  // readable beside a warning with a local Retry.
+  const attentionRead = useAttentionView();
+  const requestCheckFailed = attentionRead.failure !== null;
+
+  /**
+   * The finished run whose final passage the reader stayed on (`open`), or
+   * left for the delivery summary. Only a run that finishes while its Live or
+   * Files view is on screen is kept; a first visit still leads to delivery.
+   */
+  const [passageHold, setPassageHold] = useState<{ run: number; open: boolean } | null>(null);
+  /** What the last commit showed, so a finish can tell it was being read. */
+  const shownPassageRef = useRef<{ run: number; passage: boolean } | null>(null);
+  const nextShownPassageRef = useRef<{ run: number; passage: boolean } | null>(null);
+  useEffect(() => {
+    shownPassageRef.current = nextShownPassageRef.current;
+  });
+  /**
+   * A successful Start, Resume or Retry while another view is read: the
+   * reader stays put and is offered Live once the server confirms the run.
+   */
+  const [liveRoute, setLiveRoute] = useState(false);
+  /** A menu or palette command that did not run, explained beside the status. */
+  const [refusedCommand, setRefusedCommand] = useState<{ label: string; reason: string } | null>(
+    null,
+  );
+  const shownSurfaceRef = useRef<string | null>(null);
+  const routeFocusRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (routeFocusRef.current !== null) cancelAnimationFrame(routeFocusRef.current);
+    },
+    [],
+  );
 
   // A review row lands on the review; an expired checkpoint is explained
   // rather than opening whatever review is there now.
@@ -1598,11 +1657,24 @@ export function FeatureCockpit({
       actionInFlightRef.current = true;
       setBusy(true);
       setActionError(null);
+      setLiveRoute(false);
+      setRefusedCommand(null);
       setAnnouncement(pendingAnnouncement);
       window.agentico
         .dispatchFeatureAction(request)
         .then(() => {
           setAnnouncement(acceptedAnnouncement);
+          // Work that runs again is offered from the view being read, never
+          // switched to; the route shows once the refresh confirms it runs.
+          if (
+            (request.action === 'start' ||
+              request.action === 'resume' ||
+              request.action === 'retry') &&
+            shownSurfaceRef.current !== null &&
+            shownSurfaceRef.current !== 'live'
+          ) {
+            setLiveRoute(true);
+          }
           onCreationFollowUpSettled?.();
           return refreshFeature({ silent: true });
         })
@@ -2119,6 +2191,7 @@ export function FeatureCockpit({
           idPrefix={stageIdPrefix}
           onSelect={(id) => {
             setActiveSurface(id);
+            if (id === 'live') setLiveRoute(false);
             if (attentionPreviewRequest !== null)
               setReleasedJumpId(attentionPreviewRequest.requestId);
           }}
@@ -2472,6 +2545,102 @@ export function FeatureCockpit({
     : null;
 
   const postImplementationMode = resolvePostImplementationMode(snapshot);
+  // The same run finishing under the reader keeps its final passage readable
+  // with a route to delivery instead of swapping the view out from under them.
+  const shownPassage = shownPassageRef.current;
+  const holdingPassage =
+    !isArchiveMode &&
+    postImplementationMode.kind === 'aftercare' &&
+    snapshot.activeChild === undefined &&
+    (passageHold?.run === snapshot.activeRun
+      ? passageHold.open
+      : shownPassage?.passage === true && shownPassage.run === snapshot.activeRun);
+  if (holdingPassage && passageHold?.run !== snapshot.activeRun) {
+    setPassageHold({ run: snapshot.activeRun, open: true });
+  }
+  const showsAftercare =
+    !isArchiveMode && postImplementationMode.kind !== 'regular' && !holdingPassage;
+  const showsPassage =
+    !showsAftercare &&
+    !isArchiveMode &&
+    (resolvedSurface === 'live' || resolvedSurface === 'files');
+  nextShownPassageRef.current = { run: snapshot.activeRun, passage: showsPassage };
+  shownSurfaceRef.current = showsAftercare || isArchiveMode ? null : resolvedSurface;
+
+  const focusAfterLayout = (selector: string): void => {
+    if (routeFocusRef.current !== null) cancelAnimationFrame(routeFocusRef.current);
+    routeFocusRef.current = requestAnimationFrame(() => {
+      routeFocusRef.current = null;
+      cockpitRoot?.querySelector<HTMLElement>(selector)?.focus();
+    });
+  };
+  const openDelivery = (): void => {
+    setPassageHold({ run: snapshot.activeRun, open: false });
+    focusAfterLayout('.aftercare-workspace__headline');
+  };
+  const openLive = (): void => {
+    setLiveRoute(false);
+    setActiveSurface('live');
+    focusAfterLayout('.cockpit__surface--live');
+  };
+  const routeNotices = (
+    <>
+      {holdingPassage ? (
+        <div className="history-notice history-notice--route" role="status">
+          <p className="history-notice__text">
+            Run {snapshot.activeRun} finished. Its final activity stays here to read.
+          </p>
+          <button type="button" className="history-notice__route" onClick={openDelivery}>
+            Open delivery summary
+          </button>
+        </div>
+      ) : null}
+      {liveRoute && stopAction !== undefined && liveAvailable && resolvedSurface !== 'live' ? (
+        <div className="history-notice history-notice--route" role="status">
+          <p className="history-notice__text">The run is working again.</p>
+          <button type="button" className="history-notice__route" onClick={openLive}>
+            Open Live
+          </button>
+          <button
+            type="button"
+            className="history-notice__dismiss"
+            onClick={() => setLiveRoute(false)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+      {refusedCommand !== null ? (
+        <div className="history-notice history-notice--route" role="status">
+          <p className="history-notice__text">
+            {refusedCommand.label} didn’t run. {refusedCommand.reason}
+          </p>
+          <button
+            type="button"
+            className="history-notice__dismiss"
+            onClick={() => setRefusedCommand(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+      {requestCheckFailed ? (
+        <div className="history-notice history-notice--route" role="status">
+          <p className="history-notice__text">
+            Couldn’t check whether this feature is waiting for you. Requests shown here may be out
+            of date.
+          </p>
+          <button
+            type="button"
+            className="history-notice__dismiss"
+            onClick={() => void refreshAttention()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
   const postMenuActions = menuActions.filter((action) => {
     // Passes live on the aftercare runway in both their enabled and blocked
     // forms; the overflow menu would only duplicate them.
@@ -2576,7 +2745,7 @@ export function FeatureCockpit({
       </div>
     ) : null;
 
-  if (!isArchiveMode && postImplementationMode.kind !== 'regular') {
+  if (showsAftercare) {
     return (
       <section
         ref={setCockpitRoot}
@@ -3019,6 +3188,7 @@ export function FeatureCockpit({
           ) : null}
 
           {missingRunNotice}
+          {routeNotices}
 
           {isNarrow && inspectorOpen ? (
             <InspectorDrawer onClose={closeInspector}>

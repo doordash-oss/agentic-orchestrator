@@ -17,6 +17,7 @@ limitations under the License.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   activeFeatureCommandTarget,
+  featureCommandContextOf,
   featureCommandOwnerOf,
   notifyFeatureCommandsChanged,
   openFeatureCommandReasons,
@@ -72,6 +73,51 @@ const startEnabled: FeatureActionLike[] = [
 ];
 
 describe('the feature command funnel', () => {
+  it('refuses a click whose owner context changed, without retargeting it', () => {
+    let context = featureCommandContextOf('local', {
+      id: FEATURE_ID,
+      activeRun: 3,
+    });
+    const run = vi.fn();
+    unregister = registerFeatureCommandExecutor({
+      featureId: FEATURE_ID,
+      commands: () => viewsOf(startEnabled),
+      context: () => context,
+      busy: () => false,
+      run,
+      toggleInspector: vi.fn(),
+    });
+    const shown = context;
+    expect(activeFeatureCommandTarget()?.context).toBe(shown);
+
+    // A new run (or another server, pass or schedule) replaced the owner.
+    context = featureCommandContextOf('local', { id: FEATURE_ID, activeRun: 4 });
+    expect(runFeatureCommand('feature.start', { featureId: FEATURE_ID, context: shown })).toBe(
+      'changed',
+    );
+    expect(run).not.toHaveBeenCalled();
+
+    expect(runFeatureCommand('feature.start', { featureId: FEATURE_ID, context })).toBe('executed');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('names server, run, pass and schedule in the owner context', () => {
+    const base = { id: FEATURE_ID, activeRun: 3 };
+    const context = featureCommandContextOf('local', base);
+    expect(featureCommandContextOf('remote', base)).not.toBe(context);
+    expect(
+      featureCommandContextOf('local', {
+        ...base,
+        autoResume: {
+          provider: 'claude',
+          resetAt: '2026-12-14T10:00:00Z',
+          resumeAt: '2026-12-14T10:01:00Z',
+          scheduledAt: '2026-12-14T09:00:00Z',
+        },
+      }),
+    ).not.toBe(context);
+  });
+
   it('runs an enabled command against the registered cockpit', () => {
     const { run } = register(FEATURE_ID, startEnabled);
     expect(runFeatureCommand('feature.start', { featureId: FEATURE_ID })).toBe('executed');

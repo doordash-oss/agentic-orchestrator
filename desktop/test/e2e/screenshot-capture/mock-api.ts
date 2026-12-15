@@ -372,7 +372,7 @@ const FEATURE_SNAPSHOT: FeatureSnapshot = {
 };
 
 /**
- * The first-view header scenes (`?view=budget|autoresume|ready`): a long
+ * The first-view header scenes (`?view=budget|autoresume|ready|finished`): a long
  * multi-repository identity, the effect-named Retry and the scheduled
  * auto-resume, all from fixture state.
  */
@@ -404,6 +404,20 @@ function firstViewSnapshot(): FeatureSnapshot {
     setup,
     reviewGate: { ...FEATURE_SNAPSHOT.reviewGate, reviewingGate: false },
   };
+  // The run finishing under the reader: running until the spec marks the
+  // same run finished, then CodeReady on the refresh it invalidates.
+  if (view === 'finished') {
+    const finished =
+      (window as typeof window & { __firstViewFinished?: boolean }).__firstViewFinished === true;
+    return {
+      ...base,
+      status: finished ? 'CodeReady' : 'Implementing',
+      currentPhase: finished ? 'Final Review' : 'Implement',
+      actions: finished
+        ? [{ id: 'cleanup', enabled: true, disabledReasons: [] }]
+        : [{ id: 'pause-stop', enabled: true, disabledReasons: [] }],
+    };
+  }
   if (view === 'ready') {
     return {
       ...base,

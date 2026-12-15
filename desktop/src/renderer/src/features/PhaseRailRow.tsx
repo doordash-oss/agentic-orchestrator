@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { HandoffMark } from '../components/HandoffMark';
 import { usePrefersReducedMotion } from '../hooks';
 import type { RailHold, RailSegment, TrioEntry } from './phaseRail';
@@ -185,19 +185,42 @@ export function PhaseRail({
   label = 'Run phases',
 }: PhaseRailProps): React.ReactElement {
   const { arrivedId, announcement } = usePhaseArrival(segments, tone === 'sealed');
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = `phase-rail-${useId().replace(/:/g, '')}`;
   const dot =
     hold === null ? undefined : (
       <span className="phase-rail__dot" aria-hidden="true" title={heldTooltip(hold)} />
     );
+  // A sealed history stays the still, full track at every width.
+  const summary = tone === 'sealed' ? null : compactSummary(segments, trio);
   return (
-    <div className="phase-rail">
-      <PhaseRailTrack
-        segments={segments}
-        label={label}
-        tone={tone}
-        dot={dot}
-        arrivedId={arrivedId}
-      />
+    <div
+      className="phase-rail"
+      data-compact={summary === null ? undefined : 'true'}
+      data-expanded={expanded ? 'true' : undefined}
+    >
+      {summary === null ? null : (
+        // Compact widths only (see app.css): the current phase and its place
+        // in the actual pipeline lead; the track and metrics open on demand.
+        <div className="phase-rail__summary">
+          <p className="phase-rail__summary-text">
+            <span className="phase-rail__summary-phase">{summary.phase}</span>
+            <span className="phase-rail__summary-position">{summary.position}</span>
+            {summary.hold === null ? null : (
+              <span className="phase-rail__summary-hold">{summary.hold}</span>
+            )}
+          </p>
+          <button
+            type="button"
+            className="phase-rail__more"
+            aria-expanded={expanded}
+            aria-controls={detailsId}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {expanded ? 'Hide phases' : 'Phases'}
+          </button>
+        </div>
+      )}
       {tone === 'sealed' ? null : (
         // Not role="status": the cockpit already owns those. Polite, and
         // only ever set by a real transition, so a refresh stays silent.
@@ -205,20 +228,48 @@ export function PhaseRail({
           {announcement}
         </span>
       )}
-      {trio.length > 0 ? (
-        <dl className="phase-rail__trio">
-          {trio.map((entry) => (
-            <div
-              key={entry.kind}
-              className="phase-rail__trio-entry"
-              data-attention={entry.attention}
-            >
-              <dt>{entry.label}</dt>
-              <dd>{entry.value}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
+      <div className="phase-rail__details" id={detailsId}>
+        <PhaseRailTrack
+          segments={segments}
+          label={label}
+          tone={tone}
+          dot={dot}
+          arrivedId={arrivedId}
+        />
+        {trio.length > 0 ? (
+          <dl className="phase-rail__trio">
+            {trio.map((entry) => (
+              <div
+                key={entry.kind}
+                className="phase-rail__trio-entry"
+                data-attention={entry.attention}
+              >
+                <dt>{entry.label}</dt>
+                <dd>{entry.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+      </div>
     </div>
   );
+}
+
+/**
+ * The compact row's words: the run's current (or reached) phase, its
+ * position out of the actual total, and a hold's wait ahead of measurements.
+ */
+function compactSummary(
+  segments: readonly RailSegment[],
+  trio: readonly TrioEntry[],
+): { phase: string; position: string; hold: string | null } | null {
+  const position = runPosition(segments);
+  if (position === null) return null;
+  const index = segments.indexOf(position);
+  const held = trio.find((entry) => entry.attention);
+  return {
+    phase: position.label,
+    position: `${index + 1} of ${segments.length}`,
+    hold: held === undefined ? null : [held.label, held.value].filter(Boolean).join(' '),
+  };
 }

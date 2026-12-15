@@ -2192,6 +2192,35 @@ describe('WorkspaceShell list drawer and dock width', () => {
     expect(mock.api.updateSettings).not.toHaveBeenCalled();
   });
 
+  it('lands Enter on a feature’s blocking failure heading once it is laid out', async () => {
+    const { features } = drawerFixture();
+    features[0] = featureSnapshot({
+      id: 'drawer-0',
+      name: 'Alpha',
+      status: 'Failed',
+      failure: {
+        code: 'provider_failed',
+        class: 'blocking',
+        title: 'The provider stopped responding',
+        summary: 'The run ended before the phase completed.',
+      },
+    });
+    const user = userEvent.setup();
+    render(<WorkspaceShell />);
+    const supervisor = await screen.findByRole('option', { name: 'Supervisor' });
+    act(() => supervisor.focus());
+
+    // An arrow previews the feature; focus stays in the list.
+    await user.keyboard('{ArrowDown}');
+    const alpha = screen.getByRole('option', { name: /Alpha/ });
+    expect(alpha).toHaveFocus();
+    await screen.findByText('The provider stopped responding');
+    expect(alpha).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByText('The provider stopped responding')).toHaveFocus());
+  });
+
   it('opens the activated row once and closes the drawer', async () => {
     const { mock } = drawerFixture();
     narrow(true);

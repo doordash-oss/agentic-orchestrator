@@ -84,6 +84,7 @@ import {
   type FeatureCommandView,
 } from '../../../shared/commands';
 import { runFeatureCommand, toggleActiveInspector } from './featureCommands';
+import { focusLandingHeading } from '../navigation/landingFocus';
 import { parseIpcError } from '../wizard/ipcError';
 import { ErrorSurface } from '../components/ErrorSurface';
 import { isEditingShortcutTarget } from '../components/CommandPalette';
@@ -432,9 +433,14 @@ export function WorkspaceShell({
     serverKey: string;
     destination: Destination;
     token: number;
+    /** Enter opened it: with no remembered place, land on its relevant heading. */
+    landing?: boolean;
   } | null>(null);
   // Bumped by every traversal: a newer step cancels an older step's restore.
   const restoreTokenRef = useRef(0);
+  // Bumped when a focus hand-off is scheduled for a destination that may
+  // already be showing (a previewed feature committed with Enter).
+  const [restoreRequest, setRestoreRequest] = useState(0);
   const cancelRestoreRef = useRef<() => void>(() => {});
   /**
    * Per server and feature, the latest list request issued when the feature
@@ -477,6 +483,7 @@ export function WorkspaceShell({
     serverKey: string;
     featureId: string;
     commands: readonly FeatureCommandView[] | null;
+    commandContext: string | null;
     inspectorOpen: boolean;
   } | null>(null);
   const pushedUiStateRef = useRef<MainWindowUiState | null>(null);
@@ -966,9 +973,15 @@ export function WorkspaceShell({
 
   /** Hands the destination its own focus once it shows, as a step Back would. */
   const scheduleDestinationFocus = useCallback(
-    (destination: Destination, serverKey: string = scopeKeyRef.current) => {
+    (destination: Destination, serverKey: string = scopeKeyRef.current, landing = false) => {
       restoreTokenRef.current += 1;
-      pendingRestoreRef.current = { serverKey, destination, token: restoreTokenRef.current };
+      pendingRestoreRef.current = {
+        serverKey,
+        destination,
+        token: restoreTokenRef.current,
+        ...(landing ? { landing } : {}),
+      };
+      setRestoreRequest((request) => request + 1);
     },
     [],
   );
@@ -1260,6 +1273,9 @@ export function WorkspaceShell({
         cockpitMatches ? cockpitUi.commands : null,
         liveSelectedFeatureId !== null,
       ),
+      ...(cockpitMatches && cockpitUi.commandContext !== null
+        ? { featureCommandContext: cockpitUi.commandContext }
+        : {}),
     };
   }, [
     cockpitUi,
@@ -1346,7 +1362,7 @@ export function WorkspaceShell({
       // The route carries only the command's identity; the funnel resolves the
       // target from the live selection and re-checks its live enablement, so a
       // click that raced a selection change is a no-op.
-      const { command, effect } = routeRequest.event;
+      const { command, effect, context } = routeRequest.event;
       const featureId = liveSelectedFeatureIdRef.current;
       const shownFeatureId = routeRequest.event.featureId ?? featureId;
       // A click the menu built for another feature never runs on this one.
@@ -1356,7 +1372,11 @@ export function WorkspaceShell({
         featureId !== null &&
         shownFeatureId === featureId
       ) {
-        runFeatureCommand(command, { featureId, ...defined('effect', effect) });
+        runFeatureCommand(command, {
+          featureId,
+          ...defined('effect', effect),
+          ...defined('context', context),
+        });
       }
     }
   }, [
@@ -1479,6 +1499,17 @@ export function WorkspaceShell({
       if (pane !== null && snapshot !== undefined) {
         if (restorePaneFocus(pane, snapshot, { focus: true }) === 'restored') return finish();
       }
+      // No remembered place: an Enter-opened feature lands on its heading
+      // once laid out; until then focus stays in the list.
+      if (pane !== null && snapshot === undefined && pending.landing === true) {
+        if (focusLandingHeading(pane)) return finish();
+        if (frames < PANE_FOCUS_RESTORE_FRAMES) {
+          frames += 1;
+          handle = requestAnimationFrame(attempt);
+          return;
+        }
+        return finish();
+      }
       frames += 1;
       if (snapshot === undefined || frames > PANE_FOCUS_RESTORE_FRAMES) {
         const active = document.activeElement;
@@ -1505,7 +1536,7 @@ export function WorkspaceShell({
     window.addEventListener('keydown', finish, true);
     cancelRestoreRef.current = finish;
     handle = requestAnimationFrame(attempt);
-  }, [navigation, navigationVersion, scopeKey, shownFeatureId]);
+  }, [navigation, navigationVersion, restoreRequest, scopeKey, shownFeatureId]);
 
   useEffect(() => () => cancelRestoreRef.current(), []);
 
@@ -1700,13 +1731,17 @@ export function WorkspaceShell({
             selection={selection}
             revealToken={revealToken}
             stale={listLoaded && list.stale !== null}
-            onActivate={(destination) => {
+            onActivate={(destination, how) => {
               // Explicit activation commits the scan where it stands.
               navigation.endScan(scopeKey);
-              // From the drawer the destination takes focus as the drawer goes.
+              // From the drawer the destination takes focus as the drawer goes;
+              // Enter on a feature hands focus to its work once it shows.
+              const landing = how === 'keyboard' && destination.kind === 'feature';
               openFromList(
                 destination,
-                drawerOpen ? () => scheduleDestinationFocus(destination) : undefined,
+                drawerOpen || landing
+                  ? () => scheduleDestinationFocus(destination, undefined, landing)
+                  : undefined,
               );
             }}
             onPreview={(destination) => {

@@ -867,6 +867,8 @@ export const AppRouteEventSchema = z
     command: z.string().min(1).max(64).optional(),
     /** The effect the invoking menu item displayed, checked again before dispatch. */
     effect: z.string().min(1).max(64).optional(),
+    /** The owner context (server, feature, run, pass, schedule) the item was built for. */
+    context: z.string().min(1).max(600).optional(),
     /** Opens the palette at one group (“Why unavailable?” opens it at Feature). */
     paletteGroup: z.literal('feature').optional(),
     /** Text drafted into the Supervisor composer unsent; 'supervisor' routes only. */
@@ -4443,6 +4445,8 @@ const MainWindowUiStateSchema = z.strictObject({
       z.strictObject({ label: z.string().min(1).max(80), effect: z.string().min(1).max(64) }),
     )
     .optional(),
+  /** The visible owner's context; a Feature menu click hands it back unchanged. */
+  featureCommandContext: z.string().min(1).max(600).optional(),
 });
 
 export type MainWindowUiState = z.output<typeof MainWindowUiStateSchema>;
@@ -4461,7 +4465,8 @@ export function sameMainWindowUiState(a: MainWindowUiState, b: MainWindowUiState
     a.inspectorAvailable !== b.inspectorAvailable ||
     a.setupIncomplete !== b.setupIncomplete ||
     a.canGoBack !== b.canGoBack ||
-    a.canGoForward !== b.canGoForward
+    a.canGoForward !== b.canGoForward ||
+    a.featureCommandContext !== b.featureCommandContext
   ) {
     return false;
   }

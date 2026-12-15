@@ -25,7 +25,7 @@ limitations under the License.
  * classification and verb gate; this component only lays it out. The verbs
  * dispatch through `onVerb`, so the cockpit owns every sheet.
  */
-import { useEffect, useId, useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type {
   CanonicalError,
   CompletionPreflightResult,
@@ -93,6 +93,35 @@ export interface DeliverySummaryProps {
   /** Opens a pull request through `window.agentico.openExternal`. */
   onOpenPullRequest(url: string): void;
   onLoadFullChildHistory?: () => Promise<readonly RelationshipChildView[]>;
+  /**
+   * Set while a pass holds the parent: the summary stays readable, names the
+   * pass, offers Return to pass and never offers delivery or a second launch.
+   */
+  lock?: PassLock | null;
+  /** A pass that just settled while the reader watched it or discarded it. */
+  passResult?: PassResult | null;
+  /** The session's launch receipt for a settled pass. */
+  passReceiptFor?: (childId: string) => string | undefined;
+  /** Opens pass history on this entry. */
+  focusPassHistoryId?: string | null;
+}
+
+export interface PassLock {
+  passName: string;
+  /** "Rebase pass", "Refactor pass", … */
+  passKind: string;
+  /** The pass's own status in words. */
+  passStatus: string;
+  onReturnToPass(): void;
+}
+
+export interface PassResult {
+  childId: string;
+  name: string;
+  outcome: 'completed' | 'discarded' | 'closed';
+  warnings: number;
+  onOpenHistory(): void;
+  onDismiss(): void;
 }
 
 export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement {
@@ -109,6 +138,8 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
     busyAction,
     actionError = null,
     outcome = null,
+    lock = null,
+    passResult = null,
   } = props;
   const model = useMemo(
     () => deliverySummaryModel({ snapshot, run, preflight, preflightState, verbs, steps }),
@@ -118,7 +149,8 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
     () => (preflightState === 'ready' ? classifyRepos(preflight) : []),
     [preflight, preflightState],
   );
-  const passes = followUpPasses(snapshot);
+  // A locked parent never offers a second launch.
+  const passes = lock === null ? followUpPasses(snapshot) : [];
   const publish = model.verbs.find((verb) => verb.verb === 'publish');
   const ids = { outstanding: useId(), notDelivered: useId(), steps: useId() };
 
@@ -183,6 +215,26 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
             {model.blocker}
           </p>
         )}
+
+        {lock === null ? null : (
+          <section className="pass-lock" aria-label="Active pass">
+            <p>
+              <span className="pass-lock__glyph" aria-hidden="true">
+                ⊘
+              </span>{' '}
+              <strong>
+                {lock.passKind} · {lock.passName}
+              </strong>{' '}
+              is {lock.passStatus.toLowerCase()}. {snapshot.name} is locked until it closes, so
+              delivery and new passes wait. This summary stays readable.
+            </p>
+            <button type="button" className="pass-lock__return" onClick={lock.onReturnToPass}>
+              Return to pass
+            </button>
+          </section>
+        )}
+
+        {passResult === null ? null : <PassResultNote result={passResult} />}
 
         <div className="delivery-summary__verbs" role="group" aria-label="Delivery actions">
           {model.verbs.map((verb) => (
@@ -315,6 +367,8 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
           {...(props.onLoadFullChildHistory === undefined
             ? {}
             : { onLoadFullChildHistory: props.onLoadFullChildHistory })}
+          {...(props.passReceiptFor === undefined ? {} : { passReceiptFor: props.passReceiptFor })}
+          focusPassHistoryId={props.focusPassHistoryId ?? null}
         />
 
         {passes.length === 0 ? null : (
@@ -352,6 +406,53 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
             </ul>
           </section>
         )}
+      </div>
+    </section>
+  );
+}
+
+const RESULT_TITLE: Readonly<Record<PassResult['outcome'], string>> = {
+  completed: 'completed and merged back',
+  discarded: 'was discarded',
+  closed: 'closed',
+};
+
+/**
+ * The short, focused result when a pass settles under the reader. The next
+ * verified action is the summary's own primary verb just below; this note
+ * only names what happened and links to the read-only history entry.
+ */
+function PassResultNote({ result }: { result: PassResult }): React.ReactElement {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, [result.childId]);
+  return (
+    <section
+      ref={ref}
+      tabIndex={-1}
+      className="pass-result"
+      data-outcome={result.outcome}
+      aria-label="Pass result"
+    >
+      <p>
+        <strong>
+          {result.name} {RESULT_TITLE[result.outcome]}.
+        </strong>{' '}
+        {result.outcome === 'discarded'
+          ? 'Its work is gone; the delivery record below is unchanged.'
+          : 'The delivery record below is refreshed from the server.'}
+        {result.warnings > 0
+          ? ` ${result.warnings} ${result.warnings === 1 ? 'warning is' : 'warnings are'} kept on its history entry.`
+          : ''}
+      </p>
+      <div className="pass-result__actions">
+        <button type="button" className="delivery-summary__link" onClick={result.onOpenHistory}>
+          View in pass history
+        </button>
+        <button type="button" className="delivery-summary__link" onClick={result.onDismiss}>
+          Dismiss
+        </button>
       </div>
     </section>
   );

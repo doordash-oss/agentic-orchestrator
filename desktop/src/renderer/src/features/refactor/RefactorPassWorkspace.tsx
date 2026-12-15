@@ -41,7 +41,6 @@ import {
 } from '../../components/errorCardRegistry';
 import { retryAction, type LoadState } from '../../hooks';
 import { parseIpcError } from '../../wizard/ipcError';
-import { buildCanonicalError } from '../../../../shared/errors';
 import type { CanonicalError } from '../../../../shared/ipc';
 import {
   AttentionDetail,
@@ -60,15 +59,30 @@ import { CurrentRunInspection, type RunMetrics } from '../CurrentRunInspection';
 import { ReviewSurface } from '../ReviewSurface';
 import { ReviewSpaceClaim } from '../sidebar/reviewSpace';
 import { ReviewClosedMarker } from '../reviewDraft/ReviewDraftNotices';
-import { ImpactPreviewList } from '../ImpactPreviewList';
 import { InspectorContent } from '../CockpitInspector';
 import { InspectorDrawer } from '../InspectorDrawer';
 import { classifyHold, railSegments, railTrio } from '../phaseRail';
 import { PhaseRail } from '../PhaseRailRow';
-import { catalogErrorAction, featureBranch, showsRun } from '../featureView';
+import {
+  catalogErrorAction,
+  displayStatusLabel,
+  featureBranch,
+  showsRun,
+} from '../featureView';
+import {
+  armAutoStart as armPassAutoStart,
+  cancelAutoStart,
+  checkAutoStart,
+  supersedeAutoStart,
+  useAutoStartIntent,
+  type AutoStartIntent,
+} from './passAutoStart';
+import { DiscardPassSheet, type DiscardPassOutcome } from './DiscardPassSheet';
 import {
   custodyStations,
+  relationshipMismatch,
   passActions,
+  passNextStep,
   passKindLabel,
   passState,
   relationshipWarningExplain,
@@ -82,8 +96,8 @@ type ChildState = LoadState<{ phase: 'loaded'; child: FeatureSnapshot }>;
 
 /**
  * The pass's post-action notice: an informational receipt (discard outcome,
- * attention result) or a rejected server action carried as the parsed error
- * for the canonical error surface.
+ * attention result, a stale click explained) or a rejected server action
+ * carried as the parsed error for the canonical error surface.
  */
 type PassNotice = { kind: 'info'; text: string } | { kind: 'error'; error: CanonicalError };
 
@@ -91,32 +105,41 @@ export interface RefactorPassController {
   view: RelationshipChildView | undefined;
   childState: ChildState;
   child: FeatureSnapshot | null;
+  /**
+   * Why the loaded child and the parent disagree about their relationship,
+   * or null. While set, every pass command is withheld.
+   */
+  mismatch: string | null;
   /** Catalogue-enabled verbs only — the action bar renders exactly these. */
   actions: PassAction[];
   discardAction: FeatureActionView | undefined;
   busy: boolean;
   notice: PassNotice | null;
   discardOpen: boolean;
-  /** Dispatches a catalogue verb (or setup) through the shared action route. */
+  /**
+   * Dispatches a catalogue verb (or setup) through the shared action route,
+   * after a fresh read confirms the same child, run and enabled action.
+   */
   dispatch(action: PassAction['id'] | 'setup'): Promise<void>;
-  /** Launch-time auto-start: dispatch start once this child becomes startable. */
+  /** Launch-time auto-start: start this exact child once it becomes startable. */
   armAutoStart(childId: string): void;
   openDiscard(): void;
   closeDiscard(): void;
-  discard(): Promise<void>;
   reload(): void;
 }
 
 /**
- * Owns the active refactor child: the authoritative child snapshot, the
- * contextual verb set, and the discard flow. Lifted out of the workspace so
- * the cockpit action bar can carry the pass verbs exactly like any feature
- * tab. No-ops when the parent has no active child.
+ * Owns the active pass: the authoritative child snapshot, the contextual verb
+ * set, and the discard entry. Lifted out of the workspace so the cockpit
+ * action bar can carry the pass verbs exactly like any feature tab. No-ops
+ * when the parent has no active child. Reads are scoped to the server: a
+ * reply from a previous server, child or request generation is ignored.
  */
 export function useRefactorPass(
   parent: FeatureSnapshot | null,
   onChanged: () => void,
   active = true,
+  serverKey = 'local',
 ): RefactorPassController {
   const view = parent?.activeChild;
   const parentId = parent?.id;
@@ -126,7 +149,10 @@ export function useRefactorPass(
   const [notice, setNotice] = useState<PassNotice | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const loadRequestRef = useRef(0);
-  const childIdRef = useRef<string | undefined>(undefined);
+  const ownerRef = useRef<string | undefined>(undefined);
+  const owner = childId === undefined ? undefined : `${serverKey}\u0000${childId}`;
+  const ownerNow = useRef(owner);
+  ownerNow.current = owner;
 
   const loadChild = useCallback(() => {
     if (childId === undefined) return;
@@ -144,9 +170,12 @@ export function useRefactorPass(
   }, [childId]);
 
   useEffect(() => {
-    if (childIdRef.current !== childId) {
-      childIdRef.current = childId;
+    if (ownerRef.current !== owner) {
+      ownerRef.current = owner;
+      loadRequestRef.current += 1;
       setChildState({ phase: 'loading' });
+      setNotice(null);
+      setDiscardOpen(false);
     }
     if (!active) {
       loadRequestRef.current += 1;
@@ -156,7 +185,7 @@ export function useRefactorPass(
     return () => {
       loadRequestRef.current += 1;
     };
-  }, [active, childId, loadChild]);
+  }, [active, owner, loadChild]);
 
   useEffect(() => {
     if (!active || childId === undefined) return;
@@ -179,71 +208,69 @@ export function useRefactorPass(
     onChanged();
   }, [loadChild, onChanged]);
 
-  const child = childState.phase === 'loaded' ? childState.child : null;
+  const loaded = childState.phase === 'loaded' ? childState.child : null;
+  // A child read that belongs to another pass is never shown as this one.
+  const child = loaded !== null && loaded.id === childId ? loaded : null;
+  const mismatch = child === null || parent === null ? null : relationshipMismatch(parent, child);
   const discardAction = child?.actions.find((action) => action.id === 'discard');
 
   const dispatch = useCallback(
     async (action: PassAction['id'] | 'setup') => {
-      if (child === null || busy) return;
+      if (child === null || parent === null || busy || mismatch !== null) return;
+      const dispatchOwner = ownerNow.current;
       setBusy(true);
       setNotice(null);
       try {
+        // Revalidate immediately before acting: the same child, still the
+        // parent's pass, on the same run, with the action still offered.
+        const [freshChild, freshParent] = await Promise.all([
+          window.agentico.getFeature(child.id),
+          window.agentico.getFeature(parent.id),
+        ]);
+        if (ownerNow.current !== dispatchOwner) return;
+        const changed =
+          relationshipMismatch(freshParent, freshChild) ??
+          (freshChild.activeRun !== child.activeRun
+            ? `${child.name} moved to Run ${freshChild.activeRun}.`
+            : freshChild.actions.some((entry) => entry.id === action && entry.enabled)
+              ? null
+              : `${actionLabel(action)} is no longer available for ${child.name}.`);
+        if (changed !== null) {
+          setChildState({ phase: 'loaded', child: freshChild });
+          setNotice({ kind: 'info', text: `${changed} Nothing was sent.` });
+          onChanged();
+          return;
+        }
+        if (action === 'start') supersedeAutoStart(serverKey, child.id);
         await window.agentico.dispatchFeatureAction({ featureId: child.id, action });
+        if (ownerNow.current !== dispatchOwner) return;
         refreshBoth();
       } catch (err) {
+        if (ownerNow.current !== dispatchOwner) return;
         setNotice({ kind: 'error', error: parseIpcError(err) });
       } finally {
         setBusy(false);
       }
     },
-    [busy, child, refreshBoth],
+    [busy, child, mismatch, onChanged, parent, refreshBoth, serverKey],
   );
 
-  // The server refuses start while child setup is queued or running, so a
-  // launch-time auto-start arms here and fires on the snapshot that first
-  // enables the verb (setup completion arrives through the event stream).
-  const [autoStartChildId, setAutoStartChildId] = useState<string | null>(null);
-  const armAutoStart = useCallback((id: string) => setAutoStartChildId(id), []);
-  useEffect(() => {
-    if (
-      !active ||
-      autoStartChildId === null ||
-      busy ||
-      child === null ||
-      child.id !== autoStartChildId
-    )
-      return;
-    if (child.closeOutcome !== undefined && child.closeOutcome !== '') {
-      setAutoStartChildId(null);
-      return;
-    }
-    if (!child.actions.some((action) => action.id === 'start' && action.enabled)) return;
-    setAutoStartChildId(null);
-    void dispatch('start');
-  }, [active, autoStartChildId, busy, child, dispatch]);
-
-  const discard = useCallback(async () => {
-    if (child === null || discardAction?.impactPreview === undefined || busy) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      const result = await window.agentico.discardRefactorChild({ childId: child.id });
-      setNotice({ kind: 'info', text: result.result });
-      if (result.status === 'completed' || result.status === 'draining') setDiscardOpen(false);
-      refreshBoth();
-    } catch (err) {
-      setNotice({ kind: 'error', error: parseIpcError(err) });
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, child, discardAction, refreshBoth]);
+  const armAutoStart = useCallback(
+    (id: string) => {
+      if (parentId === undefined) return;
+      armPassAutoStart(serverKey, parentId, id);
+      void checkAutoStart(serverKey, id);
+    },
+    [parentId, serverKey],
+  );
 
   return {
     view,
     childState,
     child,
-    actions: child === null ? [] : passActions(child),
-    discardAction,
+    mismatch,
+    actions: child === null || mismatch !== null ? [] : passActions(child),
+    discardAction: mismatch === null ? discardAction : undefined,
     busy,
     notice,
     discardOpen,
@@ -251,9 +278,19 @@ export function useRefactorPass(
     armAutoStart,
     openDiscard: useCallback(() => setDiscardOpen(true), []),
     closeDiscard: useCallback(() => setDiscardOpen(false), []),
-    discard,
     reload: refreshBoth,
   };
+}
+
+function actionLabel(action: PassAction['id'] | 'setup'): string {
+  switch (action) {
+    case 'pause-stop':
+      return 'Stop';
+    case 'setup':
+      return 'Retry setup';
+    default:
+      return action.charAt(0).toUpperCase() + action.slice(1);
+  }
 }
 
 interface RefactorPassWorkspaceProps {
@@ -287,6 +324,12 @@ interface RefactorPassWorkspaceProps {
    * so the error card never dispatches it directly.
    */
   onRestart?(): void;
+  /** The connected server; scopes automatic start and the discard check. */
+  serverKey?: string;
+  /** Opens the parent's full delivery summary from the pass. */
+  onOpenParentSummary?(): void;
+  /** The discard was answered by the server; the owner refreshes both records. */
+  onDiscardSettled?(outcome: DiscardPassOutcome): void;
 }
 
 /**
@@ -310,6 +353,9 @@ export function RefactorPassWorkspace({
   inspectorOpen = false,
   onCloseInspector,
   onRestart,
+  serverKey = 'local',
+  onOpenParentSummary,
+  onDiscardSettled,
 }: RefactorPassWorkspaceProps): React.ReactElement | null {
   const [attentionBusy, setAttentionBusy] = useState<string | null>(null);
   const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
@@ -341,10 +387,12 @@ export function RefactorPassWorkspace({
   const inlineAttentionOwnerIsVisible = useRegisteredErrorCard(
     registeredInlineError?.kind === 'error' ? registeredInlineError.ref : undefined,
   );
+  const autoStart = useAutoStartIntent(serverKey, passId);
   if (view === undefined) return null;
   const { child, childState } = pass;
-  const state = child === null ? null : passState(child);
-  const stations = custodyStations(parent, child, view);
+  const openRequests = passAttentionItems.length;
+  const state = child === null ? null : passState(child, openRequests);
+  const stations = custodyStations(parent, child, view, openRequests);
   const stopEnabled =
     child?.actions.some((action) => action.id === 'pause-stop' && action.enabled) === true;
 
@@ -529,6 +577,34 @@ export function RefactorPassWorkspace({
           </li>
         ))}
       </ol>
+
+      <PassIdentity
+        parent={parent}
+        view={view}
+        child={child}
+        nextStep={
+          state === null
+            ? 'Loading the pass'
+            : pass.mismatch !== null
+              ? 'Refresh to confirm the pass'
+              : passNextStep(state, pass.actions)
+        }
+        {...(onOpenParentSummary === undefined ? {} : { onOpenParentSummary })}
+      />
+
+      {pass.mismatch !== null ? (
+        <div className="refactor-pass__mismatch" role="status">
+          <p>
+            <strong>Commands are held.</strong> {pass.mismatch} The last confirmed details stay
+            shown until a fresh read agrees.
+          </p>
+          <button type="button" className="operation-sheet__button" onClick={pass.reload}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {autoStart !== undefined ? <AutoStartNotice intent={autoStart} /> : null}
 
       {launchReceipt !== null ? (
         <p className="refactor-pass__state" role="status" data-tone="quiet">
@@ -786,83 +862,172 @@ export function RefactorPassWorkspace({
       </div>
 
       {pass.discardOpen && pass.discardAction !== undefined ? (
-        <DiscardPassDialog
-          passName={view.name}
-          action={pass.discardAction}
-          busy={pass.busy}
+        <DiscardPassSheet
+          serverKey={serverKey}
+          parentId={parent.id}
+          parentName={parent.name}
+          childId={view.id}
+          childName={view.name}
+          pendingRequests={openRequests}
           onClose={pass.closeDiscard}
-          onConfirm={() => void pass.discard()}
+          onSettled={(outcome) => {
+            pass.reload();
+            onDiscardSettled?.(outcome);
+          }}
         />
       ) : null}
     </section>
   );
 }
 
-function DiscardPassDialog({
-  passName,
-  action,
-  busy,
-  onClose,
-  onConfirm,
+/**
+ * The pass at a glance, under the custody strip: where it works, which phase
+ * it is in and what the reader can do next. Every fact — including the full
+ * parent and repository identities the strip truncates — is also in the
+ * keyboard-reachable Pass details disclosure.
+ */
+function PassIdentity({
+  parent,
+  view,
+  child,
+  nextStep,
+  onOpenParentSummary,
 }: {
-  passName: string;
-  action: FeatureActionView;
-  busy: boolean;
-  onClose(): void;
-  onConfirm(): void;
+  parent: FeatureSnapshot;
+  view: RelationshipChildView;
+  child: FeatureSnapshot | null;
+  nextStep: string;
+  onOpenParentSummary?(): void;
 }): React.ReactElement {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    dialogRef.current?.focus();
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [busy, onClose]);
-
-  const preview = action.impactPreview;
+  const repos = child?.repos ?? parent.repos;
+  const branch = child === null ? null : featureBranch(child);
+  const lead = repos[0];
+  const repositoryText =
+    lead === undefined
+      ? 'No repositories'
+      : repos.length === 1
+        ? lead
+        : `${lead} and ${repos.length - 1} more`;
   return (
-    <div className="impact-dialog__backdrop">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="discard-pass-title"
-        className="impact-dialog"
-        tabIndex={-1}
-      >
-        <span className="impact-dialog__eyebrow">Operational impact</span>
-        <h3 id="discard-pass-title">Discard {passName}?</h3>
-        {preview === undefined ? (
-          // Fail closed: the discard confirm stays disarmed until a fresh
-          // projection arrives; the missing projection is a warning, not a
-          // hard failure of the pass itself.
-          <ErrorSurface
-            error={buildCanonicalError('E_IMPACT_PROJECTION_STALE')}
-            variant="compact"
-          />
-        ) : (
-          <ImpactPreviewList preview={preview} />
-        )}
-        <p className="impact-dialog__note">This cannot be undone.</p>
-        <div className="impact-dialog__actions">
-          <button type="button" onClick={onClose} disabled={busy} autoFocus>
-            Keep the pass
-          </button>
-          <button
-            type="button"
-            className="cockpit__delete-button"
-            disabled={preview === undefined || busy}
-            onClick={onConfirm}
-          >
-            {busy ? 'Discarding…' : 'Discard pass'}
-          </button>
+    <section className="pass-identity" aria-label="Pass at a glance">
+      <dl className="pass-identity__facts">
+        <div className="pass-identity__fact">
+          <dt>Repository</dt>
+          <dd>
+            {repositoryText}
+            {branch === null ? null : (
+              <>
+                {' · '}
+                <code>{branch}</code>
+              </>
+            )}
+          </dd>
         </div>
-      </div>
+        <div className="pass-identity__fact">
+          <dt>Phase</dt>
+          <dd>{child?.currentPhase ?? view.displayState}</dd>
+        </div>
+        <div className="pass-identity__fact" data-role="next">
+          <dt>Next</dt>
+          <dd>{nextStep}</dd>
+        </div>
+      </dl>
+      <details className="pass-identity__details">
+        <summary>Pass details</summary>
+        <dl>
+          <div>
+            <dt>Parent</dt>
+            <dd>
+              {parent.name} · {displayStatusLabel(parent.status)} · Locked while the pass runs
+            </dd>
+          </div>
+          <div>
+            <dt>{passKindLabel(view.kind)}</dt>
+            <dd>
+              {view.name} · {view.displayState}
+            </dd>
+          </div>
+          <div>
+            <dt>Pipeline</dt>
+            <dd>{view.pipeline}</dd>
+          </div>
+          <div>
+            <dt>Repositories</dt>
+            <dd>
+              <ul>
+                {repos.map((repo) => (
+                  <li key={repo}>
+                    {repo}
+                    {branch === null ? null : (
+                      <>
+                        {' · '}
+                        <code>{branch}</code>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        </dl>
+      </details>
+      {onOpenParentSummary === undefined ? null : (
+        <button type="button" className="pass-identity__parent" onClick={onOpenParentSummary}>
+          {parent.name} summary
+        </button>
+      )}
+    </section>
+  );
+}
+
+const CANCELED_TEXT: Readonly<Record<string, string>> = {
+  user: 'Automatic start is canceled. Setup continues; start the pass when you are ready.',
+  connection:
+    'Automatic start was canceled when the connection changed. Start the pass yourself if it is still wanted.',
+  'setup-failed':
+    'Automatic start was canceled because setup failed. After repairing setup, start the pass yourself.',
+  closed: 'Automatic start was canceled because the pass is no longer waiting to start.',
+  replaced: 'Automatic start was canceled because the parent now lists a different pass.',
+};
+
+/** The launch's automatic start, kept apart from any command already sent. */
+function AutoStartNotice({ intent }: { intent: AutoStartIntent }): React.ReactElement | null {
+  if (intent.status === 'sent') return null;
+  if (intent.status === 'failed' && intent.error !== undefined) {
+    return (
+      <ErrorSurface
+        error={intent.error}
+        variant="compact"
+        caption="Automatic start was not accepted. The pass is unchanged; start it yourself when ready"
+      />
+    );
+  }
+  if (intent.status === 'canceled') {
+    const text = intent.reason === undefined ? undefined : CANCELED_TEXT[intent.reason];
+    return text === undefined ? null : (
+      <p className="pass-autostart" role="status" data-state="canceled">
+        {text}
+      </p>
+    );
+  }
+  return (
+    <div className="pass-autostart" role="status" data-state={intent.status}>
+      <p>
+        {intent.status === 'starting'
+          ? 'Starting the pass…'
+          : intent.held
+            ? 'Automatic start is waiting while you review the discard. Keeping the pass resumes it after a fresh check.'
+            : 'Starts automatically when setup finishes.'}
+      </p>
+      {intent.status === 'armed' ? (
+        <button
+          type="button"
+          className="operation-sheet__button"
+          onClick={() => cancelAutoStart(intent.serverKey, intent.childId, 'user')}
+        >
+          Cancel automatic start
+        </button>
+      ) : null}
     </div>
   );
 }

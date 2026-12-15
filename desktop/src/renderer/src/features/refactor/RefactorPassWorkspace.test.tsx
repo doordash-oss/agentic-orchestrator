@@ -29,9 +29,24 @@ import {
   type RefactorPassController,
 } from './RefactorPassWorkspace';
 import { passActions } from './refactorPassModel';
+import { resetPassAutoStartForTests, usePassAutoStartDriver } from './passAutoStart';
 import { currentResult as current, type RefreshAttention } from '../attention/attentionRead';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetPassAutoStartForTests();
+});
+
+/** Answers child reads with `child` and parent reads with the parent fixture. */
+function routeReads(
+  mock: ReturnType<typeof installAgenticoMock>,
+  child: () => FeatureSnapshot,
+  parent: () => FeatureSnapshot = () => parentWith(),
+): void {
+  mock.api.getFeature.mockImplementation((id: string) =>
+    Promise.resolve(id === CHILD_ID ? child() : parent()),
+  );
+}
 
 const CHILD_ID = 'child1234ef567890';
 
@@ -56,6 +71,7 @@ function childView(overrides: Partial<RelationshipChildView> = {}): Relationship
 function readyChild(overrides: Partial<FeatureSnapshot> = {}): FeatureSnapshot {
   return featureSnapshot({
     id: CHILD_ID,
+    parentId: 'parent1234ef5678',
     name: 'Slop removal pass',
     status: 'Created',
     setupComplete: true,
@@ -106,6 +122,7 @@ function controllerFor(
     view: parent.activeChild,
     childState: child === null ? { phase: 'loading' } : { phase: 'loaded', child },
     child,
+    mismatch: null,
     actions: child === null ? [] : passActions(child),
     discardAction: child?.actions.find((action) => action.id === 'discard'),
     busy: false,
@@ -115,7 +132,6 @@ function controllerFor(
     armAutoStart: vi.fn(),
     openDiscard: vi.fn(),
     closeDiscard: vi.fn(),
-    discard: vi.fn(() => Promise.resolve()),
     reload: vi.fn(),
     ...overrides,
   };
@@ -167,6 +183,7 @@ const setupTaskError = {
 function setupFailedChild(overrides: Partial<FeatureSnapshot> = {}): FeatureSnapshot {
   return featureSnapshot({
     id: CHILD_ID,
+    parentId: 'parent1234ef5678',
     name: 'Slop removal pass',
     status: 'Failed',
     setupComplete: false,
@@ -400,45 +417,6 @@ describe('RefactorPassWorkspace', () => {
     renderWorkspace(parent, controllerFor(parent, null));
 
     expect(screen.queryByRole('group', { name: 'Pass phases' })).not.toBeInTheDocument();
-  });
-
-  it('renders the discard impact projection verbatim and confirms through the controller', async () => {
-    installAgenticoMock({ feature: readyChild() });
-    const parent = parentWith();
-    const pass = controllerFor(parent, readyChild(), { discardOpen: true });
-    const user = userEvent.setup();
-    renderWorkspace(parent, pass);
-
-    const dialog = screen.getByRole('dialog', { name: /Discard Slop removal pass/ });
-    expect(within(dialog).getByText(/Sessions stopped: none/)).toBeVisible();
-    expect(within(dialog).getByText('repo-a … pass')).toBeVisible();
-    expect(within(dialog).getByText('Review configuration retained')).toBeVisible();
-    expect(within(dialog).getByText(/This cannot be undone/)).toBeVisible();
-
-    await user.click(within(dialog).getByRole('button', { name: 'Discard pass' }));
-    expect(pass.discard).toHaveBeenCalled();
-  });
-
-  it('fails closed when the discard projection is missing', () => {
-    installAgenticoMock({ feature: readyChild() });
-    const bareChild = readyChild({
-      actions: [
-        { id: 'start', enabled: true, disabledReasons: [] },
-        { id: 'discard', enabled: true, disabledReasons: [] },
-      ],
-    });
-    const parent = parentWith();
-    renderWorkspace(parent, controllerFor(parent, bareChild, { discardOpen: true }));
-
-    const dialog = screen.getByRole('dialog', { name: /Discard Slop removal pass/ });
-    // The missing projection is a warning-class card from the shared
-    // desktop-local code: the dialog failed closed, and the discard confirm
-    // stays disarmed until a refresh.
-    const notice = within(dialog).getByRole('status');
-    expect(within(notice).getByText('Warning')).toBeVisible();
-    expect(notice).toHaveTextContent('Impact projection is missing or stale');
-    expect(within(notice).getByText('E_IMPACT_PROJECTION_STALE')).toBeVisible();
-    expect(within(dialog).getByRole('button', { name: 'Discard pass' })).toBeDisabled();
   });
 
   it('renders a rejected pass load as a compact ErrorSurface whose Retry reloads', async () => {
@@ -787,6 +765,8 @@ describe('RefactorPassWorkspace with its live pass controller', () => {
     active?: boolean;
     armChildId?: string;
   }): React.ReactElement | null {
+    // The app root mounts the automatic-start driver.
+    usePassAutoStartDriver('local');
     const pass = useRefactorPass(parent, onChanged, active);
     const { armAutoStart } = pass;
     useEffect(() => {
@@ -823,13 +803,14 @@ describe('RefactorPassWorkspace with its live pass controller', () => {
 
   it('holds an armed auto-start while setup blocks start, then dispatches it once', async () => {
     const mock = installAgenticoMock({ feature: settingUpChild() });
+    let current = settingUpChild();
+    routeReads(mock, () => current);
     render(<LivePass parent={parentWith()} armChildId={CHILD_ID} />);
 
     expect(await screen.findByText(preparing)).toBeVisible();
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
 
-    mock.api.getFeature.mockImplementation(() => Promise.resolve(readyChild()));
-    const loadsBeforeUnlock = mock.api.getFeature.mock.calls.length;
+    current = readyChild();
     act(() =>
       mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: CHILD_ID }),
     );
@@ -840,9 +821,12 @@ describe('RefactorPassWorkspace with its live pass controller', () => {
         action: 'start',
       }),
     );
-    // The snapshot reloads after the dispatch and still offers start; the
-    // armed auto-start has already been spent.
-    await waitFor(() => expect(mock.api.getFeature).toHaveBeenCalledTimes(loadsBeforeUnlock + 2));
+    // Further events still find a startable snapshot; the armed auto-start
+    // has already been spent.
+    act(() =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: CHILD_ID }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(mock.api.dispatchFeatureAction).toHaveBeenCalledOnce();
   });
 
@@ -869,6 +853,11 @@ describe('RefactorPassWorkspace with its live pass controller', () => {
 
   it('renders a rejected pass dispatch as the pass-action error surface', async () => {
     const mock = installAgenticoMock({ feature: setupFailedChild() });
+    routeReads(mock, () =>
+      setupFailedChild({
+        actions: [{ id: 'setup', enabled: true, disabledReasons: [] }],
+      }),
+    );
     mock.api.dispatchFeatureAction.mockRejectedValue(
       Object.assign(new Error('conflict: Setup is stale.'), {
         canonical: {

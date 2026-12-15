@@ -22,7 +22,9 @@ import {
   passActions,
   passActiveVerb,
   passKindLabel,
+  passNextStep,
   passState,
+  relationshipMismatch,
 } from './refactorPassModel';
 
 function childView(overrides: Partial<RelationshipChildView> = {}): RelationshipChildView {
@@ -367,5 +369,72 @@ describe('custodyStations kind-aware eyebrow', () => {
     const child = featureSnapshot({ status: 'Created', setupComplete: true, setup: doneSetup });
     const [, passStation] = custodyStations(parent, child, childView({ kind: 'review-feedback' }));
     expect(passStation.eyebrow).toBe('Review feedback pass');
+  });
+});
+
+describe('pass custody from server evidence', () => {
+  it('never shows a created, unstarted pass as running', () => {
+    const created = featureSnapshot({
+      status: 'Created',
+      setupComplete: true,
+      setup: doneSetup,
+      actions: [{ id: 'start', enabled: false, disabledReasons: [] }],
+    });
+    const state = passState(created);
+    expect(state.id).not.toBe('working');
+    expect(state.tone).toBe('quiet');
+  });
+
+  it('shows a pass with open requests as waiting, counted apart from the review gate', () => {
+    const running = featureSnapshot({ status: 'Implementing', setupComplete: true });
+    expect(passState(running, 2)).toMatchObject({
+      id: 'waiting',
+      sentence: 'The pass is waiting for your answers to 2 requests.',
+      tone: 'attention',
+    });
+    expect(passState(running, 0).id).toBe('working');
+    const review = featureSnapshot({ status: 'RoadmapNeedsReview', setupComplete: true });
+    expect(passState(review, 1).id).toBe('review');
+  });
+
+  it('names the next step in words', () => {
+    const running = featureSnapshot({ status: 'Implementing', setupComplete: true });
+    expect(passNextStep(passState(running, 1), [])).toBe('Answer the request');
+    expect(passNextStep(passState(running), [])).toBe('Nothing needed now');
+    expect(
+      passNextStep(passState(running), [{ id: 'pause-stop', label: 'Stop', kind: 'primary' }]),
+    ).toBe('Stop');
+  });
+});
+
+describe('relationshipMismatch', () => {
+  const parent = featureSnapshot({
+    id: 'parent1234ef5678',
+    name: 'Electron app',
+    activeChild: childView(),
+  });
+  const child = featureSnapshot({
+    id: 'child1234ef567890',
+    name: 'Slop removal pass',
+    parentId: 'parent1234ef5678',
+  });
+
+  it('accepts records that agree in both directions', () => {
+    expect(relationshipMismatch(parent, child)).toBeNull();
+  });
+
+  it('rejects a child of another parent and a parent that lists another pass', () => {
+    expect(relationshipMismatch(parent, { ...child, parentId: 'other12345678901' })).toMatch(
+      /not recorded as a pass of Electron app/,
+    );
+    expect(
+      relationshipMismatch(
+        { ...parent, activeChild: childView({ id: 'other12345678901', name: 'Replacement' }) },
+        child,
+      ),
+    ).toBe('Electron app now lists a different pass, Replacement.');
+    expect(relationshipMismatch({ ...parent, activeChild: undefined }, child)).toMatch(
+      /no longer lists Slop removal pass/,
+    );
   });
 });

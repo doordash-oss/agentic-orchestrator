@@ -36,6 +36,10 @@ const EFFECT_TITLE: Readonly<Record<OperationCheck['effect'], string>> = {
   merge: 'Merge outcome unknown',
   'mark-done': 'Mark done outcome unknown',
   cleanup: 'Clean up outcome unknown',
+  'launch-rebase': 'Rebase launch outcome unknown',
+  'launch-refactor': 'Refactor launch outcome unknown',
+  'launch-feedback': 'Review feedback launch outcome unknown',
+  'discard-pass': 'Discard outcome unknown',
 };
 
 const INCOMPLETE_TITLE: Readonly<Record<'cleanup_pending' | 'attention_required', string>> = {
@@ -49,7 +53,13 @@ export function OperationCheckNotice({
   onResolved,
   extraAction,
   guidance,
+  onOpenCandidate,
 }: {
+  /**
+   * Opens a pass that appeared after a lost launch reply so the reader can
+   * inspect it before confirming. Never starts or resends anything.
+   */
+  onOpenCandidate?(candidateId: string): void;
   check: OperationCheck;
   /** Standing guidance that holds whatever the check finds (the Publish restart rule). */
   guidance?: string;
@@ -123,6 +133,34 @@ export function OperationCheckNotice({
           Check again
         </button>
         {extraAction}
+        {result?.kind === 'inconclusive' && result.candidate !== undefined && !checking ? (
+          <>
+            {onOpenCandidate !== undefined && result.candidate.active ? (
+              <button
+                type="button"
+                className="operation-sheet__button"
+                onClick={() => onOpenCandidate(result.candidate!.id)}
+              >
+                Inspect {result.candidate.name}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="operation-sheet__button"
+              onClick={() => {
+                const confirmed = result.candidate!;
+                void clearOperation(check).then(() =>
+                  onResolved({
+                    kind: 'applied',
+                    message: `You confirmed ${confirmed.name} as the pass you launched. Nothing was sent.`,
+                  }),
+                );
+              }}
+            >
+              This is the pass I launched
+            </button>
+          </>
+        ) : null}
         {result?.kind === 'inconclusive' && !checking ? (
           <button
             type="button"

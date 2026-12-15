@@ -53,6 +53,10 @@ export interface DeliveryEvidenceProps {
   /** Opens a pull request through the app's safe external opener. */
   onOpenPullRequest(url: string): void;
   onLoadFullChildHistory?: () => Promise<readonly RelationshipChildView[]>;
+  /** The session's launch receipt for a settled pass, if this session launched it. */
+  passReceiptFor?: (childId: string) => string | undefined;
+  /** Opens pass history on this entry (a closure result's link). */
+  focusPassHistoryId?: string | null;
 }
 
 export function DeliveryEvidence({
@@ -67,6 +71,8 @@ export function DeliveryEvidence({
   onOpenConfiguration,
   onOpenPullRequest,
   onLoadFullChildHistory,
+  passReceiptFor,
+  focusPassHistoryId = null,
 }: DeliveryEvidenceProps): React.ReactElement {
   const titleId = useId();
   const pullRequests = pullRequestRows(snapshot, repos);
@@ -123,6 +129,8 @@ export function DeliveryEvidence({
         {...(onLoadFullChildHistory === undefined
           ? {}
           : { onLoadFullHistory: onLoadFullChildHistory })}
+        {...(passReceiptFor === undefined ? {} : { receiptFor: passReceiptFor })}
+        focusEntryId={focusPassHistoryId}
       />
     </section>
   );

@@ -170,6 +170,6 @@ describe('DeliveryEvidence', () => {
     expect(props.onOpenConfiguration).toHaveBeenCalledOnce();
     expect(screen.getByRole('group', { name: 'Phases run' })).toBeVisible();
     await user.click(screen.getByText('Pass history'));
-    expect(screen.getByText('Closed — Completed')).toBeVisible();
+    expect(screen.getByText(/Closed — Completed/)).toBeVisible();
   });
 });

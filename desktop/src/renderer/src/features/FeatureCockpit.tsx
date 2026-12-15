@@ -54,7 +54,7 @@ import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { useTransientPopover } from '../components/transientPopover';
 import { focusTip } from '../components/focusTip';
 import { useModalDismiss } from '../components/useModalDismiss';
-import { retryAction as retryLoadAction, type LoadState } from '../hooks';
+import { retryAction as retryLoadAction, useConnectionState, type LoadState } from '../hooks';
 import { parseIpcError } from '../wizard/ipcError';
 import type { CanonicalError } from '../../../shared/ipc';
 import { AutoResumeCard } from './AutoResumeCard';
@@ -103,6 +103,24 @@ import {
 import { RefactorLauncher } from './refactor/RefactorLauncher';
 import { ReviewFeedbackWorkspace } from './reviewFeedback/ReviewFeedbackWorkspace';
 import { RefactorPassWorkspace, useRefactorPass } from './refactor/RefactorPassWorkspace';
+import { cancelAutoStart } from './refactor/passAutoStart';
+import {
+  passClosure,
+  passReceipt,
+  recallPassView,
+  rememberPassClosure,
+  rememberPassReceipt,
+  rememberPassView,
+  forgetPassClosure,
+  type PassClosure,
+  type PassViewOwner,
+} from './refactor/passSession';
+import {
+  launchUnavailableReason,
+  runPassLaunch,
+  upToDateMessage,
+} from './refactor/passLaunch';
+import { passKindLabel } from './refactor/refactorPassModel';
 import { errorStatusChip } from './statusChip';
 import {
   focusErrorCardWhenRegistered,
@@ -640,6 +658,17 @@ export function FeatureCockpit({
     error: CanonicalError;
   } | null>(null);
   const [rebaseLaunchBusy, setRebaseLaunchBusy] = useState(false);
+  /** A quiet rebase result that created nothing ("Already up to date …"). */
+  const [rebaseResult, setRebaseResult] = useState<string | null>(null);
+  const connectionForLaunch = useConnectionState();
+  // The cockpit remounts per server; a launch only needs to know that the
+  // connection it belongs to is still up when it sends.
+  const currentServerKeyRef = useRef<string | null>(serverKey);
+  currentServerKeyRef.current = ['ready', 'idle', 'resolving-runtime'].includes(
+    connectionForLaunch.status,
+  )
+    ? serverKey
+    : null;
   const [stopDialog, setStopDialog] = useState(false);
   const [restartDialog, setRestartDialog] = useState(false);
   /**
@@ -692,14 +721,6 @@ export function FeatureCockpit({
   const [rewindDialog, setRewindDialog] = useState(false);
   const [rewindSourceRunNumber, setRewindSourceRunNumber] = useState<number | undefined>();
   const [launcherModal, setLauncherModal] = useState<AftercareModalId | null>(null);
-  /**
-   * Receipt counts from a review-feedback launch ("2 changed, 1 omitted …"),
-   * surfaced in the child-pass banner once the workspace flips to the pass.
-   */
-  const [passLaunchReceipt, setPassLaunchReceipt] = useState<{
-    childId: string;
-    text: string;
-  } | null>(null);
   /** The open delivery dialog, with the owner context and effect it was chosen under. */
   const [deliveryDialog, setDeliveryDialog] = useState<DeliveryDialogState | null>(null);
   const deliveryDialogKeyRef = useRef(0);
@@ -1089,7 +1110,9 @@ export function FeatureCockpit({
   // preflight, then a Publish lock left by a lost reply in this app process.
   const publishLocked = usePublishLocked(serverKey, featureId);
   const deliveryRepos = useMemo(() => classifyRepos(completion.preflight), [completion.preflight]);
-  const deliveryVerbs = useMemo(
+  const lockingPass = state.phase === 'loaded' ? state.snapshot.activeChild : undefined;
+  const lockingPassName = lockingPass?.name;
+  const unlockedDeliveryVerbs = useMemo(
     () =>
       completionEnabled
         ? deliveryVerbModels({
@@ -1113,6 +1136,19 @@ export function FeatureCockpit({
       deliveryRepos,
       publishLocked,
     ],
+  );
+  // A parent held by a pass offers no delivery through any entry point.
+  const deliveryVerbs = useMemo(
+    () =>
+      unlockedDeliveryVerbs === null || lockingPassName === undefined
+        ? unlockedDeliveryVerbs
+        : unlockedDeliveryVerbs.map((verb) => ({
+            ...verb,
+            enabled: false,
+            primary: false,
+            reason: `Locked while ${lockingPassName} runs.`,
+          })),
+    [lockingPassName, unlockedDeliveryVerbs],
   );
   const commandViews = useMemo(
     () => withDeliveryCommands(baseCommandViews, deliveryVerbs),
@@ -1147,42 +1183,167 @@ export function FeatureCockpit({
     state.phase === 'loaded' ? state.snapshot : null,
     onPassChanged,
     retainedEffectsActive,
+    serverKey,
   );
+  const activePassId = state.phase === 'loaded' ? state.snapshot.activeChild?.id : undefined;
+  /**
+   * Which owner the parent's page shows while a pass is active: the pass's
+   * work (the default) or the parent's full delivery summary. Remembered per
+   * server, parent and pass for the session; switching adds no history step.
+   */
+  const [passOwner, setPassOwnerState] = useState<PassViewOwner>(() =>
+    activePassId === undefined ? 'pass' : recallPassView(serverKey, featureId, activePassId),
+  );
+  const [passReturnNotice, setPassReturnNotice] = useState<string | null>(null);
+  const passOwnerFor = useRef<string | undefined>(activePassId);
+  if (passOwnerFor.current !== activePassId) {
+    passOwnerFor.current = activePassId;
+    setPassOwnerState(
+      activePassId === undefined ? 'pass' : recallPassView(serverKey, featureId, activePassId),
+    );
+  }
+  const showPassOwner = useCallback(
+    (owner: PassViewOwner) => {
+      if (activePassId === undefined) return;
+      rememberPassView(serverKey, featureId, activePassId, owner);
+      setPassOwnerState(owner);
+      setPassReturnNotice(null);
+    },
+    [activePassId, featureId, serverKey],
+  );
+  /** The pass the reader last saw, so Return to pass can explain a closure or replacement. */
+  const passSeenRef = useRef<{ id: string; name: string } | null>(null);
+  /** A pass that settled under the reader: a short result on the parent summary. */
+  const [passResult, setPassResult] = useState<PassClosure | null>(
+    () => passClosure(serverKey, featureId) ?? null,
+  );
+  const [passHistoryFocus, setPassHistoryFocus] = useState<string | null>(null);
+  const discardSettledRef = useRef<string | null>(null);
+  /** Whether the reader was on the pass's own work, as of the last render with a pass. */
+  const watchingPassRef = useRef(false);
+  if (activePassId !== undefined) watchingPassRef.current = passOwner === 'pass';
+  const effectsActiveRef = useRef(retainedEffectsActive);
+  effectsActiveRef.current = retainedEffectsActive;
+  const activePassView = state.phase === 'loaded' ? state.snapshot.activeChild : undefined;
+  const settledPasses = state.phase === 'loaded' ? state.snapshot.childHistory : undefined;
+  useEffect(() => {
+    if (activePassView !== undefined) {
+      passSeenRef.current = { id: activePassView.id, name: activePassView.name };
+      return;
+    }
+    const seen = passSeenRef.current;
+    if (seen === null) return;
+    // Closure is confirmed only against the original relationship: the same
+    // pass listed in this parent's own history.
+    const entry = settledPasses?.find((candidate) => candidate.id === seen.id);
+    if (entry === undefined) return;
+    passSeenRef.current = null;
+    cancelAutoStart(serverKey, seen.id, 'closed');
+    // Eligibility and per-repository delivery facts change with the closure.
+    void completionRefreshRef.current?.();
+    const watching =
+      discardSettledRef.current === seen.id ||
+      (watchingPassRef.current && effectsActiveRef.current);
+    discardSettledRef.current = null;
+    if (!watching) return;
+    const closure: PassClosure = {
+      childId: entry.id,
+      name: entry.name,
+      outcome: entry.outcome ?? 'closed',
+      warnings: entry.warnings.length,
+    };
+    rememberPassClosure(serverKey, featureId, closure);
+    setPassResult(closure);
+  }, [activePassView, featureId, serverKey, settledPasses]);
+  const returnToPass = useCallback(() => {
+    const original = passSeenRef.current;
+    void window.agentico.getFeature(featureId).then(
+      (fresh) => {
+        if (original !== null && fresh.activeChild?.id === original.id) {
+          showPassOwner('pass');
+          return;
+        }
+        setPassReturnNotice(
+          fresh.activeChild === undefined
+            ? `${original?.name ?? 'The pass'} has closed. Its result is in pass history.`
+            : `${original?.name ?? 'The pass'} was replaced by ${fresh.activeChild.name}.`,
+        );
+        void refreshFeature({ silent: true });
+      },
+      () => setPassReturnNotice('The pass couldn’t be confirmed. Retry Return to pass.'),
+    );
+  }, [featureId, refreshFeature, showPassOwner]);
 
   /**
-   * One-click rebase child launch, shared by the aftercare card and the cockpit
-   * overflow entry. Zero-input, single-flight with the lifecycle actions: the
-   * triggering control shows a busy state while the call is in flight, success
-   * arms auto-start and silently reloads the parent so the cockpit's
-   * activeChild-driven branch flips into the pass workspace, and typed
-   * failures render inline through the persistent action-error alert near the
-   * aftercare surface.
+   * One-click rebase launch, shared by the delivery summary, Merge guidance,
+   * the palette and the native menu. Zero-input and single-flight: the
+   * launch rechecks the server, parent, run and action, saves a minimal
+   * pending check, sends once and validates the returned pass. Already up to
+   * date stays on delivery with a quiet result; a lost reply leaves a
+   * read-only check and is never resent. Merge is never retried from here.
    */
   const launchRebase = useCallback(() => {
-    if (actionInFlightRef.current || rebaseLaunchBusy) return;
+    if (actionInFlightRef.current || rebaseLaunchBusy || state.phase !== 'loaded') return;
+    const parent = state.snapshot;
+    const unavailable = launchUnavailableReason(parent, 'launch-rebase');
+    if (unavailable !== null) {
+      setRefusedCommand({ label: 'Start rebase pass', reason: unavailable });
+      return;
+    }
     actionInFlightRef.current = true;
     setRebaseLaunchBusy(true);
     setActionError(null);
     setDeliveryDialog(null);
     setLauncherModal(null);
-    setAnnouncement('Starting rebase pass…');
-    window.agentico
-      .launchRebaseChild({ featureId })
-      .then((launch) => {
-        refactorPass.armAutoStart(launch.childId);
-        setAnnouncement('Rebase pass launched. Refreshing authoritative state…');
-        void refreshFeature({ silent: true });
-      })
-      .catch((err: unknown) => {
-        setActionError({ action: 'Rebase', error: parseIpcError(err) });
-        setAnnouncement('');
+    setRebaseResult(null);
+    setAnnouncement('Requesting a rebase pass…');
+    void runPassLaunch({
+      serverKey,
+      parent,
+      effect: 'launch-rebase',
+      currentServerKey: () => currentServerKeyRef.current,
+      send: () => window.agentico.launchRebaseChild({ featureId: parent.id }),
+    })
+      .then((outcome) => {
+        switch (outcome.kind) {
+          case 'launched':
+            refactorPass.armAutoStart(outcome.reply.childId);
+            setAnnouncement('Rebase pass created. Setting it up…');
+            break;
+          case 'up-to-date': {
+            const message = upToDateMessage(outcome.error);
+            setRebaseResult(message);
+            setAnnouncement(message);
+            break;
+          }
+          case 'refused':
+          case 'changed':
+            setRefusedCommand({ label: 'Start rebase pass', reason: outcome.reason });
+            setAnnouncement('');
+            break;
+          case 'mismatch':
+            setRefusedCommand({ label: 'Start rebase pass', reason: outcome.reason });
+            setAnnouncement('');
+            break;
+          case 'save-failed':
+            setActionError({ action: 'Rebase', error: outcome.error });
+            setAnnouncement('The pending check couldn’t be saved, so the rebase wasn’t requested.');
+            break;
+          case 'rejected':
+            setActionError({ action: 'Rebase', error: outcome.error });
+            setAnnouncement('');
+            break;
+          case 'uncertain':
+            setAnnouncement('The rebase request may or may not have reached the server.');
+            break;
+        }
         void refreshFeature({ silent: true });
       })
       .finally(() => {
         actionInFlightRef.current = false;
         setRebaseLaunchBusy(false);
       });
-  }, [featureId, refreshFeature, refactorPass, rebaseLaunchBusy]);
+  }, [rebaseLaunchBusy, refactorPass, refreshFeature, serverKey, state]);
 
   // Fetch on mount; refetch on relevant invalidations; track stream health
   // so the view can show that it is refreshing after a reconnect.
@@ -2072,6 +2233,11 @@ export function FeatureCockpit({
           void refreshFeature({ silent: true });
         }}
         {...defined('extraAction', operationCheckExtra)}
+        onOpenCandidate={(candidateId) => {
+          // Inspection only: the candidate is shown, never started or resent.
+          if (activePassId === candidateId) showPassOwner('pass');
+          void refreshFeature({ silent: true });
+        }}
         {...(pendingCheck.effect === 'publish' && publishLocked
           ? { guidance: PUBLISH_LOCKED_REASON }
           : {})}
@@ -2954,7 +3120,7 @@ export function FeatureCockpit({
         {rewindLandingNode}
         {missingRunNotice}
         {postImplementationMode.kind === 'aftercare' ? (
-          snapshot.activeChild !== undefined ? (
+          snapshot.activeChild !== undefined && passOwner === 'pass' ? (
             <>
               <CockpitActionBar
                 status={snapshot.status}
@@ -3011,12 +3177,14 @@ export function FeatureCockpit({
                 pass={refactorPass}
                 onRestart={() => openPassSheet('restart')}
                 active={retainedEffectsActive}
-                launchReceipt={
-                  passLaunchReceipt !== null &&
-                  passLaunchReceipt.childId === snapshot.activeChild.id
-                    ? passLaunchReceipt.text
-                    : null
-                }
+                serverKey={serverKey}
+                launchReceipt={passReceipt(serverKey, snapshot.activeChild.id)?.text ?? null}
+                onOpenParentSummary={() => showPassOwner('parent')}
+                onDiscardSettled={(outcome) => {
+                  discardSettledRef.current = outcome.childId;
+                  setAnnouncement(outcome.message);
+                  void refreshFeature({ silent: true });
+                }}
                 attentionItems={attentionItems}
                 attentionRequest={routedChildItem === undefined ? null : attentionPreviewRequest}
                 refreshAttention={refreshAttention}
@@ -3081,8 +3249,36 @@ export function FeatureCockpit({
                   outcome={
                     deliveryOutcome !== null && deliveryOutcome.run === snapshot.activeRun
                       ? { message: deliveryOutcome.message, stepIndex: deliveryOutcome.stepIndex }
-                      : null
+                      : rebaseResult !== null
+                        ? { message: rebaseResult }
+                        : passReturnNotice !== null
+                          ? { message: passReturnNotice }
+                          : null
                   }
+                  lock={
+                    snapshot.activeChild === undefined
+                      ? null
+                      : {
+                          passName: snapshot.activeChild.name,
+                          passKind: passKindLabel(snapshot.activeChild.kind),
+                          passStatus: snapshot.activeChild.displayState,
+                          onReturnToPass: returnToPass,
+                        }
+                  }
+                  passResult={
+                    snapshot.activeChild !== undefined || passResult === null
+                      ? null
+                      : {
+                          ...passResult,
+                          onOpenHistory: () => setPassHistoryFocus(passResult.childId),
+                          onDismiss: () => {
+                            forgetPassClosure(serverKey, featureId);
+                            setPassResult(null);
+                          },
+                        }
+                  }
+                  passReceiptFor={(childId) => passReceipt(serverKey, childId)?.text}
+                  focusPassHistoryId={passHistoryFocus}
                   busyAction={
                     rebaseLaunchBusy ? { id: 'rebase', label: 'Starting rebase pass' } : undefined
                   }
@@ -3221,11 +3417,9 @@ export function FeatureCockpit({
               feedbackOriginRef.current = null;
               setFeedbackOrigin(null);
               refactorPass.armAutoStart(launch.childId);
-              setPassLaunchReceipt(
-                launch.receipt === undefined
-                  ? null
-                  : { childId: launch.childId, text: launch.receipt },
-              );
+              if (launch.receipt !== undefined) {
+                rememberPassReceipt(serverKey, launch.childId, { text: launch.receipt });
+              }
               void refreshFeature({ silent: true });
             }}
           />
@@ -3711,11 +3905,9 @@ export function FeatureCockpit({
                 feedbackOriginRef.current = null;
                 setFeedbackOrigin(null);
                 refactorPass.armAutoStart(launch.childId);
-                setPassLaunchReceipt(
-                  launch.receipt === undefined
-                    ? null
-                    : { childId: launch.childId, text: launch.receipt },
-                );
+                if (launch.receipt !== undefined) {
+                  rememberPassReceipt(serverKey, launch.childId, { text: launch.receipt });
+                }
                 void refreshFeature({ silent: true });
               }}
             />

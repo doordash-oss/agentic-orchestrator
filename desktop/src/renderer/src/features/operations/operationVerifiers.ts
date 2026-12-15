@@ -28,14 +28,26 @@ import { parseIpcError } from '../../wizard/ipcError';
 import { isTerminalSessionStatus } from '../liveCohort';
 import { verifyRewind } from './rewindOutcome';
 import { DELIVERY_VERIFIERS } from '../delivery/deliveryVerifiers';
+import { PASS_VERIFIERS } from '../refactor/passVerifiers';
 
 export type VerifyOutcome =
   /** The requested effect is verified; the check can be cleared. */
   | { kind: 'applied'; message: string }
   /** A different, later state supersedes the request; the check can be cleared. */
   | { kind: 'superseded'; message: string }
-  /** Nothing proves either way; the check stays. */
-  | { kind: 'inconclusive'; message: string };
+  /**
+   * Nothing proves either way; the check stays. A lost pass launch may name
+   * a candidate the reader can inspect and explicitly confirm.
+   */
+  | { kind: 'inconclusive'; message: string; candidate?: PassCandidate };
+
+/** A pass that appeared after a lost launch reply: never proof by itself. */
+export interface PassCandidate {
+  id: string;
+  name: string;
+  /** False when the candidate is already closed. */
+  active: boolean;
+}
 
 export const READ_FAILED_MESSAGE =
   'The server could not be read, so the outcome is still unknown. Nothing was sent again.';
@@ -146,6 +158,7 @@ const VERIFIERS: Readonly<
   delete: verifyDelete,
   rewind: verifyRewind,
   ...DELIVERY_VERIFIERS,
+  ...PASS_VERIFIERS,
 };
 
 /** Runs the read-only check for `check`; a failed read is inconclusive, never a retry. */

@@ -1873,6 +1873,10 @@ export const OperationCheckEffectSchema = z.enum([
   'merge',
   'mark-done',
   'cleanup',
+  'launch-rebase',
+  'launch-refactor',
+  'launch-feedback',
+  'discard-pass',
 ]);
 export type OperationCheckEffect = z.output<typeof OperationCheckEffectSchema>;
 

@@ -458,6 +458,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     });
     const child = featureSnapshot({
       id: childId,
+      parentId: FEATURE_ID,
       name: 'Rebase pass',
       status: 'Created',
       setupComplete: true,
@@ -569,6 +570,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     });
     const child = featureSnapshot({
       id: childId,
+      parentId: FEATURE_ID,
       name: 'Slop removal pass',
       status: 'Implementing',
       currentPhase: 'Implement',
@@ -628,6 +630,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     });
     const child = featureSnapshot({
       id: childId,
+      parentId: FEATURE_ID,
       name: 'Slop removal pass',
       status: 'Created',
       setupComplete: true,
@@ -641,7 +644,11 @@ describe('FeatureCockpit snapshot rendering', () => {
           impactPreview: {
             kind: 'child_discard',
             subject: { id: childId, name: 'Slop removal pass' },
-            categories: [{ key: 'sessions', label: 'Sessions stopped', items: [] }],
+            categories: [
+              { key: 'sessions', label: 'Sessions stopped', items: [] },
+              { key: 'worktrees', label: 'Disposable worktrees removed', items: [] },
+              { key: 'branches', label: 'Temporary branches removed', items: [] },
+            ],
             retained: ['Review configuration retained'],
           },
         },
@@ -684,9 +691,11 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(screen.queryByRole('complementary', { name: 'Pass inspector' })).not.toBeInTheDocument();
 
     await user.click(within(bar).getByRole('button', { name: 'Discard pass…' }));
-    const dialog = await screen.findByRole('dialog', { name: /Discard Slop removal pass/ });
+    const dialog = await screen.findByRole('dialog', { name: 'Discard pass' });
+    expect(within(dialog).getByRole('heading', { name: 'Discard Slop removal pass?' })).toBeVisible();
+    await user.click(await within(dialog).findByRole('checkbox', { name: /may be lost/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Discard pass' }));
-    expect(mock.api.discardRefactorChild).toHaveBeenCalledWith({ childId });
+    await waitFor(() => expect(mock.api.discardRefactorChild).toHaveBeenCalledWith({ childId }));
 
     // The one config entry announces the pairing the server applies.
     await user.click(within(bar).getByLabelText('More actions'));
@@ -738,6 +747,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     });
     const child = featureSnapshot({
       id: childId,
+      parentId: FEATURE_ID,
       name: 'Slop removal pass',
       status: 'ReviewPassed',
       setupComplete: true,
@@ -3703,6 +3713,7 @@ describe('FeatureCockpit review-feedback aftercare', () => {
     };
     const child = featureSnapshot({
       id: childId,
+      parentId: FEATURE_ID,
       name: 'Address feedback',
       status: 'Created',
       setupComplete: true,

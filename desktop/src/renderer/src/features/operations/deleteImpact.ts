@@ -142,7 +142,7 @@ function sessionEntries(sessions: readonly SessionSummary[]): ConsequenceEntry[]
 }
 
 /** Distinct keys for repeated server strings, so two equal items stay two rows. */
-function itemEntries(prefix: string, items: readonly string[]): ConsequenceEntry[] {
+export function itemEntries(prefix: string, items: readonly string[]): ConsequenceEntry[] {
   const seen = new Map<string, number>();
   return items.map((item) => {
     const count = (seen.get(item) ?? 0) + 1;
@@ -258,7 +258,7 @@ function singleWorktreeGroups(
   ];
 }
 
-function repositoryList(
+export function repositoryList(
   snapshot: FeatureSnapshot,
   inspection: CompletionPreflightResult | null,
 ): DeleteRepository[] {

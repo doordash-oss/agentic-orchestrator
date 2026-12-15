@@ -42,6 +42,7 @@ import {
   NotificationLandingController,
 } from './features/attention/notificationLanding';
 import { useConnectionState, useSystemAccentMirror, useTheme } from './hooks';
+import { usePassAutoStartDriver } from './features/refactor/passAutoStart';
 import { ExplainChatProvider } from './explainChat';
 import { CreationDraftsContext, CreationDraftsStore } from './features/creationDrafts';
 import {
@@ -94,6 +95,9 @@ export default function App() {
     if (attentionServerKey !== null) attentionSubmissionGate.setServer(attentionServerKey);
   }, [attentionServerKey]);
   const attentionView = useAttentionView(attentionRead.current);
+  // A launch's automatic start follows the pass through any detour and is
+  // canceled when the connection drops or the server changes.
+  usePassAutoStartDriver(attentionServerKey);
   /**
    * Attention drafts are scoped to the connected server's identity: this
    * component deliberately does NOT unmount during a connection flip, so the

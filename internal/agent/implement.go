@@ -1478,13 +1478,30 @@ func newAtomicDuration(d time.Duration) *atomicDuration {
 func (d *atomicDuration) get() time.Duration { return time.Duration(d.v.Load()) }
 
 // backgroundTaskStallGrace is how long live background tasks may stay silent
-// (no stdout, which carries all task activity) after the root outcome is
-// already present before the waiter stops the session — killing runaway
-// monitors with the process group — and commits the outcome. Var for tests.
+// (no novel stdout, which carries all task activity). With the root outcome
+// already present, the waiter then stops the session — killing runaway
+// monitors with the process group — and commits the outcome. Without an
+// outcome, the parked root gets a check-in nudge instead. Var for tests.
 var backgroundTaskStallGrace = newAtomicDuration(10 * time.Minute)
 
-// backgroundTaskDeferralCeiling bounds a single wait for background tasks.
+// backgroundTaskDeferralCeiling bounds a single parked wait for background
+// tasks even while they keep producing output. With an outcome present it is
+// the cleanup deadline; without one it only triggers a check-in nudge, so the
+// root periodically looks at long-running work.
 var backgroundTaskDeferralCeiling = newAtomicDuration(25 * time.Minute)
+
+// backgroundTaskCheckInBudget is the backstop for a parked root without an
+// outcome: the number of consecutive check-ins it may receive while no
+// background task finishes. A check-in that goes unanswered, or is answered by
+// another park, still counts; a finished task resets the count. Once spent,
+// the next due check-in becomes a protocol violation instead. Three check-ins
+// allow ~100 minutes of chatty tasks (four ceilings) or ~40 minutes of silent
+// ones (four stall graces) without a single task finishing. Var for tests.
+var backgroundTaskCheckInBudget = func() *atomic.Int64 {
+	var v atomic.Int64
+	v.Store(3)
+	return &v
+}()
 
 // A yield parks the root while background tasks run. Root assistant output
 // after that Result ends the parked turn. Keep the prior wait record for
@@ -1539,6 +1556,88 @@ func (w backgroundTaskWait) expired(now time.Time, hasOutcome bool) bool {
 		return now.Sub(w.first) >= limit
 	}
 	return now.Sub(w.latest) >= limit || now.Sub(w.first) >= 2*limit
+}
+
+// backgroundTaskCheckIns tracks the check-in nudges sent to a root that
+// parked without an outcome while its background tasks were live. It spans
+// parked waits: a nudge ends one wait (the root's reply counts as resumed) and
+// a later park starts a fresh one, but the count only resets when a task
+// finishes.
+type backgroundTaskCheckIns struct {
+	sent     int64
+	finished int
+	at       time.Time
+}
+
+// checkIn sends the parked root a check-in once its live tasks have been
+// silent for the stall grace, or once the deferral ceiling has passed even if
+// they are still producing output. Timing restarts after each check-in, so an
+// unanswered one is repeated rather than resent every poll. It reports
+// exhausted when the budget is spent (or the message cannot be delivered) and
+// the waiter should record a protocol violation.
+func (c *backgroundTaskCheckIns) checkIn(sess ports.SessionView, w backgroundTaskWait, now time.Time, silent time.Duration) (exhausted bool) {
+	if finished := finishedBackgroundTasks(sess); finished > c.finished {
+		c.finished, c.sent = finished, 0
+	}
+	ceiling, stall := backgroundTaskDeferralCeiling.get(), backgroundTaskStallGrace.get()
+	// Silence before the park or before the last check-in does not count:
+	// both are root activity the tasks' silence is measured against.
+	sinceCheckIn := now.Sub(c.at)
+	quiet := silent >= stall && now.Sub(w.latest) >= stall && sinceCheckIn >= stall
+	if !(w.expired(now, false) && sinceCheckIn >= ceiling) && !quiet {
+		return false
+	}
+	if c.sent >= backgroundTaskCheckInBudget.Load() {
+		return true
+	}
+	c.sent++
+	c.at = now
+	return sess.SendUserMessage(backgroundTaskCheckInMessage(sess, w, now, silent >= stall)) != nil
+}
+
+// finishedBackgroundTasks counts delegated tasks that reached a terminal state.
+func finishedBackgroundTasks(sess ports.SessionView) int {
+	if sess == nil {
+		return 0
+	}
+	finished := 0
+	for _, activity := range sess.TaskActivities() {
+		if !activity.IsRunning() {
+			finished++
+		}
+	}
+	return finished
+}
+
+// backgroundTaskCheckInMessage asks a parked root to look at its background
+// tasks and decide: keep waiting, stop a stuck task, or finish.
+func backgroundTaskCheckInMessage(sess ports.SessionView, w backgroundTaskWait, now time.Time, silent bool) string {
+	started := w.first
+	for _, activity := range sess.TaskActivities() {
+		if activity.IsRunning() && !activity.StartedAt.IsZero() && activity.StartedAt.Before(started) {
+			started = activity.StartedAt
+		}
+	}
+	state := "are still running"
+	if silent {
+		state = "have produced no new output for " + checkInMinutes(backgroundTaskStallGrace.get())
+	}
+	finish := "finish with the agentico-outcome tag specified in your instructions"
+	if phaseCompletionRequests(sess) != nil {
+		finish = "finish by calling `" + llm.CompletePhaseToolName + "` with an outcome allowed by your role contract"
+	}
+	return fmt.Sprintf("Check-in: your background tasks have been running for %s and %s. Check on them now. If they are making progress, end your turn to keep waiting; stop any task that is stuck; if you already have what you need, %s.",
+		checkInMinutes(now.Sub(started)), state, finish)
+}
+
+func checkInMinutes(d time.Duration) string {
+	if d < time.Minute {
+		return "under a minute"
+	}
+	if d < 2*time.Minute {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", int(d/time.Minute))
 }
 
 // phaseOutcomeReclassifyInterval paces the fallback re-classification tick:
@@ -1996,6 +2095,7 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 
 	// A provider can wake the root on task completion without a harness nudge.
 	var taskWait backgroundTaskWait
+	var checkIns backgroundTaskCheckIns
 	bgTicker := time.NewTicker(backgroundTaskPollInterval)
 	defer bgTicker.Stop()
 
@@ -2275,33 +2375,41 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 				continue
 			}
 			if liveBackgroundTasks(sess) > 0 {
-				// Task ceiling: a present root outcome plus tasks that
-				// produced no novel output for the stall grace is a runaway
-				// monitor, not pending work. The absolute ceiling covers the
-				// chatty case, where output keeps arriving but says nothing
-				// new. Stop kills the process group, taking the monitors
-				// with it; the outcome is committed as normal.
-				ceilingExpired := taskWait.expired(time.Now(), intent.Found)
-				if intent.Found && !hasPendingRootQuestion(sess) &&
-					(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
-					_ = sess.Stop()
-					if result, done := commitIntent(intent, true); done {
-						return result
+				// With a root outcome present, tasks that produced no novel
+				// output for the stall grace are a runaway monitor, not
+				// pending work, and the absolute ceiling covers the chatty
+				// case, where output keeps arriving but says nothing new.
+				// Stop kills the process group, taking the monitors with it;
+				// the outcome is committed as normal.
+				if intent.Found {
+					ceilingExpired := taskWait.expired(time.Now(), true)
+					if !hasPendingRootQuestion(sess) &&
+						(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
+						_ = sess.Stop()
+						if result, done := commitIntent(intent, true); done {
+							return result
+						}
+						continue
 					}
+					if !ceilingExpired {
+						continue
+					}
+				} else if !checkIns.checkIn(sess, taskWait, time.Now(), silence()) {
+					// Without an outcome the tasks may be real work: never
+					// stop them on a timer. Once they go quiet, or the ceiling
+					// passes, ask the root to check on them; its reply ends
+					// this wait. Only a spent check-in budget fails the turn.
 					continue
 				}
-				if ceilingExpired {
-					_ = sess.Stop()
-					return PhaseOutcomeWaitResult{
-						Status:  agentStatusProtocolViolation,
-						Handoff: handoff,
-						ProtocolViolations: []ProtocolViolation{{
-							Artifact: "agentico-outcome",
-							Reason:   "delegated tasks exceeded the deferral ceiling without a completion outcome",
-						}},
-					}
+				_ = sess.Stop()
+				return PhaseOutcomeWaitResult{
+					Status:  agentStatusProtocolViolation,
+					Handoff: handoff,
+					ProtocolViolations: []ProtocolViolation{{
+						Artifact: "agentico-outcome",
+						Reason:   "delegated tasks exceeded the deferral ceiling without a completion outcome",
+					}},
 				}
-				continue
 			}
 			quiet := silence()
 			// All tasks finished but no new result arrived: the CLI did not

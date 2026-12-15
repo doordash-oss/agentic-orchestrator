@@ -417,6 +417,7 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 
 	// A provider can wake the root on task completion without a harness nudge.
 	var taskWait backgroundTaskWait
+	var checkIns backgroundTaskCheckIns
 	silence := novelActivitySilence(sess)
 	autoResumeAttempts := 0
 	bgTicker := time.NewTicker(backgroundTaskPollInterval)
@@ -462,26 +463,32 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 				continue
 			}
 			if liveBackgroundTasks(sess) > 0 {
-				// Same stall grace and ceiling as the implementation waiter: a
-				// never-true poll loop must not hold a finished helper open.
-				ceilingExpired := taskWait.expired(time.Now(), intent.Found)
-				if intent.Found && !hasPendingRootQuestion(sess) &&
-					(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
-					// Stop kills the process group, taking the tasks with it.
-					stopped := tasksStoppedSession{SessionHandle: sess, result: sess.Cost()}
-					_ = sess.Stop()
-					result, err := finalizeBoundedHelperResult(cfg.responsePath, stopped, label, cfg.requireOutput, cfg.completionDir, cfg.contractPhase, cfg.contractRole)
-					return finish(result, err)
+				// Same rules as the implementation waiter: with an outcome, a
+				// never-true poll loop must not hold a finished helper open;
+				// without one, the parked root gets bounded check-ins instead
+				// of a timer that kills working tasks.
+				if intent.Found {
+					ceilingExpired := taskWait.expired(time.Now(), true)
+					if !hasPendingRootQuestion(sess) &&
+						(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
+						// Stop kills the process group, taking the tasks with it.
+						stopped := tasksStoppedSession{SessionHandle: sess, result: sess.Cost()}
+						_ = sess.Stop()
+						result, err := finalizeBoundedHelperResult(cfg.responsePath, stopped, label, cfg.requireOutput, cfg.completionDir, cfg.contractPhase, cfg.contractRole)
+						return finish(result, err)
+					}
+					if !ceilingExpired {
+						continue
+					}
+				} else if !checkIns.checkIn(sess, taskWait, time.Now(), silence()) {
+					continue
 				}
-				if ceilingExpired {
-					_ = sess.Stop()
-					result := boundedHelperSnapshot(cfg.responsePath, sess, BoundedHelperStatusProtocolViolation)
-					return finish(result, newProtocolViolationError(cfg.contractRole, cfg.completionDir, []ProtocolViolation{{
-						Artifact: "agentico-outcome",
-						Reason:   "delegated tasks exceeded the deferral ceiling without a completion outcome",
-					}}))
-				}
-				continue
+				_ = sess.Stop()
+				result := boundedHelperSnapshot(cfg.responsePath, sess, BoundedHelperStatusProtocolViolation)
+				return finish(result, newProtocolViolationError(cfg.contractRole, cfg.completionDir, []ProtocolViolation{{
+					Artifact: "agentico-outcome",
+					Reason:   "delegated tasks exceeded the deferral ceiling without a completion outcome",
+				}}))
 			}
 			quiet := time.Since(sess.LastStdoutAt())
 			// All tasks finished but no new result arrived: the CLI did not

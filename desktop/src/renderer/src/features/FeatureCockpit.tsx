@@ -2691,6 +2691,7 @@ export function FeatureCockpit({
    */
   const deliveryConfirmed = (outcome: DeliveredOutcome): void => {
     setDeliveryDialog(null);
+    const invoker = deliveryInvokerRef.current;
     deliveryInvokerRef.current = null;
     setAnnouncement(outcome.message);
     setEvidenceGeneration((generation) => generation + 1);
@@ -2702,7 +2703,13 @@ export function FeatureCockpit({
       const record =
         cockpitRoot?.querySelector<HTMLElement>(`#delivery-step-${stepIndex}`) ??
         cockpitRoot?.querySelector<HTMLElement>('.aftercare-workspace__headline');
-      record?.focus();
+      if (record !== null && record !== undefined) {
+        record.focus();
+        return;
+      }
+      // A held reading view keeps the reader where they were; the result
+      // waits beside it with the route to the summary.
+      if (invoker !== null && invoker.isConnected) invoker.focus();
     });
   };
   const deliveryDialogs = (
@@ -2772,6 +2779,12 @@ export function FeatureCockpit({
             Open delivery summary
           </button>
         </div>
+      ) : null}
+      {holdingPassage && deliveryOutcome !== null && deliveryOutcome.run === snapshot.activeRun ? (
+        // Visible only: the cockpit's polite line already announced it once.
+        <p className="history-notice__text history-notice__text--result">
+          {deliveryOutcome.message}
+        </p>
       ) : null}
       {liveRoute && stopAction !== undefined && liveAvailable && resolvedSurface !== 'live' ? (
         <div className="history-notice history-notice--route" role="status">

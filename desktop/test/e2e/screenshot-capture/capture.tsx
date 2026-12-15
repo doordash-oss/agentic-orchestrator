@@ -65,6 +65,7 @@ import type { AttentionItem } from '../../../src/shared/ipc';
 import { currentResult } from '../../../src/renderer/src/features/attention/attentionRead';
 import { ChangesScene, FeedbackScene, installFeedbackFixture } from './changes-feedback-scenes';
 import { installOperationsFixture, OperationsScene } from './operations-scenes';
+import { DeliveryScene, installDeliveryFixture } from './delivery-scenes';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -750,6 +751,9 @@ function CaptureApp() {
   if (scene === 'operations') {
     return <OperationsScene />;
   }
+  if (scene === 'delivery') {
+    return <DeliveryScene />;
+  }
   return <div>Unknown scene: {scene}</div>;
 }
 
@@ -765,6 +769,7 @@ const mockControls = installMockApi(getScene());
 (window as typeof window & { __agenticoMock?: typeof mockControls }).__agenticoMock = mockControls;
 if (getScene() === 'review-feedback') installFeedbackFixture();
 if (getScene() === 'operations') installOperationsFixture();
+if (getScene() === 'delivery') installDeliveryFixture();
 
 createRoot(container).render(
   <React.StrictMode>

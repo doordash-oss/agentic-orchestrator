@@ -431,7 +431,16 @@ export function reconcileResults(
     if (kind === 'new' && now.prUrl !== undefined) {
       return { repo, kind, outcome: 'opened', prUrl: now.prUrl };
     }
-    if (kind === 'update' && now.state === 'published' && now.commits === 0 && now.dirty !== true) {
+    // The server omits a zero commit count; a reported push mode shows it
+    // measured the pull-request branch, so a missing count there means none.
+    const measured = now.commits !== undefined || now.pushMode !== undefined;
+    if (
+      kind === 'update' &&
+      now.state === 'published' &&
+      measured &&
+      (now.commits ?? 0) === 0 &&
+      now.dirty !== true
+    ) {
       return {
         repo,
         kind,

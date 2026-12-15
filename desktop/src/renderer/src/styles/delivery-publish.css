@@ -174,7 +174,8 @@ limitations under the License.
 
 .delivery-publish__count {
   align-self: end;
-  color: var(--faint);
+  /* The character count is read, not decoration: muted ink clears 4.5:1. */
+  color: var(--muted);
   font: var(--type-meta-mono);
 }
 

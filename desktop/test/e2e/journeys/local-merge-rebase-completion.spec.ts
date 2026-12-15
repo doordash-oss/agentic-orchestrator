@@ -15,17 +15,20 @@ limitations under the License.
 */
 
 /**
- * Packaged local-merge-rebase completion journey: performs an actual
- * conflicted local merge in a fixture repository, reads the aftercare
- * rebase hint in the merge modal, launches the rebase pass from the
- * aftercare Rebase card, returns to a fresh completion preflight, retries
- * merge to authoritative atomic completion, cleans the completed worktrees,
- * and verifies the ordinary-feature delete confirmation removes the durable
- * record.
+ * Packaged local-merge-rebase completion journey, driven from the keyboard
+ * where practical: a repository mid-rebase is shown as a blocker in Merge's
+ * scope; once cleared, an actual local merge stops on a conflict in a later
+ * repository and "What Merge did" separates the stop, what was visited
+ * before it and what was never attempted; the sheet's rebase guidance
+ * launches the rebase pass; a fresh "Merge again" (with the re-attempt
+ * acknowledgment) reaches authoritative Done; Mark done is then gated; Clean
+ * up opens with Cancel focused, Escape removes nothing, and an acknowledged
+ * "Remove worktrees" removes them; finally the ordinary-feature delete
+ * confirmation removes the durable record.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
   closeApp,
@@ -60,8 +63,16 @@ import {
   type CompletionWorktrees,
 } from '../helpers/completionFixture';
 
-test('packaged local-merge-rebase completion: conflict, rebase, retry, done, cleanup, delete', async ({}, testInfo) => {
-  test.setTimeout(300_000);
+/** Server visiting order: the merge stops at the conflict in the second. */
+const REPOS = ['local-aux', 'local-core', 'local-tail'] as const;
+
+interface LocalMergeFixture extends CompletionWorktrees {
+  /** The marker that makes git (and the preflight) see a rebase in local-tail. */
+  rebaseMarker: string;
+}
+
+test('packaged local-merge-rebase completion: blocker, partial stop, rebase, merge again, done, cleanup, delete', async ({}, testInfo) => {
+  test.setTimeout(420_000);
   const transcript = new Transcript(
     'local-merge-rebase-completion',
     'Local merge rebase completion journey',
@@ -71,12 +82,11 @@ test('packaged local-merge-rebase completion: conflict, rebase, retry, done, cle
     presetWorkspaceRoot: true,
     rebaseProvider: true,
   });
-  createRepo(world, 'local-core', { commit: true });
-  createRepo(world, 'local-aux', { commit: true });
+  for (const repo of REPOS) createRepo(world, repo, { commit: true });
 
   const featureName = `LocalMerge ${Math.random().toString(16).slice(2, 8)}`;
   let handle: AppHandle | null = null;
-  let seeded: CompletionWorktrees | null = null;
+  let seeded: LocalMergeFixture | null = null;
 
   try {
     transcript.section('Create feature through packaged UI');
@@ -87,7 +97,7 @@ test('packaged local-merge-rebase completion: conflict, rebase, retry, done, cle
     const createdCockpit = await createFeatureViaForm(handle, {
       name: featureName,
       description: 'local merge rebase completion fixture',
-      repoPatterns: [/local-core/, /local-aux/],
+      repoPatterns: REPOS.map((repo) => new RegExp(repo)),
     });
     await expect(createdCockpit.getByText('Ready to start')).toBeVisible({ timeout: 60_000 });
     const featureId = await findFeatureId(handle, featureName);
@@ -106,76 +116,117 @@ test('packaged local-merge-rebase completion: conflict, rebase, retry, done, cle
       );
     }
 
-    transcript.section('Seed local merge fixture with conflict while server is stopped');
+    transcript.section('Seed a conflict in local-core and a rebase in progress in local-tail');
     seeded = seedLocalMergeFixture(world, featureId);
     transcript.json('seeded worktrees', seeded.worktrees);
 
-    transcript.section('Relaunch and open feature cockpit');
+    transcript.section('Relaunch and read the delivery summary');
     handle = await launchApp(world, testInfo, { traceName: 'local-merge-rebase-completion' });
+    const page = handle.page;
     await openCompletion(handle, featureName);
-    // Merge is offered only from the aftercare runway; the toolbar no longer carries delivery verbs.
-    const aftercareRunway = handle.page.getByRole('region', { name: 'Feature aftercare' });
-    await expect(aftercareRunway.getByRole('button', { name: /Merge this feature/ })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(handle.page.getByRole('button', { name: 'Merge', exact: true })).toHaveCount(0);
-
-    transcript.section('Attempt local merge and observe conflict');
-    await aftercareRunway.getByRole('button', { name: /Merge this feature/ }).click();
-    const mergeModal = handle.page.getByRole('dialog', { name: 'Merge local repositories' });
-    await expect(mergeModal.locator('.completion-workspace__merge')).toBeVisible();
-    await expect(mergeModal.getByText('local-core')).toBeVisible();
-    await expect(mergeModal.getByText('local-aux')).toBeVisible();
-    const mergeButton = mergeModal.getByRole('button', { name: 'Merge', exact: true });
-    await expect(mergeButton).toBeEnabled();
-    await mergeButton.click();
-    // A failed merge renders as one compact ErrorSurface fed by the canonical
-    // error the action result carries; the legacy failure-result markup is gone.
-    const mergeFailure = mergeModal.locator('.error-surface--compact');
-    await expect(mergeFailure).toBeVisible({ timeout: 30_000 });
-    await expect(mergeFailure.locator('.error-surface__code')).toBeVisible();
-    transcript.step('merge failed with conflict as expected — canonical failure card');
-
-    transcript.section('Read rebase hint and launch rebase pass from aftercare');
+    const summary = page.getByRole('region', { name: 'Feature aftercare' });
     await expect(
-      mergeModal.getByText(/Use Start rebase pass in the feature's aftercare workspace/),
-    ).toBeVisible({ timeout: 10_000 });
-    transcript.step('aftercare rebase hint appears as the failure card remediation hint');
-    await expect(mergeModal.getByRole('button', { name: /Hand off to rebase/i })).not.toBeVisible();
-
-    await mergeModal.getByRole('button', { name: 'Close' }).click();
-    await expect(mergeModal).not.toBeVisible({ timeout: 10_000 });
-
-    const aftercare = handle.page.getByRole('region', { name: 'Feature aftercare' });
-    await expect(aftercare).toBeVisible({ timeout: 30_000 });
-    const rebaseCard = aftercare.getByRole('button', { name: /Start rebase pass/ });
-    await expect(rebaseCard).toBeVisible({ timeout: 10_000 });
-    await rebaseCard.click();
-    transcript.step(
-      'clicked "Start rebase pass" on the aftercare Rebase card — rebase child launches',
+      summary.getByRole('heading', { level: 2, name: 'Delivery is blocked in local-tail' }),
+    ).toBeVisible({ timeout: 30_000 });
+    const verbs = summary.getByRole('group', { name: 'Delivery actions' });
+    const mergeVerb = verbs.getByRole('button', { name: 'Merge', exact: true });
+    await expect(mergeVerb).toBeEnabled({ timeout: 30_000 });
+    const publishVerb = verbs.getByRole('button', { name: 'Publish', exact: true });
+    await expect(publishVerb).toBeDisabled();
+    await expect(publishVerb).toHaveAccessibleDescription(/local-only repo/);
+    // Wide window during aftercare: no delivery verbs in the toolbar.
+    const toolbar = page.getByRole('group', { name: 'Feature actions' });
+    await expect(toolbar.getByRole('button', { name: 'Merge', exact: true })).toHaveCount(0);
+    const preflight = await page.evaluate(
+      (id) => window.agentico.preflightCompletion({ featureId: id }),
+      featureId,
     );
+    transcript.json('preflightCompletion response', preflight);
+    expect(preflight.repos.map((repo) => repo.repo)).toEqual([...REPOS]);
 
-    const rebasePass = handle.page.getByRole('region', { name: 'Rebase pass' });
+    transcript.section('Merge scope shows the blocker and holds Merge');
+    await activate(page, mergeVerb);
+    const mergeModal = page.getByRole('dialog', { name: 'Merge locally' });
+    await expect(mergeModal).toBeVisible();
+    await expect(mergeModal.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const scope = mergeModal.getByRole('region', { name: 'Repositories Merge visits' });
+    for (const repo of REPOS) {
+      await expect(scope.getByRole('listitem', { name: repo })).toBeVisible({ timeout: 15_000 });
+    }
+    await expect(scope.getByRole('listitem', { name: 'local-tail' })).toContainText(
+      'Rebase in progress',
+    );
+    await expect(scope.getByRole('listitem', { name: 'local-core' })).toContainText('Behind base');
+    await expect(
+      mergeModal.getByText('Merge is unavailable until these are resolved:'),
+    ).toBeVisible();
+    await expect(
+      mergeModal.getByText(
+        'local-tail: A rebase is in progress in this working copy. Finish or abort it before merging.',
+      ),
+    ).toBeVisible();
+    // local-core is behind its base: the sheet offers the rebase pass as guidance.
+    await expect(mergeModal.getByRole('button', { name: 'Start rebase pass' })).toBeVisible();
+    await expect(mergeModal.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(mergeModal).toHaveCount(0);
+    transcript.step('the blocker held Merge; Escape closed the sheet without merging');
+
+    transcript.section('Clear the blocker and merge: the stop is in a later repository');
+    fs.rmSync(seeded.rebaseMarker, { recursive: true, force: true });
+    await activate(page, mergeVerb);
+    await expect(mergeModal.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(
+      mergeModal.getByText('Merge is unavailable until these are resolved:'),
+    ).toHaveCount(0, { timeout: 15_000 });
+    await expect(scope.getByRole('listitem', { name: 'local-tail' })).toContainText('Will merge');
+    const mergeButton = mergeModal.getByRole('button', { name: 'Merge', exact: true });
+    // The server omits a clean worktree's `pending_dirty: false`, so Merge
+    // cannot rule out uncommitted changes and asks before committing them.
+    const commitConsent = mergeModal.getByRole('checkbox', {
+      name: 'Commit uncommitted changes before merging',
+    });
+    await expect(commitConsent).not.toBeChecked();
+    await expect(mergeButton).toBeDisabled();
+    await commitConsent.focus();
+    await page.keyboard.press('Space');
+    await expect(commitConsent).toBeChecked();
+    await activate(page, mergeButton);
+
+    const outcome = mergeModal.getByRole('region', { name: 'Merge outcome' });
+    await expect(outcome).toBeVisible({ timeout: 60_000 });
+    await expect(outcome.getByText('Merge stopped at local-core').first()).toBeVisible();
+    const did = outcome.getByRole('region', { name: 'What Merge did' });
+    await expect(did.getByRole('listitem', { name: 'local-core' })).toContainText('Failed');
+    await expect(did.getByRole('listitem', { name: 'local-tail' })).toContainText(
+      'Not attempted — Merge stopped before reaching it.',
+    );
+    await expect(did.getByRole('listitem', { name: 'local-aux' })).toContainText(
+      /Merged|Visited before the stop/,
+    );
+    await expect(mergeModal.getByRole('button', { name: 'Close' })).toBeFocused();
+    transcript.json('What Merge did', await did.innerText());
+    transcript.step('merge stopped at local-core; local-tail was never attempted');
+
+    transcript.section('Follow the rebase guidance from the stopped Merge');
+    await expect(outcome.getByText(/resolved with a rebase pass/)).toBeVisible();
+    await activate(page, outcome.getByRole('button', { name: 'Start rebase pass' }));
+    await expect(mergeModal).toHaveCount(0);
+    const rebasePass = page.getByRole('region', { name: 'Rebase pass' });
     await expect(rebasePass).toBeVisible({ timeout: 60_000 });
-    transcript.step('rebase pass workspace visible with kind-aware labeling, no modal');
+    transcript.step('the sheet’s rebase guidance launched the rebase pass workspace');
 
     // Wait for the rebase child to reach a terminal state (completed or
     // failed). The child's full Plan → Implement → Review lifecycle depends on
     // the provider stub handling multiple plan sub-phases; if the stub cannot
     // complete them the child fails, and the merge retry is skipped.
     await waitForRebaseChildTerminal(handle, featureId);
-    const rebaseTerminalSnapshot = await handle.page.evaluate(
+    const rebaseTerminalSnapshot = await page.evaluate(
       (id) => window.agentico.getFeature(id),
       featureId,
     );
     const rebaseSucceeded = rebaseTerminalSnapshot.activeChild === undefined;
     transcript.json('post-rebase feature snapshot', rebaseTerminalSnapshot);
-    transcript.step(
-      rebaseSucceeded
-        ? 'rebase child completed and returned to aftercare'
-        : 'rebase child reached terminal state (Failed)',
-    );
-
     if (!rebaseSucceeded) {
       persistAppLogs(handle, 'local-merge-rebase-completion-app-server');
       transcript.write(testInfo);
@@ -184,63 +235,132 @@ test('packaged local-merge-rebase completion: conflict, rebase, retry, done, cle
         'rebase child ended Failed — merge retry/Done/cleanup/delete flow cannot be exercised',
       ).toBe(true);
     }
+    transcript.step('rebase child completed and returned to the delivery summary');
 
-    transcript.section('Reopen merge modal and retry merge to success');
-    // Re-enter the feature after the rebase pass's persisted terminal state. This mirrors a user
-    // returning from the pass workspace and ensures the retry is driven by a fresh snapshot.
-    await handle.page.getByRole('option', { name: 'Supervisor', exact: true }).click();
+    transcript.section('A fresh full Merge again reaches Done');
+    // Re-enter the feature after the pass's persisted terminal state so the
+    // retry stands on a fresh snapshot.
+    await page.getByRole('option', { name: 'Supervisor', exact: true }).click();
     await openCompletion(handle, featureName);
-    await aftercareRunway.getByRole('button', { name: /Merge this feature/ }).click();
-    const retryMerge = mergeModal.getByRole('button', { name: 'Merge', exact: true });
-    await expect(retryMerge).toBeEnabled({ timeout: 15_000 });
-    await retryMerge.click();
-    await expect(mergeModal.locator('.completion-workspace__result--success')).toBeVisible({
-      timeout: 30_000,
-    });
-    transcript.step('retry merge succeeded after rebase resolution');
-    await mergeModal.getByRole('button', { name: 'Close' }).click();
-    await expect(mergeModal).toHaveCount(0);
-
-    transcript.section('Observe atomic completion after local merge');
-    await waitForFeatureStatus(handle.page, featureId, 'Done');
+    const earlierStop = summary.getByRole('button', { name: /Merge didn’t go through/ });
+    await expect(earlierStop).toBeVisible({ timeout: 30_000 });
+    await activate(page, mergeVerb);
+    await expect(mergeModal.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const mergeAgain = mergeModal.getByRole('button', { name: 'Merge again', exact: true });
+    await expect(mergeAgain).toBeDisabled({ timeout: 15_000 });
     await expect(
-      handle.page.getByRole('button', { name: 'Mark done', exact: true }),
-    ).toBeDisabled();
-    transcript.step('successful local merge atomically reached authoritative Done');
+      mergeModal.getByText('Merge is unavailable until these are resolved:'),
+    ).toHaveCount(0);
+    const revisit = mergeModal.getByRole('checkbox', {
+      name: 'Merge visits every repository again, including ones that may already be merged',
+    });
+    await expect(revisit).not.toBeChecked();
+    await revisit.focus();
+    await page.keyboard.press('Space');
+    await expect(revisit).toBeChecked();
+    await expect(mergeAgain).toBeDisabled();
+    await commitConsent.focus();
+    await page.keyboard.press('Space');
+    await expect(commitConsent).toBeChecked();
+    await activate(page, mergeAgain);
+    await expect(mergeModal).toHaveCount(0, { timeout: 60_000 });
+    await expectAnnounced(page, 'Merged. The feature is Done.');
+    await waitForFeatureStatus(page, featureId, 'Done');
+    const mergeRecord = summary.locator('#delivery-step-1');
+    await expect(mergeRecord).toBeFocused({ timeout: 15_000 });
+    await expect(mergeRecord.getByRole('heading', { name: 'Merged — record' })).toBeVisible();
+    for (const repo of REPOS) {
+      await expect(mergeRecord.getByRole('listitem').filter({ hasText: repo })).toContainText(
+        'Merged into its base branch.',
+      );
+    }
+    transcript.step('Merge again visited every repository and the feature is Done');
 
-    transcript.section('Clean completed worktrees');
-    await handle.page.getByRole('button', { name: 'Clean up', exact: true }).click();
-    const cleanupDialog = handle.page.getByRole('dialog', { name: 'Clean worktrees?' });
-    await expect(cleanupDialog.getByText(/Branches/i)).toBeVisible();
-    await expect(cleanupDialog.getByText(/Feature\/run history/i)).toBeVisible();
-    await expect(cleanupDialog.getByText(/Artifacts/i)).toBeVisible();
-    await cleanupDialog.getByRole('button', { name: 'Clean worktrees' }).click();
-    // CleanupConfirm closes on success rather than leaving an inline success result.
-    await expect(cleanupDialog).toBeHidden({ timeout: 30_000 });
+    transcript.section('The earlier stop stays inspectable; Mark done is gated after Done');
+    await activate(page, earlierStop);
+    const stopRecord = summary.locator('#delivery-step-0');
+    await expect(stopRecord).toBeVisible();
+    await expect(
+      stopRecord.getByText('Merge stopped at local-core. The feature is not Done.'),
+    ).toBeVisible();
+    await expect(stopRecord.getByRole('listitem').filter({ hasText: 'local-tail' })).toContainText(
+      'Not attempted.',
+    );
+    await expect(
+      summary.getByRole('heading', { level: 2, name: 'This feature is closed out' }),
+    ).toBeVisible({ timeout: 30_000 });
+    const markDone = verbs.getByRole('button', { name: 'Mark done', exact: true });
+    await expect(markDone).toBeDisabled();
+    await expect(markDone).toHaveAccessibleDescription(/.+/);
+    await expect(verbs.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
+    transcript.step('Mark done and Merge are held after Done, each with its visible reason');
+
+    transcript.section('Clean up: Cancel first, Escape removes nothing');
+    const cleanUp = verbs.getByRole('button', { name: 'Clean up', exact: true });
+    await activate(page, cleanUp);
+    const cleanupDialog = page.getByRole('dialog', { name: 'Clean up worktrees' });
+    await expect(cleanupDialog).toBeVisible();
+    await expect(cleanupDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const removed = cleanupDialog.getByRole('region', { name: 'Working copies removed' });
+    for (const repo of REPOS) {
+      await expect(removed.getByRole('listitem', { name: repo })).toBeVisible({ timeout: 15_000 });
+    }
+    const kept = cleanupDialog.getByRole('region', { name: 'Kept' });
+    for (const item of [
+      'Branches',
+      'Feature and run history',
+      'Artifacts',
+      'Pull request metadata',
+    ]) {
+      await expect(kept.getByText(item, { exact: true })).toBeVisible();
+    }
+    const removeButton = cleanupDialog.getByRole('button', { name: 'Remove worktrees' });
+    await expect(removeButton).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(cleanupDialog).toHaveCount(0);
+    await expect(cleanUp).toBeFocused();
+    expect(Object.values(seeded.worktrees).every((wt) => fs.existsSync(wt))).toBe(true);
+    transcript.step('Escape cancelled Clean up and every worktree is still on disk');
+
+    transcript.section('Clean up removes the worktrees after the acknowledgment');
+    await activate(page, cleanUp);
+    await expect(cleanupDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const lossAck = cleanupDialog.getByRole('checkbox', {
+      name: 'I understand uncommitted work may be lost',
+    });
+    await expect(lossAck).not.toBeChecked({ timeout: 15_000 });
+    await lossAck.focus();
+    await page.keyboard.press('Space');
+    await expect(lossAck).toBeChecked();
+    await activate(page, removeButton);
+    await expect(cleanupDialog).toHaveCount(0, { timeout: 30_000 });
+    await expectAnnounced(page, 'Removed this feature’s worktrees.');
     await waitFor(
       () => Object.values(seeded!.worktrees).every((wt) => !fs.existsSync(wt)),
       'completion worktrees to be removed',
       30_000,
     );
+    await expect(summary.getByRole('heading', { name: 'Cleaned up — record' })).toBeVisible();
     transcript.step('cleanup removed every feature worktree while keeping feature state live');
 
     transcript.section('Delete feature through the cockpit overflow');
-    // Deletion moved out of completion into the cockpit overflow menu; the confirm
-    // dialog is named after the feature and gates only on the explicit confirm button.
-    await handle.page.getByLabel('More actions').click();
-    await handle.page.getByRole('menuitem', { name: 'Delete feature' }).click();
-    const deleteDialog = handle.page.getByRole('dialog', { name: /Delete .+\?/ });
+    // Deletion lives in the cockpit overflow menu; the confirm dialog is named
+    // after the feature and gates only on the explicit confirm button.
+    await page.getByLabel('More actions').click();
+    await page.getByRole('menuitem', { name: 'Delete feature' }).click();
+    const deleteDialog = page.getByRole('dialog', { name: /Delete .+\?/ });
     await expect(deleteDialog).toBeVisible({ timeout: 15_000 });
     const deleteButton = deleteDialog.getByRole('button', { name: 'Delete feature' });
     await expect(deleteButton).toBeEnabled();
     await deleteButton.click();
     await waitForFeatureMissing(handle, featureId);
     // Deleting the open feature lands back home on the Supervisor page.
-    await expect(
-      handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
-    ).toHaveAttribute('aria-selected', 'true');
-    await expect(handle.page.locator('.toolbar__title-name')).toHaveText('Supervisor');
-    await expect(handle.page.getByRole('option', { name: featureName })).toHaveCount(0);
+    await expect(page.getByRole('option', { name: 'Supervisor', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.locator('.toolbar__title-name')).toHaveText('Supervisor');
+    await expect(page.getByRole('option', { name: featureName })).toHaveCount(0);
     transcript.step(
       'delete confirmed through the overflow menu and removed server-side feature state',
     );
@@ -253,6 +373,26 @@ test('packaged local-merge-rebase completion: conflict, rebase, retry, done, cle
     destroyWorld(world);
   }
 });
+
+/**
+ * Activates a control from the keyboard: waits until it can act (a fresh
+ * re-read briefly holds a sheet's primary button), focuses it and presses Enter.
+ */
+async function activate(page: Page, control: Locator): Promise<void> {
+  await expect(async () => {
+    await expect(control).toBeEnabled({ timeout: 1_000 });
+    await control.focus();
+    await expect(control).toBeFocused({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+  await page.keyboard.press('Enter');
+}
+
+/** The cockpit's one polite line carries a confirmed delivery's result. */
+async function expectAnnounced(page: Page, message: string): Promise<void> {
+  const line = page.getByRole('status').filter({ hasText: message });
+  await expect(line).toHaveCount(1, { timeout: 15_000 });
+  await expect(line).toHaveAttribute('aria-live', 'polite');
+}
 
 async function openCompletion(handle: AppHandle, featureName: string): Promise<Locator> {
   await expect(handle.page.getByRole('option', { name: featureName })).toBeVisible({
@@ -290,12 +430,12 @@ async function waitForRebaseChildTerminal(handle: AppHandle, featureId: string):
   );
 }
 
-function seedLocalMergeFixture(world: JourneyWorld, featureId: string): CompletionWorktrees {
+function seedLocalMergeFixture(world: JourneyWorld, featureId: string): LocalMergeFixture {
   const featurePath = featureYamlPath(world, featureId);
   let featureYaml = fs.readFileSync(featurePath, 'utf8');
   const repos = parseFeatureRepos(featureYaml);
   const sources = parseFeatureRepoSources(featureYaml);
-  for (const repoName of ['local-core', 'local-aux']) {
+  for (const repoName of REPOS) {
     if (repos[repoName] === undefined) {
       throw new Error(`feature.yaml missing repo ${repoName}`);
     }
@@ -309,10 +449,10 @@ function seedLocalMergeFixture(world: JourneyWorld, featureId: string): Completi
     '  manual_publish: true',
     '  draft_publish: false',
   ]);
-  featureYaml = setRepoPublishable(featureYaml, 'local-core', false);
-  featureYaml = setRepoPublishable(featureYaml, 'local-aux', false);
-  featureYaml = setRepoBaseBranch(featureYaml, 'local-core', 'main');
-  featureYaml = setRepoBaseBranch(featureYaml, 'local-aux', 'main');
+  for (const repoName of REPOS) {
+    featureYaml = setRepoPublishable(featureYaml, repoName, false);
+    featureYaml = setRepoBaseBranch(featureYaml, repoName, 'main');
+  }
   fs.writeFileSync(featurePath, featureYaml);
 
   const runPath = activeRunYamlPath(world, featureId);
@@ -320,31 +460,33 @@ function seedLocalMergeFixture(world: JourneyWorld, featureId: string): Completi
   runYaml = clearRunFailures(runYaml);
   runYaml = replaceTopLevelBlock(runYaml, 'repo_states', [
     'repo_states:',
-    '  local-core:',
-    '    touched: true',
-    '  local-aux:',
-    '    touched: true',
+    ...REPOS.flatMap((repoName) => [`  ${repoName}:`, '    touched: true']),
   ]);
   fs.writeFileSync(runPath, runYaml);
 
-  const coreWorktree = repos['local-core']!;
-  const auxWorktree = repos['local-aux']!;
+  for (const repoName of REPOS) {
+    const worktree = repos[repoName]!;
+    writeWorktreeChange(worktree, 'README.md', `# ${repoName}\nfeature change\n`);
+    git(worktree, 'add', '.');
+    git(worktree, 'commit', '-m', `Feature change on ${repoName}`);
+  }
+
+  // main moves under local-core's feature change: the merge conflicts there.
   const coreRepo = sources['local-core']!;
-
-  writeWorktreeChange(coreWorktree, 'README.md', '# local-core\nmerged change from feature\n');
-  writeWorktreeChange(auxWorktree, 'README.md', '# local-aux\nauxiliary change\n');
-
-  git(coreWorktree, 'add', '.');
-  git(coreWorktree, 'commit', '-m', 'Feature change on local-core');
-
-  git(auxWorktree, 'add', '.');
-  git(auxWorktree, 'commit', '-m', 'Feature change on local-aux');
-
   git(coreRepo, 'checkout', 'main');
   fs.writeFileSync(path.join(coreRepo, 'README.md'), '# local-core\nconflicting change on main\n');
   git(coreRepo, 'add', '.');
   git(coreRepo, 'commit', '-m', 'Conflicting change on main');
   git(coreRepo, 'checkout', '-');
 
-  return { worktrees: repos, sources };
+  // A rebase-merge directory in local-tail's git dir is how git (and the
+  // completion preflight) recognise a rebase in progress.
+  const tailGitDir = path.resolve(
+    repos['local-tail']!,
+    git(repos['local-tail']!, 'rev-parse', '--git-dir').trim(),
+  );
+  const rebaseMarker = path.join(tailGitDir, 'rebase-merge');
+  fs.mkdirSync(rebaseMarker, { recursive: true });
+
+  return { worktrees: repos, sources, rebaseMarker };
 }

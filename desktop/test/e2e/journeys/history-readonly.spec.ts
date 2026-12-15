@@ -186,11 +186,11 @@ test('history: paginated sealed runs, restored archive selection, immutable insp
 
     transcript.section('Return to current run');
     await handle.page.getByRole('button', { name: /Return to current/ }).click();
-    await expect(cockpit.getByRole('heading', { name: 'The work is ready to go out' })).toBeVisible(
-      {
-        timeout: 10_000,
-      },
-    );
+    await expect(
+      cockpit.getByRole('heading', { name: 'Nothing is waiting to be delivered' }),
+    ).toBeVisible({
+      timeout: 10_000,
+    });
 
     transcript.section('Capture constrained-layout archive screenshots at 760x900');
     await runSwitcher.click();
@@ -222,7 +222,7 @@ test('history: paginated sealed runs, restored archive selection, immutable insp
     await handle.page.getByRole('option', { name: 'History Journey' }).click();
     const relaunchedCockpit = handle.page.getByLabel('Feature History Journey');
     await expect(
-      relaunchedCockpit.getByRole('heading', { name: 'The work is ready to go out' }),
+      relaunchedCockpit.getByRole('heading', { name: 'Nothing is waiting to be delivered' }),
     ).toBeVisible({ timeout: 15_000 });
     await expect(handle.page.getByRole('region', { name: 'Sealed run' })).toHaveCount(0);
 

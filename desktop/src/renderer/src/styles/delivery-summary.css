@@ -221,14 +221,14 @@ limitations under the License.
   min-width: 0;
 }
 
-/* Long branch names scroll inside the slip, never the window. */
+/* Long branch names wrap inside the slip, never the window: a clipped
+ * route would hide the destination and the pending work behind a scroller. */
 .delivery-slip__route {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2);
+  gap: 0 var(--space-2);
   min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
   font: var(--type-meta-mono);
 }
 
@@ -239,8 +239,10 @@ limitations under the License.
 
 .delivery-slip__path,
 .delivery-slip__work {
+  min-width: 0;
   color: var(--muted);
   font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
 }
 
 .delivery-slip__issue,

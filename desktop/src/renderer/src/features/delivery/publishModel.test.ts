@@ -266,6 +266,27 @@ describe('result reconciliation', () => {
     ]);
   });
 
+  it('confirms an update the server measured with its zero commit count omitted', () => {
+    // The server's JSON omits `pending_commits: 0`; the push mode it reports
+    // only after measuring the pull-request branch is the evidence.
+    const withoutCount = (overrides: Partial<CompletionPreflightRepo>) => {
+      const { pendingCommits: _omitted, ...rest } = preflightRepo('web', {
+        status: 'already_published',
+        prUrl: 'https://x/pull/41',
+        ...overrides,
+      });
+      return rest;
+    };
+    const measured = repos([withoutCount({ pushMode: 'fast_forward' })]);
+    expect(reconcileResults([{ repo: 'web', kind: 'update' }], measured)[0]!.outcome).toBe(
+      'updated',
+    );
+    const unmeasured = repos([withoutCount({})]);
+    expect(reconcileResults([{ repo: 'web', kind: 'update' }], unmeasured)[0]!.outcome).toBe(
+      'not-confirmed',
+    );
+  });
+
   it('never claims success without evidence or after a failed read', () => {
     const unchanged = repos([
       preflightRepo('web', {

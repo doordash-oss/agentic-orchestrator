@@ -60,15 +60,35 @@ limitations under the License.
   position: absolute;
   z-index: 30;
   top: calc(100% + var(--space-1));
-  right: 0;
+  /* The trigger sits at the start of the status row, so the list opens
+   * along the inline start and never runs off the window's leading edge. */
+  left: 0;
   display: flex;
   flex-direction: column;
   width: min(280px, calc(100vw - 2 * var(--space-4)));
   padding: var(--space-1);
-  border: 1px solid var(--hairline);
+  /* The menu floats over the summary: its edge is essential, so it takes the
+   * control boundary (3:1), not a hairline. */
+  border: 1px solid var(--boundary);
   border-radius: var(--bench-radius-card);
   background: var(--raised);
   box-shadow: var(--shadow);
+}
+
+/* Where anchor positioning exists, the list hangs from the trigger and flips
+ * to end-align when opening along the inline start would leave the window. */
+@supports (anchor-name: --delivery-menu) {
+  .delivery-menu__summary {
+    anchor-name: --delivery-menu;
+  }
+
+  .delivery-menu__list {
+    position: fixed;
+    position-anchor: --delivery-menu;
+    top: calc(anchor(bottom) + var(--space-1));
+    left: anchor(left);
+    position-try-fallbacks: flip-inline;
+  }
 }
 
 .delivery-menu__attention {

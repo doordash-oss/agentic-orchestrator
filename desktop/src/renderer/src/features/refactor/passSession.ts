@@ -52,7 +52,11 @@ function key(serverKey: string, id: string): string {
 }
 
 /** The owner to show for this parent and pass; the pass when nothing valid is remembered. */
-export function recallPassView(serverKey: string, parentId: string, childId: string): PassViewOwner {
+export function recallPassView(
+  serverKey: string,
+  parentId: string,
+  childId: string,
+): PassViewOwner {
   const memory = views.get(key(serverKey, parentId));
   return memory !== undefined && memory.childId === childId ? memory.owner : 'pass';
 }
@@ -66,7 +70,11 @@ export function rememberPassView(
   views.set(key(serverKey, parentId), { owner, childId });
 }
 
-export function rememberPassReceipt(serverKey: string, childId: string, receipt: PassReceipt): void {
+export function rememberPassReceipt(
+  serverKey: string,
+  childId: string,
+  receipt: PassReceipt,
+): void {
   receipts.set(key(serverKey, childId), receipt);
 }
 
@@ -74,7 +82,11 @@ export function passReceipt(serverKey: string, childId: string): PassReceipt | u
   return receipts.get(key(serverKey, childId));
 }
 
-export function rememberPassClosure(serverKey: string, parentId: string, closure: PassClosure): void {
+export function rememberPassClosure(
+  serverKey: string,
+  parentId: string,
+  closure: PassClosure,
+): void {
   closures.set(key(serverKey, parentId), closure);
 }
 

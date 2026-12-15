@@ -63,12 +63,7 @@ import { InspectorContent } from '../CockpitInspector';
 import { InspectorDrawer } from '../InspectorDrawer';
 import { classifyHold, railSegments, railTrio } from '../phaseRail';
 import { PhaseRail } from '../PhaseRailRow';
-import {
-  catalogErrorAction,
-  displayStatusLabel,
-  featureBranch,
-  showsRun,
-} from '../featureView';
+import { catalogErrorAction, displayStatusLabel, featureBranch, showsRun } from '../featureView';
 import {
   armAutoStart as armPassAutoStart,
   cancelAutoStart,

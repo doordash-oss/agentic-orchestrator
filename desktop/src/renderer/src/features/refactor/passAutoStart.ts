@@ -35,12 +35,7 @@ import { parseIpcError } from '../../wizard/ipcError';
 export type AutoStartStatus = 'armed' | 'starting' | 'sent' | 'failed' | 'canceled';
 
 export type AutoStartCancelReason =
-  | 'user'
-  | 'connection'
-  | 'setup-failed'
-  | 'closed'
-  | 'replaced'
-  | 'manual-start';
+  'user' | 'connection' | 'setup-failed' | 'closed' | 'replaced' | 'manual-start';
 
 export interface AutoStartIntent {
   serverKey: string;

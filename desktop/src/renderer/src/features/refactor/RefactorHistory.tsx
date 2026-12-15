@@ -170,7 +170,9 @@ export function RefactorHistory({
                 </button>
               </details>
             ) : entry.hasDiffSummary === true ? (
-              <p className="refactor-history__note">A preserved diff exists but isn’t loaded here.</p>
+              <p className="refactor-history__note">
+                A preserved diff exists but isn’t loaded here.
+              </p>
             ) : (
               <p className="refactor-history__note">No preserved diff was kept for this pass.</p>
             )}

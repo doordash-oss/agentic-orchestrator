@@ -93,7 +93,11 @@ function install() {
   mock.api.listSessions.mockResolvedValue([]);
   mock.api.preflightCompletion.mockRejectedValue(new Error('not inspectable'));
   mock.api.recordOperationCheck.mockImplementation((request: OperationCheckRecordRequest) =>
-    Promise.resolve({ ...request, recordedAt: '2026-12-15T10:00:00Z', status: 'pending' } as OperationCheck),
+    Promise.resolve({
+      ...request,
+      recordedAt: '2026-12-15T10:00:00Z',
+      status: 'pending',
+    } as OperationCheck),
   );
   mock.api.clearOperationCheck.mockResolvedValue(undefined);
   window.agentico.updateOperationCheck = vi.fn(() => Promise.resolve(null));
@@ -138,9 +142,9 @@ describe('DiscardPassSheet', () => {
     );
     await screen.findByText('alpha · pass worktree');
     expect(dialog).toHaveTextContent('2 waiting requests close unanswered.');
-    expect(within(dialog).getByRole('region', { name: /Local changes by repository/ })).toHaveTextContent(
-      /may be lost/,
-    );
+    expect(
+      within(dialog).getByRole('region', { name: /Local changes by repository/ }),
+    ).toHaveTextContent(/may be lost/);
     expect(within(dialog).getByRole('region', { name: 'Kept (2)' })).toHaveTextContent(
       'Discarded history entry',
     );

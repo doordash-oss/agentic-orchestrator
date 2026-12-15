@@ -261,9 +261,9 @@ export function DiscardPassSheet({
       }
     >
       <p className="discard-pass__lead">
-        <strong>This permanently removes the pass’s work and cannot be undone.</strong>{' '}
-        {parentName} keeps its delivered work, its records and its pass history. Stopping a run
-        keeps work; deleting {parentName} would remove everything — this does neither.
+        <strong>This permanently removes the pass’s work and cannot be undone.</strong> {parentName}{' '}
+        keeps its delivered work, its records and its pass history. Stopping a run keeps work;
+        deleting {parentName} would remove everything — this does neither.
       </p>
       {phase.kind === 'reading' ? <p role="status">Reading what the discard removes…</p> : null}
       {phase.kind === 'read-failed' ? (

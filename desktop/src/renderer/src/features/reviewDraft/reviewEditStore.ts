@@ -333,6 +333,39 @@ export class ReviewEditStore {
       .map((entry) => this.view(entry));
   }
 
+  /**
+   * Unsent edits a consequential operation on these features (or children
+   * shown on their pages) would strand, oldest first.
+   */
+  editsAtRisk(serverKey: string, featureIds: readonly string[]): ReviewEdit[] {
+    const ids = new Set(featureIds);
+    return [...this.edits.values()]
+      .filter(
+        (entry) =>
+          entry.key.runtimeId === serverKey &&
+          entry.orphan === null &&
+          (ids.has(entry.key.featureId) || ids.has(entry.destinationFeatureId)),
+      )
+      .sort((left, right) => left.order - right.order)
+      .map((entry) => this.view(entry));
+  }
+
+  /**
+   * Writes every pending debounced edit for these features now and waits for
+   * their queues; returns the write problems still unresolved afterwards.
+   */
+  async secureEdits(
+    serverKey: string,
+    featureIds: readonly string[],
+  ): Promise<ReviewEditProblem[]> {
+    const edits = this.editsAtRisk(serverKey, featureIds);
+    await Promise.all(edits.map((edit) => this.flush(edit.key)));
+    const ids = new Set(edits.map((edit) => edit.id));
+    return [...this.problemsById.values()].filter(
+      (problem) => problem.kind === 'write' && ids.has(problem.id),
+    );
+  }
+
   get(id: string): ReviewEdit | null {
     const entry = this.edits.get(id);
     return entry === undefined ? null : this.view(entry);

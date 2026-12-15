@@ -620,8 +620,8 @@ func TestFormatCommitViolationNudge_CarriesReasonsAndRoleCorrectVerbs(t *testing
 	}
 
 	allowed := formatCommitViolationNudge(violations, true)
-	if !strings.Contains(allowed, `"status":"retry"`) || !strings.Contains(allowed, `"status":"success"`) {
-		t.Errorf("nudge for an iterating role should offer both outcomes, got: %s", allowed)
+	if strings.Contains(allowed, `"status":"retry"`) || strings.Contains(allowed, "not a valid outcome for your role") {
+		t.Errorf("implementer correction should neither offer nor forbid a harness handoff: %s", allowed)
 	}
 
 	// Shared fragment keeps the nudge detectors firing (see the finish-or-
@@ -643,6 +643,11 @@ func TestFormatFinishOrViolateNudge_MentionsMissingArtifacts(t *testing.T) {
 	}
 
 	empty := formatFinishOrViolateNudge(nil)
+	for _, prompt := range []string{msg, empty, autoResumeMessage} {
+		if strings.Contains(prompt, `"status":"retry"`) {
+			t.Fatalf("routine continuation offered a fresh session: %s", prompt)
+		}
+	}
 	if !strings.Contains(empty, "agentico-outcome") {
 		t.Errorf("empty nudge should reference the semantic outcome, got: %s", empty)
 	}

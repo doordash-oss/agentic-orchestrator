@@ -1441,7 +1441,7 @@ const maxAutoResumeAttempts = 3
 // autoResumeMessage is the user-facing continuation sent to the session
 // when the CLI truncated an invocation mid-work. It reminds the agent of
 // the completion protocol so a genuinely-finished agent can exit cleanly.
-const autoResumeMessage = `Continue where you left off. If the task is complete, validate any required artifacts and finish with exactly one <agentico-outcome>{"status":"success"}</agentico-outcome> or <agentico-outcome>{"status":"retry"}</agentico-outcome> tag.`
+const autoResumeMessage = `Continue where you left off. If the task is complete, validate any required artifacts and finish with the agentico-outcome tag specified in your instructions.`
 
 func autoResumeMessageForSession(sess ports.SessionView) string {
 	if phaseCompletionRequests(sess) != nil {
@@ -1705,9 +1705,9 @@ const finishOrViolateNudgeFragment = "do not re-investigate"
 // session ended its turn without a committable root outcome.
 func formatFinishOrViolateNudge(missing []string) string {
 	if len(missing) == 0 {
-		return `You ended your turn without a valid completion outcome. Finish any required artifacts, run the artifact preflight if your instructions include one, then emit exactly one <agentico-outcome>{"status":"success"}</agentico-outcome> or <agentico-outcome>{"status":"retry"}</agentico-outcome> tag. Do not start new work, ` + finishOrViolateNudgeFragment + ", and use AskUserQuestion only if the task is genuinely blocked on the user."
+		return `You ended your turn without a valid completion outcome. Finish any required artifacts, run the artifact preflight if your instructions include one, then emit the agentico-outcome tag specified in your instructions. Do not start new work, ` + finishOrViolateNudgeFragment + ", and use AskUserQuestion only if the task is genuinely blocked on the user."
 	}
-	return fmt.Sprintf(`You ended your turn without a committable completion outcome. Still invalid or missing: %s. Fix only those artifacts, rerun the artifact preflight if your instructions include one, then emit exactly one <agentico-outcome>{"status":"success"}</agentico-outcome> or <agentico-outcome>{"status":"retry"}</agentico-outcome> tag. Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
+	return fmt.Sprintf(`You ended your turn without a committable completion outcome. Still invalid or missing: %s. Fix only those artifacts, rerun the artifact preflight if your instructions include one, then emit the agentico-outcome tag specified in your instructions. Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
 		strings.Join(missing, ", "), finishOrViolateNudgeFragment)
 }
 
@@ -1734,11 +1734,8 @@ func sendCompletionNudge(sess ports.SessionView, nudges *int, message string) bo
 	return true
 }
 
-// formatCommitViolationNudge builds the correction sent when a parsed root
-// outcome was rejected at commit time. Unlike the missing-outcome nudge it
-// carries the rejection reasons verbatim and offers only the outcome verbs the
-// role may actually use — re-offering "retry" to a role that cannot ask for
-// another pass would invite the same violation again.
+// A correction preserves the rejection reasons and the current completion
+// instructions, including any explicit context handoff.
 func formatCommitViolationNudge(violations []ProtocolViolation, retryAllowed bool) string {
 	var reasons strings.Builder
 	for _, violation := range violations {
@@ -1748,16 +1745,16 @@ func formatCommitViolationNudge(violations []ProtocolViolation, retryAllowed boo
 		}
 		fmt.Fprintf(&reasons, "- %s: %s\n", artifact, violation.Reason)
 	}
-	verbs := `<agentico-outcome>{"status":"success"}</agentico-outcome> or <agentico-outcome>{"status":"retry"}</agentico-outcome>`
+	outcome := "the agentico-outcome tag specified in your instructions"
 	roleNote := ""
 	if !retryAllowed {
-		verbs = `<agentico-outcome>{"status":"success"}</agentico-outcome>`
+		outcome = `one <agentico-outcome>{"status":"success"}</agentico-outcome> tag`
 		roleNote = ` "retry" is not a valid outcome for your role: record requested changes or findings in your role's artifacts (for reviewers, the feedback verdict), then emit success to complete your assignment.`
 	}
 	return fmt.Sprintf(`Your completion outcome was rejected:
 %s
-Fix only what is listed, rerun the artifact preflight if your instructions include one, then emit exactly one %s tag.%s Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
-		strings.TrimRight(reasons.String(), "\n"), verbs, roleNote, finishOrViolateNudgeFragment)
+Fix only what is listed, rerun the artifact preflight if your instructions include one, then emit %s.%s Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
+		strings.TrimRight(reasons.String(), "\n"), outcome, roleNote, finishOrViolateNudgeFragment)
 }
 
 const (
@@ -1819,7 +1816,7 @@ type PhaseOutcomeWaitOptions struct {
 	// protocol error for a completed autonomous turn.
 	CommitOutcome func(llm.CompletionIntent) ([]ProtocolViolation, error)
 	// RetryOutcomeAllowed mirrors the role's AllowsRetry so a
-	// commit-rejection nudge offers only the outcome verbs the role may use.
+	// commit-rejection nudge preserves explicit handoff instructions.
 	RetryOutcomeAllowed bool
 	// EnableContextHandoff arms the context-utilization wind-down nudge.
 	// The handoff message references the implement progress notes, so

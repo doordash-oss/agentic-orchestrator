@@ -54,6 +54,11 @@ function samePhase(left: string | undefined, right: string): boolean {
   return left !== undefined && left.toLowerCase() === right.toLowerCase();
 }
 
+/** A whole-Implement (or non-Implement) rewind has no roadmap scope; 0 means the same. */
+function roadmapScope(value: number | undefined): number | undefined {
+  return value === undefined || value <= 0 ? undefined : value;
+}
+
 /** Pure decision from already-read evidence; exported for tests. */
 export function determineRewind(
   request: RewindRequestFacts,
@@ -73,7 +78,7 @@ export function determineRewind(
   const sameScope =
     source.sealReason === 'rewind' &&
     samePhase(source.rewindTarget, request.targetPhase) &&
-    (source.rewindRoadmapPhase ?? undefined) === (request.roadmapPhase ?? undefined);
+    roadmapScope(source.rewindRoadmapPhase) === roadmapScope(request.roadmapPhase);
   if (!sameScope) {
     return {
       kind: 'superseded',

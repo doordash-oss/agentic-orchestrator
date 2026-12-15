@@ -34,6 +34,7 @@ import '../../../src/renderer/src/styles/review-document.css';
 import '../../../src/renderer/src/styles/changes.css';
 import '../../../src/renderer/src/styles/review-feedback.css';
 import '../../../src/renderer/src/styles/operations.css';
+import '../../../src/renderer/src/styles/delivery.css';
 
 import {
   installMockApi,

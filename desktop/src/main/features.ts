@@ -851,14 +851,20 @@ export class FeatureService {
       // generation: a reply that crosses a switch or reconnect is reported as
       // an unknown outcome, never attributed to the server now attached.
       const call = DELIVERY_ACTIONS.has(input.action) ? this.fencedCall : this.api;
-      const body = await call.call(this, `/api/v1/features/${input.featureId}/actions/${input.action}`, {
-        method: 'POST',
-        body: 'body' in input ? input.body : {},
-        ...(LONG_MUTATION_ACTIONS.has(input.action) ? { timeoutMs: LONG_MUTATION_TIMEOUT_MS } : {}),
-        ...(COORDINATED_MUTATION_ACTIONS.has(input.action)
-          ? { timeoutMs: COORDINATED_MUTATION_TIMEOUT_MS }
-          : {}),
-      });
+      const body = await call.call(
+        this,
+        `/api/v1/features/${input.featureId}/actions/${input.action}`,
+        {
+          method: 'POST',
+          body: 'body' in input ? input.body : {},
+          ...(LONG_MUTATION_ACTIONS.has(input.action)
+            ? { timeoutMs: LONG_MUTATION_TIMEOUT_MS }
+            : {}),
+          ...(COORDINATED_MUTATION_ACTIONS.has(input.action)
+            ? { timeoutMs: COORDINATED_MUTATION_TIMEOUT_MS }
+            : {}),
+        },
+      );
       const response = validateWithSchema(body, ServerFeatureOperationalActionResponseSchema);
       return {
         featureId: validateWithSchema(response.feature_id, FeatureIdSchema),

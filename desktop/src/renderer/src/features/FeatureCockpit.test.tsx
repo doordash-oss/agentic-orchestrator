@@ -166,7 +166,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(rewind).not.toBeVisible();
   });
 
-  it('opens the publish modal from the aftercare runway delivery row', async () => {
+  it('opens the Publish review from the delivery summary', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
         status: 'CodeReady',
@@ -182,7 +182,8 @@ describe('FeatureCockpit snapshot rendering', () => {
     renderCockpit(mock);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole('button', { name: /Publish this feature/ }));
+    const delivery = await screen.findByRole('group', { name: 'Delivery actions' });
+    await user.click(await within(delivery).findByRole('button', { name: 'Publish' }));
 
     expect(
       await screen.findByRole('dialog', { name: 'Publish reviewed changes' }),
@@ -379,14 +380,30 @@ describe('FeatureCockpit snapshot rendering', () => {
           })
         : Promise.reject(ipcError('not_found', 'run not found')),
     );
+    mock.api.preflightCompletion.mockResolvedValue({
+      featureId: FEATURE_ID,
+      sourceRevision: 'rev-published',
+      canMarkDone: true,
+      repos: [
+        {
+          repo: 'repo-a',
+          publishable: true,
+          touched: true,
+          status: 'already_published',
+          prUrl: 'https://github.example/org/repo-a/pull/7',
+        },
+      ],
+    });
     renderCockpit(mock);
 
     const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
     expect(aftercare).toBeVisible();
     expect(screen.queryByRole('tablist', { name: 'Stage view' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'View run record' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'The work is in service' })).toBeVisible();
-    expect(await within(aftercare).findByText(/^Run #8 published 4h 05m of work\./)).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Everything is delivered' })).toBeVisible();
+    expect(
+      await within(aftercare).findByText(/^Run #8 finished after 4h 05m of work\./),
+    ).toBeVisible();
   });
 
   it('keeps feature-scoped attention actionable from published aftercare', async () => {
@@ -512,7 +529,13 @@ describe('FeatureCockpit snapshot rendering', () => {
     const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
     await user.click(within(aftercare).getByRole('button', { name: /Start rebase pass/ }));
 
-    const alert = await within(aftercare).findByRole('alert');
+    const alert = await waitFor(() => {
+      const owned = within(aftercare)
+        .getAllByRole('alert')
+        .find((candidate) => candidate.textContent?.includes('rebase_target_resolution_failed'));
+      expect(owned).toBeDefined();
+      return owned!;
+    });
     expect(alert).toHaveTextContent('rebase_target_resolution_failed');
     expect(alert).toHaveTextContent('Rebase target unresolved');
     expect(alert).toHaveTextContent('The rebase target branch could not be resolved.');
@@ -520,7 +543,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     // A new launch attempt clears the previous error.
     await user.click(within(aftercare).getByRole('button', { name: /Start rebase pass/ }));
     await waitFor(() => expect(mock.api.launchRebaseChild).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('Rebase target unresolved')).not.toBeInTheDocument();
   });
 
   it('routes the pass Restart and Stop through their confirmations, aimed at the pass', async () => {
@@ -897,7 +920,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     await waitFor(() => expect(alert).toHaveFocus());
   });
 
-  it('opens the publish modal and focuses its repository card for a repository entry', async () => {
+  it('focuses the repository card on the delivery summary for a repository entry', async () => {
     const repoError = {
       code: 'publish_rebase_conflict',
       class: 'needs_action' as const,
@@ -938,14 +961,16 @@ describe('FeatureCockpit snapshot rendering', () => {
     });
     await user.click(chip);
 
-    // The modal opens first; its repository row's card then receives focus.
-    const dialog = await screen.findByRole('dialog', { name: 'Publish reviewed changes' });
-    expect(dialog).toBeInTheDocument();
-    const card = await within(dialog).findByRole('alert');
+    // At rest the repository's card lives on the delivery summary, which
+    // already leads with it; the route focuses it there, no dialog opens.
+    const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
+    const card = await within(aftercare).findByRole('alert');
+    expect(card).toHaveTextContent('Pull-rebase conflict');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await waitFor(() => expect(card).toHaveFocus());
   });
 
-  it('opens the publish modal and focuses its repository card from the inline banner', async () => {
+  it('lets the delivery summary card own a repository failure instead of the banner', async () => {
     const repoError = {
       code: 'publish_push_failed',
       class: 'needs_action' as const,
@@ -984,19 +1009,17 @@ describe('FeatureCockpit snapshot rendering', () => {
       ],
     });
     renderCockpit(mock, true, [bannerItem]);
-    const user = userEvent.setup();
     await screen.findByRole('region', { name: 'Feature Search revamp' });
 
-    // The banner stands in for the card while the publish modal is closed.
-    const banner = screen.getByRole('region', { name: 'Agent request' });
-    expect(banner).toHaveTextContent('Repository publish failed');
-    await user.click(within(banner).getByRole('button', { name: 'Open' }));
-
-    const dialog = await screen.findByRole('dialog', { name: 'Publish reviewed changes' });
-    const card = await within(dialog).findByRole('alert');
-    await waitFor(() => expect(card).toHaveFocus());
-    // The owning card is mounted, so the stand-in banner withdraws.
-    expect(screen.queryByRole('region', { name: 'Agent request' })).not.toBeInTheDocument();
+    // The delivery summary leads with the repository's own card, so the
+    // stand-in banner withdraws instead of duplicating it.
+    const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
+    const card = await within(aftercare).findByRole('alert');
+    expect(card).toHaveTextContent('Repository publish failed');
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Agent request' })).not.toBeInTheDocument(),
+    );
+    expect(within(card).getByRole('button', { name: 'Retry publish' })).toBeEnabled();
   });
 
   it('opens the completed transcript from Run record', async () => {
@@ -1098,7 +1121,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(screen.queryByRole('region', { name: 'Feature facts' })).not.toBeInTheDocument();
   });
 
-  it('links the repository instrument publish indication into the publish modal', async () => {
+  it('links the repository instrument publish indication into a one-repository retry', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
         status: 'Published',
@@ -1143,9 +1166,8 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(within(instrument).getByText('Pull-request creation failed')).toBeVisible();
 
     await user.click(within(instrument).getByRole('button', { name: 'Open publish' }));
-    expect(
-      await screen.findByRole('dialog', { name: 'Publish reviewed changes' }),
-    ).toBeInTheDocument();
+    // The indication opens a fresh review of exactly that repository.
+    expect(await screen.findByRole('dialog', { name: 'Retry publish repo-b' })).toBeInTheDocument();
   });
 
   it('presents the aftercare facts as a drawer at narrow widths', async () => {
@@ -1165,7 +1187,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(screen.queryByRole('dialog', { name: 'Feature inspector' })).not.toBeInTheDocument();
   });
 
-  it('reduces the aftercare toolbar to the wrap-up verbs with Mark done carrying its blocker', async () => {
+  it('keeps wide aftercare delivery on the summary, with Mark done carrying its blocker', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
         status: 'CodeReady',
@@ -1187,19 +1209,18 @@ describe('FeatureCockpit snapshot rendering', () => {
     });
     renderCockpit(mock);
 
-    const actions = await screen.findByRole('group', { name: 'Feature actions' });
-    const markDone = await within(actions).findByRole('button', { name: 'Mark done' });
-    // Disabled, with the preflight blocker read out beside it.
+    // Wide aftercare: the summary carries every delivery verb; the toolbar none.
+    const delivery = await screen.findByRole('group', { name: 'Delivery actions' });
+    const markDone = await within(delivery).findByRole('button', { name: 'Mark done' });
     expect(markDone).toBeDisabled();
-    expect(within(actions).getByText('repo-a has unpublished commits')).toBeVisible();
-    expect(within(actions).getByRole('button', { name: 'Clean up' })).toBeVisible();
-    // Delivery left the toolbar: it lives on the runway only.
-    expect(within(actions).queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument();
-    expect(within(actions).queryByRole('button', { name: 'Merge' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Merge this feature/ })).toBeVisible();
+    expect(markDone).toHaveAccessibleDescription(/repo-a has unpublished commits/i);
+    const actions = screen.getByRole('group', { name: 'Feature actions' });
+    for (const name of ['Publish', 'Merge', 'Mark done', 'Clean up']) {
+      expect(within(actions).queryByRole('button', { name })).not.toBeInTheDocument();
+    }
   });
 
-  it('carries the reduced verb set into the narrow wrap-up menu', async () => {
+  it('carries the delivery verbs into the narrow Delivery menu', async () => {
     matchMediaState.narrowCockpit = true;
     const mock = installAgenticoMock({
       feature: featureSnapshot({
@@ -1223,18 +1244,20 @@ describe('FeatureCockpit snapshot rendering', () => {
     const user = userEvent.setup();
 
     const actions = await screen.findByRole('group', { name: 'Feature actions' });
-    const wrapUp = await waitFor(() => {
-      const summary = actions.querySelector<HTMLElement>('.cockpit__wrapup-summary');
+    const trigger = await waitFor(() => {
+      const summary = actions.querySelector<HTMLElement>('.delivery-menu__summary');
       expect(summary).not.toBeNull();
       return summary!;
     });
-    await user.click(wrapUp);
-    const menu = within(actions).getByRole('menu', { name: 'Wrap up' });
+    expect(trigger).toHaveAccessibleName('Delivery');
+    await user.click(trigger);
+    const menu = within(actions).getByRole('menu', { name: 'Delivery' });
+    // The same four verbs, in delivery order, as the summary and the palette.
     expect(
       within(menu)
         .getAllByRole('menuitem')
-        .map((item) => item.textContent),
-    ).toEqual(['Clean up', 'Mark done']);
+        .map((item) => item.querySelector('.delivery-menu__label')?.textContent),
+    ).toEqual(['Publish', 'Merge', 'Mark done', 'Clean up']);
   });
 
   it('opens the regular inspector pull request through the guarded desktop bridge', async () => {
@@ -2076,7 +2099,9 @@ describe('FeatureCockpit convergence', () => {
 
     expect(await screen.findByRole('region', { name: 'Feature aftercare' })).toBeVisible();
     expect(screen.queryByRole('tablist', { name: 'Stage view' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'The work is in service' })).toBeVisible();
+    expect(
+      await screen.findByRole('heading', { name: 'The work is ready to go out' }),
+    ).toBeVisible();
   });
 
   it('refetches on invalidations for this feature and on resync, ignoring others', async () => {
@@ -2129,7 +2154,7 @@ describe('FeatureCockpit convergence', () => {
 
     const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
     await waitFor(() => expect(mock.api.preflightCompletion).toHaveBeenCalledTimes(1));
-    expect(within(aftercare).queryByRole('button', { name: /Publish new commits/ })).toBeNull();
+    expect(within(aftercare).queryByRole('button', { name: 'Publish updates' })).toBeNull();
 
     mock.emitAppEvent({
       type: 'invalidated',
@@ -2140,9 +2165,7 @@ describe('FeatureCockpit convergence', () => {
       childId: 'rebase1234ef567890',
     });
 
-    expect(
-      await within(aftercare).findByRole('button', { name: /Publish new commits/ }),
-    ).toHaveTextContent('Publish updates');
+    expect(await within(aftercare).findByRole('button', { name: 'Publish updates' })).toBeVisible();
     expect(mock.api.preflightCompletion).toHaveBeenCalledTimes(2);
   });
 
@@ -4072,7 +4095,7 @@ describe('FeatureCockpit feature-command funnel', () => {
     expect(mock.api.deleteFeatureCascade).not.toHaveBeenCalled();
   });
 
-  it('opens the completion preflight modal for Publish', async () => {
+  it('opens the Publish review from the command palette through the shared gate', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
         status: 'CodeReady',
@@ -4086,9 +4109,14 @@ describe('FeatureCockpit feature-command funnel', () => {
       repos: [{ repo: 'repo-a', publishable: true, touched: true, status: 'eligible' }],
     });
     await mounted(mock);
+    // The palette shares the summary's gate: available once the preflight is read.
+    const delivery = await screen.findByRole('group', { name: 'Delivery actions' });
+    await waitFor(() =>
+      expect(within(delivery).getByRole('button', { name: 'Publish' })).toBeEnabled(),
+    );
 
     await act(async () => {
-      runFeatureCommand('feature.publish', { featureId: FEATURE_ID });
+      expect(runFeatureCommand('feature.publish', { featureId: FEATURE_ID })).toBe('executed');
     });
 
     expect(
@@ -4105,49 +4133,66 @@ describe('FeatureCockpit feature-command funnel', () => {
       featureId: FEATURE_ID,
       sourceRevision: 'rev-complete',
       canMarkDone: true,
-      repos: [{ repo: 'repo-a', publishable: true, touched: true, status: 'unpublished_changes' }],
+      repos: [
+        {
+          repo: 'repo-a',
+          publishable: true,
+          touched: true,
+          status: 'unpublished_changes',
+          prUrl: 'https://github.example/org/repo-a/pull/3',
+          pendingCommits: 1,
+          pushMode: 'fast_forward',
+          pendingDirty: false,
+        },
+      ],
     };
     const mock = installAgenticoMock({ feature: snapshot });
-    mock.api.preflightCompletion
-      .mockResolvedValueOnce(preflight)
-      .mockResolvedValueOnce(preflight)
-      .mockRejectedValue(new Error('refresh unavailable'));
-    mock.api.getFeature
-      .mockResolvedValueOnce(snapshot)
-      .mockRejectedValue(new Error('refresh unavailable'));
-    mock.api.dispatchFeatureAction.mockRejectedValue(
-      ipcError('E_REQUEST_TIMEOUT', 'publish did not answer before the bound', {
-        class: 'warning',
-      }),
-    );
+    mock.api.preflightCompletion.mockResolvedValue(preflight);
+    mock.api.getFeature.mockResolvedValue(snapshot);
+    // The send times out, and every read after it fails: nothing can confirm.
+    mock.api.dispatchFeatureAction.mockImplementation(() => {
+      mock.api.preflightCompletion.mockRejectedValue(new Error('refresh unavailable'));
+      mock.api.getFeature.mockRejectedValue(new Error('refresh unavailable'));
+      return Promise.reject(
+        ipcError('E_REQUEST_TIMEOUT', 'publish did not answer before the bound', {
+          class: 'warning',
+        }),
+      );
+    });
     await mounted(mock);
     const user = userEvent.setup();
+    const delivery = await screen.findByRole('group', { name: 'Delivery actions' });
+    await waitFor(() =>
+      expect(within(delivery).getByRole('button', { name: /^Publish/ })).toBeEnabled(),
+    );
 
     await act(async () => {
       runFeatureCommand('feature.publish', { featureId: FEATURE_ID });
     });
-    await user.click(await screen.findByRole('button', { name: 'Publish updates' }));
-    expect(await screen.findByRole('button', { name: 'Reconciling…' })).toBeDisabled();
+    const dialog = await screen.findByRole('dialog', { name: 'Publish reviewed changes' });
+    const consent = within(dialog).queryByRole('checkbox', { name: 'Commit uncommitted files' });
+    if (consent !== null) await user.click(consent);
+    const send = await within(dialog).findByRole('button', { name: /^Publish( updates)?$/ });
+    await waitFor(() => expect(send).toBeEnabled());
+    await user.click(send);
+    await waitFor(() => expect(mock.api.dispatchFeatureAction).toHaveBeenCalledOnce());
 
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(
-      screen.queryByRole('dialog', { name: 'Publish reviewed changes' }),
-    ).not.toBeInTheDocument();
+    await user.click(await within(dialog).findByRole('button', { name: /^(Cancel|Close)$/ }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Publish reviewed changes' }),
+      ).not.toBeInTheDocument(),
+    );
 
+    // The lock outlives the dialog: every entry point refuses, saying why.
+    const locked =
+      'Publish may still be running. Quit and reopen Agentico before publishing again.';
+    expect((await screen.findAllByText(locked)).length).toBeGreaterThan(0);
     await act(async () => {
-      runFeatureCommand('feature.publish', { featureId: FEATURE_ID });
+      expect(runFeatureCommand('feature.publish', { featureId: FEATURE_ID })).not.toBe('executed');
     });
-    expect(
-      await screen.findByText(
-        'Publish may still be running. Quit and reopen Agentico before publishing again.',
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Reconciling…' })).toBeDisabled();
+    expect(screen.queryByRole('dialog', { name: 'Publish reviewed changes' })).toBeNull();
     expect(mock.api.dispatchFeatureAction).toHaveBeenCalledOnce();
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(
-      screen.queryByRole('dialog', { name: 'Publish reviewed changes' }),
-    ).not.toBeInTheDocument();
   });
 
   it('opens the configuration editor for Configuration, with no server action behind it', async () => {

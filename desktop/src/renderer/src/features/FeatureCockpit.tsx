@@ -25,13 +25,13 @@ import { attentionOccurrenceKey } from './attention/attentionModel';
 import { FeatureIdentityLine } from './FeatureIdentityLine';
 import { StageTabs, stageTabIds, type StageSurfaceId, type StageTab } from './StageTabs';
 import {
-  Fragment,
   useCallback,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type ReactNode,
   type RefObject,
@@ -79,9 +79,10 @@ import { StopSheet } from './operations/StopSheet';
 import { RestartSheet } from './operations/RestartSheet';
 import { OperationCheckNotice } from './operations/OperationCheckNotice';
 import { operationAdmitted, useOperationChecks } from './operations/operationLedger';
-import { AftercareWorkspace } from './AftercareWorkspace';
+import { DeliverySummary } from './delivery/DeliverySummary';
+import { attentionRepoOf } from './delivery/deliverySummaryModel';
 import { AftercareFacts } from './AftercareFacts';
-import { useAftercareEvidence } from './useAftercareEvidence';
+import { useDeliveryEvidence } from './delivery/useDeliveryEvidence';
 import { InspectorContent } from './CockpitInspector';
 import { RepositoryInstrument } from './RepositoryInstrument';
 import { InspectorDrawer } from './InspectorDrawer';
@@ -108,20 +109,21 @@ import {
   useRegisteredErrorCard,
 } from '../components/errorCardRegistry';
 import { useCompletionPreflight } from './completion/useCompletionPreflight';
-import { pendingDeliveryFact, pendingDeliverySummary } from './completion/pendingDelivery';
+import { classifyRepos } from './delivery/deliveryRepos';
 import {
-  completionBarModel,
-  type CompletionVerb,
-  type CompletionVerbModel,
-} from './completion/completionBarModel';
+  deliveryVerbModels,
+  PUBLISH_LOCKED_REASON,
+  withDeliveryCommands,
+} from './delivery/deliveryGate';
+import { usePublishLocked } from './delivery/publishLocks';
+import { pendingDeliveryFact, pendingDeliverySummary } from './completion/pendingDelivery';
 import { ChangesSurface } from './completion/ChangesSurface';
 import { useFeatureChangesMemory } from './completion/changesView';
-import { PublishModal } from './completion/PublishModal';
-import { MergeModalBody } from './completion/MergeModal';
-import { MarkDoneModalBody } from './completion/MarkDoneModal';
-import { CleanupConfirm } from './completion/CleanupConfirm';
-import type { CompletionAction } from './completion/completionShared';
-import type { PublishFeatureActionRequest } from '../../../shared/ipc';
+import { DeliveryDialogs, type DeliveryDialogState } from './delivery/DeliveryDialogs';
+import { DeliveryMenu } from './delivery/DeliveryMenu';
+import type { DeliveredOutcome } from './delivery/deliverySheet';
+import type { DeliveryVerb } from './delivery/deliveryRepos';
+import { confirmedSteps, subscribeConfirmedSteps } from './delivery/deliverySession';
 import {
   AttentionDetail,
   OwnerAwareAttention,
@@ -533,44 +535,6 @@ function CockpitActionBar({
   );
 }
 
-function CompletionWrapUpMenu({
-  verbs,
-  onSelect,
-}: {
-  verbs: CompletionVerbModel[];
-  onSelect: (verb: CompletionVerb) => void;
-}) {
-  const menuRef = useRef<HTMLDetailsElement>(null);
-  useDetailsDismiss(menuRef, '.cockpit__wrapup-summary');
-  return (
-    <details ref={menuRef} className="cockpit__wrapup">
-      <summary className="cockpit__wrapup-summary" aria-label="Wrap up">
-        Wrap up <span aria-hidden="true">▾</span>
-      </summary>
-      <div className="cockpit__wrapup-menu" role="menu" aria-label="Wrap up">
-        {verbs.map((v) => (
-          <div key={v.verb} className="cockpit__wrapup-item">
-            <button
-              type="button"
-              role="menuitem"
-              disabled={v.state === 'blocked'}
-              onClick={() => {
-                if (menuRef.current !== null) menuRef.current.open = false;
-                onSelect(v.verb);
-              }}
-            >
-              {v.label}
-              <span className="cockpit__wrapup-state" aria-hidden="true">
-                {v.state === 'done' ? '✓' : v.state === 'blocked' ? v.blocker : ''}
-              </span>
-            </button>
-          </div>
-        ))}
-      </div>
-    </details>
-  );
-}
-
 /**
  * Centered modal for a do-and-dismiss task (configuration, cycles): a real
  * scrim, a titled card, and a body that scrolls inside the card. Trays
@@ -736,8 +700,22 @@ export function FeatureCockpit({
     childId: string;
     text: string;
   } | null>(null);
-  const [completionModal, setCompletionModal] = useState<CompletionVerb | null>(null);
-  const [publishTimeoutLocked, setPublishTimeoutLocked] = useState(false);
+  /** The open delivery dialog, with the owner context and effect it was chosen under. */
+  const [deliveryDialog, setDeliveryDialog] = useState<DeliveryDialogState | null>(null);
+  const deliveryDialogKeyRef = useRef(0);
+  /** The control that opened the dialog, for focus on Cancel. */
+  const deliveryInvokerRef = useRef<HTMLElement | null>(null);
+  /**
+   * The last confirmed delivery, announced once and kept as an accessible
+   * result on the summary until the next one.
+   */
+  const [deliveryOutcome, setDeliveryOutcome] = useState<{
+    run: number;
+    message: string;
+    stepIndex: number;
+  } | null>(null);
+  /** Bumped after a confirmed delivery so supplemental evidence is read again. */
+  const [evidenceGeneration, setEvidenceGeneration] = useState(0);
   const [runRecordOpen, setRunRecordOpen] = useState(false);
   const showsAftercareRef = useRef(false);
   const [changesOpen, setChangesOpen] = useState(false);
@@ -943,7 +921,7 @@ export function FeatureCockpit({
         : stale
           ? 'stale'
           : undefined;
-  const commandViews = useMemo(() => {
+  const baseCommandViews = useMemo(() => {
     if (state.phase !== 'loaded') return null;
     const snapshot = state.snapshot;
     return featureCommandViews(
@@ -952,21 +930,6 @@ export function FeatureCockpit({
       { hasSelection: true },
     );
   }, [commandGate, state]);
-  const commandViewsKey = commandViews === null ? '' : JSON.stringify(commandViews);
-  const commandContext =
-    state.phase === 'loaded' ? featureCommandContextOf(serverKey, state.snapshot) : null;
-  commandContextRef.current = commandContext;
-  useEffect(() => {
-    onUiStateChangeRef.current?.({
-      featureId,
-      commands: commandViews,
-      commandContext,
-      inspectorOpen,
-    });
-    notifyFeatureCommandsChanged();
-    // The key captures every field the views carry, so an identical refresh
-    // neither re-renders the shell nor re-reads the palette.
-  }, [featureId, inspectorOpen, commandViewsKey, commandContext]);
 
   // A failed request check is never "nothing waiting": verified work stays
   // readable beside a warning with a local Retry.
@@ -1121,24 +1084,61 @@ export function FeatureCockpit({
     () => pendingDeliverySummary(completion.preflight),
     [completion.preflight],
   );
-  const dispatchCompletion = useCallback(
-    (id: string, action: CompletionAction, body?: Record<string, unknown>) =>
-      window.agentico.dispatchFeatureAction({
-        featureId: id,
-        action,
-        ...defined('body', body),
-      } as FeatureActionRequest),
-    [],
+  // Publish, Merge, Mark done and Clean up: one gate for every entry point.
+  // The window's command (catalogue + gates) comes first, then the fresh
+  // preflight, then a Publish lock left by a lost reply in this app process.
+  const publishLocked = usePublishLocked(serverKey, featureId);
+  const deliveryRepos = useMemo(() => classifyRepos(completion.preflight), [completion.preflight]);
+  const deliveryVerbs = useMemo(
+    () =>
+      completionEnabled
+        ? deliveryVerbModels({
+            commands: baseCommandViews,
+            preflight: completion.preflight,
+            repos: deliveryRepos,
+            preflightState:
+              completion.error !== null
+                ? 'failed'
+                : completion.preflight === null
+                  ? 'loading'
+                  : 'ready',
+            publishLocked,
+          })
+        : null,
+    [
+      baseCommandViews,
+      completion.error,
+      completion.preflight,
+      completionEnabled,
+      deliveryRepos,
+      publishLocked,
+    ],
   );
-  const dispatchPublish = useCallback(
-    (request: PublishFeatureActionRequest) => window.agentico.dispatchFeatureAction(request),
-    [],
+  const commandViews = useMemo(
+    () => withDeliveryCommands(baseCommandViews, deliveryVerbs),
+    [baseCommandViews, deliveryVerbs],
   );
-  const onCompletionDispatched = useCallback(() => {
-    // The scheduler-backed feature refresh also refreshes completion preflight
-    // through completionRefreshRef, so return that single convergence promise.
-    return refreshFeature({ silent: true });
-  }, [refreshFeature]);
+  const commandViewsKey = commandViews === null ? '' : JSON.stringify(commandViews);
+  const commandContext =
+    state.phase === 'loaded' ? featureCommandContextOf(serverKey, state.snapshot) : null;
+  commandContextRef.current = commandContext;
+  useEffect(() => {
+    onUiStateChangeRef.current?.({
+      featureId,
+      commands: commandViews,
+      commandContext,
+      inspectorOpen,
+    });
+    notifyFeatureCommandsChanged();
+    // The key captures every field the views carry, so an identical refresh
+    // neither re-renders the shell nor re-reads the palette.
+  }, [featureId, inspectorOpen, commandViewsKey, commandContext]);
+  // The scheduler-backed feature refresh also refreshes the completion
+  // preflight (completionRefreshRef), so a dialog waits on that one promise.
+  const refreshDelivery = useCallback(
+    () => refreshFeature({ silent: true }).catch(() => {}),
+    [refreshFeature],
+  );
 
   const onPassChanged = useCallback(() => {
     void refreshFeature({ silent: true });
@@ -1163,7 +1163,7 @@ export function FeatureCockpit({
     actionInFlightRef.current = true;
     setRebaseLaunchBusy(true);
     setActionError(null);
-    setCompletionModal(null);
+    setDeliveryDialog(null);
     setLauncherModal(null);
     setAnnouncement('Starting rebase pass…');
     window.agentico
@@ -1672,12 +1672,20 @@ export function FeatureCockpit({
     !isArchiveRunSelected(selectedRunNumber) &&
     resolvePostImplementationMode(state.snapshot).kind === 'aftercare' &&
     state.snapshot.activeChild === undefined;
-  const aftercareEvidence = useAftercareEvidence(
+  const aftercareEvidence = useDeliveryEvidence({
     featureId,
-    state.phase === 'loaded' ? state.snapshot.repos : [],
-    state.phase === 'loaded' &&
+    run: state.phase === 'loaded' ? state.snapshot.activeRun : 0,
+    repos: state.phase === 'loaded' ? state.snapshot.repos : [],
+    hasPullRequest:
+      state.phase === 'loaded' &&
       (state.snapshot.repoStatus ?? []).some((repo) => repo.prUrl !== undefined),
-    aftercareSurface,
+    enabled: aftercareSurface,
+    generation: evidenceGeneration,
+  });
+  // Confirmed delivery steps live in session memory, keyed server/feature/run.
+  const deliveryRun = state.phase === 'loaded' ? state.snapshot.activeRun : 0;
+  const deliverySteps = useSyncExternalStore(subscribeConfirmedSteps, () =>
+    confirmedSteps(serverKey, featureId, deliveryRun),
   );
 
   const visibleAttentionItems = attentionItems.filter((item) => item.kind !== 'review');
@@ -1818,9 +1826,26 @@ export function FeatureCockpit({
 
   // The funnel's completion-modal opener lives above the early returns so
   // the error-chip and attention-jump hooks below can call it unconditionally.
-  const openCompletionModal = (verb: CompletionVerb): void => {
-    setCompletionModal(null);
-    void completion.refresh().then(() => setCompletionModal(verb));
+  /**
+   * Opens a delivery dialog from any entry point. The dialog reads the
+   * feature and preflight fresh itself, so nothing waits here and a late
+   * read can never open a dialog the reader has moved on from.
+   */
+  const openDelivery = (verb: DeliveryVerb, options: { retryRepo?: string } = {}): void => {
+    if (state.phase !== 'loaded') return;
+    const active = document.activeElement;
+    deliveryInvokerRef.current = active instanceof HTMLElement ? active : null;
+    deliveryDialogKeyRef.current += 1;
+    setDeliveryDialog({
+      verb,
+      context: featureCommandContextOf(serverKey, state.snapshot),
+      effect:
+        options.retryRepo === undefined
+          ? (deliveryVerbs?.find((model) => model.verb === verb)?.effect ?? null)
+          : null,
+      ...(options.retryRepo === undefined ? {} : { retryRepo: options.retryRepo }),
+      key: deliveryDialogKeyRef.current,
+    });
   };
 
   // Resolves an owned error's reference through the owner-card registry: a
@@ -1828,8 +1853,11 @@ export function FeatureCockpit({
   // card lives. Shared by the status chip, attention jumps, and the inline
   // banner's Open.
   const focusErrorOwner = (ref: ErrorReference): void => {
-    if (ref.scope === 'repository') {
-      openCompletionModal('publish');
+    // A repository's failure card lives on the delivery summary; elsewhere
+    // the route opens a fresh review of exactly that repository.
+    if (ref.scope === 'repository' && !showsAftercareRef.current && ref.repository !== undefined) {
+      openDelivery('publish', { retryRepo: ref.repository });
+      return;
     }
     focusErrorCardWhenRegistered(ref);
   };
@@ -1853,6 +1881,9 @@ export function FeatureCockpit({
         attentionOwnerFeatureId(candidate) === featureId,
     );
     if (item === undefined) return;
+    // Route only once the feature is read: whether the owner is the summary's
+    // card or a one-repository review depends on where the feature rests.
+    if (state.phase !== 'loaded') return;
     if (handledErrorJumpRef.current === attentionPreviewRequest.requestId) return;
     handledErrorJumpRef.current = attentionPreviewRequest.requestId;
     focusErrorOwner(item.ref);
@@ -2041,6 +2072,9 @@ export function FeatureCockpit({
           void refreshFeature({ silent: true });
         }}
         {...defined('extraAction', operationCheckExtra)}
+        {...(pendingCheck.effect === 'publish' && publishLocked
+          ? { guidance: PUBLISH_LOCKED_REASON }
+          : {})}
       />
     );
 
@@ -2484,16 +2518,6 @@ export function FeatureCockpit({
     });
   }
 
-  const completionCandidates = new Set<CompletionVerb>(
-    (['publish', 'merge', 'mark-done', 'cleanup'] as CompletionVerb[]).filter(
-      (verb) => actionById(snapshot, verb) !== undefined,
-    ),
-  );
-  const barVerbs =
-    completion.preflight !== null
-      ? completionBarModel(completion.preflight, completionCandidates)
-      : [];
-
   // The single error chip: derived from the snapshot's highest-severity
   // owned error, present exactly when one exists. Clicking focuses the
   // entry's owning card.
@@ -2521,10 +2545,10 @@ export function FeatureCockpit({
     'feature.setup': retrySetup,
     'feature.restart': restart,
     'feature.rewind': openRewind,
-    'feature.publish': () => openCompletionModal('publish'),
-    'feature.merge': () => openCompletionModal('merge'),
-    'feature.mark-done': () => openCompletionModal('mark-done'),
-    'feature.cleanup': () => openCompletionModal('cleanup'),
+    'feature.publish': () => openDelivery('publish'),
+    'feature.merge': () => openDelivery('merge'),
+    'feature.mark-done': () => openDelivery('mark-done'),
+    'feature.cleanup': () => openDelivery('cleanup'),
     'feature.rebase': () => launchRebase(),
     'feature.refactor': () => setLauncherModal('refactor'),
     'feature.review-feedback': () => setLauncherModal('review-feedback'),
@@ -2539,7 +2563,7 @@ export function FeatureCockpit({
       deleteDialog !== null ||
       rewindDialog ||
       configOpen ||
-      completionModal !== null ||
+      deliveryDialog !== null ||
       launcherModal !== null,
     run: (id) => featureCommandFlows[id](),
   };
@@ -2599,58 +2623,103 @@ export function FeatureCockpit({
         onDismiss={() => setRewindLanding(null)}
       />
     ) : null;
-  const renderCompletionControls = (
-    verbs: CompletionVerbModel[],
-    options: { showBlocker?: boolean } = {},
-  ): ReactNode =>
-    verbs.length === 0 ? null : isNarrow ? (
-      <CompletionWrapUpMenu verbs={verbs} onSelect={openCompletionModal} />
-    ) : (
-      <>
-        {verbs.map((v) =>
-          v.state === 'done' ? (
-            <button
-              key={v.verb}
-              type="button"
-              className="cockpit__completion-chip"
-              onClick={() => openCompletionModal(v.verb)}
-              aria-label={`${v.label} — reopen`}
-            >
-              {v.label} ✓
-            </button>
-          ) : (
-            <Fragment key={v.verb}>
-              <button
-                type="button"
-                className={
-                  v.primary ? 'cockpit__completion-button' : 'cockpit__completion-secondary'
-                }
-                disabled={v.state === 'blocked'}
-                title={v.state === 'blocked' ? v.blocker : undefined}
-                onClick={() => openCompletionModal(v.verb)}
-              >
-                {v.label}
-              </button>
-              {options.showBlocker === true && v.state === 'blocked' && v.blocker !== undefined ? (
-                <span className="cockpit__completion-blocker" title={v.blocker}>
-                  {v.blocker}
-                </span>
-              ) : null}
-            </Fragment>
-          ),
-        )}
-      </>
+  // Delivery verbs: on a narrow window one compact keyboard menu; on a wide
+  // one the summary carries them in aftercare, and the action bar elsewhere.
+  const deliveryShown = (deliveryVerbs ?? []).filter((v) => v.enabled || v.pendingWork);
+  const deliveryMenu =
+    deliveryVerbs === null ? null : (
+      <DeliveryMenu
+        verbs={deliveryVerbs}
+        attentionRepo={attentionRepoOf(completion.preflight)}
+        onSelect={openDelivery}
+      />
     );
-  const completionControls = completionEnabled ? renderCompletionControls(barVerbs) : null;
-  // Aftercare's toolbar owns wrap-up only: delivery (Publish/Merge) lives on
-  // the runway, so the trailing zone reduces to Clean up plus a prominent
-  // Mark done — the verb that actually closes the feature out.
-  const aftercareVerbs = barVerbs
-    .filter((v) => v.verb === 'cleanup' || v.verb === 'mark-done')
-    .map((v) => ({ ...v, primary: v.verb === 'mark-done' }));
-  const aftercareCompletionControls = completionEnabled
-    ? renderCompletionControls(aftercareVerbs, { showBlocker: true })
-    : null;
+  const completionControls =
+    deliveryVerbs === null || deliveryShown.length === 0
+      ? null
+      : isNarrow
+        ? deliveryMenu
+        : (() => {
+            // The first unavailable verb says why beside itself; the rest keep
+            // their reason on the control, which stays focusable and inert.
+            const explained = deliveryShown.find((v) => !v.enabled && v.reason !== undefined);
+            return (
+              <>
+                {deliveryShown.map((v) => (
+                  <button
+                    key={v.verb}
+                    type="button"
+                    className={
+                      v.primary ? 'delivery-control delivery-control--primary' : 'delivery-control'
+                    }
+                    aria-disabled={v.enabled ? undefined : true}
+                    aria-describedby={v === explained ? 'delivery-control-reason' : undefined}
+                    title={v.reason}
+                    onClick={() => {
+                      if (v.enabled) openDelivery(v.verb);
+                    }}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+                {explained !== undefined ? (
+                  <span id="delivery-control-reason" className="delivery-control__reason">
+                    {explained.reason}
+                  </span>
+                ) : null}
+              </>
+            );
+          })();
+  const aftercareCompletionControls = isNarrow ? deliveryMenu : null;
+  /** Cancel or Close: focus returns to the control that opened it, or the summary. */
+  const closeDeliveryDialog = (): void => {
+    setDeliveryDialog(null);
+    const invoker = deliveryInvokerRef.current;
+    deliveryInvokerRef.current = null;
+    requestAnimationFrame(() => {
+      if (invoker !== null && invoker.isConnected && !invoker.hasAttribute('disabled')) {
+        invoker.focus();
+        return;
+      }
+      cockpitRoot?.querySelector<HTMLElement>('.aftercare-workspace__headline')?.focus();
+    });
+  };
+  /**
+   * A confirmed delivery: close, announce once, read fresh evidence and focus
+   * the step's record on the summary. A reader who stayed on a finished run's
+   * Live or Files keeps that view; the result waits beside it.
+   */
+  const deliveryConfirmed = (outcome: DeliveredOutcome): void => {
+    setDeliveryDialog(null);
+    deliveryInvokerRef.current = null;
+    setAnnouncement(outcome.message);
+    setEvidenceGeneration((generation) => generation + 1);
+    const steps = confirmedSteps(serverKey, featureId, snapshot.activeRun);
+    const stepIndex = Math.max(0, steps.lastIndexOf(outcome.step));
+    setDeliveryOutcome({ run: snapshot.activeRun, message: outcome.message, stepIndex });
+    void refreshDelivery();
+    requestAnimationFrame(() => {
+      const record =
+        cockpitRoot?.querySelector<HTMLElement>(`#delivery-step-${stepIndex}`) ??
+        cockpitRoot?.querySelector<HTMLElement>('.aftercare-workspace__headline');
+      record?.focus();
+    });
+  };
+  const deliveryDialogs = (
+    <DeliveryDialogs
+      dialog={deliveryDialog}
+      serverKey={serverKey}
+      snapshot={snapshot}
+      rebaseAvailable={actionById(snapshot, 'rebase')?.enabled === true}
+      onStartRebase={() => {
+        setDeliveryDialog(null);
+        launchRebase();
+      }}
+      onDismiss={closeDeliveryDialog}
+      onDelivered={deliveryConfirmed}
+      onRefresh={refreshDelivery}
+    />
+  );
 
   const postImplementationMode = resolvePostImplementationMode(snapshot);
   // The same run finishing under the reader keeps its final passage readable
@@ -2683,7 +2752,7 @@ export function FeatureCockpit({
       cockpitRoot?.querySelector<HTMLElement>(selector)?.focus();
     });
   };
-  const openDelivery = (): void => {
+  const openDeliverySummary = (): void => {
     setPassageHold({ run: snapshot.activeRun, open: false });
     focusAfterLayout('.aftercare-workspace__headline');
   };
@@ -2699,7 +2768,7 @@ export function FeatureCockpit({
           <p className="history-notice__text">
             Run {snapshot.activeRun} finished. Its final activity stays here to read.
           </p>
-          <button type="button" className="history-notice__route" onClick={openDelivery}>
+          <button type="button" className="history-notice__route" onClick={openDeliverySummary}>
             Open delivery summary
           </button>
         </div>
@@ -2760,11 +2829,11 @@ export function FeatureCockpit({
   });
   const openAftercareAction = (action: AftercareAction): void => {
     if (action.id === 'publish' || action.id === 'publish-updates') {
-      openCompletionModal('publish');
+      openDelivery('publish');
       return;
     }
     if (action.id === 'merge' || action.id === 'merge-updates') {
-      openCompletionModal('merge');
+      openDelivery('merge');
       return;
     }
     if (action.id === 'rebase') {
@@ -2796,7 +2865,7 @@ export function FeatureCockpit({
           onOpenPullRequest={(url) => {
             void window.agentico.openExternal({ url });
           }}
-          onOpenPublish={() => openCompletionModal('publish')}
+          onOpenPublish={(repo) => openDelivery('publish', { retryRepo: repo })}
         />
       ) : null}
     </>
@@ -2978,18 +3047,36 @@ export function FeatureCockpit({
                     : 'cockpit__content'
                 }
               >
-                <AftercareWorkspace
+                <DeliverySummary
                   snapshot={snapshot}
                   run={aftercareRun}
                   actionError={actionError}
-                  pending={pendingDelivery}
                   preflight={completion.preflight}
+                  preflightState={
+                    completion.error !== null
+                      ? 'failed'
+                      : completion.preflight === null
+                        ? 'loading'
+                        : 'ready'
+                  }
+                  preflightError={completion.error}
+                  onRetryPreflight={() => void completion.refresh()}
+                  verbs={deliveryVerbs ?? []}
+                  {...defined('busyVerb', deliveryDialog?.verb)}
+                  steps={deliverySteps}
                   evidence={aftercareEvidence}
+                  outcome={
+                    deliveryOutcome !== null && deliveryOutcome.run === snapshot.activeRun
+                      ? { message: deliveryOutcome.message, stepIndex: deliveryOutcome.stepIndex }
+                      : null
+                  }
                   busyAction={
                     rebaseLaunchBusy ? { id: 'rebase', label: 'Starting rebase pass' } : undefined
                   }
                   onLoadFullChildHistory={loadFullChildHistory}
-                  onAction={openAftercareAction}
+                  onVerb={openDelivery}
+                  onRetryRepo={(repo) => openDelivery('publish', { retryRepo: repo })}
+                  onPassAction={openAftercareAction}
                   onOpenRunRecord={() => setRunRecordOpen(true)}
                   onOpenChanges={() => setChangesOpen(true)}
                   onOpenConfiguration={() => setConfigOpen(true)}
@@ -3131,65 +3218,7 @@ export function FeatureCockpit({
           />
         ) : null}
 
-        {completionModal === 'publish' && completion.preflight !== null ? (
-          <PublishModal
-            featureId={featureId}
-            preflight={completion.preflight}
-            actions={snapshot.actions}
-            dispatchAction={dispatchPublish}
-            generatePublishDescription={(id, repos) =>
-              window.agentico.generatePublishDescription({ featureId: id, repos })
-            }
-            openExternal={(url) => window.agentico.openExternal({ url })}
-            onDispatched={onCompletionDispatched}
-            onClose={() => setCompletionModal(null)}
-            publishTimeoutLocked={publishTimeoutLocked}
-            setPublishTimeoutLocked={setPublishTimeoutLocked}
-          />
-        ) : null}
-
-        {completionModal === 'merge' && completion.preflight !== null ? (
-          <CockpitModal
-            title="Merge"
-            ariaLabel="Merge local repositories"
-            onClose={() => setCompletionModal(null)}
-          >
-            <MergeModalBody
-              featureId={featureId}
-              preflight={completion.preflight}
-              dispatchAction={dispatchCompletion}
-              onDispatched={onCompletionDispatched}
-            />
-          </CockpitModal>
-        ) : null}
-
-        {completionModal === 'mark-done' && completion.preflight !== null ? (
-          <CockpitModal
-            title="Mark done"
-            ariaLabel="Mark feature done"
-            onClose={() => setCompletionModal(null)}
-          >
-            <MarkDoneModalBody
-              featureId={featureId}
-              preflight={completion.preflight}
-              dispatchAction={dispatchCompletion}
-              onDispatched={() => {
-                onCompletionDispatched();
-                setCompletionModal(null);
-              }}
-            />
-          </CockpitModal>
-        ) : null}
-
-        {completionModal === 'cleanup' && completion.preflight !== null ? (
-          <CleanupConfirm
-            featureId={featureId}
-            preflight={completion.preflight}
-            dispatchAction={dispatchCompletion}
-            onClose={() => setCompletionModal(null)}
-            onDispatched={onCompletionDispatched}
-          />
-        ) : null}
+        {deliveryDialogs}
 
         {deleteDialog !== null ? (
           <DeleteSheet
@@ -3293,7 +3322,7 @@ export function FeatureCockpit({
                 onOpenPullRequest={(url) => {
                   void window.agentico.openExternal({ url });
                 }}
-                onOpenPublish={() => openCompletionModal('publish')}
+                onOpenPublish={(repo) => openDelivery('publish', { retryRepo: repo })}
               />
             </InspectorDrawer>
           ) : null}
@@ -3606,7 +3635,7 @@ export function FeatureCockpit({
                       onOpenPullRequest={(url) => {
                         void window.agentico.openExternal({ url });
                       }}
-                      onOpenPublish={() => openCompletionModal('publish')}
+                      onOpenPublish={(repo) => openDelivery('publish', { retryRepo: repo })}
                     />
                   </SourceDetailSlot>
                 </aside>
@@ -3679,65 +3708,7 @@ export function FeatureCockpit({
             />
           ) : null}
 
-          {completionModal === 'publish' && completion.preflight !== null ? (
-            <PublishModal
-              featureId={featureId}
-              preflight={completion.preflight}
-              actions={snapshot.actions}
-              dispatchAction={dispatchPublish}
-              generatePublishDescription={(id, repos) =>
-                window.agentico.generatePublishDescription({ featureId: id, repos })
-              }
-              openExternal={(url) => window.agentico.openExternal({ url })}
-              onDispatched={onCompletionDispatched}
-              onClose={() => setCompletionModal(null)}
-              publishTimeoutLocked={publishTimeoutLocked}
-              setPublishTimeoutLocked={setPublishTimeoutLocked}
-            />
-          ) : null}
-
-          {completionModal === 'merge' && completion.preflight !== null ? (
-            <CockpitModal
-              title="Merge"
-              ariaLabel="Merge local repositories"
-              onClose={() => setCompletionModal(null)}
-            >
-              <MergeModalBody
-                featureId={featureId}
-                preflight={completion.preflight}
-                dispatchAction={dispatchCompletion}
-                onDispatched={onCompletionDispatched}
-              />
-            </CockpitModal>
-          ) : null}
-
-          {completionModal === 'mark-done' && completion.preflight !== null ? (
-            <CockpitModal
-              title="Mark done"
-              ariaLabel="Mark feature done"
-              onClose={() => setCompletionModal(null)}
-            >
-              <MarkDoneModalBody
-                featureId={featureId}
-                preflight={completion.preflight}
-                dispatchAction={dispatchCompletion}
-                onDispatched={() => {
-                  onCompletionDispatched();
-                  setCompletionModal(null);
-                }}
-              />
-            </CockpitModal>
-          ) : null}
-
-          {completionModal === 'cleanup' && completion.preflight !== null ? (
-            <CleanupConfirm
-              featureId={featureId}
-              preflight={completion.preflight}
-              dispatchAction={dispatchCompletion}
-              onClose={() => setCompletionModal(null)}
-              onDispatched={onCompletionDispatched}
-            />
-          ) : null}
+          {deliveryDialogs}
         </>
       )}
     </section>

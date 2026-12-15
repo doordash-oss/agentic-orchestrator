@@ -55,6 +55,8 @@ export interface ConfirmedStep {
 }
 
 const steps = new Map<string, ConfirmedStep[]>();
+/** One shared empty list so external-store readers see a stable value. */
+const NO_STEPS: readonly ConfirmedStep[] = Object.freeze([]);
 const stepListeners = new Set<() => void>();
 
 export function recordConfirmedStep(
@@ -73,7 +75,7 @@ export function confirmedSteps(
   featureId: string,
   run: number,
 ): readonly ConfirmedStep[] {
-  return steps.get(keyOf(serverKey, featureId, run)) ?? [];
+  return steps.get(keyOf(serverKey, featureId, run)) ?? NO_STEPS;
 }
 
 export function subscribeConfirmedSteps(listener: () => void): () => void {

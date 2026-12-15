@@ -15,3 +15,170 @@ limitations under the License.
 */
 
 /* Merge, Mark done and Clean up dialogs (Tasks 7–9). */
+
+.delivery-sheet__lede {
+  margin: 0 0 var(--space-3);
+  color: var(--text);
+}
+
+/* A keyboard-reachable scroller around the routing slip. */
+.delivery-sheet__scroll {
+  max-height: 22rem;
+  overflow-y: auto;
+  border-radius: var(--bench-radius-control);
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.delivery-sheet__slip {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Routing-slip row: change gutter, margin state word + glyph, then the route. */
+.delivery-sheet__row {
+  display: grid;
+  grid-template-columns: 1.25ch 9.5rem minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--hairline);
+
+  &:first-child {
+    border-top: 0;
+  }
+}
+
+.delivery-sheet__state {
+  color: var(--muted);
+  font: var(--type-meta);
+
+  & > span[aria-hidden='true'] {
+    display: inline-block;
+    width: 1.25ch;
+    text-align: center;
+  }
+}
+
+.delivery-sheet__row:is(
+    [data-state='blocked'],
+    [data-state='rebasing'],
+    [data-state='failed'],
+    [data-state='reported']
+  )
+  .delivery-sheet__state {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.delivery-sheet__row:is([data-state='behind'], [data-state='unverified'], [data-state='unknown'])
+  .delivery-sheet__state {
+  color: var(--attention);
+}
+
+.delivery-sheet__row:is([data-state='merged'], [data-state='clean']) .delivery-sheet__state {
+  color: var(--ok);
+}
+
+.delivery-sheet__route {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.delivery-sheet__repo {
+  font: var(--type-meta-mono);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.delivery-sheet__branches {
+  color: var(--muted);
+  font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
+}
+
+.delivery-sheet__pending,
+.delivery-sheet__fact {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-sheet__blocker {
+  margin: 0;
+  color: var(--text);
+  font: var(--type-meta);
+}
+
+.delivery-sheet__changes {
+  margin: var(--space-1) 0 0;
+  font: var(--type-meta);
+  color: var(--muted);
+
+  & p {
+    margin: 0;
+  }
+
+  &[data-changes='unverified'] {
+    color: var(--attention);
+  }
+}
+
+.delivery-sheet__files {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
+}
+
+.delivery-sheet__guidance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin: var(--space-3) 0;
+
+  & p {
+    flex: 1 1 240px;
+    margin: 0;
+    font: var(--type-meta);
+  }
+}
+
+.delivery-sheet__ack {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--attention);
+  border-radius: var(--bench-radius-control);
+
+  & label {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
+    font-weight: 600;
+    cursor: pointer;
+  }
+}
+
+.delivery-sheet__ack-detail {
+  margin: var(--space-1) 0 0 calc(var(--space-2) + 1rem);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-sheet__outcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+
+  & > p {
+    margin: 0;
+  }
+}

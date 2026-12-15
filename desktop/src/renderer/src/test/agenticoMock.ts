@@ -431,6 +431,11 @@ export interface AgenticoMock {
     createFeature: ReturnType<typeof vi.fn>;
     dispatchFeatureSetup: ReturnType<typeof vi.fn>;
     dispatchFeatureAction: ReturnType<typeof vi.fn>;
+    recordOperationCheck: ReturnType<typeof vi.fn>;
+    clearOperationCheck: ReturnType<typeof vi.fn>;
+    listOperationChecks: ReturnType<typeof vi.fn>;
+    listPublishLocks: ReturnType<typeof vi.fn>;
+    lockPublish: ReturnType<typeof vi.fn>;
     listSessions: ReturnType<typeof vi.fn>;
     getSession: ReturnType<typeof vi.fn>;
     getSessionTranscript: ReturnType<typeof vi.fn>;

@@ -2807,7 +2807,7 @@ describe('WorkspaceShell error-item attention jumps', () => {
     await waitFor(() => expect(alert).toHaveFocus());
   });
 
-  it('opens the publish modal and focuses its repository card for a repository entry', async () => {
+  it('focuses the repository card on the delivery summary for a repository entry', async () => {
     const repoError = {
       code: 'publish_rebase_conflict',
       class: 'needs_action' as const,
@@ -2867,8 +2867,11 @@ describe('WorkspaceShell error-item attention jumps', () => {
       />,
     );
 
-    const dialog = await screen.findByRole('dialog', { name: 'Publish reviewed changes' });
-    const card = await within(dialog).findByRole('alert');
+    // At rest the repository's card leads the delivery summary; the jump
+    // focuses it there.
+    const aftercare = await screen.findByRole('region', { name: 'Feature aftercare' });
+    const card = await within(aftercare).findByRole('alert');
+    expect(card).toHaveTextContent('Pull-rebase conflict');
     await waitFor(() => expect(card).toHaveFocus());
   });
 });

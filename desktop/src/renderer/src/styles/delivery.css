@@ -25,3 +25,172 @@ limitations under the License.
  * depends on colour. Outstanding work leads; delivered work folds into a
  * count. Only the paper-and-ink tokens from tokens.css are used.
  */
+
+/* --- Compact Delivery menu (narrow windows) ------------------------------- */
+
+.delivery-menu {
+  position: relative;
+}
+
+.delivery-menu__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--boundary);
+  border-radius: var(--bench-radius-control);
+  background: var(--raised);
+  color: var(--text);
+  font: var(--type-control);
+  list-style: none;
+  cursor: pointer;
+
+  &::-webkit-details-marker {
+    display: none;
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.delivery-menu__list {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(280px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+.delivery-menu__attention {
+  max-width: 14ch;
+  overflow: hidden;
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--hairline);
+  color: var(--muted);
+  font: var(--type-meta-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delivery-menu__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 32px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: transparent;
+  color: var(--text);
+  font: var(--type-control);
+  text-align: left;
+  cursor: pointer;
+
+  &[data-primary] .delivery-menu__label {
+    font-weight: 700;
+  }
+
+  &[aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+
+  &[aria-disabled='true'] .delivery-menu__label {
+    color: var(--muted);
+  }
+
+  &:hover:not([aria-disabled='true']) {
+    background: var(--selected);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: -2px;
+  }
+}
+
+.delivery-menu__reason {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+@media (forced-colors: active) {
+  .delivery-menu__item[aria-disabled='true'] .delivery-menu__label {
+    color: GrayText;
+  }
+}
+
+/* --- Wide action-bar delivery controls ------------------------------------ */
+
+.delivery-control {
+  min-height: var(--hit-target-roomy);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--boundary);
+  border-radius: var(--bench-radius-control);
+  background: var(--raised);
+  color: var(--text);
+  font: var(--type-control);
+  cursor: pointer;
+
+  &:hover:not([aria-disabled='true']) {
+    border-color: var(--text);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  &[aria-disabled='true'] {
+    color: var(--muted);
+    border-style: dashed;
+    cursor: not-allowed;
+  }
+}
+
+/* The one next step carries ink weight; never colour alone. */
+.delivery-control--primary:not([aria-disabled='true']) {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--raised);
+  font-weight: 600;
+}
+
+.delivery-control__reason {
+  max-width: min(34ch, 26vw);
+  overflow: hidden;
+  color: var(--muted);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .delivery-control {
+    border-color: ButtonText;
+    color: ButtonText;
+    forced-color-adjust: none;
+    background: ButtonFace;
+  }
+
+  .delivery-control[aria-disabled='true'] {
+    border-color: GrayText;
+    color: GrayText;
+  }
+
+  .delivery-control--primary:not([aria-disabled='true']) {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

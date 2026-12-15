@@ -15,3 +15,326 @@ limitations under the License.
 */
 
 /* Publish dialog and single-repository retry (Tasks 5–6). */
+
+/*
+ * The Publish sheet reuses the Operations docket (operation-sheet__*,
+ * operation-ledger__*). What is new here: routing-slip rows (checkbox, mono
+ * repository, branch → destination, pending work, rewrite note), the
+ * narrative fields with their suggestion preview, the uncommitted-file
+ * consent, the per-repository results and the totals line above the footer.
+ * Paper/ink tokens only; marks carry their meaning in text, never colour alone.
+ */
+
+.delivery-publish__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.delivery-publish__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 2px;
+  padding: var(--space-2) 0;
+
+  & + & {
+    border-top: 1px solid var(--hairline);
+  }
+
+  &[data-new='true'] {
+    border-left: 2px solid var(--attention);
+    padding-left: var(--space-2);
+  }
+}
+
+.delivery-publish__check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--hit-target-min);
+  cursor: pointer;
+
+  & input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  & input:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.delivery-publish__repo {
+  color: var(--text);
+  font: var(--type-meta-mono);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.delivery-publish__route,
+.delivery-publish__work {
+  color: var(--muted);
+  font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
+}
+
+.delivery-publish__check + .delivery-publish__route,
+.delivery-publish__check ~ .delivery-publish__work,
+.delivery-publish__check ~ .delivery-publish__new-mark {
+  /* Align the slip's detail under the repository name, past the checkbox. */
+  padding-left: calc(16px + var(--space-2));
+}
+
+.delivery-publish__work {
+  font: var(--type-meta);
+}
+
+.delivery-publish__rewrite,
+.delivery-publish__new-mark {
+  color: var(--attention);
+  font: var(--type-meta);
+}
+
+.delivery-publish__row--quiet .delivery-publish__repo {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.delivery-publish__link {
+  justify-self: start;
+  min-height: var(--hit-target-min);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: none;
+  color: var(--accent);
+  font: var(--type-meta);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* --- Narrative ------------------------------------------------------------------ */
+
+.delivery-publish__narrative {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+
+.delivery-publish__narrative-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+
+  & .operation-ledger__heading {
+    margin: 0;
+  }
+}
+
+.delivery-publish__field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+
+  & > .form-field__input {
+    grid-column: 1 / -1;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  & > .delivery-publish__hint,
+  & > .field-error {
+    grid-column: 1 / -1;
+  }
+}
+
+.delivery-publish__label {
+  color: var(--text);
+  font: var(--type-meta);
+  font-weight: 600;
+
+  & em {
+    margin-left: var(--space-1);
+    color: var(--muted);
+    font-style: normal;
+    font-weight: 400;
+  }
+}
+
+.delivery-publish__count {
+  align-self: end;
+  color: var(--faint);
+  font: var(--type-meta-mono);
+}
+
+.delivery-publish__hint {
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-publish__suggestion {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--bench-radius-control);
+}
+
+.delivery-publish__suggestion-title {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.delivery-publish__suggestion-body {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.delivery-publish__suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* --- Uncommitted files and consent ----------------------------------------------- */
+
+.delivery-publish__dirty-repo + .delivery-publish__dirty-repo {
+  margin-top: var(--space-2);
+}
+
+.delivery-publish__dirty-lead {
+  margin: 0;
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
+.delivery-publish__files {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+
+  & code {
+    color: var(--muted);
+    font: var(--type-meta-mono);
+    overflow-wrap: anywhere;
+  }
+}
+
+.delivery-publish__consent {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: var(--hit-target-min);
+  margin-top: var(--space-3);
+  font: var(--type-meta);
+  cursor: pointer;
+
+  & input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 2px 0 0;
+    accent-color: var(--accent);
+  }
+
+  & input:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* --- Change notes, results and footer -------------------------------------------- */
+
+.delivery-publish__changes:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.delivery-publish__changes-heading {
+  margin: 0 0 var(--space-1);
+  font-weight: 600;
+}
+
+.delivery-publish__changes-list {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.delivery-publish__result {
+  row-gap: var(--space-1);
+
+  & > .operation-sheet__button {
+    justify-self: start;
+  }
+}
+
+.delivery-publish__result-status {
+  font: var(--type-meta);
+  font-weight: 600;
+}
+
+.delivery-publish__result[data-outcome='opened'] .delivery-publish__result-status,
+.delivery-publish__result[data-outcome='updated'] .delivery-publish__result-status {
+  color: var(--ok);
+}
+
+.delivery-publish__result[data-outcome='failed'] .delivery-publish__result-status,
+.delivery-publish__result[data-outcome='branch-pushed'] .delivery-publish__result-status,
+.delivery-publish__result[data-outcome='not-confirmed'] .delivery-publish__result-status {
+  color: var(--attention);
+}
+
+.delivery-publish__footer-note {
+  display: grid;
+  gap: 2px;
+
+  & p {
+    margin: 0;
+  }
+}
+
+.delivery-publish__totals {
+  color: var(--text);
+  font: var(--type-meta-mono);
+}
+
+.delivery-publish__rewrite-confirm {
+  color: var(--attention);
+}
+
+@media (forced-colors: active) {
+  .delivery-publish__row[data-new='true'] {
+    border-left-color: CanvasText;
+  }
+
+  .delivery-publish__link {
+    color: LinkText;
+  }
+
+  .delivery-publish__suggestion {
+    border-color: CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .delivery-publish__link {
+    transition: none;
+  }
+}

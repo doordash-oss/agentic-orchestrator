@@ -14,23 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useState, useCallback } from 'react';
-import { E_REQUEST_TIMEOUT } from '../../../../shared/errors';
-import { parseIpcError } from '../../wizard/ipcError';
-import { ErrorSurface } from '../../components/ErrorSurface';
-import type { CanonicalError } from '../../../../shared/ipc';
-
-export type CompletionAction = 'publish' | 'merge' | 'mark-done' | 'cleanup' | 'delete';
-
 /**
- * `reconciling` is not a failure: the mutation outran its request bound and is
- * still running server-side, so its outcome arrives through the feature refresh.
- * Failures carry the parsed canonical object so the shared result box can
- * render its code and remediation instead of a bare message.
+ * Repository-status vocabulary shared by the Changes surface and the pending
+ * delivery facts.
  */
-export type ActionResult =
-  { ok: true; result: string } | { ok: false; error: CanonicalError; reconciling?: boolean };
-
 export const STATUS_LABELS: Record<string, string> = {
   eligible: 'Eligible',
   already_published: 'Already published',
@@ -50,44 +37,6 @@ export function isEligibleForPublish(repo: {
   return repo.publishable && repo.status === 'eligible' && repo.touched;
 }
 
-export function useCompletionAction() {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<ActionResult | null>(null);
-  const run = useCallback(
-    async (thunk: () => Promise<string>, refresh?: () => Promise<void>): Promise<boolean> => {
-      setBusy(true);
-      setResult(null);
-      try {
-        const resultStr = await thunk();
-        if (refresh) await refresh();
-        setResult({ ok: true, result: resultStr });
-        return true;
-      } catch (err) {
-        const parsed = parseIpcError(err);
-        if (parsed.code === E_REQUEST_TIMEOUT) {
-          // The server keeps working; repoll so the true outcome surfaces.
-          try {
-            if (refresh) await refresh();
-          } catch {
-            // The cockpit converges through its own invalidation path.
-          }
-          setResult({ ok: false, error: parsed, reconciling: true });
-          return false;
-        }
-        setResult({ ok: false, error: parsed });
-        return false;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [],
-  );
-  // A reconciling action must not re-arm its trigger: the mutation is still in
-  // flight on the server, and dispatching again would repeat it.
-  const reconciling = result !== null && !result.ok && result.reconciling === true;
-  return { busy, reconciling, result, run };
-}
-
 export function PrLinkButton({
   url,
   openExternal,
@@ -104,57 +53,4 @@ export function PrLinkButton({
       PR ↗
     </button>
   );
-}
-
-/**
- * The shared action-result line. Success and the reconciling timeout state
- * stay plain status lines; a failure renders as one compact ErrorSurface fed
- * by the canonical object the action result carries. `remediationHint`
- * overrides the card's hint for hosts that own the next step's handoff text
- * (the merge modal's rebase handoff).
- */
-export function ResultBox({
-  result,
-  remediationHint,
-}: {
-  result: ActionResult | null;
-  remediationHint?: string;
-}) {
-  if (result === null) return null;
-  if (result.ok) {
-    return (
-      <div
-        className="completion-workspace__result completion-workspace__result--success"
-        role="status"
-      >
-        <span className="completion-workspace__result-icon" aria-hidden="true">
-          {'✓'}
-        </span>
-        <span className="completion-workspace__result-text">{result.result}</span>
-      </div>
-    );
-  }
-  if (result.reconciling === true) {
-    return (
-      <div
-        className="completion-workspace__result completion-workspace__result--reconciling"
-        role="status"
-      >
-        <span className="completion-workspace__result-icon" aria-hidden="true">
-          {'⟳'}
-        </span>
-        <span className="completion-workspace__result-text">
-          still running on the server — reconciling: {result.error.summary}
-        </span>
-      </div>
-    );
-  }
-  const failure =
-    remediationHint === undefined
-      ? result.error
-      : {
-          ...result.error,
-          remediation: { ...(result.error.remediation ?? {}), hint: remediationHint },
-        };
-  return <ErrorSurface error={failure} variant="compact" />;
 }

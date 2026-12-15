@@ -51,7 +51,6 @@ limitations under the License.
   .error-surface__secondary-action,
   .cockpit__delete-button,
   .create-form__submit,
-  .completion-workspace__action,
   .live-preview__icon-button,
   .composer__attach-button,
   .supervisor-composer__send,
@@ -164,7 +163,6 @@ limitations under the License.
   .config-editor__btn--primary,
   .creation-sheet__button--primary,
   .create-form__submit,
-  .completion-workspace__action,
   .error-surface__action,
   .supervisor-composer__send,
   .history-notice__route,
@@ -243,22 +241,16 @@ limitations under the License.
   .attention-button,
   .config-editor__btn,
   .cockpit__delete-button,
-  .create-form__submit,
-  .completion-workspace__action
+  .create-form__submit
 ) {
   --control-height: var(--hit-target-roomy);
 }
 
-:is(
-  .setup-wizard__action,
-  .config-editor__btn,
-  .cockpit__delete-button,
-  .completion-workspace__action
-) {
+:is(.setup-wizard__action, .config-editor__btn, .cockpit__delete-button) {
   padding-inline: var(--space-4);
 }
 
-:is(.setup-wizard__action, .create-form__submit, .completion-workspace__action) {
+:is(.setup-wizard__action, .create-form__submit) {
   align-self: flex-start;
 }
 
@@ -349,7 +341,6 @@ limitations under the License.
     .error-surface__secondary-action,
     .cockpit__delete-button,
     .create-form__submit,
-    .completion-workspace__action,
     .live-preview__icon-button,
     .composer__attach-button,
     .supervisor-composer__send,

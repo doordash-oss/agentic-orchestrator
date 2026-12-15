@@ -2097,3 +2097,43 @@ describe('FeatureService review-feedback operations', () => {
     expect(calls[0]?.init?.body).not.toHaveProperty('gate');
   });
 });
+
+describe('FeatureService delivery command fencing', () => {
+  it('reports a delivery reply that crossed a reconnect as an unknown outcome', async () => {
+    let generation = 0;
+    const { service, calls } = makeService(
+      (path) =>
+        path.endsWith('/actions/merge')
+          ? {
+              status: 200,
+              body: { api_version: 'v1', feature_id: 'abcd1234ef567890', result: 'merged' },
+            }
+          : { status: 200, body: detailBody() },
+      () => Promise.resolve([]),
+      { identity: () => ({ serverKey: 'server-key-1', generation }) },
+    );
+    const flight = service.dispatchAction({
+      featureId: 'abcd1234ef567890',
+      action: 'merge',
+      body: { source_revision: 'rev-1' },
+    });
+    generation += 1;
+    await expect(flight).rejects.toMatchObject({ canonical: { code: 'E_SERVER_SWITCHED' } });
+    expect(calls.filter((call) => call.path.endsWith('/actions/merge'))).toHaveLength(1);
+  });
+
+  it('leaves lifecycle commands on the existing unfenced path', async () => {
+    let generation = 0;
+    const { service } = makeService(
+      () => ({
+        status: 200,
+        body: { api_version: 'v1', feature_id: 'abcd1234ef567890', result: 'started' },
+      }),
+      () => Promise.resolve([]),
+      { identity: () => ({ serverKey: 'server-key-1', generation }) },
+    );
+    const flight = service.dispatchAction({ featureId: 'abcd1234ef567890', action: 'start' });
+    generation += 1;
+    await expect(flight).resolves.toMatchObject({ result: 'started' });
+  });
+});

@@ -73,7 +73,9 @@ describe('operation ledger', () => {
   });
 
   it('blocks admission while a durable check is unresolved, except for its own continuation', async () => {
-    mock.api.listOperationChecks.mockResolvedValue([check({ featureId: 'f', effect: 'delete' })]);
+    vi.mocked(mock.api.listOperationChecks).mockResolvedValue([
+      check({ featureId: 'f', effect: 'delete' }),
+    ]);
     await loadOperationChecks('server-a');
     expect(admitOperation({ serverKey: 'server-a', featureId: 'f' })).toBeNull();
     expect(
@@ -84,7 +86,7 @@ describe('operation ledger', () => {
 
   it('never lets an older list read overwrite a newer one', async () => {
     let resolveOld!: (value: OperationCheck[]) => void;
-    mock.api.listOperationChecks
+    vi.mocked(mock.api.listOperationChecks)
       .mockImplementationOnce(() => new Promise((resolve) => (resolveOld = resolve)))
       .mockResolvedValueOnce([]);
     const old = loadOperationChecks('server-a');

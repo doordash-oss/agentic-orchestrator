@@ -47,10 +47,9 @@ import {
   type RunDetailView,
   type RunPlace,
   type FeatureActionRequest,
-  type FeatureActionView,
+  type OperationCheck,
 } from '../../../shared/ipc';
 import { ErrorSurface, type ErrorSurfaceAction } from '../components/ErrorSurface';
-import { buildCanonicalError } from '../../../shared/errors';
 import { useDetailsDismiss } from '../components/useDetailsDismiss';
 import { useTransientPopover } from '../components/transientPopover';
 import { focusTip } from '../components/focusTip';
@@ -69,6 +68,17 @@ import { FeatureConfigPanel } from './ConfigEditor';
 import { ArchiveMode, type ArchivePlace } from './ArchiveMode';
 import { RunSwitcher } from './RunSwitcher';
 import { RewindJourney } from './RewindJourney';
+import { RewindLanding } from './operations/RewindLanding';
+import {
+  claimRewindOutcome,
+  readRewindDetail,
+  useRewindAttempt,
+  type RewindOutcome,
+} from './operations/rewindAttempt';
+import { StopSheet } from './operations/StopSheet';
+import { RestartSheet } from './operations/RestartSheet';
+import { OperationCheckNotice } from './operations/OperationCheckNotice';
+import { operationAdmitted, useOperationChecks } from './operations/operationLedger';
 import { AftercareWorkspace } from './AftercareWorkspace';
 import { AftercareFacts } from './AftercareFacts';
 import { useAftercareEvidence } from './useAftercareEvidence';
@@ -83,7 +93,7 @@ import {
   type FocusCarry,
   type InspectorPresentation,
 } from './inspectorPresentation';
-import { ImpactPreviewList } from './ImpactPreviewList';
+import { ContinueDeletionAction, DeleteSheet } from './operations/DeleteSheet';
 import {
   resolvePostImplementationMode,
   type AftercareAction,
@@ -111,7 +121,7 @@ import { MergeModalBody } from './completion/MergeModal';
 import { MarkDoneModalBody } from './completion/MarkDoneModal';
 import { CleanupConfirm } from './completion/CleanupConfirm';
 import type { CompletionAction } from './completion/completionShared';
-import type { FeatureActionResult, PublishFeatureActionRequest } from '../../../shared/ipc';
+import type { PublishFeatureActionRequest } from '../../../shared/ipc';
 import {
   AttentionDetail,
   OwnerAwareAttention,
@@ -127,7 +137,6 @@ import {
   catalogErrorAction,
   disabledReasonCopy,
   displayFeatureMessage,
-  displayPhaseLabel,
   displayStatusLabel,
   featureBranch,
   featureIdentity,
@@ -149,10 +158,8 @@ import {
 } from './featureCommands';
 import type { CreationFollowUpState } from './creationSubmission';
 import {
-  ITERATION_BUDGET_EXTENSION,
   commandById,
   featureCommandViews,
-  iterationBudgetExtensionCopy,
   type FeatureCommandGate,
   type FeatureCommandId,
   type FeatureCommandView,
@@ -240,8 +247,8 @@ interface FeatureCockpitProps {
   }): void;
 }
 
-const MAX_ITERATIONS_RESTART_DELTA = ITERATION_BUDGET_EXTENSION.iterations;
-const MAX_PLAN_ITERATIONS_RESTART_DELTA = ITERATION_BUDGET_EXTENSION.planIterations;
+/** Cockpit menu keys of the consequential verbs, set apart at the end of the menu. */
+const CONSEQUENTIAL_MENU_KEYS: ReadonlySet<string> = new Set(['restart', 'rewind', 'delete']);
 
 /** A remembered run place as the archive's own place (without its run key). */
 function archivePlaceOf(place: RunPlace | undefined): ArchivePlace | undefined {
@@ -252,65 +259,6 @@ function archivePlaceOf(place: RunPlace | undefined): ArchivePlace | undefined {
 
 function isArchiveRunSelected(runNumber: number | null | undefined): boolean {
   return runNumber !== undefined && runNumber !== null && runNumber > 0;
-}
-
-interface RewindLandingProps {
-  outcome: FeatureActionResult;
-  run: RunDetailView | null;
-  onOpenSource(runNumber: number): void;
-  onDismiss(): void;
-}
-
-/** Durable, current-run context after a completed seal-and-fork operation. */
-function RewindLanding({ outcome, run, onOpenSource, onDismiss }: RewindLandingProps) {
-  const sourceRun = outcome.sourceRunNumber ?? run?.carriedFromRun;
-  const carriedPhases = run?.carriedPhases ?? [];
-  const warnings = outcome.warnings ?? [];
-  if (sourceRun === undefined && carriedPhases.length === 0 && warnings.length === 0) return null;
-
-  return (
-    <section className="cockpit__rewind-landing" aria-label="Rewind outcome" role="status">
-      <div className="cockpit__rewind-landing-header">
-        <div>
-          <p className="cockpit__caption">Current fork</p>
-          <h3 className="setup-step__title">
-            {outcome.newRunNumber !== undefined
-              ? `Run ${outcome.newRunNumber} is active`
-              : 'Fork active'}
-          </h3>
-        </div>
-        <button type="button" className="cockpit__landing-dismiss" onClick={onDismiss}>
-          Dismiss
-        </button>
-      </div>
-      {sourceRun !== undefined ? (
-        <p className="cockpit__rewind-source">
-          This run forked from sealed{' '}
-          <button
-            type="button"
-            className="cockpit__source-link"
-            onClick={() => onOpenSource(sourceRun)}
-          >
-            Run {sourceRun}
-          </button>
-          .
-        </p>
-      ) : null}
-      {carriedPhases.length > 0 ? (
-        <div className="cockpit__carried-material">
-          <span className="cockpit__carried-label">Carried material</span>
-          {carriedPhases.map((phase) => (
-            <span key={phase} className="cockpit__carried-badge">
-              {displayPhaseLabel(phase)} · Carried from Run {sourceRun ?? 'source'}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      {warnings.map((warning, index) => (
-        <ErrorSurface key={`${warning.code}:${index}`} error={warning} variant="compact" />
-      ))}
-    </section>
-  );
 }
 
 const PRIMARY_CLASS: Record<CockpitPrimaryAction['variant'], string> = {
@@ -488,11 +436,18 @@ function CockpitActionBar({
           <span aria-hidden="true">⋯</span>
         </summary>
         <div className="cockpit__overflow-menu" role="menu">
-          {menuActions.map((action) => (
+          {menuActions.map((action, index) => (
             <div
               key={action.key}
               className="cockpit__overflow-item"
               data-variant={action.variant ?? 'default'}
+              data-group-start={
+                CONSEQUENTIAL_MENU_KEYS.has(action.key) &&
+                index > 0 &&
+                !CONSEQUENTIAL_MENU_KEYS.has(menuActions[index - 1]!.key)
+                  ? 'true'
+                  : undefined
+              }
             >
               <button
                 type="button"
@@ -616,234 +571,6 @@ function CompletionWrapUpMenu({
   );
 }
 
-function StopConfirmDialog({
-  snapshot,
-  liveSessionCount,
-  busy,
-  onClose,
-  onConfirm,
-}: {
-  snapshot: FeatureSnapshot;
-  liveSessionCount: number;
-  busy: boolean;
-  onClose(): void;
-  onConfirm(): void;
-}) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key !== 'Tab' || busy) return;
-      const controls = [
-        ...(dialogRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []),
-      ];
-      const first = controls[0];
-      const last = controls.at(-1);
-      if (first === undefined || last === undefined) return;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [busy, onClose]);
-
-  return (
-    <div className="impact-dialog__backdrop">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="stop-dialog-title"
-        className="impact-dialog"
-      >
-        <span className="impact-dialog__eyebrow">Operational impact</span>
-        <h3 id="stop-dialog-title">Stop {snapshot.name}?</h3>
-        <p>
-          This asks the runtime to stop <strong>{snapshot.currentPhase}</strong> for this feature.
-          It currently affects {liveSessionCount}{' '}
-          {liveSessionCount === 1 ? 'live session' : 'live sessions'}.
-        </p>
-        <p className="impact-dialog__note">
-          Existing validated transcript content remains available for inspection.
-        </p>
-        <div className="impact-dialog__actions">
-          <button type="button" onClick={onClose} disabled={busy} autoFocus>
-            Keep running
-          </button>
-          <button type="button" className="cockpit__stop" onClick={onConfirm} disabled={busy}>
-            {busy ? 'Stopping…' : 'Confirm stop'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function RestartConfirmDialog({
-  snapshot,
-  busy,
-  onClose,
-  onConfirm,
-}: {
-  snapshot: FeatureSnapshot;
-  busy: boolean;
-  onClose(): void;
-  onConfirm(): void;
-}) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    dialogRef.current?.focus();
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key !== 'Tab' || busy) return;
-      const controls = [
-        ...(dialogRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []),
-      ];
-      const first = controls[0];
-      const last = controls.at(-1);
-      if (first === undefined || last === undefined) return;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [busy, onClose]);
-
-  const repos = snapshot.repos.join(', ');
-  const extendsIterationBudget = snapshot.failure?.code === 'iteration_budget_exhausted';
-
-  return (
-    <div className="impact-dialog__backdrop">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="restart-dialog-title"
-        className="impact-dialog"
-        tabIndex={-1}
-      >
-        <span className="impact-dialog__eyebrow">Operational impact</span>
-        <h3 id="restart-dialog-title">Restart {snapshot.name}?</h3>
-        <p>
-          This reruns the <strong>{snapshot.currentPhase}</strong> phase for this feature
-          {repos.length > 0 ? ` across ${repos}` : ''}.
-        </p>
-        {extendsIterationBudget ? (
-          <p className="impact-dialog__note">
-            The phase restarts with a larger budget.{' '}
-            {iterationBudgetExtensionCopy(snapshot.currentPhase === 'Plan')}
-          </p>
-        ) : (
-          <p className="impact-dialog__note">
-            The current run is sealed and a fresh run begins from this phase.
-          </p>
-        )}
-        <div className="impact-dialog__actions">
-          <button type="button" onClick={onClose} disabled={busy} autoFocus>
-            Cancel
-          </button>
-          <button type="button" className="cockpit__restart" onClick={onConfirm} disabled={busy}>
-            {busy ? 'Restarting…' : 'Confirm restart'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function DeleteConfirmDialog({
-  snapshot,
-  action,
-  busy,
-  onClose,
-  onConfirm,
-}: {
-  snapshot: FeatureSnapshot;
-  action: FeatureActionView | undefined;
-  busy: boolean;
-  onClose(): void;
-  onConfirm(): void;
-}) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    dialogRef.current?.focus();
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [busy, onClose]);
-
-  const preview = action?.impactPreview;
-  const relationshipDelete =
-    snapshot.parentId !== undefined ||
-    snapshot.activeChild !== undefined ||
-    (snapshot.childHistory?.length ?? 0) > 0;
-  const projectionMissing = relationshipDelete && preview === undefined;
-
-  return (
-    <div className="impact-dialog__backdrop">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="delete-dialog-title"
-        className="impact-dialog"
-        tabIndex={-1}
-      >
-        <span className="impact-dialog__eyebrow">Operational impact</span>
-        <h3 id="delete-dialog-title">Delete {snapshot.name}?</h3>
-        {projectionMissing ? (
-          // Desktop-authored warning: the dialog fails closed (delete stays
-          // disabled) until a refresh brings the projection back.
-          <ErrorSurface
-            error={buildCanonicalError('E_IMPACT_PROJECTION_STALE')}
-            variant="compact"
-          />
-        ) : preview === undefined ? (
-          <p>This removes the feature record and any remaining worktrees.</p>
-        ) : (
-          <ImpactPreviewList preview={preview} />
-        )}
-        <div className="impact-dialog__actions">
-          <button type="button" onClick={onClose} disabled={busy} autoFocus>
-            Keep feature
-          </button>
-          <button
-            type="button"
-            className="cockpit__delete-button"
-            onClick={onConfirm}
-            disabled={busy || projectionMissing}
-          >
-            {busy ? 'Deleting…' : 'Delete feature'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /**
  * Centered modal for a do-and-dismiss task (configuration, cycles): a real
  * scrim, a titled card, and a body that scrolls inside the card. Trays
@@ -951,8 +678,10 @@ export function FeatureCockpit({
   const [rebaseLaunchBusy, setRebaseLaunchBusy] = useState(false);
   const [stopDialog, setStopDialog] = useState(false);
   const [restartDialog, setRestartDialog] = useState(false);
-  const [deleteDialog, setDeleteDialog] = useState(false);
-  const [liveSessionCount, setLiveSessionCount] = useState(0);
+  // Open Delete sheet; `continuing` resumes a known unfinished deletion.
+  const [deleteDialog, setDeleteDialog] = useState<{ continuing?: OperationCheck } | null>(null);
+  /** The owner context a Stop or Restart confirmation was opened for. */
+  const [sheetContext, setSheetContext] = useState<string | null>(null);
   const runMemory = useFeatureRunMemory(serverKey, featureId);
   const changesMemory = useFeatureChangesMemory(serverKey, featureId);
   const rememberedRun = runMemory.initial;
@@ -1088,10 +817,21 @@ export function FeatureCockpit({
     /** The selection last remembered, to tell a deliberate run switch. */
     previous: number | null;
   }>({ settled: false, pending: null, restored: null, previous: null });
+  // The verified rewind outcome, kept across the normal and delivery views
+  // until dismissed; `focus` is spent by the first mount that takes it.
   const [rewindLanding, setRewindLanding] = useState<{
-    outcome: FeatureActionResult;
-    run: RunDetailView | null;
+    outcome: RewindOutcome;
+    focus: boolean;
   } | null>(null);
+  const rewindAttempt = useRewindAttempt(serverKey, featureId);
+  // A rewind that finished while its dialog was gone (the reader moved on)
+  // lands here on its owner, without taking focus.
+  const rewindAttemptKind = rewindAttempt?.state.kind;
+  useEffect(() => {
+    if (rewindDialog || rewindAttemptKind !== 'applied') return;
+    const outcome = claimRewindOutcome(serverKey, featureId);
+    if (outcome !== null) setRewindLanding({ outcome, focus: false });
+  }, [featureId, rewindAttemptKind, rewindDialog, serverKey]);
   const [currentRunBadges, setCurrentRunBadges] = useState({ changed: false, attention: false });
   const [documentVisible, setDocumentVisible] = useState(
     () => document.visibilityState === 'visible',
@@ -1160,13 +900,40 @@ export function FeatureCockpit({
   // native Feature menu. A sealed run is read-only everywhere, and a stale
   // read or a running command holds every live verb with its reason.
   const showingSealedRun = isArchiveRunSelected(selectedRunNumber);
+  // An unresolved Stop, Restart, Delete or Rewind on this feature, its pass
+  // or its parent holds every live verb until it is checked; an operation
+  // admitted from any entry point holds them while it is sent.
+  const operationChecks = useOperationChecks(serverKey);
+  const relatedIds =
+    state.phase === 'loaded'
+      ? [featureId, state.snapshot.activeChild?.id, state.snapshot.parentId].filter(
+          (id): id is string => id !== undefined,
+        )
+      : [featureId];
+  const pendingCheck = operationChecks.find(
+    (check) => relatedIds.includes(check.featureId) || relatedIds.includes(check.passId ?? ''),
+  );
+  const operationInFlight = relatedIds.some((id) =>
+    operationAdmitted({ serverKey, featureId: id }),
+  );
+  /** Continue deletion for a known unfinished deletion of this parent. */
+  const operationCheckExtra: ReactNode | undefined =
+    pendingCheck !== undefined && state.phase === 'loaded' && !operationInFlight ? (
+      <ContinueDeletionAction
+        check={pendingCheck}
+        snapshot={state.snapshot}
+        onOpen={(check) => setDeleteDialog({ continuing: check })}
+      />
+    ) : undefined;
   const commandGate: FeatureCommandGate | undefined = showingSealedRun
     ? 'sealed'
-    : busy || rebaseLaunchBusy
+    : busy || rebaseLaunchBusy || operationInFlight
       ? 'busy'
-      : stale
-        ? 'stale'
-        : undefined;
+      : pendingCheck !== undefined
+        ? 'unresolved'
+        : stale
+          ? 'stale'
+          : undefined;
   const commandViews = useMemo(() => {
     if (state.phase !== 'loaded') return null;
     const snapshot = state.snapshot;
@@ -1836,64 +1603,23 @@ export function FeatureCockpit({
 
   const restartExtendsIterationBudget =
     state.phase === 'loaded' && state.snapshot.failure?.code === 'iteration_budget_exhausted';
-  const confirmRestart = useCallback(() => {
-    setRestartDialog(false);
-    const request: FeatureActionRequest = restartExtendsIterationBudget
-      ? {
-          featureId,
-          action: 'restart',
-          // The server grows the planning budget only during Plan, which is
-          // what the dialog states.
-          body: {
-            max_iterations_delta: MAX_ITERATIONS_RESTART_DELTA,
-            max_plan_iterations_delta: MAX_PLAN_ITERATIONS_RESTART_DELTA,
-          },
-        }
-      : { featureId, action: 'restart' };
-    dispatchLifecycleAction(
-      request,
-      'Restarting from the server snapshot…',
-      'Restart accepted. Refreshing authoritative state…',
-      'Restart',
-    );
-  }, [dispatchLifecycleAction, featureId, restartExtendsIterationBudget]);
 
   const restart = useCallback(() => {
+    setActionError(null);
+    setSheetContext(commandContextRef.current);
     setRestartDialog(true);
   }, []);
 
-  const confirmDelete = useCallback(() => {
-    if (actionInFlightRef.current || followUpPendingRef.current) return;
-    actionInFlightRef.current = true;
-    setBusy(true);
-    setActionError(null);
-    setAnnouncement('Deleting the feature and its worktrees…');
-    window.agentico
-      .deleteFeatureCascade({ featureId })
-      .then((result) => {
-        if (result.status === 'completed') {
-          setDeleteDialog(false);
-          if (onDeleted !== undefined) onDeleted(featureId);
-          else onClose();
-          return;
-        }
-        setAnnouncement(
-          result.status === 'cleanup_pending'
-            ? 'Deletion is draining cleanup; this workspace remains open.'
-            : 'Deletion requires attention; review the server diagnostics and retry.',
-        );
-        return refreshFeature({ silent: true });
-      })
-      .catch((err: unknown) => {
-        setActionError({ action: 'Delete', error: parseIpcError(err) });
-        setAnnouncement('');
-        return refreshFeature({ silent: true });
-      })
-      .finally(() => {
-        actionInFlightRef.current = false;
-        setBusy(false);
-      });
-  }, [featureId, onClose, onDeleted, refreshFeature]);
+  /**
+   * Confirmed deletion from the Delete sheet. It may arrive after this
+   * cockpit unmounted; the shell's handler repairs history and only moves a
+   * selection that is still the deleted feature.
+   */
+  const handleDeleteConfirmed = useCallback((deletedId: string) => {
+    setDeleteDialog(null);
+    if (onDeletedRef.current !== undefined) onDeletedRef.current(deletedId);
+    else onCloseRef.current();
+  }, []);
 
   const closeStopDialog = useCallback(() => {
     setStopDialog(false);
@@ -2223,47 +1949,63 @@ export function FeatureCockpit({
     hold: railHold,
   });
 
-  const openStopDialog = async () => {
+  const openStopDialog = () => {
     setActionError(null);
-    try {
-      const sessions = await window.agentico.listSessions();
-      const count = sessions.filter(
-        (session) =>
-          session.featureId === featureId &&
-          session.runNumber === snapshot.activeRun &&
-          ['running', 'active', 'starting', 'stopping'].includes(session.status.toLowerCase()),
-      ).length;
-      setLiveSessionCount(count);
-      setStopDialog(true);
-    } catch (error) {
-      setActionError({ action: 'Stop', error: parseIpcError(error) });
-    }
+    setSheetContext(commandContext);
+    setStopDialog(true);
   };
 
-  const confirmStop = () => {
-    if (actionInFlightRef.current || followUpPendingRef.current) return;
-    actionInFlightRef.current = true;
-    setBusy(true);
-    setActionError(null);
-    setAnnouncement('Stopping authorized work…');
-    window.agentico
-      .dispatchFeatureAction({ featureId, action: 'pause-stop' })
-      .then(() => {
-        setAnnouncement('Stop accepted. Refreshing authoritative state…');
-        return refreshFeature({ silent: true });
-      })
-      .then(() => closeStopDialog())
-      .catch((error: unknown) => {
-        setActionError({ action: 'Stop', error: parseIpcError(error) });
-        setStopDialog(false);
-        return refreshFeature({ silent: true });
-      })
-      .finally(() => {
-        actionInFlightRef.current = false;
-        setBusy(false);
-        stopButtonRef.current?.focus();
-      });
+  /**
+   * A Stop or Restart sheet finished: say what is now true and refresh the
+   * owner. Focus returns to Stop when it still exists (the sheet's own
+   * restoration covers the rest).
+   */
+  const settleOperationSheet = (message: string) => {
+    setStopDialog(false);
+    setRestartDialog(false);
+    setAnnouncement(message);
+    void refreshFeature({ silent: true });
   };
+
+  const operationSheets = (
+    <>
+      {stopDialog && sheetContext !== null ? (
+        <StopSheet
+          serverKey={serverKey}
+          snapshot={snapshot}
+          openedContext={sheetContext}
+          onDismiss={closeStopDialog}
+          onSettled={(outcome) => settleOperationSheet(outcome.message)}
+          onRefresh={() => void refreshFeature({ silent: true })}
+        />
+      ) : null}
+      {restartDialog && sheetContext !== null ? (
+        <RestartSheet
+          serverKey={serverKey}
+          snapshot={snapshot}
+          openedContext={sheetContext}
+          onDismiss={() => setRestartDialog(false)}
+          onSettled={(outcome) => settleOperationSheet(outcome.message)}
+          onRefresh={() => void refreshFeature({ silent: true })}
+        />
+      ) : null}
+    </>
+  );
+
+  // While this window is still sending the change, its own check is not an
+  // unknown outcome yet: the sheet or journey that holds the admission owns it.
+  const operationCheckNotice =
+    pendingCheck === undefined || operationInFlight ? null : (
+      <OperationCheckNotice
+        key={pendingCheck.id}
+        check={pendingCheck}
+        onResolved={(outcome) => {
+          setAnnouncement(outcome.message);
+          void refreshFeature({ silent: true });
+        }}
+        {...defined('extraAction', operationCheckExtra)}
+      />
+    );
 
   const submitAttention = async (
     item: AttentionItem,
@@ -2625,9 +2367,6 @@ export function FeatureCockpit({
       onClick: () => {},
     });
   }
-  if (restartAction?.enabled === true) {
-    menuActions.push({ key: 'restart', label: restartLabel, enabled: true, onClick: restart });
-  }
   menuActions.push({
     key: 'edit-config',
     label: 'Edit configuration…',
@@ -2669,16 +2408,31 @@ export function FeatureCockpit({
       onClick: () => {},
     });
   }
+  // The consequential group closes the menu: Restart, Rewind, Delete.
+  if (restartAction?.enabled === true) {
+    menuActions.push({
+      key: 'restart',
+      label: restartLabel,
+      enabled: !busy && !commandHeld,
+      ...defined('reasons', commandHeld && heldReason !== undefined ? [heldReason] : undefined),
+      onClick: restart,
+    });
+  }
+  // Every entry point opens the same journey on the run shown now; an
+  // unresolved check or an admitted operation holds it like the others.
+  const openRewind = (): void => {
+    if (commandHeld) return;
+    setRewindSourceRunNumber(snapshot.activeRun);
+    setRewindDialog(true);
+  };
   if (rewindAction?.enabled === true) {
     menuActions.push({
       key: 'rewind',
       label: 'Rewind',
       ariaLabel: 'Rewind feature',
-      enabled: true,
-      onClick: () => {
-        setRewindSourceRunNumber(snapshot.activeRun);
-        setRewindDialog(true);
-      },
+      enabled: !commandHeld,
+      ...defined('reasons', commandHeld && heldReason !== undefined ? [heldReason] : undefined),
+      onClick: openRewind,
     });
   }
   if (deleteAction !== undefined) {
@@ -2689,7 +2443,7 @@ export function FeatureCockpit({
       enabled: deleteAction.enabled && !busy,
       reasons: reasonsOf(deleteAction),
       variant: 'danger',
-      onClick: () => setDeleteDialog(true),
+      onClick: () => setDeleteDialog({}),
     });
   }
 
@@ -2729,10 +2483,7 @@ export function FeatureCockpit({
     'feature.retry': retry,
     'feature.setup': retrySetup,
     'feature.restart': restart,
-    'feature.rewind': () => {
-      setRewindSourceRunNumber(snapshot.activeRun);
-      setRewindDialog(true);
-    },
+    'feature.rewind': openRewind,
     'feature.publish': () => openCompletionModal('publish'),
     'feature.merge': () => openCompletionModal('merge'),
     'feature.mark-done': () => openCompletionModal('mark-done'),
@@ -2741,20 +2492,76 @@ export function FeatureCockpit({
     'feature.refactor': () => setLauncherModal('refactor'),
     'feature.review-feedback': () => setLauncherModal('review-feedback'),
     'feature.configuration': () => setConfigOpen(true),
-    'feature.delete': () => setDeleteDialog(true),
+    'feature.delete': () => setDeleteDialog({}),
   };
   commandTargetRef.current = {
     commands: commandViews,
     modalOpen:
       stopDialog ||
       restartDialog ||
-      deleteDialog ||
+      deleteDialog !== null ||
       rewindDialog ||
       configOpen ||
       completionModal !== null ||
       launcherModal !== null,
     run: (id) => featureCommandFlows[id](),
   };
+
+  // --- Rewind: the journey and the landing on the verified new run ----------
+  const landRewind = (outcome: RewindOutcome, focus: boolean): void => {
+    setRewindDialog(false);
+    setRewindSourceRunNumber(undefined);
+    // Back to the current run through the switcher's own selection: no
+    // destination history step, each run keeps its place.
+    onSelectRun?.(null);
+    setRewindLanding({ outcome, focus });
+    setAnnouncement(
+      `Rewind complete. Run ${outcome.sourceRunNumber} is sealed; Run ${outcome.newRunNumber} was created.`,
+    );
+    void refreshFeature({ silent: true });
+  };
+  const rewindJourney = rewindDialog ? (
+    <RewindJourney
+      serverKey={serverKey}
+      featureId={featureId}
+      featureName={snapshot.name}
+      validPhaseOptions={
+        rewindAction?.inputs?.find((input) => input.name === 'target_phase')?.options ?? []
+      }
+      {...defined('currentRoadmapPhase', snapshot.currentRoadmapPhase)}
+      {...defined('totalRoadmapPhases', snapshot.totalRoadmapPhases)}
+      {...defined('currentPipeline', snapshot.pipeline)}
+      {...defined('reconcileSourceRunNumber', rewindSourceRunNumber)}
+      onClose={() => {
+        setRewindDialog(false);
+        setRewindSourceRunNumber(undefined);
+        void refreshFeature({ silent: true });
+      }}
+      onRewindComplete={(outcome, { focus }) => landRewind(outcome, focus)}
+    />
+  ) : null;
+  const rewindLandingNode =
+    rewindLanding !== null && rewindLanding.outcome.featureId === featureId ? (
+      <RewindLanding
+        outcome={rewindLanding.outcome}
+        activeRun={snapshot.activeRun}
+        focusOnMount={rewindLanding.focus}
+        onFocused={() =>
+          setRewindLanding((current) => (current === null ? null : { ...current, focus: false }))
+        }
+        onOpenSource={(runNumber) => onSelectRun?.(runNumber)}
+        onRetryDetail={async () => {
+          try {
+            const outcome = await readRewindDetail(rewindLanding.outcome);
+            setRewindLanding((current) => (current === null ? null : { ...current, outcome }));
+            return true;
+          } catch {
+            return false;
+          }
+        }}
+        onDismiss={() => setRewindLanding(null)}
+      />
+    ) : null;
   const renderCompletionControls = (
     verbs: CompletionVerbModel[],
     options: { showBlocker?: boolean } = {},
@@ -3025,6 +2832,7 @@ export function FeatureCockpit({
         className="cockpit cockpit--post-implementation"
         aria-label={`Feature ${snapshot.name}`}
       >
+        {rewindLandingNode}
         {missingRunNotice}
         {postImplementationMode.kind === 'aftercare' ? (
           snapshot.activeChild !== undefined ? (
@@ -3158,6 +2966,7 @@ export function FeatureCockpit({
           )
         ) : null}
 
+        {operationCheckNotice}
         {actionError === null || snapshot.activeChild === undefined ? null : (
           <ErrorSurface
             error={actionError.error}
@@ -3237,60 +3046,9 @@ export function FeatureCockpit({
           </CockpitModal>
         ) : null}
 
-        {stopDialog ? (
-          <StopConfirmDialog
-            snapshot={snapshot}
-            liveSessionCount={liveSessionCount}
-            busy={busy}
-            onClose={closeStopDialog}
-            onConfirm={confirmStop}
-          />
-        ) : null}
+        {operationSheets}
 
-        {restartDialog ? (
-          <RestartConfirmDialog
-            snapshot={snapshot}
-            busy={busy}
-            onClose={() => setRestartDialog(false)}
-            onConfirm={confirmRestart}
-          />
-        ) : null}
-
-        {rewindDialog ? (
-          <RewindJourney
-            featureId={featureId}
-            featureName={snapshot.name}
-            validPhaseOptions={
-              rewindAction?.inputs?.find((input) => input.name === 'target_phase')?.options ?? []
-            }
-            currentRoadmapPhase={snapshot.currentRoadmapPhase}
-            totalRoadmapPhases={snapshot.totalRoadmapPhases}
-            reconcileSourceRunNumber={rewindSourceRunNumber}
-            onClose={() => {
-              setRewindDialog(false);
-              setRewindSourceRunNumber(undefined);
-            }}
-            onRewindComplete={(result: FeatureActionResult) => {
-              setRewindDialog(false);
-              setRewindSourceRunNumber(undefined);
-              onSelectRun?.(null);
-              setAnnouncement(
-                result.newRunNumber !== undefined
-                  ? `Rewind complete. Run ${result.sourceRunNumber ?? ''} sealed, Run ${result.newRunNumber} is now active.`
-                  : 'Rewind complete.',
-              );
-              if (result.newRunNumber !== undefined) {
-                void window.agentico
-                  .getRun({ featureId, runNumber: result.newRunNumber })
-                  .then((run) => setRewindLanding({ outcome: result, run }))
-                  .catch(() => setRewindLanding({ outcome: result, run: null }));
-              } else {
-                setRewindLanding({ outcome: result, run: null });
-              }
-              void refreshFeature({ silent: true });
-            }}
-          />
-        ) : null}
+        {rewindJourney}
 
         {launcherModal === 'refactor' ? (
           <CockpitModal
@@ -3392,13 +3150,14 @@ export function FeatureCockpit({
           />
         ) : null}
 
-        {deleteDialog ? (
-          <DeleteConfirmDialog
+        {deleteDialog !== null ? (
+          <DeleteSheet
+            serverKey={serverKey}
             snapshot={snapshot}
-            action={deleteAction}
-            busy={busy}
-            onClose={() => setDeleteDialog(false)}
-            onConfirm={confirmDelete}
+            continuing={deleteDialog.continuing}
+            onDismiss={() => setDeleteDialog(null)}
+            onDeleted={handleDeleteConfirmed}
+            onSettled={() => void refreshFeature({ silent: true })}
           />
         ) : null}
       </section>
@@ -3478,14 +3237,7 @@ export function FeatureCockpit({
             tone={snapshot.status === 'Failed' ? 'error' : 'progress'}
           />
 
-          {rewindLanding !== null ? (
-            <RewindLanding
-              outcome={rewindLanding.outcome}
-              run={rewindLanding.run}
-              onOpenSource={(runNumber) => onSelectRun?.(runNumber)}
-              onDismiss={() => setRewindLanding(null)}
-            />
-          ) : null}
+          {rewindLandingNode}
 
           {missingRunNotice}
           {routeNotices}
@@ -3751,6 +3503,7 @@ export function FeatureCockpit({
                       />
                     ) : null}
 
+                    {snapshot.activeChild === undefined ? operationCheckNotice : null}
                     {actionError !== null ? (
                       <ErrorSurface
                         error={actionError.error}
@@ -3830,70 +3583,20 @@ export function FeatureCockpit({
             </CockpitModal>
           ) : null}
 
-          {stopDialog ? (
-            <StopConfirmDialog
+          {operationSheets}
+
+          {deleteDialog !== null ? (
+            <DeleteSheet
+              serverKey={serverKey}
               snapshot={snapshot}
-              liveSessionCount={liveSessionCount}
-              busy={busy}
-              onClose={closeStopDialog}
-              onConfirm={confirmStop}
+              continuing={deleteDialog.continuing}
+              onDismiss={() => setDeleteDialog(null)}
+              onDeleted={handleDeleteConfirmed}
+              onSettled={() => void refreshFeature({ silent: true })}
             />
           ) : null}
 
-          {restartDialog ? (
-            <RestartConfirmDialog
-              snapshot={snapshot}
-              busy={busy}
-              onClose={() => setRestartDialog(false)}
-              onConfirm={confirmRestart}
-            />
-          ) : null}
-
-          {deleteDialog ? (
-            <DeleteConfirmDialog
-              snapshot={snapshot}
-              action={deleteAction}
-              busy={busy}
-              onClose={() => setDeleteDialog(false)}
-              onConfirm={confirmDelete}
-            />
-          ) : null}
-
-          {rewindDialog ? (
-            <RewindJourney
-              featureId={featureId}
-              featureName={snapshot.name}
-              validPhaseOptions={
-                rewindAction?.inputs?.find((input) => input.name === 'target_phase')?.options ?? []
-              }
-              currentRoadmapPhase={snapshot.currentRoadmapPhase}
-              totalRoadmapPhases={snapshot.totalRoadmapPhases}
-              reconcileSourceRunNumber={rewindSourceRunNumber}
-              onClose={() => {
-                setRewindDialog(false);
-                setRewindSourceRunNumber(undefined);
-              }}
-              onRewindComplete={(result: FeatureActionResult) => {
-                setRewindDialog(false);
-                setRewindSourceRunNumber(undefined);
-                onSelectRun?.(null);
-                setAnnouncement(
-                  result.newRunNumber !== undefined
-                    ? `Rewind complete. Run ${result.sourceRunNumber ?? ''} sealed, Run ${result.newRunNumber} is now active.`
-                    : 'Rewind complete.',
-                );
-                if (result.newRunNumber !== undefined) {
-                  void window.agentico
-                    .getRun({ featureId, runNumber: result.newRunNumber })
-                    .then((run) => setRewindLanding({ outcome: result, run }))
-                    .catch(() => setRewindLanding({ outcome: result, run: null }));
-                } else {
-                  setRewindLanding({ outcome: result, run: null });
-                }
-                void refreshFeature({ silent: true });
-              }}
-            />
-          ) : null}
+          {rewindJourney}
 
           {launcherModal === 'refactor' ? (
             <CockpitModal

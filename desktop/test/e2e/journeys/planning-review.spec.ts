@@ -180,8 +180,12 @@ test('packaged planning review saves, reconciles, iterates, and approves deliber
     });
     await handle.page.getByRole('button', { name: 'Stop' }).click();
     const stopDialog = handle.page.getByRole('dialog', { name: 'Stop Follow-up planning review?' });
-    await expect(stopDialog).toContainText(/currently affects \d+ live sessions?/);
-    await stopDialog.getByRole('button', { name: 'Confirm stop' }).click();
+    await expect(
+      stopDialog.getByRole('region', { name: /^Interrupts \d+ live sessions?$/ }),
+    ).toBeVisible({
+      timeout: 30_000,
+    });
+    await stopDialog.getByRole('button', { name: 'Stop feature' }).click();
     await expect(stopDialog).toHaveCount(0);
     await waitForFeatureToLeaveStatus(handle.page, followUpFeatureId, 'Implementing');
     persistAppLogs(handle, 'planning-review-app-server');

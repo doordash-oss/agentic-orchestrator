@@ -61,6 +61,11 @@ function deps(
   };
 }
 
+/** The Feature menu's verbs, without its group separators. */
+function featureVerbs(template: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] {
+  return submenuOf(template, 'Feature').filter((item) => item.type !== 'separator');
+}
+
 function submenuOf(
   template: MenuItemConstructorOptions[],
   label: string,
@@ -267,10 +272,7 @@ describe('application menu structure', () => {
   });
 
   it('lists the sixteen feature verbs in catalogue order', () => {
-    const feature = submenuOf(
-      buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
-      'Feature',
-    );
+    const feature = featureVerbs(buildApplicationMenuTemplate(deps(disabledMainWindowUiState())));
     expect(feature.map((item) => item.id)).toEqual([...FEATURE_COMMAND_IDS]);
     expect(feature.map((item) => item.label)).toEqual(
       FEATURE_COMMAND_IDS.map((id) => commandById(id).label),
@@ -280,23 +282,27 @@ describe('application menu structure', () => {
 
 describe('application menu enablement matrix', () => {
   it('disables every feature verb — visible, never hidden — with no selection', () => {
-    const feature = submenuOf(
-      buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
-      'Feature',
-    );
+    const feature = featureVerbs(buildApplicationMenuTemplate(deps(disabledMainWindowUiState())));
     expect(feature).toHaveLength(FEATURE_COMMAND_IDS.length);
     expect(feature.every((item) => item.enabled === false)).toBe(true);
   });
 
   it('disables every feature verb while the runtime is not ready, even with a selection', () => {
     const uiState = selected(['start', 'delete'], { runtimeReady: false });
-    const feature = submenuOf(buildApplicationMenuTemplate(deps(uiState)), 'Feature');
+    const feature = featureVerbs(buildApplicationMenuTemplate(deps(uiState)));
     expect(feature.every((item) => item.enabled === false)).toBe(true);
+  });
+
+  it('sets the consequential verbs apart as the last group', () => {
+    const feature = submenuOf(buildApplicationMenuTemplate(deps(selected(['start']))), 'Feature');
+    const labels = feature.map((item) => (item.type === 'separator' ? '—' : item.label));
+    expect(labels.slice(-4)).toEqual(['—', 'Restart', 'Rewind', 'Delete']);
+    expect(labels.filter((label) => label === '—')).toHaveLength(1);
   });
 
   it('mirrors the pushed enabled map verb by verb', () => {
     const uiState = selected(['start', 'delete', 'rebase']);
-    const feature = submenuOf(buildApplicationMenuTemplate(deps(uiState)), 'Feature');
+    const feature = featureVerbs(buildApplicationMenuTemplate(deps(uiState)));
     const enabled = new Map(feature.map((item) => [item.id as FeatureCommandId, item.enabled]));
     expect(enabled.get('feature.start')).toBe(true);
     expect(enabled.get('feature.delete')).toBe(true);

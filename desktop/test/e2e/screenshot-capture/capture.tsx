@@ -33,6 +33,7 @@ import '../../../src/renderer/src/styles/recorded-session.css';
 import '../../../src/renderer/src/styles/review-document.css';
 import '../../../src/renderer/src/styles/changes.css';
 import '../../../src/renderer/src/styles/review-feedback.css';
+import '../../../src/renderer/src/styles/operations.css';
 
 import {
   installMockApi,
@@ -59,6 +60,7 @@ import { PhaseRail } from '../../../src/renderer/src/features/PhaseRailRow';
 import type { AttentionItem } from '../../../src/shared/ipc';
 import { currentResult } from '../../../src/renderer/src/features/attention/attentionRead';
 import { ChangesScene, FeedbackScene, installFeedbackFixture } from './changes-feedback-scenes';
+import { installOperationsFixture, OperationsScene } from './operations-scenes';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -741,6 +743,9 @@ function CaptureApp() {
   if (scene === 'settings') {
     return <SettingsWindow />;
   }
+  if (scene === 'operations') {
+    return <OperationsScene />;
+  }
   return <div>Unknown scene: {scene}</div>;
 }
 
@@ -755,6 +760,7 @@ if (!container) throw new Error('#root missing');
 const mockControls = installMockApi(getScene());
 (window as typeof window & { __agenticoMock?: typeof mockControls }).__agenticoMock = mockControls;
 if (getScene() === 'review-feedback') installFeedbackFixture();
+if (getScene() === 'operations') installOperationsFixture();
 
 createRoot(container).render(
   <React.StrictMode>

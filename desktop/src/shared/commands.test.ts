@@ -59,8 +59,6 @@ describe('command catalogue parity', () => {
       'feature.resume',
       'feature.retry',
       'feature.setup',
-      'feature.restart',
-      'feature.rewind',
       'feature.publish',
       'feature.merge',
       'feature.mark-done',
@@ -69,6 +67,8 @@ describe('command catalogue parity', () => {
       'feature.refactor',
       'feature.review-feedback',
       'feature.configuration',
+      'feature.restart',
+      'feature.rewind',
       'feature.delete',
     ]);
     expect(FEATURE_COMMAND_IDS.map((id) => commandById(id).label)).toEqual([
@@ -77,8 +77,6 @@ describe('command catalogue parity', () => {
       'Resume',
       'Retry',
       'Retry setup',
-      'Restart',
-      'Rewind',
       'Publish',
       'Merge',
       'Mark done',
@@ -87,6 +85,8 @@ describe('command catalogue parity', () => {
       'Refactor',
       'Address review feedback',
       'Configuration',
+      'Restart',
+      'Rewind',
       'Delete',
     ]);
   });

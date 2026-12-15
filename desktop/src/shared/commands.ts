@@ -53,8 +53,6 @@ export type FeatureCommandId =
   | 'feature.resume'
   | 'feature.retry'
   | 'feature.setup'
-  | 'feature.restart'
-  | 'feature.rewind'
   | 'feature.publish'
   | 'feature.merge'
   | 'feature.mark-done'
@@ -63,6 +61,8 @@ export type FeatureCommandId =
   | 'feature.refactor'
   | 'feature.review-feedback'
   | 'feature.configuration'
+  | 'feature.restart'
+  | 'feature.rewind'
   | 'feature.delete';
 
 export type CommandId = GlobalCommandId | FeatureCommandId;
@@ -265,14 +265,14 @@ export const COMMAND_CATALOGUE: readonly CommandDescriptor[] = [
   },
   // The sixteen per-feature verbs, in Feature-menu order. Labels are the
   // canonical ones every surface uses: the menu, the palette, and the
-  // cockpit's own controls all say the same word for the same action.
+  // cockpit's own controls all say the same word for the same action. The
+  // consequential verbs (Restart, Rewind, Delete) close the list as their
+  // own group, set apart from the everyday ones.
   { id: 'feature.start', label: 'Start', group: 'feature' },
   { id: 'feature.pause-stop', label: 'Stop', group: 'feature' },
   { id: 'feature.resume', label: 'Resume', group: 'feature' },
   { id: 'feature.retry', label: 'Retry', group: 'feature' },
   { id: 'feature.setup', label: 'Retry setup', group: 'feature' },
-  { id: 'feature.restart', label: 'Restart', group: 'feature' },
-  { id: 'feature.rewind', label: 'Rewind', group: 'feature' },
   { id: 'feature.publish', label: 'Publish', group: 'feature' },
   { id: 'feature.merge', label: 'Merge', group: 'feature' },
   { id: 'feature.mark-done', label: 'Mark done', group: 'feature' },
@@ -281,8 +281,20 @@ export const COMMAND_CATALOGUE: readonly CommandDescriptor[] = [
   { id: 'feature.refactor', label: 'Refactor', group: 'feature' },
   { id: 'feature.review-feedback', label: 'Address review feedback', group: 'feature' },
   { id: 'feature.configuration', label: 'Configuration', group: 'feature' },
+  { id: 'feature.restart', label: 'Restart', group: 'feature' },
+  { id: 'feature.rewind', label: 'Rewind', group: 'feature' },
   { id: 'feature.delete', label: 'Delete', group: 'feature' },
 ];
+
+/**
+ * Verbs whose effect is hard to undo: they close every menu as their own
+ * group, after a separator, so they are never the item next to an everyday one.
+ */
+export const CONSEQUENTIAL_FEATURE_COMMANDS: ReadonlySet<FeatureCommandId> = new Set([
+  'feature.restart',
+  'feature.rewind',
+  'feature.delete',
+]);
 
 /** Every feature command, in Feature-menu order. */
 export const FEATURE_COMMANDS: readonly CommandDescriptor[] = COMMAND_CATALOGUE.filter(

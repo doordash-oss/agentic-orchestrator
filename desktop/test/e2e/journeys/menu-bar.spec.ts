@@ -412,7 +412,7 @@ test(
         'the menu-invoked Stop surfaced the cockpit’s confirmation, not a raw dispatch',
       );
 
-      await stopDialog.getByRole('button', { name: 'Confirm stop' }).click();
+      await stopDialog.getByRole('button', { name: 'Stop feature' }).click();
       await expect(stopDialog).toHaveCount(0, { timeout: 60_000 });
       await waitFor(
         async () => {

@@ -171,7 +171,7 @@ describe('RestartSheet', () => {
       baseText: 'server text',
       destinationFeatureId: failed().id,
     });
-    mock.api.saveLocalReviewDraft.mockRejectedValue(
+    vi.mocked(mock.api.saveLocalReviewDraft).mockRejectedValue(
       new Error(
         `${CANONICAL_ERROR_MESSAGE_PREFIX}${JSON.stringify(buildCanonicalError('E_INTERNAL'))}`,
       ),

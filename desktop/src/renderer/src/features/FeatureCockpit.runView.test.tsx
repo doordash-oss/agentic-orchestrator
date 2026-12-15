@@ -522,3 +522,81 @@ describe('FeatureCockpit return to the right run', () => {
     expect(within(document.body).queryByText('Sealed run · Read only')).not.toBeInTheDocument();
   });
 });
+
+describe('FeatureCockpit rewind landing', () => {
+  function rewindable(activeRun: number) {
+    return implementing({
+      activeRun,
+      actions: [
+        {
+          id: 'rewind',
+          enabled: true,
+          disabledReasons: [],
+          inputs: [{ name: 'target_phase', options: ['plan'] }],
+        },
+      ],
+    });
+  }
+
+  async function rewindThroughDialog(activeAfter: number) {
+    const user = userEvent.setup();
+    const mock = installMock(rewindable(2));
+    mock.api.getRewindPreview.mockResolvedValue({
+      eligible: true,
+      sourceRunNumber: 2,
+      sourceRevision: 'rev-2',
+      targetPhase: 'plan',
+      effectivePhase: 'plan',
+      validPhases: [{ phase: 'plan' }],
+    });
+    mock.api.executeRewind.mockImplementation(() => {
+      mock.api.getFeature.mockResolvedValue(rewindable(activeAfter));
+      return Promise.resolve({
+        featureId: FEATURE_A,
+        action: 'rewind',
+        result: 'rewound',
+        sourceRunNumber: 2,
+        newRunNumber: 3,
+        warnings: [],
+      });
+    });
+    const shell = mount(new SessionNavigation());
+    await cockpit();
+    runFeatureCommand('feature.rewind');
+    const dialog = await screen.findByRole('dialog', { name: /Rewind/ });
+    await user.click(await within(dialog).findByRole('radio', { name: 'Plan' }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeEnabled(),
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    await user.type(within(dialog).getByLabelText(/Type REWIND to confirm/), 'REWIND');
+    await user.click(within(dialog).getByRole('button', { name: 'Rewind' }));
+    return { user, mock, shell };
+  }
+
+  it('opens the sealed predecessor read-only through the switcher and keeps the outcome on return', async () => {
+    const { user, shell } = await rewindThroughDialog(3);
+    const landing = await screen.findByRole('region', {
+      name: 'Rewind complete: Run 3 is current',
+    });
+    await user.click(within(landing).getByRole('button', { name: 'Open sealed Run 2' }));
+    expect(shell.onSelectRun).toHaveBeenLastCalledWith(2);
+    await screen.findAllByText('Sealed run · Read only');
+    expect(screen.queryByRole('menuitem', { name: 'Rewind feature' })).not.toBeInTheDocument();
+
+    await user.click(screen.getAllByRole('button', { name: 'Return to current' })[0]!);
+    expect(shell.onSelectRun).toHaveBeenLastCalledWith(null);
+    expect(
+      await screen.findByRole('region', { name: 'Rewind complete: Run 3 is current' }),
+    ).toBeVisible();
+  });
+
+  it('never labels the created run current once a newer run replaced it', async () => {
+    await rewindThroughDialog(5);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Rewind created Run 3; Run 5 has replaced it since',
+      }),
+    ).toBeVisible();
+  });
+});

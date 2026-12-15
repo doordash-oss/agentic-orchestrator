@@ -27,6 +27,7 @@ limitations under the License.
  */
 import type { MenuItemConstructorOptions } from 'electron';
 import {
+  CONSEQUENTIAL_FEATURE_COMMANDS,
   FEATURE_COMMANDS,
   commandAccelerator,
   commandById,
@@ -249,7 +250,17 @@ export function buildApplicationMenuTemplate(deps: MenuTemplateDeps): MenuItemCo
     // always present; an inapplicable one is disabled, never missing.
     {
       label: 'Feature',
-      submenu: FEATURE_COMMANDS.map((command) => featureItem(command, deps)),
+      // Consequential verbs close the menu as their own separated group.
+      submenu: FEATURE_COMMANDS.flatMap((command, index) => {
+        const item = featureItem(command, deps);
+        const startsGroup =
+          CONSEQUENTIAL_FEATURE_COMMANDS.has(command.id as FeatureCommandId) &&
+          (index === 0 ||
+            !CONSEQUENTIAL_FEATURE_COMMANDS.has(
+              FEATURE_COMMANDS[index - 1]!.id as FeatureCommandId,
+            ));
+        return startsGroup ? [{ type: 'separator' as const }, item] : [item];
+      }),
     },
     { role: 'windowMenu' },
   ];

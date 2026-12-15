@@ -1746,9 +1746,10 @@ describe('FeatureCockpit warnings', () => {
     expect(within(stage as HTMLElement).queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('renders rewind warnings as compact status surfaces in the journey and on the landing', async () => {
+  it('lands a rewind directly on the new run with its warnings as compact status surfaces', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
+        activeRun: 3,
         actions: [
           {
             id: 'rewind',
@@ -1765,27 +1766,38 @@ describe('FeatureCockpit warnings', () => {
       sourceRevision: 'rev-3',
       targetPhase: 'implement',
       effectivePhase: 'implement',
+      validPhases: [{ phase: 'implement' }],
     });
-    mock.api.executeRewind.mockResolvedValue({
-      featureId: FEATURE_ID,
-      action: 'rewind',
-      result: 'rewound',
-      sourceRunNumber: 3,
-      newRunNumber: 4,
-      warnings: [
-        canonicalWarning({
-          code: 'rewind_backup_branch_failed',
-          title: 'Backup branch could not be created',
-          summary: 'The backup branch for repository "repo-a" could not be created.',
-          context: { repositories: [{ name: 'repo-a', branch: 'feature/search-revamp' }] },
-        }),
-        canonicalWarning({
-          code: 'rewind_worktree_reset_failed',
-          title: 'Worktree could not be reset',
-          summary: 'The worktree for repository "repo-b" could not be reset.',
-          context: { repositories: [{ name: 'repo-b' }] },
-        }),
-      ],
+    mock.api.getRun.mockResolvedValue({
+      runNumber: 4,
+      artifactCount: 0,
+      carriedFromRun: 3,
+      carriedPhases: ['plan'],
+      backupBranchRepos: ['repo-a'],
+    });
+    mock.api.executeRewind.mockImplementation(() => {
+      mock.api.getFeature.mockResolvedValue(featureSnapshot({ activeRun: 4 }));
+      return Promise.resolve({
+        featureId: FEATURE_ID,
+        action: 'rewind',
+        result: 'rewound',
+        sourceRunNumber: 3,
+        newRunNumber: 4,
+        warnings: [
+          canonicalWarning({
+            code: 'rewind_backup_branch_failed',
+            title: 'Backup branch could not be created',
+            summary: 'The backup branch for repository "repo-a" could not be created.',
+            context: { repositories: [{ name: 'repo-a', branch: 'feature/search-revamp' }] },
+          }),
+          canonicalWarning({
+            code: 'rewind_worktree_reset_failed',
+            title: 'Worktree could not be reset',
+            summary: 'The worktree for repository "repo-b" could not be reset.',
+            context: { repositories: [{ name: 'repo-b' }] },
+          }),
+        ],
+      });
     });
     renderCockpit(mock);
     const user = userEvent.setup();
@@ -1794,7 +1806,10 @@ describe('FeatureCockpit warnings', () => {
     await user.click(within(actions).getByLabelText('More actions'));
     await user.click(within(actions).getByRole('menuitem', { name: 'Rewind feature' }));
     const dialog = await screen.findByRole('dialog', { name: /Rewind/ });
-    await user.click(within(dialog).getByRole('radio', { name: 'Implement' }));
+    // Nothing is preselected.
+    const implement = await within(dialog).findByRole('radio', { name: 'Implement' });
+    expect(implement).not.toBeChecked();
+    await user.click(implement);
     await waitFor(() =>
       expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeEnabled(),
     );
@@ -1802,30 +1817,31 @@ describe('FeatureCockpit warnings', () => {
     await user.type(within(dialog).getByLabelText(/Type REWIND to confirm/), 'REWIND');
     await user.click(within(dialog).getByRole('button', { name: 'Rewind' }));
 
-    // Journey success step: one status-role surface per canonical warning and
-    // no action button.
-    await screen.findByText('Rewind complete');
+    // No second success dialog: the outcome opens on the new run, focused.
+    const heading = await screen.findByRole('heading', {
+      name: 'Rewind complete: Run 4 is current',
+    });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(screen.queryByRole('dialog', { name: /Rewind/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open new run' })).not.toBeInTheDocument();
+    expect(mock.api.executeRewind).toHaveBeenCalledTimes(1);
+
+    const landing = screen.getByRole('region', { name: 'Rewind complete: Run 4 is current' });
+    expect(within(landing).getByText(/Carried forward from Run 3: Plan/)).toBeVisible();
+    expect(within(landing).getByText(/Backup branches recorded for repo-a/)).toBeVisible();
+    expect(within(landing).getByRole('button', { name: 'Open sealed Run 3' })).toBeVisible();
     const warningCode = /rewind_backup_branch_failed|rewind_worktree_reset_failed/;
-    const journeySurfaces = within(dialog)
+    const landingSurfaces = within(landing)
       .getAllByRole('status')
       .filter((status) => within(status).queryAllByText(warningCode).length === 1);
-    expect(journeySurfaces).toHaveLength(2);
-    journeySurfaces.forEach((surface) => {
-      expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
-    });
-    expect(screen.getAllByText(warningCode)).toHaveLength(2);
-    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
-
-    await user.click(within(dialog).getByRole('button', { name: 'Open new run' }));
-
-    // The durable landing mirrors the same treatment and renders no alert.
-    const landing = await screen.findByRole('status', { name: 'Rewind outcome' });
-    const landingSurfaces = within(landing).getAllByRole('status');
     expect(landingSurfaces).toHaveLength(2);
     landingSurfaces.forEach((surface) => {
       expect(within(surface).queryByRole('button')).not.toBeInTheDocument();
     });
     expect(within(landing).queryByRole('alert')).not.toBeInTheDocument();
+
+    await user.click(within(landing).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('region', { name: /Rewind complete/ })).not.toBeInTheDocument();
   });
 });
 
@@ -2980,7 +2996,10 @@ describe('FeatureCockpit Restart', () => {
     // The dialog states the actual increase; planning iterations only during Plan.
     expect(dialog).toHaveTextContent('Adds 10 more iterations.');
     expect(dialog).not.toHaveTextContent('planning');
-    await user.click(within(dialog).getByRole('button', { name: 'Confirm restart' }));
+    // Restart reruns in place; only Rewind seals.
+    expect(dialog).toHaveTextContent('The run stays the same');
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.click(within(dialog).getByRole('button', { name: 'Restart with more iterations' }));
 
     await waitFor(() =>
       expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
@@ -3055,7 +3074,8 @@ describe('FeatureCockpit Restart', () => {
     await user.click(within(alert).getByRole('button', { name: 'Restart' }));
     const dialog = await screen.findByRole('dialog', { name: 'Restart Search revamp?' });
     expect(dialog).not.toHaveTextContent('maximum-iteration restart');
-    await user.click(within(dialog).getByRole('button', { name: 'Confirm restart' }));
+    expect(dialog).toHaveTextContent('No budget change');
+    await user.click(within(dialog).getByRole('button', { name: 'Restart phase' }));
 
     await waitFor(() =>
       expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
@@ -3094,7 +3114,8 @@ describe('FeatureCockpit Restart', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Restart' }));
     const dialog = await screen.findByRole('dialog', { name: 'Restart Search revamp?' });
     expect(dialog).not.toHaveTextContent('maximum-iteration restart');
-    await user.click(within(dialog).getByRole('button', { name: 'Confirm restart' }));
+    expect(dialog).toHaveTextContent('No budget change');
+    await user.click(within(dialog).getByRole('button', { name: 'Restart phase' }));
 
     await waitFor(() =>
       expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
@@ -3152,9 +3173,9 @@ describe('FeatureCockpit Stop', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Stop Search revamp?' });
     expect(dialog).toHaveTextContent('Implement');
-    expect(dialog).toHaveTextContent('1 live session');
+    const confirm = await within(dialog).findByRole('button', { name: 'Stop feature' });
+    expect(dialog).toHaveTextContent('Interrupts 1 live session');
     const cancel = within(dialog).getByRole('button', { name: 'Keep running' });
-    const confirm = within(dialog).getByRole('button', { name: 'Confirm stop' });
     expect(cancel).toHaveFocus();
     await user.keyboard('{Shift>}{Tab}{/Shift}');
     expect(confirm).toHaveFocus();
@@ -3175,7 +3196,10 @@ describe('FeatureCockpit Stop', () => {
 
   it('confirms exactly once and waits for authoritative terminal state', async () => {
     const mock = installAgenticoMock({ feature: activeSnapshot() });
+    // The page read, the sheet's opening read and its pre-dispatch recheck.
     mock.api.getFeature
+      .mockResolvedValueOnce(activeSnapshot())
+      .mockResolvedValueOnce(activeSnapshot())
       .mockResolvedValueOnce(activeSnapshot())
       .mockResolvedValue(featureSnapshot({ status: 'Interrupted', actions: [] }));
     let resolveStop!: () => void;
@@ -3193,10 +3217,10 @@ describe('FeatureCockpit Stop', () => {
     renderCockpit(mock);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Stop' }));
-    const confirm = screen.getByRole('button', { name: 'Confirm stop' });
+    const confirm = await screen.findByRole('button', { name: 'Stop feature' });
     await user.click(confirm);
     await user.click(confirm);
-    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1));
     expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
       featureId: FEATURE_ID,
       action: 'pause-stop',
@@ -3257,10 +3281,11 @@ describe('FeatureCockpit Stop', () => {
 
     // The consequential verb keeps its confirmation and dispatches once.
     await user.click(within(row).getByRole('button', { name: 'Stop' }));
-    const confirm = screen.getByRole('button', { name: 'Confirm stop' });
+    const confirm = await screen.findByRole('button', { name: 'Stop feature' });
     await user.click(confirm);
     await user.click(confirm);
-    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     // A sealed run is read-only: no status row, so nothing to dispatch.
     mock.api.getRun.mockResolvedValue({
@@ -3296,6 +3321,8 @@ describe('FeatureCockpit Stop', () => {
     const mock = installAgenticoMock({ feature: activeSnapshot() });
     mock.api.getFeature
       .mockResolvedValueOnce(activeSnapshot())
+      .mockResolvedValueOnce(activeSnapshot())
+      .mockResolvedValueOnce(activeSnapshot())
       .mockResolvedValue(featureSnapshot({ name: 'Refreshed after rejection', actions: [] }));
     mock.api.dispatchFeatureAction.mockRejectedValue(
       Object.assign(new Error('conflict: The Stop action is stale. Refresh and try again.'), {
@@ -3311,19 +3338,27 @@ describe('FeatureCockpit Stop', () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Stop' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm stop' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop feature' }));
 
-    const alert = await screen.findByRole('alert');
-    expect(within(alert).getByText('Stop was rejected')).toBeVisible();
+    // The refusal is explained inside the open confirmation, which keeps its
+    // original target while the page behind refreshes.
+    const dialog = screen.getByRole('dialog', { name: 'Stop Search revamp?' });
+    const alert = await within(dialog).findByRole('alert');
+    expect(within(alert).getByText('Stop was not accepted')).toBeVisible();
     expect(within(alert).getByText('Conflict')).toBeVisible();
     expect(
       within(alert).getByText('The request conflicts with the current state of the feature.'),
     ).toBeVisible();
     expect(within(alert).getByText('conflict')).toBeVisible();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(
-      await screen.findByRole('region', { name: 'Feature Refreshed after rejection' }),
-    ).toBeVisible();
+      await screen.findByRole('region', {
+        name: 'Feature Refreshed after rejection',
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 
@@ -3347,9 +3382,10 @@ describe('FeatureCockpit delete', () => {
     await user.click(await screen.findByLabelText('More actions'));
     await user.click(screen.getByRole('menuitem', { name: 'Delete feature' }));
     const dialog = await screen.findByRole('dialog', { name: /Delete Search revamp/ });
-    expect(dialog).toHaveTextContent(
-      'This removes the feature record and any remaining worktrees.',
-    );
+    // A child-free feature is summarised from fresh reads, never "no impact".
+    expect(await within(dialog).findByText(/^Deletes Search revamp:/)).toBeVisible();
+    expect(within(dialog).getByRole('region', { name: 'Feature record (1)' })).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: 'Keep feature' })).toHaveFocus();
     await user.click(within(dialog).getByRole('button', { name: 'Delete feature' }));
 
     await waitFor(() =>
@@ -3372,11 +3408,11 @@ describe('FeatureCockpit delete', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Delete feature' }));
     const dialog = await screen.findByRole('dialog', { name: /Delete Search revamp/ });
     // The missing projection renders a warning-class surface from the
-    // desktop-local catalog code, not a hand-rolled alert line.
-    const warning = within(dialog).getByRole('status');
-    expect(within(warning).getByText('Warning')).toBeVisible();
-    expect(within(warning).getByText('E_IMPACT_PROJECTION_STALE')).toBeVisible();
-    expect(within(warning).getByText('Impact projection is missing or stale')).toBeVisible();
+    // desktop-local catalog code, and the specific reason beside Refresh.
+    expect(await within(dialog).findByText('E_IMPACT_PROJECTION_STALE')).toBeVisible();
+    expect(within(dialog).getByText('Impact projection is missing or stale')).toBeVisible();
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/This is a pass/);
+    expect(within(dialog).getByRole('button', { name: 'Refresh' })).toBeEnabled();
     expect(within(dialog).getByRole('button', { name: 'Delete feature' })).toBeDisabled();
   });
 

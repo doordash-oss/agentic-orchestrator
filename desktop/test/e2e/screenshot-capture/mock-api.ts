@@ -2169,8 +2169,11 @@ function makeMockApi(
     getRewindPreview: (request) =>
       Promise.resolve({
         ...REWIND_PREVIEW,
+        // Echo the exact choices: only a matching preview authorizes Continue.
         targetPhase: request.targetPhase,
+        effectivePhase: request.targetPhase,
         roadmapPhase: request.roadmapPhase,
+        upgradePipeline: request.upgradePipeline,
       } as RewindPreviewView),
     executeRewind: () =>
       new Promise((resolve) => {

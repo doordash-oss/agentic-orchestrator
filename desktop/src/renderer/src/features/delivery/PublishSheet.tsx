@@ -192,7 +192,7 @@ function PublishReview({
     verb: 'publish',
     openedEffect,
   });
-  const { recheck, adopt, retry: rereadReview } = review;
+  const { recheck, adopt, retry: rereadReview, refresh: refreshReview } = review;
 
   const [shown, setShown] = useState<DeliveryReading | null>(null);
   const shownRef = useRef<DeliveryReading | null>(null);
@@ -357,14 +357,14 @@ function PublishReview({
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
-        if (deciding()) void rereadReview();
+        if (deciding()) void refreshReview();
       }, INVALIDATION_DEBOUNCE_MS);
     });
     return () => {
       if (timer !== null) clearTimeout(timer);
       unsubscribe();
     };
-  }, [featureId, rereadReview]);
+  }, [featureId, refreshReview]);
 
   // --- Derived review -----------------------------------------------------------
 

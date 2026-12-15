@@ -179,19 +179,28 @@ export function useDeliveryReview(options: {
         };
   }, [featureId, openedContext, openedEffect, serverKey, verb]);
 
-  const load = useCallback(async () => {
-    setState({ kind: 'reading' });
-    const result = await read();
-    if (result === null) return;
-    if (result.ok) setState({ kind: 'ready', reading: result.reading });
-    else if (result.kind === 'read-failed') setState({ kind: 'read-failed', error: result.error });
-    else
-      setState({
-        kind: 'refused',
-        reason: result.reason,
-        ...(result.reading === undefined ? {} : { reading: result.reading }),
-      });
-  }, [read]);
+  /**
+   * A fresh reading for the dialog. `quiet` keeps the shown review (and the
+   * focused decision) in place until the result lands — confirmation always
+   * re-reads before sending, so the shown reading is never what gets sent.
+   */
+  const load = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setState({ kind: 'reading' });
+      const result = await read();
+      if (result === null) return;
+      if (result.ok) setState({ kind: 'ready', reading: result.reading });
+      else if (result.kind === 'read-failed')
+        setState({ kind: 'read-failed', error: result.error });
+      else
+        setState({
+          kind: 'refused',
+          reason: result.reason,
+          ...(result.reading === undefined ? {} : { reading: result.reading }),
+        });
+    },
+    [read],
+  );
 
   useEffect(() => {
     void load();
@@ -211,5 +220,9 @@ export function useDeliveryReview(options: {
     if (live.current) setState({ kind: 'ready', reading });
   }, []);
 
-  return { state, retry: load, recheck, adopt };
+  const retry = useCallback(() => load(), [load]);
+  /** A background re-read after an invalidation; see `load`. */
+  const refresh = useCallback(() => load(true), [load]);
+
+  return { state, retry, refresh, recheck, adopt };
 }

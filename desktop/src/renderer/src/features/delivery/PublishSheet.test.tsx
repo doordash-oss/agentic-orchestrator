@@ -192,6 +192,25 @@ describe('PublishSheet', () => {
     expect(screen.getByRole('checkbox', { name: 'api' })).toBeChecked();
   });
 
+  it('keeps the focused decision usable while a background refresh reads', async () => {
+    renderSheet();
+    const publish = await ready();
+    publish.focus();
+    let release!: (snapshot: FeatureSnapshot) => void;
+    const calls = mock.api.getFeature.mock.calls.length;
+    mock.api.getFeature.mockImplementationOnce(
+      () => new Promise<FeatureSnapshot>((resolve) => (release = resolve)),
+    );
+    mock.emitAppEvent({ type: 'invalidated', kind: 'resync' });
+    await waitFor(() => expect(mock.api.getFeature.mock.calls.length).toBe(calls + 1));
+    // The re-read is in flight: the shown review stands, so focus is not lost.
+    expect(publish).toBeEnabled();
+    expect(publish).toHaveFocus();
+    release(deliverySnapshot());
+    await waitFor(() => expect(publish).toBeEnabled());
+    expect(publish).toHaveFocus();
+  });
+
   it('never submits an empty selection', async () => {
     renderSheet();
     await ready();

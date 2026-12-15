@@ -33,6 +33,7 @@ import {
   assertNoLeakedProcesses,
   closeApp,
   createFeatureViaForm,
+  evidenceShot,
   launchApp,
   persistAppLogs,
   type AppHandle,
@@ -167,9 +168,11 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
     ).toBeVisible();
     // local-core is behind its base: the sheet offers the rebase pass as guidance.
     await expect(mergeModal.getByRole('button', { name: 'Start rebase pass' })).toBeVisible();
+    await evidenceShot(handle, 'delivery-packaged-merge-blocked');
     await expect(mergeModal.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(mergeModal).toHaveCount(0);
+    await evidenceShot(handle, 'delivery-packaged-summary-blocked');
     transcript.step('the blocker held Merge; Escape closed the sheet without merging');
 
     transcript.section('Clear the blocker and merge: the stop is in a later repository');
@@ -206,6 +209,7 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
     );
     await expect(mergeModal.getByRole('button', { name: 'Close' })).toBeFocused();
     transcript.json('What Merge did', await did.innerText());
+    await evidenceShot(handle, 'delivery-packaged-merge-partial-stop');
     transcript.step('merge stopped at local-core; local-tail was never attempted');
 
     transcript.section('Follow the rebase guidance from the stopped Merge');
@@ -274,6 +278,7 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
         'Merged into its base branch.',
       );
     }
+    await evidenceShot(handle, 'delivery-packaged-merge-done-record');
     transcript.step('Merge again visited every repository and the feature is Done');
 
     transcript.section('The earlier stop stays inspectable; Mark done is gated after Done');
@@ -293,6 +298,7 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
     await expect(markDone).toBeDisabled();
     await expect(markDone).toHaveAccessibleDescription(/.+/);
     await expect(verbs.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
+    await evidenceShot(handle, 'delivery-packaged-done-earlier-stop-record');
     transcript.step('Mark done and Merge are held after Done, each with its visible reason');
 
     transcript.section('Clean up: Cancel first, Escape removes nothing');
@@ -315,6 +321,7 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
       await expect(kept.getByText(item, { exact: true })).toBeVisible();
     }
     const removeButton = cleanupDialog.getByRole('button', { name: 'Remove worktrees' });
+    await evidenceShot(handle, 'delivery-packaged-cleanup-review');
     await expect(removeButton).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(cleanupDialog).toHaveCount(0);

@@ -38,13 +38,18 @@ export function stopSessionEntries(
   sessions: readonly SessionSummary[],
   previous: readonly SessionSummary[] | null = null,
 ): ConsequenceEntry[] {
-  const describe = (session: SessionSummary) => ({
-    primary: session.label ?? humanize(session.kind),
-    secondary: [humanize(session.phase), session.repo, humanize(session.kind)]
-      .filter((part): part is string => part !== undefined && part !== '')
-      .filter((part, index, all) => all.indexOf(part) === index)
-      .join(' · '),
-  });
+  const describe = (session: SessionSummary) => {
+    const primary = session.label ?? humanize(session.kind);
+    return {
+      primary,
+      // Never repeat the label (a "Phase" session is not "Inquire · Phase").
+      secondary: [humanize(session.phase), session.repo, humanize(session.kind)]
+        .filter((part): part is string => part !== undefined && part !== '')
+        .filter((part) => part.toLowerCase() !== primary.toLowerCase())
+        .filter((part, index, all) => all.indexOf(part) === index)
+        .join(' · '),
+    };
+  };
   const before = new Set(previous?.map((session) => session.id) ?? []);
   const now = new Set(sessions.map((session) => session.id));
   const departed = previous === null ? [] : previous.filter((session) => !now.has(session.id));

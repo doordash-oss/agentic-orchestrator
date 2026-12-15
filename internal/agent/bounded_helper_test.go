@@ -708,6 +708,109 @@ func TestRunBoundedHelper_DefersOnLiveBackgroundTasks(t *testing.T) {
 	}
 }
 
+func TestBackgroundTaskWaiters_LeaveResumedRootRunning(t *testing.T) {
+	for _, helper := range []bool{false, true} {
+		name := "phase"
+		if helper {
+			name = "bounded helper"
+		}
+		t.Run(name, func(t *testing.T) {
+			const ceiling = 30 * time.Millisecond
+			withBackgroundTaskPollInterval(t, 5*time.Millisecond)
+			withBackgroundTaskDeferralCeiling(t, ceiling)
+
+			sess := newOutcomeSignalSession()
+			sess.taskCountObserved = make(chan int, 1)
+			sess.liveTasks.Store(1)
+			sess.emitResult(newEndedAfterTextResult())
+			// Root output has been consumed by the reader before the
+			// buffered terminal status reaches the waiter.
+			sess.rootOutputSeq.Store(sess.ResultSeq())
+			sess.StatusChVal <- agentStatusSuccess
+
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			finished := make(chan string, 1)
+			done := make(chan struct{})
+			t.Cleanup(func() {
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(time.Second):
+					t.Error("waiter did not exit on cancellation")
+				}
+			})
+			workDir := t.TempDir()
+			phaseDir := t.TempDir()
+			writeReviewFeedbackFile(t, filepath.Join(phaseDir, "review-feedback.md"), testutil.StructuredReviewFeedback("", "", agentStatusApproved))
+			sm := mocks.NewMockSessionManager()
+			sm.StartSessionFn = func(string, string, feature.Phase, []string, string, []string, ...*session.SessionOpts) (ports.SessionHandle, error) {
+				return sess, nil
+			}
+			pr := &PhaseRunner{SessionManager: sm, StateDir: t.TempDir()}
+			go func() {
+				defer close(done)
+				if helper {
+					result, _ := pr.runBoundedHelperSession(ctx, boundedHelperRunConfig{
+						sessionID:     "helper-bg-resumed",
+						workDir:       workDir,
+						completionDir: phaseDir,
+						contractPhase: feature.PhaseReview,
+						contractRole:  RoleImplementationReviewCraft,
+					})
+					finished <- result.Status
+					return
+				}
+				result := WaitForPhaseOutcome(sess, PhaseOutcomeWaitOptions{
+					Ctx: ctx,
+					CommitOutcome: func(llm.CompletionIntent) ([]ProtocolViolation, error) {
+						return nil, nil
+					},
+				})
+				finished <- result.Status
+			}()
+
+			select {
+			case <-sess.taskCountObserved:
+			case <-ctx.Done():
+				t.Fatal("waiter did not classify the yielded Result")
+			}
+			assertStillRunning := func(duration time.Duration) {
+				t.Helper()
+				select {
+				case status := <-finished:
+					t.Fatalf("waiter ended a resumed turn with status %q", status)
+				case msg := <-sess.userMessages:
+					t.Fatalf("waiter nudged a resumed turn: %q", msg)
+				case <-time.After(duration):
+				}
+			}
+			// The old ceiling has passed with a worker still live.
+			assertStillRunning(3 * ceiling)
+			// Once workers drain, even stale stdout should not cause a nudge.
+			sess.lastStdoutNs.Store(time.Now().Add(-time.Hour).UnixNano())
+			sess.liveTasks.Store(0)
+			assertStillRunning(ceiling)
+
+			sess.lastStdoutNs.Store(time.Now().UnixNano())
+			sess.setRootIntent(validSuccessCompletionIntent())
+			sess.emitResult(newEndedAfterTextResult())
+			sess.StatusChVal <- agentStatusSuccess
+			want := agentStatusSuccess
+			if helper {
+				want = boundedHelperStatusCompleted
+			}
+			select {
+			case status := <-finished:
+				if status != want {
+					t.Fatalf("waiter status = %q, want %q", status, want)
+				}
+			case <-ctx.Done():
+				t.Fatal("waiter did not finish the resumed turn")
+			}
+		})
+	}
+}
+
 // TestRunBoundedHelper_RetriesOnErroredResult proves a session whose CLI
 // process ran and then reported an error result (llm.TermErrored — e.g. a
 // transient provider/API failure) gets a fresh session retry instead of

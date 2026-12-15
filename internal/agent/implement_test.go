@@ -2056,9 +2056,10 @@ func TestVerificationContextCancelsOnInterruptedFeature(t *testing.T) {
 // terminal result settable while the waiter runs.
 type outcomeSignalSession struct {
 	*bgTaskSession
-	outcomeCh chan struct{}
-	seq       atomic.Uint64
-	costPtr   atomic.Pointer[llm.ResultMessage]
+	outcomeCh     chan struct{}
+	seq           atomic.Uint64
+	rootOutputSeq atomic.Uint64
+	costPtr       atomic.Pointer[llm.ResultMessage]
 }
 
 func newOutcomeSignalSession() *outcomeSignalSession {
@@ -2070,6 +2071,7 @@ func newOutcomeSignalSession() *outcomeSignalSession {
 
 func (s *outcomeSignalSession) RootOutcomeCh() <-chan struct{} { return s.outcomeCh }
 func (s *outcomeSignalSession) ResultSeq() uint64              { return s.seq.Load() }
+func (s *outcomeSignalSession) RootOutputResultSeq() uint64    { return s.rootOutputSeq.Load() }
 func (s *outcomeSignalSession) Cost() *llm.ResultMessage       { return s.costPtr.Load() }
 func (s *outcomeSignalSession) ClearRootCompletionIntent() {
 	s.setRootIntent(llm.CompletionIntent{})
@@ -2294,6 +2296,37 @@ func TestBackgroundTaskWait(t *testing.T) {
 	}
 	if !wait.expired(start.Add(2*limit), false) {
 		t.Fatal("repeated turns extended the wait indefinitely")
+	}
+}
+
+func TestBackgroundTaskWait_ResumedRootStartsFreshWait(t *testing.T) {
+	sess := newOutcomeSignalSession()
+	start := time.Unix(1000, 0)
+	limit := backgroundTaskDeferralCeiling.get()
+	var wait backgroundTaskWait
+	sess.emitResult(newEndedAfterTextResult())
+	// The session reader can observe output before the waiter handles the Result.
+	sess.rootOutputSeq.Store(sess.ResultSeq())
+	wait.yield(sess, start)
+	if !wait.resumed(sess) {
+		t.Fatal("root output observed before status classification was lost")
+	}
+	wait.yield(sess, start.Add(limit/2))
+	if !wait.expired(start.Add(limit), true) {
+		t.Fatal("classifying the same Result again extended the outcome cleanup deadline")
+	}
+
+	sess.emitResult(newEndedAfterTextResult())
+	if !wait.superseded(sess) {
+		t.Fatal("a terminal Result arrived but the wait still controls the session")
+	}
+	nextYield := start.Add(3 * limit)
+	wait.yield(sess, nextYield)
+	if wait.resumed(sess) || wait.expired(nextYield, false) || wait.expired(nextYield, true) {
+		t.Fatal("new yield inherited the preceding turn's activity or deadline")
+	}
+	if !wait.expired(nextYield.Add(limit), false) {
+		t.Fatal("new parked turn has no deadline")
 	}
 }
 

@@ -1486,9 +1486,9 @@ var backgroundTaskStallGrace = newAtomicDuration(10 * time.Minute)
 // backgroundTaskDeferralCeiling bounds a single wait for background tasks.
 var backgroundTaskDeferralCeiling = newAtomicDuration(25 * time.Minute)
 
-// The provider may resume the root and yield again without draining every
-// background task. Only a distinct terminal Result renews the wait. Neither
-// task output nor duplicate status delivery proves the root ran another turn.
+// A yield parks the root while background tasks run. Root assistant output
+// after that Result ends the parked turn. Keep the prior wait record for
+// cleanup if the active turn emits an outcome while tasks are still running.
 type backgroundTaskWait struct {
 	first, latest time.Time
 	seq           uint64
@@ -1496,12 +1496,39 @@ type backgroundTaskWait struct {
 
 func (w *backgroundTaskWait) yield(sess ports.SessionView, now time.Time) {
 	seq, _ := resultSequence(sess)
-	if w.first.IsZero() {
-		w.first = now
-	} else if seq <= w.seq {
+	if !w.first.IsZero() && seq <= w.seq {
 		return
 	}
+	if w.first.IsZero() || (w.resumed(sess) && !rootCompletionIntent(sess).Found) {
+		w.first = now
+	}
 	w.latest, w.seq = now, seq
+}
+
+func rootOutputAfterResult(sess ports.SessionView, seq uint64) bool {
+	output, ok := sess.(ports.RootOutputSequencer)
+	return ok && seq != 0 && output.RootOutputResultSeq() >= seq
+}
+
+func (w backgroundTaskWait) resumed(sess ports.SessionView) bool {
+	return rootOutputAfterResult(sess, w.seq)
+}
+
+// The Result can reach the waiter after the root has already restarted and
+// the background task count has fallen to zero.
+func resumedAfterEndTurn(sess ports.SessionView, result *llm.ResultMessage) bool {
+	if result == nil || result.StopReason != "end_turn" {
+		return false
+	}
+	seq, _ := resultSequence(sess)
+	return rootOutputAfterResult(sess, seq)
+}
+
+// Let the status path classify any newer Result before enforcing a prior
+// yield's deadline or sending its fallback continuation.
+func (w backgroundTaskWait) superseded(sess ports.SessionView) bool {
+	seq, _ := resultSequence(sess)
+	return seq > w.seq
 }
 
 func (w backgroundTaskWait) expired(now time.Time, hasOutcome bool) bool {
@@ -2078,10 +2105,10 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 
 		intent := rootCompletionIntent(sess)
 		disposition := llm.ClassifyTurn(llm.TurnSignals{
-			Result:              sess.Cost(),
+			Result:              classifiedResult,
 			RootIntent:          intent,
 			RootQuestionPending: hasPendingRootQuestion(sess),
-			TasksRunning:        liveBackgroundTasks(sess) > 0,
+			TasksRunning:        liveBackgroundTasks(sess) > 0 || (!sessionDone && !intent.Found && resumedAfterEndTurn(sess, classifiedResult)),
 		})
 		switch disposition {
 		case llm.TurnAwaitingUser:
@@ -2240,7 +2267,11 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			// On send error, leave handoffSent=false so a later tick retries.
 
 		case <-bgTicker.C:
-			if taskWait.first.IsZero() {
+			if taskWait.first.IsZero() || taskWait.superseded(sess) {
+				continue
+			}
+			intent := rootCompletionIntent(sess)
+			if !intent.Found && taskWait.resumed(sess) {
 				continue
 			}
 			if liveBackgroundTasks(sess) > 0 {
@@ -2250,7 +2281,6 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 				// chatty case, where output keeps arriving but says nothing
 				// new. Stop kills the process group, taking the monitors
 				// with it; the outcome is committed as normal.
-				intent := rootCompletionIntent(sess)
 				ceilingExpired := taskWait.expired(time.Now(), intent.Found)
 				if intent.Found && !hasPendingRootQuestion(sess) &&
 					(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {

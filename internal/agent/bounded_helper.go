@@ -454,13 +454,16 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 			return finish(result, fmt.Errorf("running %s: %w", label, ctx.Err()))
 
 		case <-bgTicker.C:
-			if taskWait.first.IsZero() {
+			if taskWait.first.IsZero() || taskWait.superseded(sess) {
+				continue
+			}
+			intent := rootCompletionIntent(sess)
+			if !intent.Found && taskWait.resumed(sess) {
 				continue
 			}
 			if liveBackgroundTasks(sess) > 0 {
 				// Same stall grace and ceiling as the implementation waiter: a
 				// never-true poll loop must not hold a finished helper open.
-				intent := rootCompletionIntent(sess)
 				ceilingExpired := taskWait.expired(time.Now(), intent.Found)
 				if intent.Found && !hasPendingRootQuestion(sess) &&
 					(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
@@ -514,7 +517,8 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 
 		case <-statusCh:
 			disposition := boundedHelperTurnDisposition(sess, cfg.completionDir != "")
-			if disposition == llm.TurnAwaitingTasks {
+			if disposition == llm.TurnAwaitingTasks ||
+				(disposition == llm.TurnProtocolViolation && resumedAfterEndTurn(sess, sess.Cost())) {
 				taskWait.yield(sess, time.Now())
 				continue
 			}

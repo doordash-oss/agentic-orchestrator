@@ -239,10 +239,11 @@ type mcpServerInfo struct {
 
 // AssistantMessage is the LLM's response with content blocks.
 type AssistantMessage struct {
-	Type      string          `json:"type"`
-	Subtype   string          `json:"subtype,omitempty"`
-	Message   ConversationMsg `json:"message"`
-	SessionID string          `json:"session_id,omitempty"`
+	Type            string          `json:"type"`
+	Subtype         string          `json:"subtype,omitempty"`
+	Message         ConversationMsg `json:"message"`
+	SessionID       string          `json:"session_id,omitempty"`
+	ParentToolUseID string          `json:"parent_tool_use_id,omitempty"`
 }
 
 // ConversationMsg is a message in the conversation (assistant or user role).

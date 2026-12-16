@@ -48,6 +48,15 @@ export class SessionHandoffStore {
     return this.handoff;
   }
 
+  /**
+   * Main-process write while no main window exists: an update hold's
+   * individually confirmed discard. The generation stays, so the next
+   * window's own writes still order after it.
+   */
+  replaceRetained(next: SessionHandoff): void {
+    this.handoff = next;
+  }
+
   replace(senderId: number, next: SessionHandoff): { accepted: boolean } {
     this.authorize(senderId);
     if (this.handoff !== null && next.generation < this.handoff.generation) {

@@ -177,6 +177,28 @@ test(
       await setTheme(handle, 'light');
       await expect(handle.page.locator('html[data-theme="light"]')).toBeAttached();
 
+      transcript.section(
+        'Before the script marks <html>, the CSS already paints the saved appearance',
+      );
+      // The earliest frames of a launch, reload or recreated window come
+      // before the module script sets data-theme. With the attribute
+      // removed, the canvas token must still be the saved choice — resolved
+      // by Chromium's prefers-color-scheme, which follows nativeTheme.
+      const unmarkedCanvas = (): Promise<string> =>
+        handle!.page.evaluate(() => {
+          const root = document.documentElement;
+          const theme = root.dataset['theme'];
+          delete root.dataset['theme'];
+          const content = getComputedStyle(root).getPropertyValue('--content').trim();
+          if (theme !== undefined) root.dataset['theme'] = theme;
+          return content;
+        });
+      expect(await unmarkedCanvas()).toBe('#f9fafc');
+      await setTheme(handle, 'dark');
+      expect(await unmarkedCanvas()).toBe('#111722');
+      await setTheme(handle, 'light');
+      transcript.step('the unmarked document resolves paper for Light and ink for Dark');
+
       await contractEvidenceShot(
         handle,
         'macos-main-window-light-appearance-same-framing-1440x900',

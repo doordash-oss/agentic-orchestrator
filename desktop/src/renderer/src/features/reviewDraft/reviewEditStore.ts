@@ -255,6 +255,16 @@ export class ReviewEditStore {
     }
   }
 
+  /**
+   * Captures the last edit: starts every pending debounced write now and
+   * resolves once every queued disk operation has finished, so each copy on
+   * disk is the latest text unless its write failed (a `write` problem).
+   */
+  async flushAllSettled(): Promise<void> {
+    this.flushAll();
+    await Promise.all([...this.lanes.values()].map((lane) => lane.queue));
+  }
+
   /** Resolves once every queued disk operation for this review has finished. */
   async settled(lookup: ReviewLookup): Promise<void> {
     const queues: Promise<void>[] = [];

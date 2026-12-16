@@ -1418,6 +1418,44 @@ describe('UpdateCoordinator scheduling, ownership and holds', () => {
     await expect(update.restartToUpdate()).resolves.toMatchObject({ status: 'installing' });
   });
 
+  it('refreshing holds after one is resolved never installs; a fresh install choice is needed', async () => {
+    const restart = vi.fn();
+    let holds: UpdateDraftHold[] = [
+      { id: 'main:k1:creation-form', kind: 'creation-form', workspace: 'Local', window: 'main' },
+    ];
+    const update = macCoordinator({ restart, detectDraftHolds: () => Promise.resolve(holds) });
+    await update.checkNow();
+    await expect(update.restartToUpdate()).resolves.toMatchObject({ status: 'ready', holds });
+    holds = [];
+    const refreshed = await update.refreshDraftHolds();
+    expect(refreshed.status).toBe('ready');
+    expect(refreshed.holds).toBeUndefined();
+    expect(refreshed.message).toMatch(/choose .*install again/i);
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('refreshing holds while nothing is held leaves the state alone', async () => {
+    const update = macCoordinator({ detectDraftHolds: () => Promise.resolve([]) });
+    const before = await update.checkNow();
+    await expect(update.refreshDraftHolds()).resolves.toEqual(before);
+  });
+
+  it('a postponed restart says why, and leaves the package ready without a relaunch', async () => {
+    const restart = vi.fn(() =>
+      Promise.reject(
+        new UpdateRestartPostponedError(
+          'Work is running again. Choose the install again once it is finished.',
+        ),
+      ),
+    );
+    const update = macCoordinator({ restart });
+    await update.checkNow();
+    const postponed = await update.restartToUpdate();
+    expect(postponed.status).toBe('ready');
+    expect(postponed.message).toContain('Work is running again.');
+    expect(postponed.message).toContain('remains staged');
+  });
+
   it('treats a failed draft check as a hold', async () => {
     const restart = vi.fn();
     const update = macCoordinator({

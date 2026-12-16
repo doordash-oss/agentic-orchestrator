@@ -41,6 +41,7 @@ import {
   CREATION_IMAGE_LIMIT,
   IpcEnvelopeSchema,
   SettingsCloseRequestSchema,
+  DraftCaptureRequestSchema,
   windowPurposeFromArgv,
   type AgenticoApi,
   type AppEvent,
@@ -48,6 +49,7 @@ import {
   type ConnectionState,
   type ServerListSnapshot,
   type SettingsCloseRequest,
+  type DraftCaptureRequest,
   type CreationFileKind,
   type SessionOutputEvent,
   type SupervisorEvent,
@@ -149,6 +151,8 @@ const api = {
     subscribe(IPC_EVENTS.attentionClick, AttentionClickEventSchema, listener),
   onSettingsCloseRequested: (listener: (event: SettingsCloseRequest) => void) =>
     subscribe(IPC_EVENTS.settingsCloseRequested, SettingsCloseRequestSchema, listener),
+  onDraftCaptureRequested: (listener: (request: DraftCaptureRequest) => void) =>
+    subscribe(IPC_EVENTS.draftCaptureRequested, DraftCaptureRequestSchema, listener),
 } satisfies AgenticoApi;
 
 contextBridge.exposeInMainWorld('agentico', api);

@@ -14,96 +14,113 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useLayoutEffect, useRef } from 'react';
+/**
+ * Agentico's A carried into work. The two master strokes (src/shared/
+ * brandMark.ts) stand on fixed feet in a fixed box; while work runs their
+ * upper ends breathe apart and meet again at the summit, and nothing else
+ * moves. Waiting adds a stationary amber notch; a live success settles the
+ * same two strokes into a check; resting and historical marks stay still.
+ * The mark is decorative: the words beside it carry the state.
+ */
+import { useLayoutEffect, useMemo, useRef } from 'react';
+import { checkPose, fitMark, legPath, summitPose, type Point } from '../../../shared/brandMark';
 import { usePrefersReducedMotion } from '../hooks';
+import { BrandMarkStrokes } from './BrandMarkStrokes';
 
-export type AgenticoActivityState = 'working' | 'complete' | 'resting';
+export type AgenticoActivityState = 'working' | 'waiting' | 'complete' | 'resting';
 
-// The app monogram's two strokes, scaled from its 1024-unit viewBox to 24.
-// Cubics keep the same topology through the orbit and the final checkmark.
-const MONOGRAM = [
-  'M 7.73 18.98 C 9.15 14.61 10.58 10.23 12 5.86',
-  'M 16.27 18.98 C 14.85 14.61 13.42 10.23 12 5.86',
-] as const;
-const CHECK = ['M 5.5 12.5 C 7 14 8.5 15.5 10 17', 'M 10 17 C 13 13.67 16 10.33 19 7'];
+const VIEW = 24;
+/** How far each tip slides down its own leg at the top of a breath. */
+const BREATH = 0.12;
+/** One half-breath; the loop alternates, so a full breath is twice this. */
+const BREATH_MS = 2200;
+const SETTLE_MS = 320;
 
-// Open into an orbit, wind inward, cross in an S, then unfurl with the
-// opposite handedness. The inward tips leave air between the two strokes
-// even at 26px; the monogram returns once per complete phrase.
-const FLOW_POSES = [
-  [MONOGRAM[0], MONOGRAM[1]],
-  ['M 5.5 16 C 3.5 10 7 4.5 13.5 5', 'M 18.5 8 C 20.5 14 17 19.5 10.5 19'],
-  ['M 7 5 C 22 1 23 22 12 15', 'M 17 19 C 2 23 1 2 12 9'],
-  ['M 19 8 C 23 23 2 23 9 12', 'M 5 16 C 1 1 22 1 15 12'],
-  ['M 5 9 C 18 2 6 22 19 15', 'M 5 15 C 18 22 6 2 19 9'],
-  ['M 17 5 C 2 1 1 22 12 15', 'M 7 19 C 22 23 23 2 12 9'],
-  ['M 5 8 C 1 23 22 23 15 12', 'M 19 16 C 23 1 2 1 9 12'],
-  ['M 17 18.5 C 11 20.5 4.5 17 5 10.5', 'M 7 5.5 C 13 3.5 19.5 7 19 13.5'],
-];
+/** The strokes, their poses and the waiting notch for a mark `size` px square. */
+export function activityMarkGeometry(size: number) {
+  const box = { x: 2, y: 2, width: VIEW - 4, height: VIEW - 4 };
+  const strokes = fitMark(box, (size * box.height) / VIEW);
+  const height = strokes.leftFoot[1] - strokes.apex[1];
+  const open = summitPose(strokes, BREATH);
+  const check = checkPose(strokes);
+  // The notch rides level with the upper third, clear of the agent stroke.
+  const notchY = strokes.apex[1] + height * 0.3;
+  const notchX = strokes.apex[0] + (strokes.rightFoot[0] - strokes.apex[0]) * 0.3 + strokes.width;
+  const notchWidth = strokes.width * 0.55;
+  const notchEnd: Point = [Math.min(notchX + height * 0.22, VIEW - notchWidth / 2), notchY];
+  return {
+    strokes,
+    poses: {
+      rest: {
+        human: legPath(strokes.leftFoot, strokes.apex),
+        agent: legPath(strokes.rightFoot, strokes.apex),
+      },
+      open: {
+        human: legPath(strokes.leftFoot, open.human),
+        agent: legPath(strokes.rightFoot, open.agent),
+      },
+      check: {
+        human: legPath(check.human.foot, check.human.tip),
+        agent: legPath(check.agent.foot, check.agent.tip),
+      },
+    },
+    checkWidth: Number((strokes.width * 0.7).toFixed(3)),
+    notch: { d: legPath([notchX, notchY], notchEnd), width: Number(notchWidth.toFixed(3)) },
+  };
+}
+
+/** The default 26 px mark's geometry. */
+export const ACTIVITY_MARK_GEOMETRY = activityMarkGeometry(26);
+
 const pathValue = (d: string) => `path("${d}")`;
+type Leg = 'human' | 'agent';
 
-// Sample a closed Catmull–Rom curve through the choreography once, not on
-// every render. Continuous tangents carry the strokes through each pose and
-// across the loop seam, avoiding a stop/start at each change of direction.
-const FLOW_FRAMES = [0, 1].map((stroke) => {
-  const poses = FLOW_POSES.map((pair) => pair[stroke]!.match(/-?\d+(?:\.\d+)?/g)!.map(Number));
-  const frames: Keyframe[] = [];
-  for (let segment = 0; segment < poses.length; segment++) {
-    const before = poses[(segment + poses.length - 1) % poses.length]!;
-    const start = poses[segment]!;
-    const end = poses[(segment + 1) % poses.length]!;
-    const after = poses[(segment + 2) % poses.length]!;
-    for (let sample = 0; sample < 16; sample++) {
-      const t = sample / 16;
-      const coordinates = start.map((p, axis) => {
-        const a = before[axis]!;
-        const b = end[axis]!;
-        const c = after[axis]!;
-        return (
-          0.5 *
-          (2 * p +
-            (b - a) * t +
-            (2 * a - 5 * p + 4 * b - c) * t * t +
-            (3 * p - a - 3 * b + c) * t * t * t)
-        ).toFixed(3);
-      });
-      frames.push({
-        d: pathValue(`M ${coordinates.slice(0, 2).join(' ')} C ${coordinates.slice(2).join(' ')}`),
-      });
-    }
-  }
-  frames.push(frames[0]!);
-  return frames;
-});
-
-/** The same two paths live through work and completion; historical ticks stay still. */
-export function AgenticoActivityMark({ state }: { state: AgenticoActivityState }) {
+export function AgenticoActivityMark({
+  state,
+  size = 26,
+}: {
+  state: AgenticoActivityState;
+  /** Rendered px; the box never changes size with the state. */
+  size?: number;
+}) {
   const svg = useRef<SVGSVGElement>(null);
   const previous = useRef<AgenticoActivityState | null>(null);
   const pose = useRef<string[]>([]);
   const reducedMotion = usePrefersReducedMotion();
+  const geometry = useMemo(
+    () => (size === 26 ? ACTIVITY_MARK_GEOMETRY : activityMarkGeometry(size)),
+    [size],
+  );
 
   useLayoutEffect(() => {
-    const paths = [...(svg.current?.querySelectorAll('path') ?? [])];
+    const paths = [...(svg.current?.querySelectorAll<SVGPathElement>('path[data-leg]') ?? [])];
     const wasWorking = previous.current === 'working';
     previous.current = state;
     const animations: Animation[] = [];
+    const { poses } = geometry;
+    const settled = state === 'complete' ? poses.check : poses.rest;
 
     paths.forEach((path, index) => {
-      const target = pathValue(state === 'complete' ? CHECK[index]! : MONOGRAM[index]!);
+      const leg = path.dataset.leg as Leg;
+      const target = pathValue(settled[leg]);
       path.style.d = target;
       if (reducedMotion || typeof path.animate !== 'function') return;
 
       if (state === 'working') {
         animations.push(
-          path.animate(FLOW_FRAMES[index]!, { duration: 7200, iterations: Infinity }),
+          path.animate([{ d: pathValue(poses.rest[leg]) }, { d: pathValue(poses.open[leg]) }], {
+            duration: BREATH_MS,
+            direction: 'alternate',
+            easing: 'ease-in-out',
+            iterations: Infinity,
+          }),
         );
       } else if (state === 'complete' && wasWorking) {
-        // Capture happens in the previous effect's cleanup, before cancelling
-        // the orbit. Any point in the cycle can resolve without a snap to A.
+        // The breath's pose is captured in the previous cleanup, so the
+        // check settles from wherever the summit was without a snap.
         animations.push(
           path.animate([{ d: pose.current[index] ?? target }, { d: target }], {
-            duration: 640,
+            duration: SETTLE_MS,
             easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
           }),
         );
@@ -114,24 +131,34 @@ export function AgenticoActivityMark({ state }: { state: AgenticoActivityState }
       pose.current = paths.map((path) => getComputedStyle(path).d);
       animations.forEach((animation) => animation.cancel());
     };
-  }, [state, reducedMotion]);
+  }, [state, reducedMotion, geometry]);
 
   return (
     <svg
       ref={svg}
       className="agentico-activity-mark"
       data-state={state}
-      viewBox="0 0 24 24"
-      width="26"
-      height="26"
+      viewBox={`0 0 ${VIEW} ${VIEW}`}
+      width={size}
+      height={size}
       fill="none"
-      strokeWidth="3.5"
       strokeLinecap="round"
       aria-hidden="true"
       focusable="false"
+      style={
+        state === 'complete'
+          ? ({ '--activity-check-width': geometry.checkWidth } as React.CSSProperties)
+          : undefined
+      }
     >
-      <path d={MONOGRAM[0]} />
-      <path d={MONOGRAM[1]} />
+      <BrandMarkStrokes strokes={geometry.strokes} className="agentico-activity-mark" />
+      {state === 'waiting' ? (
+        <path
+          className="agentico-activity-mark__notch"
+          d={geometry.notch.d}
+          strokeWidth={geometry.notch.width}
+        />
+      ) : null}
     </svg>
   );
 }

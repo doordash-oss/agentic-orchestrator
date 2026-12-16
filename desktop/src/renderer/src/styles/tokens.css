@@ -39,9 +39,10 @@ limitations under the License.
 
 /*
  * Bench token set, from the Bench mock — now the app's only palette and type
- * scale. Dark also answers to a bare `:root` so the first paint is correct
- * before the renderer mirrors the resolved theme onto <html data-theme>; the
- * light block outranks it on specificity. `data-theme-preview` answers to the
+ * scale. Dark also answers to a bare `:root`, and the unmarked root follows
+ * prefers-color-scheme (below), so the first paint is correct before the
+ * renderer mirrors the resolved theme onto <html data-theme>; the light
+ * block outranks the bare root on specificity. `data-theme-preview` answers to the
  * same sets so a preview swatch draws either appearance from these tokens.
  *
  * --material/--material-edge are the macOS vibrancy-backed values by
@@ -115,6 +116,59 @@ limitations under the License.
 :root[data-platform='linux'] [data-theme-preview='light'] {
   --material: #ecf0f6;
   --material-edge: #dfe5ee;
+}
+
+/*
+ * The frames painted before the module script marks <html data-theme>: the
+ * document ships unmarked, and Chromium's prefers-color-scheme already
+ * follows nativeTheme.themeSource (the saved preference, applied in main
+ * before any window exists), so a saved Light choice — or System on a light
+ * OS — paints paper from the very first frame instead of the dark default.
+ * Mirrors the paper set above exactly; firstPaint.test.ts keeps them equal.
+ */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --material: rgb(236 240 246 / 80%);
+    --material-edge: rgb(22 32 56 / 8%);
+    --content: #f9fafc;
+    --raised: #ffffff;
+    --selected: #e1eaff;
+    --hairline: #dce2ec;
+    --boundary: #738198;
+    --text: #162038;
+    --muted: #4c5b73;
+    --faint: #6f7c91;
+    --brand: #234fc7;
+    --brand-ink: #ffffff;
+    --accent: #234fc7;
+    --accent-ink: #ffffff;
+    --attention: #875000;
+    --ok: #136549;
+    --bad: #a22d43;
+    --shadow: 0 22px 70px rgb(20 26 40 / 28%), 0 0 0 0.5px rgb(0 0 0 / 10%);
+    --sheet-shadow: 0 30px 80px rgb(20 26 40 / 34%);
+  }
+}
+
+/*
+ * Reduce transparency (or no vibrancy behind the window): every material
+ * surface — both windows' source lists, the toolbar, decision strips, the
+ * appearance previews — takes the same flattened opaque tones as Linux's
+ * solid panes, so nothing reads through to whatever is behind the window.
+ */
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme='dark'],
+  [data-theme-preview='dark'] {
+    --material: #191f2d;
+    --material-edge: #232b3c;
+  }
+  :root[data-theme='light'],
+  [data-theme-preview='light'] {
+    --material: #ecf0f6;
+    --material-edge: #dfe5ee;
+  }
 }
 
 :root {

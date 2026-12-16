@@ -58,12 +58,10 @@ limitations under the License.
   flex-basis: 30px;
 }
 
-.connection__emblem[data-tone='error'] .agentico-activity-mark path + path {
-  stroke: var(--bad);
-}
-
-.connection__emblem[data-tone='paused'] .agentico-activity-mark path + path {
-  stroke: var(--attention);
+/* A failed connection keeps the still A with its agent stroke in the error
+ * tone; waiting on a server choice shows the amber notch (state="waiting"). */
+.connection__emblem[data-tone='error'] .agentico-activity-mark {
+  --mark-agent: var(--bad);
 }
 
 .connection__heading {
@@ -632,5 +630,9 @@ limitations under the License.
   .server-switcher__short-id,
   .connection__emblem {
     border-color: CanvasText;
+  }
+
+  .connection__emblem[data-tone='error'] .agentico-activity-mark {
+    --mark-agent: CanvasText;
   }
 }

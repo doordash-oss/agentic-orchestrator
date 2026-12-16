@@ -50,13 +50,8 @@ limitations under the License.
   border-right: var(--bench-hairline-width) solid var(--material-edge);
 }
 
-/* Without the vibrancy layer the translucent material would show the window
- * background; composite it over the canvas so the list stays opaque. */
-@media (prefers-reduced-transparency: reduce) {
-  .settings-window__nav {
-    background: linear-gradient(var(--material), var(--material)), var(--content);
-  }
-}
+/* Reduced transparency flattens --material itself to an opaque tone
+ * (tokens.css), so this list stays legible without its own fallback. */
 
 .settings-window__nav-header,
 .settings-window__pane-drag {
@@ -2045,8 +2040,15 @@ limitations under the License.
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: center;
   gap: var(--space-1) var(--space-3);
   font: 600 0.8125rem/1.35 var(--bench-font-text);
+}
+
+.update-holds__name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
 }
 
 .update-holds__where,
@@ -2054,6 +2056,31 @@ limitations under the License.
   margin: 0;
   color: var(--muted);
   font: var(--type-meta);
+}
+
+/* A hold's own verbs: the 24px compact controls, kept together on a wrap. */
+.update-holds__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.update-holds__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.update-holds__question {
+  margin: 0;
+  color: var(--text);
+  font: 600 0.8125rem/1.35 var(--bench-font-text);
+}
+
+.update-holds button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .restart-prompt__impact {

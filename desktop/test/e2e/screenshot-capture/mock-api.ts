@@ -2322,6 +2322,9 @@ function makeMockApi(
       }),
     cancelScheduledUpdate: () => Promise.resolve(readyUpdateState()),
     reportDraftHolds: () => Promise.resolve({ accepted: true }),
+    resolveUpdateDraftHold: () =>
+      Promise.resolve({ outcome: 'gone' as const, state: readyUpdateState() }),
+    completeDraftCapture: () => Promise.resolve({ accepted: true }),
     getServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
     checkServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
     installServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
@@ -2350,6 +2353,7 @@ function makeMockApi(
     takeSettingsWindowRequest: () => Promise.resolve({ request: null }),
     onAttentionClick: () => () => {},
     onSettingsCloseRequested: () => () => {},
+    onDraftCaptureRequested: () => () => {},
     preflightCompletion: () => {
       if (scene === 'aftercare-unpublished') {
         return Promise.resolve({

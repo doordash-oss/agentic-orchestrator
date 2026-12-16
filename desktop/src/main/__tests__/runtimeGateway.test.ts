@@ -980,6 +980,22 @@ describe('RuntimeGateway supervision', () => {
     expect(env.states.length).toBe(before);
   });
 
+  it('start while healthy reuses the runtime: a recreated main window never reconnects', async () => {
+    // Every new main window calls start() from ready-to-show; Show, Dock
+    // activation and a second ordinary launch after a close must find the
+    // live connection as it is.
+    const env = makeEnv();
+    await env.gateway.start();
+    expect(env.gateway.getState().status).toBe('ready');
+    const generation = env.gateway.connectionGeneration;
+    const before = env.states.length;
+
+    await expect(env.gateway.start()).resolves.toBe(false);
+    expect(env.spawnCalls).toHaveLength(1);
+    expect(env.gateway.connectionGeneration).toBe(generation);
+    expect(env.states.length).toBe(before);
+  });
+
   it('restart from a healthy app-owned connection stops the child and relaunches', async () => {
     const env = makeEnv();
     await env.gateway.start();

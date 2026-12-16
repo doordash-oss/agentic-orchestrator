@@ -385,7 +385,10 @@ export function ConnectionShell({
     >
       <header className="connection__header">
         <span className="connection__emblem" data-tone={tone}>
-          <AgenticoActivityMark state={tone === 'progress' ? 'working' : 'resting'} />
+          <AgenticoActivityMark
+            size={30}
+            state={tone === 'progress' ? 'working' : tone === 'paused' ? 'waiting' : 'resting'}
+          />
         </span>
         <div className="connection__heading">
           <h1 className="connection__title">Agentico</h1>

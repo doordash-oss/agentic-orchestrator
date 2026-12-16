@@ -415,6 +415,8 @@ function makeServices(): IpcServices {
     restartToUpdate: vi.fn(() => ({ ...updateState(), status: 'installing' as const })),
     cancelScheduledUpdate: vi.fn(() => updateState()),
     reportDraftHolds: vi.fn(() => ({ accepted: true })),
+    resolveUpdateDraftHold: vi.fn(() => ({ outcome: 'gone' as const, state: updateState() })),
+    completeDraftCapture: vi.fn(() => ({ accepted: true })),
     getServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),
     checkServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),
     installServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),
@@ -563,6 +565,28 @@ describe('registerIpcHandlers', () => {
     expect(malformed.error?.code).toBe('E_SCHEMA_MISMATCH');
     // Neither rejected payload reached the service.
     expect(vi.mocked(services.publishUiState).mock.calls.length).toBe(acceptedCalls);
+  });
+
+  it('native pickers: pass the sender id so the dialog belongs to the invoking window', async () => {
+    const { handlers, services } = register();
+    const directory = (await handlers.get(IPC_CHANNELS.pickWorkspaceDirectory)!(goodEvent)) as {
+      ok: boolean;
+    };
+    expect(directory.ok).toBe(true);
+    expect(services.pickWorkspaceDirectory).toHaveBeenCalledWith(goodEvent.sender.id);
+
+    const files = (await handlers.get(IPC_CHANNELS.pickCreationFiles)!(
+      goodEvent,
+      'attachment',
+    )) as { ok: boolean };
+    expect(files.ok).toBe(true);
+    expect(services.pickCreationFiles).toHaveBeenCalledWith(goodEvent.sender.id, 'attachment');
+
+    // A foreign sender never reaches either picker.
+    await handlers.get(IPC_CHANNELS.pickWorkspaceDirectory)!(foreignEvent);
+    await handlers.get(IPC_CHANNELS.pickCreationFiles)!(foreignEvent, 'image');
+    expect(services.pickWorkspaceDirectory).toHaveBeenCalledTimes(1);
+    expect(services.pickCreationFiles).toHaveBeenCalledTimes(1);
   });
 
   it('session handoff: passes the sender id, validates the shape and bounds, never reaches the service otherwise', async () => {

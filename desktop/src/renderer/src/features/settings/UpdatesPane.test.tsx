@@ -202,6 +202,195 @@ describe('Updates pane: desktop target', () => {
     expect(within(target).getByText(/Install when idle was withdrawn/)).toBeVisible();
   });
 
+  describe('acting on one hold', () => {
+    const REVISION = 'a'.repeat(64);
+    const HELD: UpdateState = {
+      ...READY,
+      message:
+        'Unsent work would be lost by restarting. Send, save or discard it, then choose again.',
+      holds: [
+        {
+          id: 'main:k:supervisor-message',
+          kind: 'supervisor-message',
+          workspace: 'Studio',
+          window: 'main',
+          reachable: true,
+          copyable: true,
+          revision: REVISION,
+        },
+        {
+          id: 'main:k:creation-form',
+          kind: 'creation-form',
+          workspace: 'Lab',
+          window: 'main',
+          reachable: false,
+          copyable: false,
+          revision: 'b'.repeat(64),
+        },
+      ],
+    };
+    const CLEARED: UpdateState = { ...READY, holds: [] };
+
+    async function renderHeld() {
+      const mock = installAgenticoMock({ readiness: readySnapshot(), updates: HELD });
+      render(<SettingsPaneHost pane="updates" />);
+      const target = await screen.findByRole('region', { name: 'Desktop app' });
+      await within(target).findByText('Unsent supervisor message');
+      return { mock, target };
+    }
+
+    it('offers Return and Copy only where they apply, naming each item', async () => {
+      const { target } = await renderHeld();
+      expect(
+        within(target).getByRole('button', {
+          name: 'Return to unsent supervisor message in Studio',
+        }),
+      ).toBeVisible();
+      expect(
+        within(target).getByRole('button', { name: 'Copy unsent supervisor message in Studio' }),
+      ).toBeVisible();
+      expect(
+        within(target).getByRole('button', {
+          name: 'Discard unsent supervisor message in Studio…',
+        }),
+      ).toBeVisible();
+      expect(
+        within(target).queryByRole('button', { name: /^Return to new feature form/ }),
+      ).toBeNull();
+      expect(within(target).queryByRole('button', { name: /^Copy new feature form/ })).toBeNull();
+      expect(
+        within(target).getByRole('button', { name: 'Discard new feature form in Lab…' }),
+      ).toBeVisible();
+    });
+
+    it('returns to a reachable hold without installing', async () => {
+      const user = userEvent.setup();
+      const { mock, target } = await renderHeld();
+      mock.api.resolveUpdateDraftHold.mockResolvedValue({ outcome: 'returned', state: HELD });
+      await user.click(
+        within(target).getByRole('button', {
+          name: 'Return to unsent supervisor message in Studio',
+        }),
+      );
+      expect(mock.api.resolveUpdateDraftHold).toHaveBeenCalledWith({
+        holdId: 'main:k:supervisor-message',
+        action: 'return',
+      });
+      expect(
+        await within(target).findByText('Returned to the unsent supervisor message in Studio.'),
+      ).toBeVisible();
+      expect(mock.api.restartToUpdate).not.toHaveBeenCalled();
+    });
+
+    it('announces a copy, and a failed copy that keeps the draft', async () => {
+      const user = userEvent.setup();
+      const { mock, target } = await renderHeld();
+      const copy = within(target).getByRole('button', {
+        name: 'Copy unsent supervisor message in Studio',
+      });
+      mock.api.resolveUpdateDraftHold.mockResolvedValueOnce({ outcome: 'copied', state: HELD });
+      await user.click(copy);
+      expect(mock.api.resolveUpdateDraftHold).toHaveBeenCalledWith({
+        holdId: 'main:k:supervisor-message',
+        action: 'copy',
+      });
+      expect(
+        await within(target).findByText(
+          'Copied the unsent supervisor message in Studio. The draft is kept.',
+        ),
+      ).toHaveAttribute('role', 'status');
+
+      mock.api.resolveUpdateDraftHold.mockResolvedValueOnce({
+        outcome: 'copy-failed',
+        state: HELD,
+      });
+      await user.click(copy);
+      expect(
+        await within(target).findByText(
+          'Couldn’t copy the unsent supervisor message in Studio. The draft is kept.',
+        ),
+      ).toBeVisible();
+      expect(within(target).getByText('Unsent supervisor message')).toBeVisible();
+    });
+
+    it('discards only after an inline confirmation naming that one item', async () => {
+      const user = userEvent.setup();
+      const { mock, target } = await renderHeld();
+      const trigger = within(target).getByRole('button', {
+        name: 'Discard unsent supervisor message in Studio…',
+      });
+      await user.click(trigger);
+      expect(mock.api.resolveUpdateDraftHold).not.toHaveBeenCalled();
+      const confirm = within(target).getByRole('group', { name: 'Confirm discard' });
+      expect(
+        within(confirm).getByText(
+          'Discard the unsent supervisor message in Studio? It can’t be recovered.',
+        ),
+      ).toBeVisible();
+      expect(within(confirm).queryByText(/new feature form/)).toBeNull();
+      const keep = within(confirm).getByRole('button', { name: 'Keep it' });
+      expect(keep).toHaveFocus();
+
+      await user.click(keep);
+      expect(within(target).queryByRole('group', { name: 'Confirm discard' })).toBeNull();
+      expect(mock.api.resolveUpdateDraftHold).not.toHaveBeenCalled();
+      expect(
+        within(target).getByRole('button', {
+          name: 'Discard unsent supervisor message in Studio…',
+        }),
+      ).toHaveFocus();
+
+      mock.api.resolveUpdateDraftHold.mockResolvedValue({ outcome: 'discarded', state: CLEARED });
+      await user.click(
+        within(target).getByRole('button', {
+          name: 'Discard unsent supervisor message in Studio…',
+        }),
+      );
+      await user.click(
+        within(within(target).getByRole('group', { name: 'Confirm discard' })).getByRole('button', {
+          name: 'Discard',
+        }),
+      );
+      expect(mock.api.resolveUpdateDraftHold).toHaveBeenCalledWith({
+        holdId: 'main:k:supervisor-message',
+        action: 'discard',
+        revision: REVISION,
+      });
+      expect(
+        await within(target).findByText(
+          'Discarded the unsent supervisor message in Studio. Nothing else holds the restart; choose an install again when you’re ready.',
+        ),
+      ).toBeVisible();
+      expect(within(target).queryByText('Unsent work holds the restart')).toBeNull();
+      // Clearing the holds never installs by itself.
+      expect(mock.api.restartToUpdate).not.toHaveBeenCalled();
+      expect(mock.api.installUpdateWhenIdle).not.toHaveBeenCalled();
+      expect(mock.api.installUpdateNow).not.toHaveBeenCalled();
+    });
+
+    it('keeps a draft that changed since it was listed and says so', async () => {
+      const user = userEvent.setup();
+      const { mock, target } = await renderHeld();
+      mock.api.resolveUpdateDraftHold.mockResolvedValue({ outcome: 'changed', state: HELD });
+      await user.click(
+        within(target).getByRole('button', {
+          name: 'Discard unsent supervisor message in Studio…',
+        }),
+      );
+      await user.click(
+        within(within(target).getByRole('group', { name: 'Confirm discard' })).getByRole('button', {
+          name: 'Discard',
+        }),
+      );
+      expect(
+        await within(target).findByText(
+          'The unsent supervisor message in Studio changed since it was listed, so it was kept. Review it, then choose again.',
+        ),
+      ).toBeVisible();
+      expect(within(target).getByText('Unsent supervisor message')).toBeVisible();
+    });
+  });
+
   it('keeps the last reading through a failed refresh, labels it and withholds actions', async () => {
     const mock = installAgenticoMock({ readiness: readySnapshot(), updates: READY });
     render(<SettingsPaneHost pane="updates" />);

@@ -20,7 +20,13 @@ import {
   setRecoveryServer,
 } from './features/recovery/recoveryScans';
 import { DEFAULT_RUNTIME_ID, disabledMainWindowUiState } from '../../shared/ipc';
-import type { AppRouteEvent, AttentionItem, RoutedRequest, UpdateState } from '../../shared/ipc';
+import type {
+  AppRouteEvent,
+  AttentionItem,
+  RoutedRequest,
+  SessionDrafts,
+  UpdateState,
+} from '../../shared/ipc';
 import { ConnectionShell } from './components/ConnectionShell';
 import { CommandPalette } from './components/CommandPalette';
 import { HelpOverlay } from './components/HelpOverlay';
@@ -70,7 +76,11 @@ import {
   SidebarDisclosureStore,
 } from './features/sidebar/sidebarDisclosure';
 import { exportSessionDrafts, importSessionDrafts } from './sessionDrafts';
-import { subscribeReviewEditsHandoff } from './features/reviewDraft/reviewEditSession';
+import {
+  sharedReviewEdits,
+  subscribeReviewEditsHandoff,
+} from './features/reviewDraft/reviewEditSession';
+import { answerDraftCapture, type DraftCaptureOwners } from './draftCapture';
 import { SetupDeferrals } from './wizard/setupDeferrals';
 
 export default function App() {
@@ -265,8 +275,38 @@ export default function App() {
     };
   }, []);
   const [sessionRestored, setSessionRestored] = useState(false);
+  /** Settles once the handoff read finished, either way; captures wait for it. */
+  const restoredGate = useRef<{ promise: Promise<void>; open(): void } | null>(null);
+  if (restoredGate.current === null) {
+    let open = (): void => undefined;
+    const promise = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    restoredGate.current = { promise, open };
+  }
   const handoffGeneration = useRef(0);
   const scheduleHandoff = useRef<(() => void) | null>(null);
+  /**
+   * Hands the session to main now. Resolves the drafts main accepted
+   * (undefined when none fit), or null when main refused it; rejects when
+   * the push failed. Reads only refs, so it never goes stale.
+   */
+  const sendHandoff = useCallback(async (): Promise<{
+    drafts: SessionDrafts | undefined;
+  } | null> => {
+    const drafts = exportSessionDrafts({
+      supervisor: supervisorDraftsStore.current!,
+      creation: creationDraftsStore.current!,
+      attention: draftsByServerRef.current,
+    });
+    const { accepted } = await window.agentico.replaceSessionHandoff({
+      generation: handoffGeneration.current,
+      servers: sessionNavigation.current!.exportHandoff(),
+      ...defined('drafts', drafts),
+      sidebar: sidebarDisclosure.current!.exportHandoff(),
+    });
+    return accepted ? { drafts } : null;
+  }, []);
   useEffect(() => {
     let alive = true;
     const navigation = sessionNavigation.current!;
@@ -295,6 +335,7 @@ export default function App() {
       })
       .finally(() => {
         if (alive) setSessionRestored(true);
+        restoredGate.current!.open();
       });
     return () => {
       alive = false;
@@ -306,21 +347,9 @@ export default function App() {
     let scheduled = false;
     const push = (): void => {
       scheduled = false;
-      const drafts = exportSessionDrafts({
-        supervisor: supervisorDraftsStore.current!,
-        creation: creationDraftsStore.current!,
-        attention: draftsByServerRef.current,
+      sendHandoff().catch(() => {
+        // Losing the handoff only costs resuming position after a reload.
       });
-      void window.agentico
-        .replaceSessionHandoff({
-          generation: handoffGeneration.current,
-          servers: navigation.exportHandoff(),
-          ...defined('drafts', drafts),
-          sidebar: sidebarDisclosure.current!.exportHandoff(),
-        })
-        .catch(() => {
-          // Losing the handoff only costs resuming position after a reload.
-        });
     };
     // Coalesced per task: a burst of keystrokes or a scan is one message.
     const schedule = (): void => {
@@ -347,7 +376,43 @@ export default function App() {
       scheduleHandoff.current = null;
       window.removeEventListener('pagehide', push);
     };
-  }, [sessionRestored]);
+  }, [sendHandoff, sessionRestored]);
+  /**
+   * Main asks this window to capture its last edit before a quit, a close or
+   * an update restart (or to drop one listed draft). A request that arrives
+   * before the session is restored waits for it: answering from empty
+   * owners would report restored work as absent. Main's bounded wait names
+   * a window that never answers as unchecked.
+   */
+  useEffect(() => {
+    let disposed = false;
+    const owners: DraftCaptureOwners = {
+      supervisor: supervisorDraftsStore.current!,
+      creation: creationDraftsStore.current!,
+      reviewEdits: sharedReviewEdits(),
+      attention: () => draftsByServerRef.current,
+      setAttention: (next) => {
+        draftsByServerRef.current = next;
+        setDraftsByServer(next);
+      },
+      pushHandoff: sendHandoff,
+    };
+    const unsubscribe = window.agentico.onDraftCaptureRequested?.((request) => {
+      void restoredGate
+        .current!.promise.then(async () => {
+          if (disposed) return;
+          const report = await answerDraftCapture(request, owners);
+          await window.agentico.completeDraftCapture(report);
+        })
+        .catch(() => {
+          // Unanswered: main names this window unchecked rather than clear.
+        });
+    });
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, [sendHandoff]);
   // Attention drafts live in state here rather than a store.
   useEffect(() => {
     scheduleHandoff.current?.();

@@ -33,7 +33,6 @@ import {
   downloadPercent,
   formatBytes,
   hasActiveWork,
-  holdKindLabel,
   installWhenIdleLabel,
 } from '../../../../shared/updateState';
 import { ErrorSurface } from '../../components/ErrorSurface';
@@ -42,6 +41,7 @@ import { ServerUpdateCard } from '../ServerUpdateCard';
 import { SettingsConfirmationDialog } from '../SettingsConfirmationDialog';
 import { SupervisorUpdateCopy } from '../supervisor/SupervisorUpdateCopy';
 import { SettingsPaneFrame } from './SettingsPaneFrame';
+import { UpdateHolds } from './UpdateHolds';
 import {
   UpdateFacts,
   UpdateProgress,
@@ -281,24 +281,15 @@ function DesktopUpdateTarget({
         </>
       )}
       {update?.holds !== undefined && update.holds.length > 0 ? (
-        <div className="update-holds">
-          <p className="update-holds__title">Unsent work holds the restart</p>
-          <ul className="update-holds__list">
-            {update.holds.map((hold) => (
-              <li key={hold.id} className="update-holds__item">
-                <span>{holdKindLabel(hold.kind)}</span>
-                <span className="update-holds__where">
-                  {hold.workspace} ·{' '}
-                  {hold.window === 'settings' ? 'this Settings window' : 'the main window'}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="update-holds__hint">
-            Send, save or discard each item where it lives, then choose an install again. Nothing is
-            sent or discarded for you.
-          </p>
-        </div>
+        <UpdateHolds
+          holds={update.holds}
+          onResolved={(next) => {
+            setUpdate(next);
+            setActionError(null);
+          }}
+          onNotice={setCopyNotice}
+          onError={setActionError}
+        />
       ) : null}
       {inApp && endsSupervisor ? (
         <SupervisorUpdateCopy className="settings-panel__section-desc" />

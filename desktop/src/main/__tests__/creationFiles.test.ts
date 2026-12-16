@@ -53,7 +53,13 @@ describe('CreationFilesService remote-connection guards', () => {
     await expect(service.pickFiles('image')).resolves.toStrictEqual({
       paths: ['/picked/a.png', '/picked/b.png'],
     });
-    expect(deps.pickFiles).toHaveBeenCalledWith('image');
+    expect(deps.pickFiles).toHaveBeenCalledWith('image', undefined);
+  });
+
+  it('opens the picker for the window that asked', async () => {
+    const { deps, service } = makeService();
+    await service.pickFiles('attachment', 7);
+    expect(deps.pickFiles).toHaveBeenCalledWith('attachment', 7);
   });
 
   it('refuses the repository file search remotely before any walk', async () => {

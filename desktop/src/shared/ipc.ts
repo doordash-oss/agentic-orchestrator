@@ -1135,8 +1135,36 @@ const UpdateDraftHoldSchema = z.strictObject({
   kind: UpdateDraftHoldKindSchema,
   workspace: z.string().min(1).max(200),
   window: z.enum(['main', 'settings']),
+  /**
+   * Its owner can show it now: the Settings window, or the main window on
+   * the connected server. Otherwise only Copy and Discard apply.
+   */
+  reachable: z.boolean().optional(),
+  /** Text exists that Copy can put on the clipboard. */
+  copyable: z.boolean().optional(),
+  /** Fingerprint of the draft as listed; a newer edit no longer matches. */
+  revision: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 });
 export type UpdateDraftHold = z.output<typeof UpdateDraftHoldSchema>;
+
+/** One action on a listed hold; `revision` is the fingerprint the person saw. */
+export const UpdateDraftHoldActionRequestSchema = z.strictObject({
+  holdId: z.string().min(1).max(300),
+  action: z.enum(['return', 'copy', 'discard']),
+  revision: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+});
+export type UpdateDraftHoldActionRequest = z.output<typeof UpdateDraftHoldActionRequestSchema>;
+
+export type UpdateHoldResolution = {
+  outcome: 'returned' | 'copied' | 'copy-failed' | 'discarded' | 'changed' | 'gone' | 'unavailable';
+  state: UpdateState;
+};
 
 /** The Settings window's own unsaved configuration forms, by workspace. */
 export const DraftHoldReportSchema = z.strictObject({
@@ -5211,6 +5239,50 @@ export const ReviewEditsHandoffSchema = z.strictObject({
 });
 export type ReviewEditsHandoff = z.output<typeof ReviewEditsHandoffSchema>;
 
+const DraftDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * Main asks a window to capture its last edit now: the main window flushes
+ * pending review recovery writes and pushes its session handoff, Settings
+ * re-reports its unsaved forms. `discard` instead asks the main window to
+ * drop exactly one listed draft if it still matches `revision`.
+ */
+export const DraftCaptureRequestSchema = z.strictObject({
+  requestId: z.string().min(1).max(100),
+  discard: z
+    .strictObject({ itemId: z.string().min(1).max(300), revision: DraftDigestSchema })
+    .optional(),
+});
+export type DraftCaptureRequest = z.output<typeof DraftCaptureRequestSchema>;
+
+/**
+ * One piece of unsent local work, without its contents: kind, the server
+ * (main window) or name (Settings) it belongs to, whether the session
+ * handoff a recreated main window resumes carries it, and a fingerprint.
+ * A review edit also names its exact key so main can verify its disk copy.
+ */
+const DraftCaptureItemSchema = z.strictObject({
+  id: z.string().min(1).max(300),
+  kind: UpdateDraftHoldKindSchema,
+  serverKey: z.string().min(1).max(300).nullable(),
+  label: z.string().min(1).max(200).nullable(),
+  carried: z.boolean(),
+  revision: DraftDigestSchema,
+  /** A review edit the person can no longer return to in place. */
+  orphan: z.boolean().optional(),
+  destinationFeatureId: FeatureIdSchema.optional(),
+  review: z.strictObject({ key: ReviewDraftKeySchema }).optional(),
+});
+export type DraftCaptureItem = z.output<typeof DraftCaptureItemSchema>;
+
+export const DraftCaptureReportSchema = z.strictObject({
+  requestId: z.string().min(1).max(100),
+  items: z.array(DraftCaptureItemSchema).max(256),
+  /** Answer to a discard request: whether that one draft was dropped. */
+  discarded: z.boolean().optional(),
+});
+export type DraftCaptureReport = z.output<typeof DraftCaptureReportSchema>;
+
 const LocalReviewDraftSchema = ReviewDraftKeySchema.extend({
   text: z.string().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),
   savedAt: z.string().datetime({ offset: true }),
@@ -5951,6 +6023,25 @@ export const ipcContracts = {
     request: z.tuple([DraftHoldReportSchema]),
     response: z.strictObject({ accepted: z.boolean() }),
   },
+  resolveUpdateDraftHold: {
+    request: z.tuple([UpdateDraftHoldActionRequestSchema]),
+    response: z.strictObject({
+      outcome: z.enum([
+        'returned',
+        'copied',
+        'copy-failed',
+        'discarded',
+        'changed',
+        'gone',
+        'unavailable',
+      ]),
+      state: UpdateStateSchema,
+    }),
+  },
+  completeDraftCapture: {
+    request: z.tuple([DraftCaptureReportSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
   getServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
   checkServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
   installServerUpdate: {
@@ -6276,6 +6367,16 @@ export interface AgenticoApi {
   cancelScheduledUpdate(): Promise<UpdateState>;
   /** Settings window only: its unsaved configuration forms, without contents. */
   reportDraftHolds(report: DraftHoldReport): Promise<{ accepted: boolean }>;
+  /**
+   * Acts on one listed update hold: return to its owner, copy its text, or
+   * (individually confirmed) discard it if it still matches `revision`.
+   * Never installs: resolving holds needs a fresh install choice.
+   */
+  resolveUpdateDraftHold(request: UpdateDraftHoldActionRequest): Promise<UpdateHoldResolution>;
+  /** Main or Settings window: answers a draft capture request (no contents). */
+  completeDraftCapture(report: DraftCaptureReport): Promise<{ accepted: boolean }>;
+  /** Main asks this window to capture its last edit (or drop one listed draft). */
+  onDraftCaptureRequested(listener: (request: DraftCaptureRequest) => void): () => void;
   getServerUpdate(): Promise<ServerUpdateState>;
   checkServerUpdate(): Promise<ServerUpdateState>;
   installServerUpdate(request: ServerUpdateInstallRequest): Promise<ServerUpdateState>;

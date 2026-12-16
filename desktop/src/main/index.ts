@@ -29,6 +29,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  nativeImage,
   nativeTheme,
   net,
   protocol,
@@ -90,7 +91,6 @@ import { UploadService } from './uploads';
 import { randomUUID } from 'node:crypto';
 import { registerIpcHandlers, type IpcServices } from './ipcHandlers';
 import { SessionHandoffStore } from './sessionHandoff';
-import { SettingsDraftHolds, draftHoldsFromHandoff } from './updateDraftHolds';
 import {
   installSecurityPolicies,
   mainWindowWebPreferences,
@@ -120,6 +120,8 @@ import {
   WINDOW_PURPOSE_ARGUMENT_PREFIX,
   type AppEvent,
   type AppRouteEvent,
+  type UpdateDraftHoldActionRequest,
+  type UpdateHoldResolution,
   type ConnectionState,
   type FeaturesListResult,
   type RemoteServerAddRequest,
@@ -132,6 +134,7 @@ import {
   WindowRegistry,
   routeSettingsPane,
   routeAllowedWithFocus,
+  routeHeldByNativeModal,
   routeWindowPurpose,
 } from './windowRegistry';
 import { redactText, toCanonicalError } from '../shared/errors';
@@ -149,6 +152,14 @@ import {
 } from './supervisorNotifications';
 import { NativeCommandController, type NativeCommandSnapshot } from './nativeCommands';
 import { AttentionCountTracker } from './attentionCount';
+import { appIconPath, followAppearanceInDock } from './appIcon';
+import { DraftCaptureCoordinator, exitLosses, type DraftLossItem } from './draftCapture';
+import {
+  discardRetainedDraft,
+  holdFromLoss,
+  retainedCopyText,
+  type HoldContext,
+} from './updateHoldActions';
 import { DiagnosticsService, revealDiagnosticsFolder } from './diagnostics';
 import { armHardExitGuard } from './exitGuard';
 import { installMainProcessFaultHandlers } from './faults';
@@ -172,6 +183,16 @@ import {
   SUPERVISOR_UNRESOLVED_ID,
   SUPERVISOR_UNRESOLVED_LABEL,
   activeWorkDialog,
+  assessRuntime,
+  backgroundBundledDecision,
+  backgroundBundledDialog,
+  bundledQuitAnywayDialog,
+  draftLossDecision,
+  draftLossDialog,
+  interruptionDecision,
+  interruptionDialog,
+  windowCloseDecision,
+  windowCloseDialog,
   detectActiveWork as detectActiveWorkFrom,
   endWaitingSupervisor as endWaitingSupervisorWith,
   quitAnywayDialog,
@@ -310,6 +331,16 @@ function windowWebPreferences(purpose: WindowPurpose) {
   };
 }
 
+/**
+ * Linux shows a window's own icon in the taskbar, switcher and title bar;
+ * both windows carry the default Agentico artwork. macOS takes the bundle
+ * and Dock icon instead. A missing file leaves the desktop's default.
+ */
+function linuxWindowIcon(): { icon?: string } {
+  if (process.platform !== 'linux') return {};
+  return defined('icon', appIconPath(app.isPackaged));
+}
+
 /** Repaints the window background so a theme change never flashes the old one. */
 function followThemeBackground(window: BrowserWindow): void {
   const onNativeThemeUpdated = (): void => {
@@ -363,6 +394,7 @@ function createMainWindow(
       : {}),
     show: false,
     backgroundColor: firstPaintBackground(),
+    ...linuxWindowIcon(),
     // macOS gets the Bench chrome: an inset hidden title bar with the
     // traffic lights repositioned over the header, sidebar vibrancy, and the
     // visual-effect state forced active (the mock's deliberate deviation
@@ -425,6 +457,7 @@ function createSettingsWindow(
   const window = new BrowserWindow({
     ...settingsWindowChrome(process.platform, settings.get().settingsWindow.bounds),
     backgroundColor: firstPaintBackground(),
+    ...linuxWindowIcon(),
     webPreferences: windowWebPreferences('settings'),
   });
 
@@ -538,27 +571,35 @@ if (!hasSingleInstanceLock) {
     theme.applyStored();
 
     // Dock icon follows the effective theme: nativeTheme resolves the user
-    // preference (via themeSource) or the system appearance. Packaged builds
-    // read the variants from extraResources; dev runs from desktop/build.
+    // preference (via themeSource) or the system appearance. A missing
+    // variant falls back to the default artwork (src/main/appIcon.ts).
     if (process.platform === 'darwin') {
-      const iconDir = app.isPackaged
-        ? path.join(process.resourcesPath, 'icons')
-        : path.join(import.meta.dirname, '../../build');
-      const updateDockIcon = () => {
-        const icon = path.join(
-          iconDir,
-          nativeTheme.shouldUseDarkColors ? 'icon-dark.png' : 'icon-light.png',
-        );
-        if (fs.existsSync(icon)) {
-          app.dock?.setIcon(icon);
-        }
-      };
-      updateDockIcon();
-      nativeTheme.on('updated', updateDockIcon);
+      followAppearanceInDock({
+        isPackaged: app.isPackaged,
+        shouldUseDarkColors: () => nativeTheme.shouldUseDarkColors,
+        onAppearanceChange: (listener) => nativeTheme.on('updated', listener),
+        setIcon: (file) => {
+          const image = nativeImage.createFromPath(file);
+          if (image.isEmpty()) return false;
+          app.dock?.setIcon(image);
+          return true;
+        },
+      });
     }
 
-    const pickCreationFiles = async (kind: 'image' | 'attachment'): Promise<string[]> => {
-      const focused = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    // A native dialog belongs to the window whose renderer asked for it, so it
+    // opens as that window's sheet and focus returns there on Cancel. Focus is
+    // only the fallback for a caller that has no window of its own.
+    const dialogOwner = (ownerId: number | undefined): BrowserWindow | undefined => {
+      const owner = ownerId === undefined ? null : windows.windowFor(ownerId);
+      if (owner !== null && !owner.isDestroyed()) return owner;
+      return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    };
+    const pickCreationFiles = async (
+      kind: 'image' | 'attachment',
+      ownerId?: number,
+    ): Promise<string[]> => {
+      const focused = dialogOwner(ownerId);
       const options = {
         title: kind === 'image' ? 'Choose images' : 'Choose attachments',
         properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'>,
@@ -593,8 +634,8 @@ if (!hasSingleInstanceLock) {
     const setup = new SetupService({
       transport: gateway,
       dialogs: {
-        pickDirectory: async () => {
-          const focused = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+        pickDirectory: async (ownerId) => {
+          const focused = dialogOwner(ownerId);
           const options = {
             title: 'Choose a folder',
             properties: ['openDirectory', 'createDirectory'] as Array<
@@ -908,6 +949,13 @@ if (!hasSingleInstanceLock) {
       // Rechecked at dispatch: a history step never moves a window the
       // person is not looking at.
       if (!routeAllowedWithFocus(event, focusedPurpose)) return;
+      // An open native dialog keeps its window and focus: the route is
+      // dropped (never replayed later) and the app is only brought forward
+      // so the person sees the dialog that is waiting for them.
+      if (routeHeldByNativeModal(event, openNativeModals > 0)) {
+        app.focus({ steal: true });
+        return;
+      }
       if (routeWindowPurpose(event) === 'settings') {
         openSettingsWindow(routeSettingsPane(event), event.settingsFocus ?? null);
         return;
@@ -1071,9 +1119,48 @@ if (!hasSingleInstanceLock) {
     const quitLog = (line: string): void => {
       console.warn(`[agentico-quit] ${line}`);
     };
-    const quitCoordinator = new QuitCoordinator<BrowserWindow>(
+    // Asks each open window for its last edit and unsent work (kinds and
+    // workspaces only); while no main window exists its work is the
+    // retained session a recreated window resumes.
+    const draftCapture: DraftCaptureCoordinator = new DraftCaptureCoordinator({
+      targets: () =>
+        (['main', 'settings'] as const).flatMap((purpose) => {
+          const window = windows.peek(purpose);
+          if (window === null || window.isDestroyed() || window.webContents.isCrashed()) {
+            return [];
+          }
+          return [
+            {
+              window: purpose,
+              senderId: window.webContents.id,
+              send: (request) => window.webContents.send(IPC_EVENTS.draftCaptureRequested, request),
+            },
+          ];
+        }),
+      retainedHandoff: () => sessionHandoff.peek(),
+      readReviewCopy: (key) => localDrafts.load(key)?.text ?? null,
+      workspaceLabel: (serverKey) => workspaceLabel(serverKey),
+      makeRequestId: randomUUID,
+    });
+
+    // The window a quit came from (menu, shortcut, tray or close): Go Back
+    // returns there, and a dialog is only a sheet on a window that is shown.
+    const quitInvoker = (): BrowserWindow | null => {
+      const focused = BrowserWindow.getFocusedWindow();
+      if (focused !== null && windows.purposeOf(focused) !== null) return focused;
+      return mainWindowOrNull();
+    };
+    const raise = (window: BrowserWindow): void => {
+      if (window.isDestroyed()) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      app.focus({ steal: true });
+      window.focus();
+    };
+
+    const quitCoordinator: QuitCoordinator<BrowserWindow> = new QuitCoordinator<BrowserWindow>(
       {
-        detectActiveWork,
+        detectActiveWork: detectQuitWork,
         stopWork: stopActiveWork,
         showActiveWorkDialog: async (active, parent) => {
           const result = await showMessageBox(parent, activeWorkDialog(active));
@@ -1087,17 +1174,58 @@ if (!hasSingleInstanceLock) {
           const response = await showMessageBox(parent, quitAnywayDialog(result, ownership));
           return response.response === 0;
         },
-        hide: (parent) => {
-          if (parent !== null && !parent.isDestroyed()) {
-            parent.hide();
-          } else {
-            mainWindowOrNull()?.hide();
-          }
+        hide: () => {
+          // Keep Running puts the main window away with its work attached.
+          // Linux without a tray has no way back from a hidden window, so it
+          // minimizes to the taskbar instead.
+          const main = mainWindowOrNull();
+          if (main === null) return;
+          const trayless =
+            process.platform !== 'darwin' &&
+            (nativeCommands?.snapshot().trayFallbackActive ?? true);
+          if (trayless) main.minimize();
+          else main.hide();
         },
         focusMainWindow: () => {
           showMainWindow();
         },
         runtimeOwnership: () => gateway.getState().ownership,
+        assessRuntime: () => {
+          const state = gateway.getState();
+          return assessRuntime({
+            ready: state.status === 'ready',
+            ownership: state.ownership,
+            ownsChild: gateway.hasOwnedChild(),
+            serverKey: gateway.connectedServerKey,
+            generation: gateway.connectionGeneration,
+          });
+        },
+        captureDrafts: () => draftCapture.capture(),
+        showDraftLossDialog: async (report, parent) => {
+          const result = await showMessageBox(parent, draftLossDialog(report));
+          return draftLossDecision(report, result.response);
+        },
+        showWindowCloseDialog: async (report, parent) => {
+          const result = await showMessageBox(parent, windowCloseDialog(report));
+          return windowCloseDecision(report, result.response);
+        },
+        restoreInvoker: (parent) => {
+          if (parent !== null && !parent.isDestroyed()) raise(parent);
+          else showMainWindow();
+        },
+        showBackgroundBundledDialog: async (connectedExternal, parent) => {
+          const result = await showMessageBox(parent, backgroundBundledDialog(connectedExternal));
+          return backgroundBundledDecision(result.response);
+        },
+        confirmBundledQuitAnyway: async (parent) => {
+          const result = await showMessageBox(parent, bundledQuitAnywayDialog());
+          return result.response === 0;
+        },
+        showServerSwitcher: () => route({ target: 'switch-server' }),
+        showInterruptionDialog: async (active, parent) => {
+          const result = await showMessageBox(parent, interruptionDialog(active));
+          return interruptionDecision(result.response);
+        },
         shutdown: async () => {
           // Aborting a fetch destroys its socket while the server may still be
           // writing to it, and Node's read callback throws (from inside libuv,
@@ -1118,6 +1246,8 @@ if (!hasSingleInstanceLock) {
           }
           stopStreams();
           accent.stop();
+          // No update check or scheduled install may start during teardown.
+          updates.stopAutomaticChecks();
           if (!ownsRuntime) {
             quitLog('streams stopped; releasing runtime');
             await gateway.shutdown();
@@ -1152,7 +1282,7 @@ if (!hasSingleInstanceLock) {
       },
       route,
       quit: () => {
-        void quitCoordinator.requestQuitDecision();
+        void quitCoordinator.requestQuitDecision(quitInvoker());
       },
       startLocalRuntime: () => {
         showMainWindow();
@@ -1242,15 +1372,58 @@ if (!hasSingleInstanceLock) {
       });
     }
 
+    // A main window whose close was already decided (nothing at risk, or
+    // the listed edits explicitly discarded) closes on the next attempt.
+    const approvedCloses = new WeakSet<BrowserWindow>();
     function handleWindowClose(event: ElectronEvent, window: BrowserWindow): void {
-      if (
-        quitCoordinator.shouldAllowClose() ||
-        !shouldRequestQuitOnMainWindowClose(process.platform)
-      ) {
+      if (quitCoordinator.shouldAllowClose() || approvedCloses.has(window)) return;
+      event.preventDefault();
+      if (shouldRequestQuitOnMainWindowClose(process.platform)) {
+        // Linux: closing the main window is a full quit, through one decision.
+        void quitCoordinator.requestQuitDecision(window);
         return;
       }
-      event.preventDefault();
-      void quitCoordinator.requestQuitDecision(window);
+      // macOS: the app keeps running; only edits a recreated window would
+      // not have are worth a question.
+      void quitCoordinator.requestMainWindowClose(window).then((allowed) => {
+        if (!allowed || window.isDestroyed()) return;
+        approvedCloses.add(window);
+        window.close();
+      });
+    }
+
+    /**
+     * The owned server's work for a quit decision: runs and Supervisor, plus
+     * what Stop Work cannot stop — repository operations the server reports
+     * (clones, uploads, origin checks) and uploads this process is sending.
+     * An unreadable server activity count is an unknown, never zero.
+     */
+    async function detectQuitWork(): Promise<ActiveWorkCheck> {
+      const uploading = uploads.inFlight;
+      const forced = forcedActiveWorkForE2E(featureLabels);
+      if (forced !== null) {
+        return {
+          ...forced,
+          repositoryOperations: forcedRepositoryOperationsForE2E(),
+          transfers: { clones: 0, uploads: uploading },
+        };
+      }
+      const [work, repository] = await Promise.all([
+        detectActiveWork(),
+        serverUpdates.get().then(
+          (state) =>
+            state.activity === undefined || state.activity.detectionFailed
+              ? null
+              : state.activity.repository,
+          () => null,
+        ),
+      ]);
+      return {
+        ...work,
+        detectionFailed: work.detectionFailed || repository === null,
+        repositoryOperations: repository ?? 0,
+        transfers: { clones: 0, uploads: uploading },
+      };
     }
 
     async function stopActiveWork(active: ActiveWorkCheck): Promise<StopWorkResult> {
@@ -1285,13 +1458,97 @@ if (!hasSingleInstanceLock) {
     });
     const updateFixturePath =
       testPackagedResources === null ? undefined : process.env.AGENTICO_UPDATE_FIXTURE;
-    const settingsDraftHolds = new SettingsDraftHolds();
     // Holds name the workspace the person knows, never a key or address.
     const workspaceLabel = (serverKey: string): string => {
       const known = settings.get().servers.known.find((item) => item.serverKey === serverKey);
       if (known?.name !== undefined && known.name !== null && known.name !== '') return known.name;
       return serverKey === DEFAULT_RUNTIME_ID ? 'Local runtime' : 'Another server';
     };
+    // Whether a hold's owner can show it now, and whether Copy has text.
+    const holdContext = (): HoldContext => {
+      const settingsWindow = windows.peek('settings');
+      return {
+        mainWindowOpen: mainWindowOrNull() !== null,
+        settingsWindowOpen: settingsWindow !== null && !settingsWindow.isDestroyed(),
+        connectedServerKey: operationCheckServerKey(),
+        copyText: (itemId) => retainedCopyText(sessionHandoff.peek(), itemId),
+      };
+    };
+    // Return brings the owner forward on the draft's own destination.
+    const returnToOwner = (item: DraftLossItem): void => {
+      if (item.window === 'settings') {
+        const settingsWindow = windows.peek('settings');
+        if (settingsWindow !== null) raise(settingsWindow);
+        return;
+      }
+      switch (item.kind) {
+        case 'attention-answer':
+          route({ target: 'attention' });
+          return;
+        case 'creation-form':
+          route({ target: 'new-feature' });
+          return;
+        case 'review-edit':
+          route(
+            item.destinationFeatureId === undefined
+              ? { target: 'home' }
+              : { target: 'select-feature', featureId: item.destinationFeatureId },
+          );
+          return;
+        default:
+          route({ target: 'supervisor' });
+      }
+    };
+    /**
+     * One action on one listed hold, against a fresh capture: the draft must
+     * still exist at the revision the person saw. Never installs; the state
+     * returned lists whatever still holds the restart.
+     */
+    async function resolveUpdateDraftHold(
+      request: UpdateDraftHoldActionRequest,
+    ): Promise<UpdateHoldResolution> {
+      const finish = async (
+        outcome: UpdateHoldResolution['outcome'],
+      ): Promise<UpdateHoldResolution> => ({ outcome, state: await updates.refreshDraftHolds() });
+      let losses;
+      try {
+        losses = exitLosses(await draftCapture.capture());
+      } catch {
+        return finish('unavailable');
+      }
+      const item = losses.items.find((candidate) => candidate.id === request.holdId);
+      if (item === undefined) return finish('gone');
+      if (request.revision !== undefined && request.revision !== item.revision) {
+        return finish('changed');
+      }
+      if (request.action === 'return') {
+        if (holdFromLoss(item, holdContext()).reachable !== true) return finish('unavailable');
+        returnToOwner(item);
+        return finish('returned');
+      }
+      if (request.action === 'copy') {
+        const text =
+          item.window === 'main' ? retainedCopyText(sessionHandoff.peek(), item.id) : null;
+        if (text === null) return finish('unavailable');
+        try {
+          clipboard.writeText(text);
+          // Never claim a copy that did not land; the draft stays either way.
+          if (clipboard.readText() !== text) return finish('copy-failed');
+        } catch {
+          return finish('copy-failed');
+        }
+        return finish('copied');
+      }
+      // Discard: individually confirmed in the pane, and only at its revision.
+      if (request.revision === undefined || item.window !== 'main') return finish('unavailable');
+      if (mainWindowOrNull() !== null) {
+        const dropped = await draftCapture.discard(item.id, request.revision);
+        return finish(dropped === null ? 'unavailable' : dropped ? 'discarded' : 'changed');
+      }
+      const result = await discardRetainedDraft(sessionHandoff.peek(), item.id, request.revision);
+      if (result.outcome === 'discarded') sessionHandoff.replaceRetained(result.handoff);
+      return finish(result.outcome);
+    }
     const updates = new UpdateCoordinator({
       currentVersion: app.getVersion(),
       isPackaged: isPackagedRuntime,
@@ -1341,16 +1598,16 @@ if (!hasSingleInstanceLock) {
           protectedOperations: protectedOperations ?? 0,
         };
       },
-      detectDraftHolds: () => {
-        const settingsWindow = windows.peek('settings');
-        const settingsSender =
-          settingsWindow === null || settingsWindow.isDestroyed()
-            ? null
-            : settingsWindow.webContents.id;
-        return Promise.resolve([
-          ...draftHoldsFromHandoff(sessionHandoff.peek(), workspaceLabel),
-          ...settingsDraftHolds.read(settingsSender),
-        ]);
+      // The same capture as quit: each window's last edit, both windows and
+      // retained workspaces. A window that did not answer is an incomplete
+      // check (a rejection), which holds the restart.
+      detectDraftHolds: async () => {
+        const losses = exitLosses(await draftCapture.capture());
+        if (losses.unchecked.length > 0) {
+          throw new Error(`unchecked windows: ${losses.unchecked.join(', ')}`);
+        }
+        const context = holdContext();
+        return losses.items.map((item) => holdFromLoss(item, context));
       },
       stopActiveWork: async () => {
         const result = await stopActiveWork(await detectActiveWork());
@@ -1377,20 +1634,17 @@ if (!hasSingleInstanceLock) {
         return result.ended ? { ended: true } : { ended: false, message: result.reason };
       },
       restart: async (update) => {
-        // Ask for quit consent BEFORE touching disk. requestQuitDecision may
-        // show the active-work dialog and resolve without ever quitting (Keep
-        // Running, Cancel, or a stop failure the user didn't override) — the
-        // bundle must not be swapped in that case, or the app is left running
-        // an on-disk version that doesn't match what's loaded, with a
-        // relaunch silently queued for whenever the user does eventually
-        // quit. Once requestQuitDecision returns true, an actual quit is
-        // already underway (deps.shutdown ran); the swap below is safe to
-        // run synchronously because the installer's execFileSync calls block
-        // this process's only event loop, so Electron's own quit machinery
-        // cannot tear the process down mid-swap.
-        const quitConfirmed = await quitCoordinator.requestQuitDecision();
-        if (!quitConfirmed) {
-          throw new UpdateRestartPostponedError();
+        // The update's own exit, never the ordinary quit: no dialog or
+        // override can approve it, and it is refused (bundle untouched, no
+        // relaunch queued) for unsent work, unknown or running owned work, a
+        // bundled server behind another connection, or an ordinary quit
+        // already deciding. Once approved, shutdown has run; the swap below
+        // is safe to run synchronously because the installer's execFileSync
+        // calls block this process's only event loop, so Electron's own quit
+        // machinery cannot tear the process down mid-swap.
+        const exit = await quitCoordinator.requestUpdateExit();
+        if (!exit.approved) {
+          throw new UpdateRestartPostponedError(exit.reason);
         }
         // Packaged journeys normally use a tiny signed fixture instead of a
         // native DMG/AppImage. The installer itself is covered against real
@@ -1609,7 +1863,7 @@ if (!hasSingleInstanceLock) {
         return;
       }
       event.preventDefault();
-      void quitCoordinator.requestQuitDecision();
+      void quitCoordinator.requestQuitDecision(quitInvoker());
     });
 
     // The main window's session history and view positions, handed across
@@ -1718,7 +1972,7 @@ if (!hasSingleInstanceLock) {
       refreshRuntimeReadiness: () => setup.refreshRuntimeReadiness(),
       getReadiness: () => setup.getReadiness(),
       refreshReadiness: () => setup.refreshReadiness(),
-      pickWorkspaceDirectory: () => setup.pickWorkspaceDirectory(),
+      pickWorkspaceDirectory: (senderId) => setup.pickWorkspaceDirectory(senderId),
       addWorkspaceRoot: (rootPath) => setup.addWorkspaceRoot(rootPath),
       removeWorkspaceRoot: (rootPath) => setup.removeWorkspaceRoot(rootPath),
       reorderWorkspaceRoots: (paths) => setup.reorderWorkspaceRoots(paths),
@@ -1776,7 +2030,7 @@ if (!hasSingleInstanceLock) {
       checkRepositoryOriginStatus: (request) => features.checkRepositoryOriginStatus(request),
       updateRepositorySource: (request) => features.updateRepositorySource(request),
       reconcileSourceUpdate: (request) => features.reconcileSourceUpdate(request),
-      pickCreationFiles: (kind) => creationFiles.pickFiles(kind),
+      pickCreationFiles: (senderId, kind) => creationFiles.pickFiles(kind, senderId),
       uploadCreationFiles: (kind, paths) => uploads.stageFiles(kind, paths),
       readClipboardImage,
       searchCreationFiles: (request) => creationFiles.search(request),
@@ -1924,12 +2178,16 @@ if (!hasSingleInstanceLock) {
         isMainWindowSender(senderId)
           ? attentionClicks.check(senderId, request.clickId)
           : { status: 'expired' as const },
-      reportDraftHolds: (senderId, report) => {
+      // Settings says its unsaved forms changed: a waiting install or a
+      // listed hold reads them again through a fresh capture.
+      reportDraftHolds: (senderId) => {
         if (!isSettingsWindowSender(senderId)) return { accepted: false };
-        settingsDraftHolds.replace(senderId, report);
         void updates.reconcileScheduledInstall();
+        void updates.refreshDraftHolds();
         return { accepted: true };
       },
+      completeDraftCapture: (senderId, report) => draftCapture.complete(senderId, report),
+      resolveUpdateDraftHold: (request) => resolveUpdateDraftHold(request),
       publishSettingsBlocking: (senderId, request) => {
         if (!isSettingsWindowSender(senderId)) return { accepted: false };
         settingsBlocking = request.blocking;
@@ -1978,6 +2236,7 @@ function publishNativeCommandTestState(nativeCommands: NativeCommandController |
     supervisorGrade: 'idle',
     trayInstalled: false,
     trayFallbackActive: true,
+    trayDot: 'none',
     platform: process.platform,
     uiState: disabledMainWindowUiState(),
     menuRevision: 0,
@@ -2062,6 +2321,14 @@ function forcedActiveWorkForE2E(featureLabels: Map<string, string>): ActiveWorkC
   };
 }
 
+/** Packaged journeys: repository operations a forced quit check reports. */
+function forcedRepositoryOperationsForE2E(): number {
+  const global = globalThis as typeof globalThis & {
+    __agenticoForcedActiveWork?: { repositoryOperations?: number };
+  };
+  return global.__agenticoForcedActiveWork?.repositoryOperations ?? 0;
+}
+
 function safeStopReason(error: unknown): string {
   const canonical = toCanonicalError(error, 'E_STOP_FAILED');
   const hint = canonical.remediation?.hint;
@@ -2099,10 +2366,12 @@ async function showMessageBox(
   parent: BrowserWindow | null,
   options: QuitDialogOptions,
 ): Promise<MessageBoxReturnValue> {
+  // A sheet on a hidden or minimized window would be invisible; such a
+  // decision (from the tray or Dock) opens as a free-standing dialog.
+  const sheet =
+    parent !== null && !parent.isDestroyed() && parent.isVisible() && !parent.isMinimized();
   return withNativeModal(() =>
-    parent !== null && !parent.isDestroyed()
-      ? dialog.showMessageBox(parent, options)
-      : dialog.showMessageBox(options),
+    sheet ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options),
   );
 }
 

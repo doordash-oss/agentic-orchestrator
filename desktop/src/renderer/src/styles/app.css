@@ -1197,35 +1197,81 @@ body {
   height: 26px;
 }
 
-/* The monogram breathes into two orbiting strokes, then joins into a check.
- * Geometry is animated on the existing paths so completion can start at any pose. */
+/* The master A on fixed feet (AgenticoActivityMark.tsx): work breathes at
+ * the summit, waiting adds an amber notch, a live success settles into a
+ * check. The box never changes size, so nothing beside it moves. */
 .agentico-activity-mark {
+  --mark-human: var(--text);
+  --mark-agent: var(--brand);
+  --mark-overlap: color-mix(in srgb, var(--mark-agent) 70%, var(--mark-human));
+  /* The size attribute sets the box; callers may still pin it in CSS. */
   display: block;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
+  flex: none;
   overflow: visible;
 }
 
-.agentico-activity-mark path {
-  stroke: var(--text);
+/* The tile-free monogram (icons.tsx): the human stroke follows the text. */
+.agentico-monogram {
+  --mark-human: currentColor;
+  --mark-agent: var(--brand);
+  --mark-overlap: color-mix(in srgb, var(--mark-agent) 70%, var(--mark-human));
+}
+
+.agentico-activity-mark__human,
+.agentico-activity-mark__agent,
+.agentico-activity-mark__overlap {
   transition:
-    stroke 500ms ease,
-    stroke-width 640ms ease;
+    stroke var(--motion-panel, 180ms) ease,
+    stroke-width 320ms ease;
 }
 
-.agentico-activity-mark path + path {
-  stroke: var(--accent);
+.agentico-activity-mark__human,
+.agentico-monogram__human {
+  stroke: var(--mark-human);
 }
 
-.agentico-activity-mark[data-state='complete'] path {
-  stroke: var(--ok);
-  stroke-width: 2.6px;
+.agentico-activity-mark__agent,
+.agentico-monogram__agent {
+  stroke: var(--mark-agent);
+}
+
+/* Their exact overlap at the summit, in a third tone between the two. */
+.agentico-activity-mark__overlap,
+.agentico-monogram__overlap {
+  stroke: var(--mark-overlap);
+}
+
+.agentico-activity-mark__notch {
+  stroke: var(--attention);
+}
+
+.agentico-activity-mark[data-state='complete'] {
+  --mark-human: var(--ok);
+  --mark-agent: var(--ok);
+}
+
+.agentico-activity-mark[data-state='complete'] [data-leg] {
+  /* Set inline from the mark geometry; 3 units is the default 26 px check. */
+  stroke-width: var(--activity-check-width, 3);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agentico-activity-mark path {
+  .agentico-activity-mark [data-leg] {
     transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .agentico-monogram,
+  .agentico-activity-mark,
+  .agentico-activity-mark[data-state] {
+    --mark-human: CanvasText;
+    --mark-agent: CanvasText;
+    --mark-overlap: CanvasText;
+  }
+
+  .agentico-activity-mark__notch {
+    stroke: Highlight;
   }
 }
 

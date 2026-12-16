@@ -482,6 +482,63 @@ describe('long running activity', () => {
   });
 });
 
+describe('the live activity mark', () => {
+  const history: ConversationItem[] = [
+    { kind: 'message', key: 'u1', role: 'user', text: 'First question' },
+    { kind: 'activity', key: 'act1', steps: steps('read') },
+    { kind: 'message', key: 'a1', role: 'assistant', text: 'First answer' },
+    { kind: 'message', key: 'u2', role: 'user', text: 'Second question' },
+    { kind: 'activity', key: 'act2', steps: steps('command') },
+  ];
+  const marks = () => document.querySelectorAll('svg.agentico-activity-mark');
+  const margin = new Map([
+    ['u1', { voice: 'you' as const, meet: false }],
+    ['a1', { voice: 'agent' as const, meet: true }],
+    ['u2', { voice: 'you' as const, meet: false }],
+  ]);
+
+  it('settles to a check on the latest completed turn only, with words for the state', () => {
+    const view = render(
+      <ConversationTranscript
+        items={history}
+        waiting
+        idleLabel="Working through your message"
+        ariaLabel="Conversation"
+        margin={margin}
+        liveActivity={{ key: 'turn-2', state: 'working' }}
+      />,
+    );
+    expect(marks()).toHaveLength(1);
+    expect(marks()[0]).toHaveAttribute('data-state', 'working');
+    // The live margin's mark keeps the 20 px gutter box.
+    expect(marks()[0]).toHaveAttribute('width', '20');
+    // The words carry the state; the mark itself stays silent.
+    expect(marks()[0]).toHaveAttribute('aria-hidden', 'true');
+    const live = marks()[0]!.closest('.conversation__activity')!;
+    expect(live).toHaveTextContent('Running a command');
+
+    view.rerender(
+      <ConversationTranscript
+        items={history}
+        waiting={false}
+        idleLabel="Working through your message"
+        ariaLabel="Conversation"
+        margin={margin}
+        liveActivity={{ key: 'turn-2', state: 'complete' }}
+      />,
+    );
+    expect(marks()).toHaveLength(1);
+    expect(marks()[0]).toHaveAttribute('data-state', 'complete');
+    // The earlier turn's run keeps its still, unmarked line.
+    expect(
+      document.querySelectorAll('svg.agentico-activity-mark[data-state="complete"]'),
+    ).toHaveLength(1);
+    expect(document.querySelector('[data-item-key="act1"] svg.agentico-activity-mark')).toBeNull();
+    // No new focus target appears with the state change.
+    expect(marks()[0]!.closest('[tabindex]')).toBe(document.querySelector('.conversation__scroll'));
+  });
+});
+
 describe('delegated tasks', () => {
   const renderTasks = (tasks: DelegatedTask[], waiting = false) =>
     render(

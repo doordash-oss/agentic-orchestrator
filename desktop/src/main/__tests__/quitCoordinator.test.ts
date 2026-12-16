@@ -204,7 +204,7 @@ describe('QuitCoordinator', () => {
     expect(coordinator.shouldAllowClose()).toBe(false);
   });
 
-  it('reports false on a reentrant call while a decision is already in flight', async () => {
+  it('joins a request made while a decision is already in flight: one dialog, one answer', async () => {
     let releaseDialog!: () => void;
     const deps = makeDeps({
       showActiveWorkDialog: vi.fn(
@@ -218,10 +218,13 @@ describe('QuitCoordinator', () => {
 
     const first = coordinator.requestQuitDecision('window');
     await vi.waitFor(() => expect(deps.showActiveWorkDialog).toHaveBeenCalledOnce());
-    await expect(coordinator.requestQuitDecision('window')).resolves.toBe(false);
+    const second = coordinator.requestQuitDecision('window');
 
     releaseDialog();
     await expect(first).resolves.toBe(false);
+    await expect(second).resolves.toBe(false);
+    expect(deps.showActiveWorkDialog).toHaveBeenCalledOnce();
+    expect(deps.focusMainWindow).toHaveBeenCalledOnce();
   });
 
   it('reports true immediately once a quit is already underway', async () => {
@@ -264,10 +267,7 @@ describe('QuitCoordinator', () => {
 
   it('keeps Agentico open on partial stop failure until Retry confirms completion', async () => {
     const deps = makeDeps({
-      detectActiveWork: vi
-        .fn()
-        .mockResolvedValueOnce(active(['feature-1']))
-        .mockResolvedValueOnce(active(['feature-1'])),
+      detectActiveWork: vi.fn().mockResolvedValue(active(['feature-1'])),
       showActiveWorkDialog: vi.fn().mockResolvedValue('stop-and-quit'),
       stopWork: vi
         .fn()
@@ -280,6 +280,10 @@ describe('QuitCoordinator', () => {
     await expect(coordinator.requestQuitDecision('window')).resolves.toBe(true);
 
     expect(deps.showStopFailureDialog).toHaveBeenCalledOnce();
+    // Retry checks again before sending anything: consent, revalidation,
+    // then the fresh check after the failure.
+    expect(deps.detectActiveWork).toHaveBeenCalledTimes(3);
+    expect(deps.showActiveWorkDialog).toHaveBeenCalledOnce();
     expect(deps.stopWork).toHaveBeenCalledTimes(2);
     expect(deps.shutdown).toHaveBeenCalledWith({ quitAnyway: false });
     expect(deps.quitApplication).toHaveBeenCalledOnce();
@@ -356,7 +360,7 @@ describe('QuitCoordinator', () => {
     expect(coordinator.shouldAllowClose()).toBe(true);
   });
 
-  it('ignores duplicate quit requests while a stop is in progress', async () => {
+  it('joins duplicate quit requests while a stop is in progress: one stop, one shutdown', async () => {
     let releaseStop!: () => void;
     const deps = makeDeps({
       showActiveWorkDialog: vi.fn().mockResolvedValue('stop-and-quit'),
@@ -371,11 +375,13 @@ describe('QuitCoordinator', () => {
 
     const first = coordinator.requestQuitDecision('window');
     await vi.waitFor(() => expect(deps.stopWork).toHaveBeenCalledOnce());
-    await expect(coordinator.requestQuitDecision('window')).resolves.toBe(false);
+    const second = coordinator.requestQuitDecision('window');
     releaseStop();
     await expect(first).resolves.toBe(true);
+    await expect(second).resolves.toBe(true);
 
-    expect(deps.detectActiveWork).toHaveBeenCalledOnce();
+    // The consent check and the revalidation right before dispatch.
+    expect(deps.detectActiveWork).toHaveBeenCalledTimes(2);
     expect(deps.stopWork).toHaveBeenCalledOnce();
     expect(deps.shutdown).toHaveBeenCalledOnce();
   });

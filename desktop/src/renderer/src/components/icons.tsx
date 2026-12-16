@@ -15,6 +15,8 @@ limitations under the License.
 */
 
 import type { SVGProps } from 'react';
+import { fitMark } from '../../../shared/brandMark';
+import { BrandMarkStrokes } from './BrandMarkStrokes';
 
 /**
  * Minimal inline icons in the Lucide visual style (24px grid, 2px stroke).
@@ -293,27 +295,32 @@ export function CopyIcon(props: SVGProps<SVGSVGElement>) {
 }
 
 /**
- * The Agentico glass monogram from the app icon, without the tile: the ivory
- * stroke (the human) and the accent stroke (the agent) lean into each other to
- * form the A. The human stroke follows the text colour so it reads in both
- * themes; the accent stroke is the brand constant.
+ * The Agentico monogram without the tile: the master strokes from
+ * src/shared/brandMark.ts at the optical weight for `size`. The human
+ * stroke follows the text colour, the agent stroke is the brand cobalt, and
+ * they overlap only at the summit in a third tone. No glare, no gradient.
  */
-export function AgenticoMonogram(props: SVGProps<SVGSVGElement>) {
+export function AgenticoMonogram({
+  size = 40,
+  className,
+  ...props
+}: SVGProps<SVGSVGElement> & { size?: number }) {
   return (
     <svg
-      width="40"
-      height="40"
-      viewBox="0 0 1024 1024"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
       fill="none"
-      stroke="currentColor"
-      strokeWidth="150"
       strokeLinecap="round"
       aria-hidden="true"
       focusable="false"
       {...props}
+      className={className === undefined ? 'agentico-monogram' : `agentico-monogram ${className}`}
     >
-      <path d="M 330 810 L 512 250" />
-      <path d="M 694 810 L 512 250" stroke="var(--accent)" />
+      <BrandMarkStrokes
+        strokes={fitMark({ x: 0, y: 0, width: 24, height: 24 }, size)}
+        className="agentico-monogram"
+      />
     </svg>
   );
 }

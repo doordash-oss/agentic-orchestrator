@@ -23,6 +23,7 @@ limitations under the License.
  */
 import {
   SessionAttentionDraftsSchema,
+  type ReviewEditsHandoff,
   type SessionAttentionDrafts,
   type SessionDrafts,
 } from '../../shared/ipc';
@@ -77,16 +78,28 @@ function attentionDrafts(entry: SessionAttentionDrafts): AttentionDrafts {
   return { questions, help };
 }
 
-/** Every owner's drafts in handoff form, or none when they would not fit. */
-export function exportSessionDrafts(owners: SessionDraftOwners): SessionDrafts | undefined {
-  const attention: SessionAttentionDrafts[] = [];
-  for (const [serverKey, drafts] of owners.attention) {
+function attentionEntries(
+  attention: ReadonlyMap<string, AttentionDrafts>,
+): SessionAttentionDrafts[] {
+  const entries: SessionAttentionDrafts[] = [];
+  for (const [serverKey, drafts] of attention) {
     const entry = attentionEntry(serverKey, drafts);
-    if (entry !== null) attention.push(entry);
+    if (entry !== null) entries.push(entry);
   }
+  return entries;
+}
+
+/**
+ * Every owner's drafts in handoff form, or none when they would not fit.
+ * `reviewEdits` defaults to the session's shared review edit store.
+ */
+export function exportSessionDrafts(
+  owners: SessionDraftOwners,
+  reviewEdits: ReviewEditsHandoff = exportReviewEdits(),
+): SessionDrafts | undefined {
   const drafts: SessionDrafts = {
     supervisor: owners.supervisor.exportHandoff().slice(0, 32),
-    attention: attention.slice(0, 32),
+    attention: attentionEntries(owners.attention).slice(0, 32),
     creation: owners.creation.exportHandoff().slice(0, 32),
   };
   const size = (value: unknown): number =>
@@ -95,9 +108,24 @@ export function exportSessionDrafts(owners: SessionDraftOwners): SessionDrafts |
   if (bytes > DRAFTS_BYTE_BUDGET) return undefined;
   // Review edits ride along only when they fit; otherwise a reload falls back
   // to the disk recovery copy, which teardown has already flushed.
-  const reviewEdits = exportReviewEdits();
   if (reviewEdits.edits.length === 0 && reviewEdits.pendingDiscards.length === 0) return drafts;
   return bytes + size(reviewEdits) > DRAFTS_BYTE_BUDGET ? drafts : { ...drafts, reviewEdits };
+}
+
+/**
+ * Every owner's drafts in handoff form without the handoff's bounds: what
+ * this window holds, whether or not a handoff could carry it. Never sent.
+ */
+export function collectSessionDrafts(
+  owners: SessionDraftOwners,
+  reviewEdits: ReviewEditsHandoff = exportReviewEdits(),
+): SessionDrafts {
+  return {
+    supervisor: owners.supervisor.exportHandoff(),
+    attention: attentionEntries(owners.attention),
+    creation: owners.creation.exportHandoff(),
+    reviewEdits,
+  };
 }
 
 /**

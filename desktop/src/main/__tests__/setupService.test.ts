@@ -357,6 +357,12 @@ describe('SetupService.pickWorkspaceDirectory', () => {
     await expect(service.pickWorkspaceDirectory()).resolves.toEqual({ path: null });
   });
 
+  it('opens the dialog for the window that asked', async () => {
+    const { service, pick } = makeService(() => ({ status: 200, body: serverReadiness() }));
+    await service.pickWorkspaceDirectory(7);
+    expect(pick).toHaveBeenCalledWith(7);
+  });
+
   it('returns the picked absolute path unchanged', async () => {
     const { service } = makeService(
       () => ({ status: 200, body: serverReadiness() }),

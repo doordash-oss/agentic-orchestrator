@@ -135,10 +135,16 @@ interface UpdateCoordinatorOptions {
  * the swap is only safe to run once quitting is confirmed, since it is the
  * one signal that the process will not be torn down mid-install.
  */
+const DEFAULT_POSTPONED_MESSAGE = 'Restart was postponed; the update remains staged.';
+
 export class UpdateRestartPostponedError extends Error {
-  constructor(message = 'Restart was postponed; the update remains staged.') {
+  /** Why the update exit was refused, when the caller knows; shown to the person. */
+  readonly reason: string | null;
+
+  constructor(message = DEFAULT_POSTPONED_MESSAGE) {
     super(message);
     this.name = 'UpdateRestartPostponedError';
+    this.reason = message === DEFAULT_POSTPONED_MESSAGE ? null : message;
   }
 }
 
@@ -448,6 +454,39 @@ export class UpdateCoordinator {
     return this.applyStagedUpdate();
   }
 
+  /**
+   * Reads the unsent-work holds again after one was returned to, copied or
+   * discarded. Never installs: once nothing holds, the package stays ready
+   * and the person chooses an install again. No-op while nothing is held.
+   */
+  refreshDraftHolds(): Promise<UpdateState> {
+    if (this.state.holds === undefined || this.state.status !== 'ready') {
+      return Promise.resolve(this.state);
+    }
+    return this.dispatch(async () => {
+      if (this.state.holds === undefined || this.state.status !== 'ready') return this.state;
+      const holds = await this.readDraftHolds();
+      if (holds !== null && holds.length === 0) {
+        this.state = {
+          ...this.state,
+          holds: undefined,
+          message: 'Nothing holds the restart now. Choose an install again when you are ready.',
+        };
+      } else {
+        this.state = {
+          ...this.state,
+          holds: holds ?? this.state.holds,
+          message:
+            holds === null
+              ? 'Agentico could not confirm that no unsent work would be lost. The update stays ready.'
+              : 'Unsent work would be lost by restarting. Send, save or discard it, then choose again.',
+        };
+      }
+      this.notify();
+      return this.state;
+    });
+  }
+
   restartToUpdate(): Promise<UpdateState> {
     if (this.state.status === 'installing') {
       return Promise.resolve(this.state);
@@ -623,7 +662,9 @@ export class UpdateCoordinator {
             ? { withdrawn: 'Install when idle was postponed. Choose again to install.' }
             : {}),
           message:
-            'Restart was postponed. The verified update remains staged and ready to install.',
+            error.reason === null
+              ? 'Restart was postponed. The verified update remains staged and ready to install.'
+              : `Restart was postponed. ${error.reason} The verified update remains staged and ready to install.`,
         };
         this.consentGeneration += 1;
         this.options.diagnostics?.record('update', 'info', this.state.message);

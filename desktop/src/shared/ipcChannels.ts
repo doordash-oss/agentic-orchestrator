@@ -154,6 +154,8 @@ export const IPC_CHANNELS = {
   restartToUpdate: 'agentico:updates:restart',
   cancelScheduledUpdate: 'agentico:updates:cancel-scheduled',
   reportDraftHolds: 'agentico:updates:draft-holds',
+  resolveUpdateDraftHold: 'agentico:updates:draft-hold:resolve',
+  completeDraftCapture: 'agentico:drafts:capture-complete',
   getServerUpdate: 'agentico:server-updates:get',
   checkServerUpdate: 'agentico:server-updates:check',
   installServerUpdate: 'agentico:server-updates:install',
@@ -176,4 +178,5 @@ export const IPC_EVENTS = {
   windowFocusChanged: 'agentico:window:focus-changed',
   attentionClick: 'agentico:attention-click:event',
   settingsCloseRequested: 'agentico:settings:close-requested',
+  draftCaptureRequested: 'agentico:drafts:capture-requested',
 } as const;

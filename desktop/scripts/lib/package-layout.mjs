@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // The renderer draws text exclusively with system faces (--bench-font-* in
@@ -38,6 +39,33 @@ export function findDisallowedFontAssets(entries) {
       FONT_PAYLOAD_EXTENSIONS.some((extension) => entry.toLowerCase().endsWith(extension)) &&
       !ALLOWED_FONT_ASSETS.some((allowed) => allowed.test(entry)),
   );
+}
+
+/**
+ * Icon resources the main process reads at runtime from extraResources:
+ * the default and theme-matched Dock artwork and every tray dot state at 1x
+ * and 2x. Mirrors electron-builder.yml and src/main/{appIcon,trayIcon}.ts.
+ */
+export const RUNTIME_ICON_RESOURCES = [
+  'icons/icon.png',
+  'icons/icon-dark.png',
+  'icons/icon-light.png',
+  ...['template', 'neutral'].flatMap((style) =>
+    ['none', 'solid', 'ring'].flatMap((dot) => [
+      `tray/tray-${style}-${dot}.png`,
+      `tray/tray-${style}-${dot}@2x.png`,
+    ]),
+  ),
+];
+
+/** Runtime icon resources missing from, or not PNGs in, a resources directory. */
+export function findMissingIconResources(resourcesDir) {
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return RUNTIME_ICON_RESOURCES.filter((relative) => {
+    const file = join(resourcesDir, relative);
+    if (!existsSync(file)) return true;
+    return !readFileSync(file).subarray(0, 8).equals(signature);
+  });
 }
 
 export function unpackedExecutablePath(

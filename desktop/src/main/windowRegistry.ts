@@ -124,6 +124,18 @@ export class WindowRegistry<W> {
     }
   }
 
+  /**
+   * The registered window whose renderer is `webContentsId`, or null. Lets a
+   * service act for the window that invoked it — a native dialog is parented
+   * to the asking window, not whichever happens to hold focus.
+   */
+  windowFor(webContentsId: number): W | null {
+    for (const [window, id] of this.registeredIds) {
+      if (id === webContentsId) return window;
+    }
+    return null;
+  }
+
   purposeOf(window: W): WindowPurpose | null {
     for (const [purpose, candidate] of this.windows) {
       if (candidate === window) {
@@ -204,6 +216,18 @@ export function routeAllowedWithFocus(
 ): boolean {
   if (event.target === 'back' || event.target === 'forward') return focused === 'main';
   return true;
+}
+
+/**
+ * Whether a route must be held back because a native dialog (a file or
+ * folder picker, a quit or stop confirmation) is open. A route would move a
+ * window's content beneath the dialog — or answer for the person — so while
+ * one is open no route is delivered to either window. Like a blocked
+ * notification click, a held route is dropped, never replayed later: the
+ * person finishes the dialog and chooses again.
+ */
+export function routeHeldByNativeModal(_event: AppRouteEvent, nativeModalOpen: boolean): boolean {
+  return nativeModalOpen;
 }
 
 /**

@@ -38,11 +38,18 @@ publish: null
 extraResources:
   - from: resources
     to: .
-  # Theme-matched dock icon variants swapped at runtime by the main process.
+  # Theme-matched dock icon variants swapped at runtime by the main process,
+  # plus the default artwork it falls back to (and Linux windows use). All
+  # are generated from src/shared/brandMark.json by npm run generate:icons.
   - from: build/icon-dark.png
     to: icons/icon-dark.png
   - from: build/icon-light.png
     to: icons/icon-light.png
+  - from: build/icon.png
+    to: icons/icon.png
+  # Tray silhouettes (1x and 2x per attention dot state), see src/main/trayIcon.ts.
+  - from: build/tray
+    to: tray
   - from: ../LICENSE.txt
     to: LICENSE.txt
   - from: ../NOTICE.txt
@@ -56,6 +63,8 @@ mac:
   # artifact name is fixed: Agentico-mac-universal.dmg.
   artifactName: ${productName}-mac-${arch}.${ext}
   category: public.app-category.developer-tools
+  # Full 16-1024 px set (1x and 2x), generated with build/icon.iconset.
+  icon: build/icon.icns
   hardenedRuntime: true
   # Development build: use an ad-hoc signature instead of looking up a
   # distribution identity. macOS arm64 requires this signature to execute,
@@ -71,6 +80,8 @@ linux:
     - AppImage
     - deb
   category: Development
+  # Launcher sizes 16-1024 px as build/icons/<size>x<size>.png.
+  icon: build/icons
   # Debian control metadata for the unsigned dev package; the org address is
   # the doordash-oss GitHub organization behind the project homepage.
   maintainer: DoorDash open source <opensource@doordash.com>

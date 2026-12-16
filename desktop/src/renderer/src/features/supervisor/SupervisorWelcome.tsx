@@ -25,6 +25,7 @@ limitations under the License.
  * slopes symmetrically, so the apex and both feet survive every width the
  * pane can take. A short window gets the separately composed strip.
  */
+import { MASTER_MARK } from '../../../../shared/brandMark';
 import type { WelcomeDaypart } from './supervisorWelcome';
 
 export interface SupervisorWelcomeProps {
@@ -59,14 +60,25 @@ export function SupervisorWelcome({
 }
 
 /*
- * The A shares the app icon's geometry: legs leaning one unit across for
- * every three up (the icon's 182 over 560), round terminals, no crossbar.
- * It stands in the pass between two shoulders of the far ridge, feet on the
- * near ground at y=196 of the 240-unit canvas, apex at y=20.
+ * The A shares the master geometry (src/shared/brandMark.ts): the icon's
+ * lean, about one unit across for every three up, round terminals and no
+ * crossbar. It stands in the pass between two shoulders of the far ridge,
+ * feet on the near ground at y=196 of the 240-unit canvas, apex at y=20.
  */
+const LEAN =
+  (MASTER_MARK.rightFoot[0] - MASTER_MARK.apex[0]) /
+  (MASTER_MARK.rightFoot[1] - MASTER_MARK.apex[1]);
+const spread = (height: number) => Number((height * LEAN).toFixed(3));
 const APEX = { x: 1200, y: 20 };
-const LEFT_FOOT = { x: 1142, y: 196 };
-const RIGHT_FOOT = { x: 1258, y: 196 };
+const LEFT_FOOT = { x: APEX.x - spread(196 - APEX.y), y: 196 };
+const RIGHT_FOOT = { x: APEX.x + spread(196 - APEX.y), y: 196 };
+/** The short-window strip's smaller A, on the same lean. */
+const STRIP_APEX = { x: 1200, y: 8 };
+const STRIP_FEET = {
+  left: STRIP_APEX.x - spread(80 - STRIP_APEX.y),
+  right: STRIP_APEX.x + spread(80 - STRIP_APEX.y),
+  y: 80,
+};
 
 export function WelcomePanorama({ daypart }: { daypart: WelcomeDaypart }) {
   return (
@@ -202,13 +214,22 @@ function WelcomeStrip({ daypart }: { daypart: WelcomeDaypart }) {
         className="welcome-ridge welcome-ridge--near"
         d="M 0 76 C 400 72, 800 80, 1200 80 S 2000 72, 2400 76 L 2400 96 L 0 96 Z"
       />
-      <path className="welcome-path welcome-path--you" d="M 0 76 C 400 72, 900 80, 1176 80" />
+      <path
+        className="welcome-path welcome-path--you"
+        d={`M 0 76 C 400 72, 900 80, ${STRIP_FEET.left} ${STRIP_FEET.y}`}
+      />
       <path
         className="welcome-path welcome-path--agent"
-        d="M 2400 76 C 2000 72, 1500 80, 1224 80"
+        d={`M 2400 76 C 2000 72, 1500 80, ${STRIP_FEET.right} ${STRIP_FEET.y}`}
       />
-      <path className="welcome-leg welcome-leg--you" d="M 1176 80 L 1200 8" />
-      <path className="welcome-leg welcome-leg--agent" d="M 1224 80 L 1200 8" />
+      <path
+        className="welcome-leg welcome-leg--you"
+        d={`M ${STRIP_FEET.left} ${STRIP_FEET.y} L ${STRIP_APEX.x} ${STRIP_APEX.y}`}
+      />
+      <path
+        className="welcome-leg welcome-leg--agent"
+        d={`M ${STRIP_FEET.right} ${STRIP_FEET.y} L ${STRIP_APEX.x} ${STRIP_APEX.y}`}
+      />
     </svg>
   );
 }

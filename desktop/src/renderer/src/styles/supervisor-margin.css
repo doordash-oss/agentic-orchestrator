@@ -19,8 +19,9 @@ limitations under the License.
  * send the panorama gives way to a 20 px gutter beside one continuous
  * reading column. Graphite is you, cobalt the agent; they meet at a
  * translucent summit where a turn changes hands. Amber notches a waiting
- * decision, one stroke moves while work is active, and only a confirmed
- * success settles to a check.
+ * decision, the A breathes at its summit on fixed feet while work is
+ * active, and only a confirmed success settles to a check. The legs carry
+ * the master weight from src/shared/brandMark.ts as an attribute.
  */
 :root {
   --margin-gutter: 20px;
@@ -42,9 +43,14 @@ limitations under the License.
 
 .handoff-mark path {
   fill: none;
-  stroke-width: 2.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.handoff-mark__check,
+.handoff-mark__cross,
+.handoff-mark__pause {
+  stroke-width: 2.5;
 }
 
 .handoff-mark__leg--you {
@@ -78,18 +84,19 @@ limitations under the License.
   stroke: var(--attention);
 }
 
-/* Active work: one short highlight travels up the cobalt stroke. */
-.handoff-mark[data-kind='active'] .handoff-mark__leg--agent {
-  stroke-dasharray: 0.34 0.66;
-  animation: handoff-travel 1600ms linear infinite;
+/* Active work: both tips ease a little way down their own legs and meet
+ * again at the summit. The dash starts at each foot, so the feet stay put. */
+.handoff-mark__leg--breath {
+  stroke-dasharray: 1 1;
+  animation: handoff-breathe 2200ms ease-in-out infinite alternate;
 }
 
-@keyframes handoff-travel {
+@keyframes handoff-breathe {
   from {
-    stroke-dashoffset: 1;
+    stroke-dashoffset: 0;
   }
   to {
-    stroke-dashoffset: 0;
+    stroke-dashoffset: 0.12;
   }
 }
 

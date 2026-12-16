@@ -18,12 +18,13 @@ limitations under the License.
  * The live margin's vocabulary: short strokes that echo the two legs of
  * Agentico's A. Graphite is you, cobalt is the agent; where a turn changes
  * hands they meet at a translucent summit. A waiting decision adds a
- * stationary amber notch, active work moves one stroke subtly, and only a
- * confirmed success settles to a check. Failure and pause have their own
+ * stationary amber notch, active work breathes the A at its summit on fixed
+ * feet, and only a confirmed success settles to a check. Failure and pause have their own
  * shapes, never the check. The mark is decorative: the words beside it
  * carry the meaning for assistive technology unless a `label` names it.
  */
 import type { CSSProperties } from 'react';
+import { fitMark, legPath } from '../../../shared/brandMark';
 import { usePrefersReducedMotion } from '../hooks';
 
 export type HandoffMarkKind =
@@ -48,13 +49,28 @@ interface HandoffMarkProps {
   className?: string;
 }
 
-// The A's legs lean one unit across for every three up, as in the app icon.
-const LEFT_LEG = 'M 5.5 21 L 10 4';
-const RIGHT_LEG = 'M 14.5 21 L 10 4';
-const NOTCH = 'M 15.5 11 L 19 11';
+/**
+ * The master strokes (src/shared/brandMark.ts) fitted 18 units tall, caps
+ * included, centred in the 20 × 24 box: the icon's apex, lean, round ends
+ * and optical weight at gutter size.
+ */
+export const HANDOFF_STROKES = fitMark({ x: 0, y: 3, width: 20, height: 18 });
+const LEFT_LEG = legPath(HANDOFF_STROKES.leftFoot, HANDOFF_STROKES.apex);
+const RIGHT_LEG = legPath(HANDOFF_STROKES.rightFoot, HANDOFF_STROKES.apex);
+const LEG_WIDTH = Number(HANDOFF_STROKES.width.toFixed(3));
+// Level with the A's upper third, clear of the agent stroke.
+const NOTCH = 'M 15.5 9 L 18.5 9';
 const CHECK = 'M 4.5 13 L 8.5 17.5 L 16 6.5';
 const CROSS = 'M 6 7 L 14 17 M 14 7 L 6 17';
 const PAUSE = 'M 7.5 7 L 7.5 17 M 12.5 7 L 12.5 17';
+
+function legClass(voice: 'you' | 'agent', kind: HandoffMarkKind): string {
+  const names = ['handoff-mark__leg', `handoff-mark__leg--${voice}`];
+  if (voice === 'agent' && kind === 'you') names.push('handoff-mark__leg--echo');
+  // Work moves both tips at the summit; the feet never move.
+  if (kind === 'active') names.push('handoff-mark__leg--breath');
+  return names.join(' ');
+}
 
 export function HandoffMark({
   kind,
@@ -97,21 +113,19 @@ export function HandoffMark({
         <path className="handoff-mark__pause" d={PAUSE} />
       ) : (
         <>
-          {kind === 'agent' || kind === 'active' ? null : (
+          {kind === 'agent' ? null : (
             <path
-              className="handoff-mark__leg handoff-mark__leg--you"
+              className={legClass('you', kind)}
               d={LEFT_LEG}
+              strokeWidth={LEG_WIDTH}
               pathLength={1}
             />
           )}
           {kind === 'you' && !echoing ? null : (
             <path
-              className={
-                kind === 'you'
-                  ? 'handoff-mark__leg handoff-mark__leg--agent handoff-mark__leg--echo'
-                  : 'handoff-mark__leg handoff-mark__leg--agent'
-              }
+              className={legClass('agent', kind)}
               d={RIGHT_LEG}
+              strokeWidth={LEG_WIDTH}
               pathLength={1}
             />
           )}

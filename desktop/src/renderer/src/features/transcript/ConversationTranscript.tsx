@@ -778,7 +778,12 @@ export function ConversationTranscript({
             startedAt={activityStartedAt}
             lastActivityAt={lastActivityAt}
             turnClock={turnClock}
-            mark={<AgenticoActivityMark state={liveActivity.state} />}
+            mark={
+              <AgenticoActivityMark
+                state={liveActivity.state}
+                size={margin === undefined ? 26 : 20}
+              />
+            }
           />
         </div>
       ) : waiting && lastItem?.kind !== 'activity' ? (

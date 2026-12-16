@@ -83,6 +83,24 @@ describe('UploadService.stageFiles', () => {
     ]);
   });
 
+  it('counts a batch as in flight until every file settles, so quit can name it', async () => {
+    let release!: () => void;
+    const apiUpload = vi.fn(
+      () =>
+        new Promise<HttpResult>((resolve) => {
+          release = () => resolve({ status: 500, body: {} });
+        }),
+    );
+    const { service } = makeService({ apiUpload });
+    expect(service.inFlight).toBe(0);
+    const batch = service.stageFiles('image', ['/shots/a.png']);
+    await vi.waitFor(() => expect(apiUpload).toHaveBeenCalledOnce());
+    expect(service.inFlight).toBe(1);
+    release();
+    await batch;
+    expect(service.inFlight).toBe(0);
+  });
+
   it('reports per-file failures in place so a batch never fails wholesale', async () => {
     let call = 0;
     const apiUpload = vi.fn((): Promise<HttpResult> => {

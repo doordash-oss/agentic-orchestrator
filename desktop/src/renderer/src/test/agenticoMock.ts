@@ -548,6 +548,7 @@ export interface AgenticoMock {
     takeSettingsWindowRequest: ReturnType<typeof vi.fn>;
     onAttentionClick: ReturnType<typeof vi.fn>;
     onSettingsCloseRequested: ReturnType<typeof vi.fn>;
+    onDraftCaptureRequested: ReturnType<typeof vi.fn>;
     getRepositoryDiff: ReturnType<typeof vi.fn>;
     generatePublishDescription: ReturnType<typeof vi.fn>;
     openExternal: ReturnType<typeof vi.fn>;
@@ -570,6 +571,8 @@ export interface AgenticoMock {
     restartToUpdate: ReturnType<typeof vi.fn>;
     cancelScheduledUpdate: ReturnType<typeof vi.fn>;
     reportDraftHolds: ReturnType<typeof vi.fn>;
+    resolveUpdateDraftHold: ReturnType<typeof vi.fn>;
+    completeDraftCapture: ReturnType<typeof vi.fn>;
     getServerUpdate: ReturnType<typeof vi.fn>;
     checkServerUpdate: ReturnType<typeof vi.fn>;
     installServerUpdate: ReturnType<typeof vi.fn>;
@@ -591,6 +594,11 @@ export interface AgenticoMock {
   attentionClickListenerCount(): number;
   /** Main held a Settings close for unsaved drafts. */
   emitSettingsCloseRequested(): void;
+  /** Main asks this window to capture its last edit (or drop one listed draft). */
+  emitDraftCaptureRequested(request: {
+    requestId: string;
+    discard?: { itemId: string; revision: string };
+  }): void;
   emitSessionOutput(event: SessionOutputEvent): void;
   sessionOutputListenerCount(): number;
   /** Push one supervisor stream event to every `onSupervisorEvent` listener. */
@@ -819,6 +827,9 @@ export function installAgenticoMock(
   const routeListeners = new Set<(event: AppRouteEvent) => void>();
   const attentionClickListeners = new Set<(event: AttentionClickEvent) => void>();
   const settingsCloseListeners = new Set<(event: { reason: 'close' }) => void>();
+  const draftCaptureListeners = new Set<
+    (request: { requestId: string; discard?: { itemId: string; revision: string } }) => void
+  >();
   const appEventListeners = new Set<(event: AppEvent) => void>();
   const sessionOutputListeners = new Set<(event: SessionOutputEvent) => void>();
   const supervisorEventListeners = new Set<(event: SupervisorEvent) => void>();
@@ -1263,6 +1274,17 @@ export function installAgenticoMock(
       settingsCloseListeners.add(listener);
       return () => settingsCloseListeners.delete(listener);
     }),
+    onDraftCaptureRequested: vi.fn(
+      (
+        listener: (request: {
+          requestId: string;
+          discard?: { itemId: string; revision: string };
+        }) => void,
+      ) => {
+        draftCaptureListeners.add(listener);
+        return () => draftCaptureListeners.delete(listener);
+      },
+    ),
     getRepositoryDiff: vi.fn(() => Promise.reject(new Error('unused'))),
     generatePublishDescription: vi.fn(() => Promise.reject(new Error('unused'))),
     openExternal: vi.fn(() => Promise.reject(new Error('unused'))),
@@ -1313,6 +1335,8 @@ export function installAgenticoMock(
       }),
     ),
     reportDraftHolds: vi.fn(() => Promise.resolve({ accepted: true })),
+    resolveUpdateDraftHold: vi.fn(() => Promise.resolve({ outcome: 'gone', state: updates })),
+    completeDraftCapture: vi.fn(() => Promise.resolve({ accepted: true })),
     restartToUpdate: vi.fn(() =>
       Promise.resolve({
         ...updates,
@@ -1358,6 +1382,9 @@ export function installAgenticoMock(
     attentionClickListenerCount: () => attentionClickListeners.size,
     emitSettingsCloseRequested: () => {
       for (const listener of settingsCloseListeners) listener({ reason: 'close' });
+    },
+    emitDraftCaptureRequested: (request) => {
+      for (const listener of draftCaptureListeners) listener(request);
     },
     emitSessionOutput: (event) => {
       for (const listener of sessionOutputListeners) listener(event);

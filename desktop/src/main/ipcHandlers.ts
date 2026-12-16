@@ -51,7 +51,10 @@ type SenderScopedMethod =
   | 'checkAttentionClick'
   | 'publishSettingsBlocking'
   | 'reportDraftHolds'
-  | 'takeSettingsWindowRequest';
+  | 'completeDraftCapture'
+  | 'takeSettingsWindowRequest'
+  | 'pickWorkspaceDirectory'
+  | 'pickCreationFiles';
 const SENDER_SCOPED_METHODS: ReadonlySet<IpcMethod> = new Set<SenderScopedMethod>([
   'getSessionHandoff',
   'replaceSessionHandoff',
@@ -62,7 +65,12 @@ const SENDER_SCOPED_METHODS: ReadonlySet<IpcMethod> = new Set<SenderScopedMethod
   'checkAttentionClick',
   'publishSettingsBlocking',
   'reportDraftHolds',
+  // A capture answer is only trusted from the window it was asked of.
+  'completeDraftCapture',
   'takeSettingsWindowRequest',
+  // A native picker is parented to the window that asked for it.
+  'pickWorkspaceDirectory',
+  'pickCreationFiles',
 ]);
 
 /** Service signatures derive from the validated request and response schemas. */

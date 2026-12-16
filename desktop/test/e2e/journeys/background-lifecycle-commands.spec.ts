@@ -128,7 +128,8 @@ test('packaged command palette, native menu routes, and active close policy stay
       // Keep Running puts the window away: hidden behind the tray, or
       // minimized to the taskbar when no tray could be installed.
       const tray = await nativeCommandState(handle);
-      if (tray?.trayFallbackActive === true) expect(closeResult.minimized).toBe(true);
+      // (Xvfb has no window manager to minimize, so the call is observed.)
+      if (tray?.trayFallbackActive === true) expect(closeResult.minimizeCalls).toBe(1);
       else expect(closeResult.visible).toBe(false);
       expect(JSON.stringify(closeResult.captured[0])).toContain('Keep Running');
       expect(JSON.stringify(closeResult.captured[0])).toContain('Stop Work and Quit');
@@ -574,13 +575,19 @@ async function triggerQuitDecision(
   handle: AppHandle,
   responses: Array<0 | 1 | 2>,
   trigger: 'window-close' | 'native-quit',
-): Promise<{ visible: boolean; minimized: boolean; captured: unknown[] }> {
+): Promise<{ visible: boolean; minimizeCalls: number; captured: unknown[] }> {
   return handle.app.evaluate(
     async ({ BrowserWindow, Menu, dialog }, options) => {
       const window = BrowserWindow.getAllWindows()[0];
       if (window === undefined) throw new Error('main window missing');
       const original = dialog.showMessageBox;
       const captured: unknown[] = [];
+      let minimizeCalls = 0;
+      const minimize = window.minimize.bind(window);
+      window.minimize = () => {
+        minimizeCalls += 1;
+        minimize();
+      };
       let resolveDone!: () => void;
       const done = new Promise<void>((resolve) => {
         resolveDone = resolve;
@@ -616,15 +623,16 @@ async function triggerQuitDecision(
           !window.isDestroyed() &&
           window.isVisible() &&
           !window.isMinimized() &&
+          minimizeCalls === 0 &&
           Date.now() < deadline
         ) {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
       }
       const visible = !window.isDestroyed() && window.isVisible() && !window.isMinimized();
-      const minimized = !window.isDestroyed() && window.isMinimized();
       dialog.showMessageBox = original;
-      return { visible, minimized, captured };
+      if (!window.isDestroyed()) window.minimize = minimize;
+      return { visible, minimizeCalls, captured };
     },
     { responses, trigger },
   );

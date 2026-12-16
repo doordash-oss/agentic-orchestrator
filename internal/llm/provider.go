@@ -353,8 +353,6 @@ type ProtocolOpts struct {
 	// StructuredCompletion exposes a harness-validated completion tool for
 	// sessions governed by a phase contract.
 	StructuredCompletion bool
-	// DisableUserQuestions removes provider question tools for bounded reviews.
-	DisableUserQuestions bool
 	// NativeToollessReview selects the provider's audited one-turn reviewer
 	// protocol boundary. Providers whose SupportsNativeToollessReview attests
 	// the isolation contract use this to omit every tool, question,

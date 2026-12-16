@@ -668,6 +668,7 @@ func (s *featureFinalReviewLoopState) runReview(iteration int, iterDir string, p
 	cfg.ReviewModel = sessionConfig.Model
 	cfg.ReviewEffectiveEffort = sessionConfig.EffectiveEffort
 	cfg.ReviewEffortSource = sessionConfig.EffortSource
+	cfg.AskingClause = sessionConfig.AskingClause
 	cfg.CompletionTool = sessionConfig.CompletionTool
 
 	feedbackPath := filepath.Join(iterDir, "review-feedback.md")
@@ -913,7 +914,8 @@ func (s *featureFinalReviewLoopState) runFinalReviewAxis(ctx context.Context, it
 		AdditionalDirs:         additionalDirs,
 		LogPath:                filepath.Join(axisDir, "review-output.txt"),
 		SystemPromptPrefix:     "final-review-" + axisSlug,
-		ProviderCompletionTool: cfg.CompletionTool,
+		CompletionAskingClause: cfg.AskingClause,
+		CompletionTool:         cfg.CompletionTool,
 		EffortLevel:            cfg.ReviewEffectiveEffort,
 		EffectiveEffort:        cfg.ReviewEffectiveEffort,
 		EffortSource:           cfg.ReviewEffortSource,

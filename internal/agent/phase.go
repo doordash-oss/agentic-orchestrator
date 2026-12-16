@@ -19,7 +19,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -1160,7 +1159,6 @@ func (pr *PhaseRunner) BuildSession(opts BuildSessionOpts) (cmd []string, env []
 		Interactive:          opts.Interactive,
 		SeedHistoryPath:      opts.SeedHistoryPath,
 		StructuredCompletion: opts.CompletionProtocol && !opts.Interactive,
-		DisableUserQuestions: slices.Contains(opts.DisallowedTools, "AskUserQuestion"),
 		LaunchArgs:           cmd,
 		LaunchEnv:            env,
 	})

@@ -85,7 +85,7 @@ const catchAllPattern = "*"
 //     "ask" in normal mode so Agentico pauses for the user, or "allow" in
 //     dangerous-skip mode for the same noninteractive surfaces other providers
 //     allow.
-//   - User questions default to "ask" unless explicitly disabled so an AskUserQuestion is never silently
+//   - User questions always stay "ask" so an AskUserQuestion is never silently
 //     auto-approved, even in dangerous-skip mode.
 //   - Reads are bounded to mounted read roots (see readPermission): allowed
 //     inside the roots Agentico mounted, asked outside them in normal mode so an
@@ -142,8 +142,6 @@ func nativeToollessTools() map[string]bool {
 func applyDisallowedTools(perm map[string]any, tools []string) {
 	for _, tool := range tools {
 		switch normalizedToolName(tool) {
-		case "askuserquestion":
-			perm[permKeyQuestion] = "deny"
 		case "bash":
 			perm[permKeyBash] = "deny"
 		case "task", "agent":

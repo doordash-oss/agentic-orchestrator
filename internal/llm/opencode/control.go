@@ -472,7 +472,7 @@ const maxQuestionFormatRetries = 2
 // done=false means the text is a clean completion and the caller should emit the
 // normal success result.
 func (p *Protocol) maybeSynthesizeQuestion(lastText string) (msg llm.SDKMessage, emit bool, done bool) {
-	if p.opts.Interactive || p.opts.DisableUserQuestions {
+	if p.opts.Interactive {
 		p.resetFormatRetry()
 		return llm.SDKMessage{}, false, false
 	}

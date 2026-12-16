@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -69,20 +68,21 @@ func TestRunReviewHelper_ReadOnlyUsesBoundedHelperArtifactHandler(t *testing.T) 
 	t.Cleanup(func() { pr.SessionManager.Shutdown() })
 
 	_, err := pr.runReviewHelper(context.Background(), reviewHelperConfig{
-		SessionID:          "review-helper-1",
-		FeatureID:          "feature-1",
-		Phase:              feature.PhaseReview,
-		Model:              "test-model",
-		Prompt:             "review the diff",
-		PromptPath:         filepath.Join(helperDir, "review-prompt.md"),
-		ResponsePath:       filepath.Join(helperDir, "review-output.txt"),
-		FeedbackPath:       filepath.Join(helperDir, "review-feedback.md"),
-		HelperIterDir:      helperDir,
-		Role:               RoleImplementationReviewCraft,
-		WorkDir:            workDir,
-		LogPath:            filepath.Join(helperDir, "review-output.txt"),
-		SystemPromptPrefix: "review",
-		EffortLevel:        llm.EffortMedium,
+		SessionID:              "review-helper-1",
+		FeatureID:              "feature-1",
+		Phase:                  feature.PhaseReview,
+		Model:                  "test-model",
+		Prompt:                 "review the diff",
+		PromptPath:             filepath.Join(helperDir, "review-prompt.md"),
+		ResponsePath:           filepath.Join(helperDir, "review-output.txt"),
+		FeedbackPath:           filepath.Join(helperDir, "review-feedback.md"),
+		HelperIterDir:          helperDir,
+		Role:                   RoleImplementationReviewCraft,
+		WorkDir:                workDir,
+		LogPath:                filepath.Join(helperDir, "review-output.txt"),
+		SystemPromptPrefix:     "review",
+		CompletionAskingClause: "Ask at most one blocking question.",
+		EffortLevel:            llm.EffortMedium,
 	})
 	if err != nil {
 		t.Fatalf("runReviewHelper() error = %v", err)
@@ -93,8 +93,8 @@ func TestRunReviewHelper_ReadOnlyUsesBoundedHelperArtifactHandler(t *testing.T) 
 	if !strings.Contains(got.SystemPrompt, helperDir) {
 		t.Fatalf("SystemPrompt missing helper dir %q:\n%s", helperDir, got.SystemPrompt)
 	}
-	if !strings.Contains(got.SystemPrompt, "non-interactive review") || !slices.Contains(got.DisallowedTools, "AskUserQuestion") {
-		t.Fatalf("helper without a registry enabled questions:\n%s", got.SystemPrompt)
+	if !strings.Contains(got.SystemPrompt, "Ask at most one blocking question.") {
+		t.Fatalf("helper without a registry discarded its injected asking clause:\n%s", got.SystemPrompt)
 	}
 }
 
@@ -384,23 +384,24 @@ func TestRunReviewHelper_ReadOnlyNarrowsWritableRootsToDeclaredArtifacts(t *test
 	t.Cleanup(func() { pr.SessionManager.Shutdown() })
 
 	_, err := pr.runReviewHelper(context.Background(), reviewHelperConfig{
-		SessionID:          "validator-helper-1",
-		FeatureID:          "feature-1",
-		Phase:              feature.PhasePlan,
-		Model:              "test-model",
-		Prompt:             "validate the plan",
-		PromptPath:         filepath.Join(helperDir, "validation-scope-prompt.md"),
-		ResponsePath:       filepath.Join(helperDir, "validation-scope-output.txt"),
-		FeedbackPath:       feedbackPath,
-		HelperIterDir:      helperDir,
-		Role:               roleValidateRoadmapScope,
-		AllowedPaths:       []string{notesPath},
-		WorkDir:            workDir,
-		RepoName:           "repo",
-		AdditionalDirs:     []string{parentAttemptDir, siblingDir},
-		LogPath:            filepath.Join(helperDir, "validation-scope-output.txt"),
-		SystemPromptPrefix: "validation-scope",
-		EffortLevel:        llm.EffortMedium,
+		SessionID:              "validator-helper-1",
+		FeatureID:              "feature-1",
+		Phase:                  feature.PhasePlan,
+		Model:                  "test-model",
+		Prompt:                 "validate the plan",
+		PromptPath:             filepath.Join(helperDir, "validation-scope-prompt.md"),
+		ResponsePath:           filepath.Join(helperDir, "validation-scope-output.txt"),
+		FeedbackPath:           feedbackPath,
+		HelperIterDir:          helperDir,
+		Role:                   roleValidateRoadmapScope,
+		AllowedPaths:           []string{notesPath},
+		WorkDir:                workDir,
+		RepoName:               "repo",
+		AdditionalDirs:         []string{parentAttemptDir, siblingDir},
+		LogPath:                filepath.Join(helperDir, "validation-scope-output.txt"),
+		SystemPromptPrefix:     "validation-scope",
+		CompletionAskingClause: "Ask at most one blocking question.",
+		EffortLevel:            llm.EffortMedium,
 	})
 	if err != nil {
 		t.Fatalf("runReviewHelper() error = %v", err)
@@ -446,20 +447,21 @@ echo '{"type":"result","subtype":"success","session_id":"mock","total_cost_usd":
 
 	feedbackPath := filepath.Join(helperDir, "review-feedback.md")
 	result, err := pr.runReviewHelper(context.Background(), reviewHelperConfig{
-		SessionID:          "review-helper-no-marker",
-		FeatureID:          "feature-1",
-		Phase:              feature.PhaseReview,
-		Model:              "test-model",
-		Prompt:             "review the diff",
-		PromptPath:         filepath.Join(helperDir, "review-prompt.md"),
-		ResponsePath:       filepath.Join(helperDir, "review-output.txt"),
-		FeedbackPath:       feedbackPath,
-		HelperIterDir:      helperDir,
-		Role:               RoleImplementationReviewCraft,
-		WorkDir:            workDir,
-		LogPath:            filepath.Join(helperDir, "review-output.txt"),
-		SystemPromptPrefix: "review",
-		EffortLevel:        llm.EffortMedium,
+		SessionID:              "review-helper-no-marker",
+		FeatureID:              "feature-1",
+		Phase:                  feature.PhaseReview,
+		Model:                  "test-model",
+		Prompt:                 "review the diff",
+		PromptPath:             filepath.Join(helperDir, "review-prompt.md"),
+		ResponsePath:           filepath.Join(helperDir, "review-output.txt"),
+		FeedbackPath:           feedbackPath,
+		HelperIterDir:          helperDir,
+		Role:                   RoleImplementationReviewCraft,
+		WorkDir:                workDir,
+		LogPath:                filepath.Join(helperDir, "review-output.txt"),
+		SystemPromptPrefix:     "review",
+		CompletionAskingClause: "Ask at most one blocking question.",
+		EffortLevel:            llm.EffortMedium,
 	})
 	if err == nil {
 		t.Fatal("runReviewHelper() error = nil, want protocol violation")
@@ -548,21 +550,6 @@ func TestRunReviewHelper_MissingSessionIDFailsPerPosture(t *testing.T) {
 	}
 }
 
-func TestBoundedReviewContinuationDoesNotAskQuestions(t *testing.T) {
-	sess := newCompletionToolSession()
-	if msg := boundedHelperResumeMessage(sess); strings.Contains(msg, "ask_user") || !strings.Contains(msg, "complete_phase") {
-		t.Fatal(msg)
-	}
-	for _, msg := range []string{formatFinishOrViolateNudge([]string{"agentico-outcome"}), formatCommitViolationNudge(nil, false)} {
-		if strings.Contains(msg, "AskUserQuestion") {
-			t.Fatal(msg)
-		}
-	}
-	if !strings.Contains(autoResumeMessageForSession(sess), "ask_user") {
-		t.Fatal("interactive sessions lost questions")
-	}
-}
-
 func TestReviewHelpersUseActualModelProtocol(t *testing.T) {
 	t.Parallel()
 	for _, live := range []bool{false, true} {
@@ -589,7 +576,7 @@ func TestReviewHelpersUseActualModelProtocol(t *testing.T) {
 					SessionID: "review-model-protocol", Model: tt.model, Prompt: "Review repository behavior.",
 					Phase: feature.PhaseReview, Role: RoleImplementationReviewCraft,
 					WorkDir: root, HelperIterDir: root, FeedbackPath: filepath.Join(root, "review-feedback.md"),
-					ProviderCompletionTool: tt.inheritedTool,
+					CompletionTool: tt.inheritedTool, CompletionAskingClause: "PARENT PROVIDER ASKING CONTRACT",
 				}
 				if live {
 					cfg.Posture = reviewPostureLiveRun
@@ -607,7 +594,7 @@ func TestReviewHelpersUseActualModelProtocol(t *testing.T) {
 				if got := strings.Contains(captured.SystemPrompt, "<agentico-outcome>"); got == tt.wantTool {
 					t.Fatalf("wrong outcome transport:\n%s", captured.SystemPrompt)
 				}
-				if strings.Contains(captured.SystemPrompt, "ask_user") || strings.Contains(captured.SystemPrompt, "AskUserQuestion") || strings.Contains(captured.SystemPrompt, "ask the user") || !slices.Contains(captured.DisallowedTools, "AskUserQuestion") {
+				if strings.Contains(captured.SystemPrompt, "PARENT PROVIDER ASKING CONTRACT") || !strings.Contains(captured.SystemPrompt, pr.askingQuestionsClauseForModel(tt.model)) {
 					t.Fatalf("helper inherited parent question protocol:\n%s", captured.SystemPrompt)
 				}
 			})
@@ -650,7 +637,7 @@ func TestPlanValidatorUsesReviewProviderProtocol(t *testing.T) {
 			if got := strings.Contains(captured.SystemPrompt, "call `complete_phase`"); got != tt.wantTool {
 				t.Fatalf("validator inherited planner completion transport:\n%s", captured.SystemPrompt)
 			}
-			if !strings.Contains(captured.SystemPrompt, "non-interactive review") || strings.Contains(captured.SystemPrompt, parent.askingQuestionsClauseForModel(tt.reviewer)) {
+			if !strings.Contains(captured.SystemPrompt, parent.askingQuestionsClauseForModel(tt.reviewer)) {
 				t.Fatalf("validator inherited planner asking contract:\n%s", captured.SystemPrompt)
 			}
 		})

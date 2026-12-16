@@ -35,13 +35,12 @@ type implementSystemPromptInput struct {
 // roleSystemPromptInput carries runtime values for a RoleSpec-backed
 // system prompt.
 type roleSystemPromptInput struct {
-	NoUserQuestions bool
-	Spec            roleSpec
-	IterationDir    string
-	SkillsDir       string
-	GuidelinesDir   string
-	AskingClause    string
-	CompletionTool  string
+	Spec           roleSpec
+	IterationDir   string
+	SkillsDir      string
+	GuidelinesDir  string
+	AskingClause   string
+	CompletionTool string
 	// RequiredSkillNames lists utility skills the role must read and apply,
 	// rather than merely advertising them as optional resources.
 	RequiredSkillNames []string
@@ -105,7 +104,6 @@ func buildRoleSystemPrompt(in roleSystemPromptInput) string {
 		requiredSkills[i].Condition = in.RequiredSkillConditions[requiredSkills[i].Name]
 	}
 	return prompts.MustRender(prompts.TemplateSystem, prompts.RoleSystemInput{
-		NoUserQuestions:      in.NoUserQuestions,
 		OutputRoots:          rootViews,
 		SkillPath:            skillPath,
 		RequiredSkills:       requiredSkills,

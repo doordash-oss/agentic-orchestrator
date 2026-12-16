@@ -110,14 +110,11 @@ func (p *Protocol) dynamicTools() *[]map[string]interface{} {
 	if p.opts.Interactive || p.opts.NativeToollessReview {
 		return nil
 	}
-	var tools []map[string]interface{}
-	if !p.opts.DisableUserQuestions {
-		tools = append(tools, map[string]interface{}{
-			"name":        llm.AskUserToolName,
-			"description": "Ask one blocking question. Choice questions require exactly three options with confidence scores and one uniquely highest-confidence recommendation. Use free_form with empty options only for an inherently unconstrained exact value. Wait for the tool result before continuing.",
-			"inputSchema": askUserSchema,
-		})
-	}
+	tools := []map[string]interface{}{{
+		"name":        llm.AskUserToolName,
+		"description": "Ask one blocking question. Choice questions require exactly three options with confidence scores and one uniquely highest-confidence recommendation. Use free_form with empty options only for an inherently unconstrained exact value. Wait for the tool result before continuing.",
+		"inputSchema": askUserSchema,
+	}}
 	if p.UsesStructuredCompletion() {
 		// Name only the normal status here. The harness supplies the exact
 		// status for context handoffs, and the handler validates both.
@@ -223,9 +220,6 @@ func (p *Protocol) handleDynamicToolCall(id int, raw json.RawMessage) (llm.SDKMe
 	}
 	switch call.Tool {
 	case llm.AskUserToolName:
-		if p.opts.DisableUserQuestions {
-			return p.rejectDynamicTool(id, "This review is non-interactive. Record unresolved uncertainties in the feedback.")
-		}
 		if !isRoot {
 			return p.rejectDynamicTool(id, "Only the root agent may ask the user. Report missing inputs to your parent agent.")
 		}
@@ -422,11 +416,7 @@ func (p *Protocol) respondToAskUser(requestID string, answers map[string]string)
 // sessions reject it explicitly: native input has no confidence contract.
 func (p *Protocol) handleNativeUserInput(id int, raw json.RawMessage) (llm.SDKMessage, bool) {
 	if !p.opts.Interactive {
-		reason := "Use Agentico ask_user with three confidence-scored options instead of request_user_input"
-		if p.opts.DisableUserQuestions {
-			reason = "This review is non-interactive. Record unresolved uncertainties in the feedback."
-		}
-		err := p.writeJSON(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32602, "message": reason}})
+		err := p.writeJSON(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32602, "message": "Use Agentico ask_user with three confidence-scored options instead of request_user_input"}})
 		if err != nil {
 			return llm.SDKMessage{Type: "result", Subtype: "error", Result: &llm.ResultMessage{Type: "result", Subtype: "error", IsError: true, Result: err.Error()}}, true
 		}

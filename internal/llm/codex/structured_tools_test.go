@@ -539,12 +539,3 @@ func TestQuestionOutlivingItsTurnDoesNotBlockTheNextOne(t *testing.T) {
 		t.Fatalf("orphaned question blocked a new one: %+v %s %v", messages, buf.Bytes(), err)
 	}
 }
-
-func TestNonInteractiveReviewExposesOnlyCompletion(t *testing.T) {
-	t.Parallel()
-	p := NewProtocol(llm.ProtocolOpts{StructuredCompletion: true, DisableUserQuestions: true})
-	tools := p.dynamicTools()
-	if tools == nil || len(*tools) != 1 || (*tools)[0]["name"] != llm.CompletePhaseToolName {
-		t.Fatalf("tools = %v, want completion only", tools)
-	}
-}

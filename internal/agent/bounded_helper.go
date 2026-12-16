@@ -500,7 +500,7 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 			taskWait = backgroundTaskWait{}
 			if autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
-				if err := sess.SendUserMessage(boundedHelperResumeMessage(sess)); err == nil {
+				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {
 					continue
 				}
 			}
@@ -532,12 +532,12 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 			taskWait = backgroundTaskWait{}
 			if cfg.completionDir != "" && disposition == llm.TurnTruncated && autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
-				if err := sess.SendUserMessage(boundedHelperResumeMessage(sess)); err == nil {
+				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {
 					continue
 				}
 			}
 			if cfg.completionDir != "" && disposition == llm.TurnProtocolViolation {
-				if phaseCompletionRequests(sess) == nil && sendCompletionNudge(sess, &finishOrViolateNudges, formatFinishOrViolateNudge([]string{"agentico-outcome"})) {
+				if decideFinishOrViolate(sess, llm.TurnProtocolViolation, &finishOrViolateNudges, []string{"agentico-outcome"}) {
 					continue
 				}
 			}
@@ -575,13 +575,6 @@ const boundedHelperMissingOutcomeReason = "root helper ended without exactly one
 func isMissingOutcomeViolationError(err error) bool {
 	violations := protocolViolationsFromError(err)
 	return len(violations) == 1 && violations[0].Reason == boundedHelperMissingOutcomeReason
-}
-
-func boundedHelperResumeMessage(sess ports.SessionView) string {
-	if phaseCompletionRequests(sess) != nil {
-		return "Continue where you left off. Validate the required artifacts before calling " + llm.CompletePhaseToolName + "."
-	}
-	return autoResumeMessage
 }
 
 // boundedHelperRetryAllowed reports whether the helper's contract role may

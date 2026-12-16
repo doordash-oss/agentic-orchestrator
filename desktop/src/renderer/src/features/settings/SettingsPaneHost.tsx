@@ -20,12 +20,9 @@ limitations under the License.
  * polls or listens on their behalf.
  *
  * The host stays mounted across pane switches and holds only what must
- * outlive a pane: the server target (so its generation keeps counting) and
- * the model catalogue a provider recheck returned, which the Workspace
- * defaults pane shows for the same server.
+ * outlive a pane: the server target (so its generation keeps counting).
  */
-import { useCallback, useState } from 'react';
-import type { ModelCatalogue, SettingsPaneId } from '../../../../shared/ipc';
+import type { SettingsPaneId } from '../../../../shared/ipc';
 import type { PaneFocusIntent } from '../settingsPanes';
 import { AdvancedPane } from './AdvancedPane';
 import { AppearancePane } from './AppearancePane';
@@ -33,7 +30,7 @@ import { DiagnosticsPane } from './DiagnosticsPane';
 import { NotificationsPane } from './NotificationsPane';
 import { ProvidersPane } from './ProvidersPane';
 import { ServersPane } from './ServersPane';
-import { SettingsTargetProvider, useSettingsTarget } from './settingsTarget';
+import { SettingsTargetProvider } from './settingsTarget';
 import { UpdatesPane } from './UpdatesPane';
 import { WorkspaceDefaultsPane } from './WorkspaceDefaultsPane';
 import { WorkspaceRootsPane } from './WorkspaceRootsPane';
@@ -53,30 +50,17 @@ export function SettingsPaneHost(props: SettingsPaneHostProps) {
 }
 
 function ActivePane({ pane, focusIntent = null }: SettingsPaneHostProps) {
-  const target = useSettingsTarget();
-  const [refreshed, setRefreshed] = useState<{
-    serverKey: string | null;
-    catalogue: ModelCatalogue;
-  } | null>(null);
-  const serverKey = target.serverKey;
-  const onCatalogueRefreshed = useCallback(
-    (catalogue: ModelCatalogue) => setRefreshed({ serverKey, catalogue }),
-    [serverKey],
-  );
-  const catalogue =
-    refreshed !== null && refreshed.serverKey === serverKey ? refreshed.catalogue : null;
-
   return (
     <section className="settings-panel" aria-label="Settings and readiness" data-pane={pane}>
       {pane === 'workspace-roots' ? <WorkspaceRootsPane /> : null}
       {pane === 'servers' ? <ServersPane focusIntent={focusIntent} /> : null}
-      {pane === 'providers' ? <ProvidersPane onCatalogueRefreshed={onCatalogueRefreshed} /> : null}
+      {pane === 'providers' ? <ProvidersPane /> : null}
       {pane === 'appearance' ? <AppearancePane /> : null}
       {pane === 'updates' ? <UpdatesPane /> : null}
       {pane === 'notifications' ? <NotificationsPane /> : null}
       {pane === 'diagnostics' ? <DiagnosticsPane /> : null}
       {pane === 'advanced' ? <AdvancedPane /> : null}
-      {pane === 'workspace-defaults' ? <WorkspaceDefaultsPane catalogue={catalogue} /> : null}
+      {pane === 'workspace-defaults' ? <WorkspaceDefaultsPane /> : null}
     </section>
   );
 }

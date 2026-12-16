@@ -23,17 +23,9 @@ limitations under the License.
  * generation. A recheck that returns after a switch or reconnect is dropped;
  * a failed one keeps the last result and says it is the last result, so a
  * row never reads healthy (or empty) on evidence the server did not give.
- * A successful recheck also returns the server's model catalogue, which the
- * host keeps for the Workspace defaults pane; main tells the other window to
- * re-read its readiness and model options.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type {
-  CanonicalError,
-  ModelCatalogue,
-  ProviderReadiness,
-  ReadinessSnapshot,
-} from '../../../../shared/ipc';
+import type { CanonicalError, ProviderReadiness, ReadinessSnapshot } from '../../../../shared/ipc';
 import { ErrorSurface } from '../../components/ErrorSurface';
 import { commandPlaceText } from '../../components/wizard/SetupWizard';
 import {
@@ -47,14 +39,6 @@ import { FreshnessNote } from './FreshnessNote';
 import { SettingsPaneFrame } from './SettingsPaneFrame';
 import { formatReadTime, settingsWritesAllowed, useSettingsRead } from './settingsFreshness';
 import { useTargetBoundRequest, type SettingsTarget } from './settingsTarget';
-
-export interface ProvidersPaneProps {
-  /** Receives the catalogue a recheck returned, for the model pickers elsewhere. */
-  onCatalogueRefreshed?: (catalogue: ModelCatalogue) => void;
-}
-
-/** The invalidation main broadcasts after a recheck; this pane already has the result. */
-const OWN_RECHECK_KIND = 'config.providers.rechecked';
 
 /** Who the rows came from, as the freshness line names it. */
 function ownerLabel(target: SettingsTarget): string {
@@ -70,7 +54,7 @@ interface RecheckFailure {
 const loadReadiness = (): Promise<ReadinessSnapshot> => window.agentico.getReadiness();
 const isEmptyReadiness = (snapshot: ReadinessSnapshot): boolean => snapshot.providers.length === 0;
 
-export function ProvidersPane({ onCatalogueRefreshed }: ProvidersPaneProps) {
+export function ProvidersPane() {
   const read = useSettingsRead('providers', loadReadiness, { isEmpty: isEmptyReadiness });
   const { target, run } = useTargetBoundRequest();
   const { freshness, staleReason, lastRead, refresh, replace } = read;
@@ -79,8 +63,6 @@ export function ProvidersPane({ onCatalogueRefreshed }: ProvidersPaneProps) {
   const [failures, setFailures] = useState<ReadonlyMap<string, RecheckFailure>>(() => new Map());
   const [announcement, setAnnouncement] = useState('');
   const recheckToken = useRef(0);
-  const catalogueSink = useRef(onCatalogueRefreshed);
-  catalogueSink.current = onCatalogueRefreshed;
 
   // A new owner or connection drops the previous one's progress and errors.
   useEffect(() => {
@@ -92,7 +74,7 @@ export function ProvidersPane({ onCatalogueRefreshed }: ProvidersPaneProps) {
   useEffect(
     () =>
       window.agentico.onAppEvent((event) => {
-        if (event.type !== 'invalidated' || event.kind === OWN_RECHECK_KIND) return;
+        if (event.type !== 'invalidated') return;
         if (event.kind === 'resync' || event.kind.startsWith('config')) refresh();
       }),
     [refresh],
@@ -122,7 +104,6 @@ export function ProvidersPane({ onCatalogueRefreshed }: ProvidersPaneProps) {
           });
           if (result.status === 'current') {
             replace(result.value.readiness);
-            catalogueSink.current?.(result.value.catalogue);
             setAnnouncement(`${provider} rechecked.`);
             return;
           }

@@ -95,26 +95,21 @@ export function WorkspaceDefaultsEditor({
   const catalogueStatus = catalogueOverride !== null ? 'ready' : catalogueState.status;
   const paused = owner.status !== 'ready';
 
-  const editor = useConfigDraft<WorkspaceDefaults, WorkspaceDefaultsTarget>({
-    units: WORKSPACE_MERGE_UNITS,
-    read: () => window.agentico.readWorkspaceDefaultsTarget(),
-    baselineOf: (target) => target.defaults,
-    identityOf: () => 'workspace',
-    draftKey:
-      owner.serverKey === null
-        ? null
-        : { serverKey: owner.serverKey, editor: 'workspace-defaults' },
-    draftLabel: `Workspace defaults on ${owner.name}`,
-  });
+  const editor = useConfigDraft<WorkspaceDefaults, WorkspaceDefaultsTarget>(
+    {
+      units: WORKSPACE_MERGE_UNITS,
+      read: () => window.agentico.readWorkspaceDefaultsTarget(),
+      baselineOf: (target) => target.defaults,
+      identityOf: () => 'workspace',
+      draftKey:
+        owner.serverKey === null
+          ? null
+          : { serverKey: owner.serverKey, editor: 'workspace-defaults' },
+      draftLabel: `Workspace defaults on ${owner.name}`,
+    },
+    { paused, generation: owner.generation },
+  );
   const { revalidate } = editor;
-
-  // A return to readiness, or any reconnect, rechecks the draft against fresh values.
-  const lastReady = useRef<number | null>(null);
-  useEffect(() => {
-    if (owner.status !== 'ready') return;
-    if (lastReady.current !== null && lastReady.current !== owner.generation) void revalidate();
-    lastReady.current = owner.generation;
-  }, [owner.status, owner.generation, revalidate]);
 
   // Saves elsewhere (another window, another client) reconcile here.
   useEffect(

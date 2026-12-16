@@ -284,19 +284,25 @@ export async function renewRemoteServer(
   const now = deps.now ?? (() => Date.now());
   const probeMs = deps.timeouts?.healthProbeMs ?? REMOTE_HEALTH_PROBE_MS;
 
-  const entry = deps
-    .knownServers()
-    .known.find((item) => item.serverKey === request.serverKey && item.kind === 'remote');
-  if (entry === undefined) {
-    throw new CanonicalErrorException(buildCanonicalError('E_SERVER_UNKNOWN'));
+  function savedRemote(): KnownServer {
+    const entry = deps
+      .knownServers()
+      .known.find((item) => item.serverKey === request.serverKey && item.kind === 'remote');
+    if (entry === undefined) {
+      throw new CanonicalErrorException(buildCanonicalError('E_SERVER_UNKNOWN'));
+    }
+    return entry;
   }
+  const { serverKey } = savedRemote();
   const parsed = parseConnectionString(request.connectionString);
-  if (serverKeyForBaseUrl(parsed.baseUrl) !== entry.serverKey) {
+  if (serverKeyForBaseUrl(parsed.baseUrl) !== serverKey) {
     deps.log(`renew-remote-server failed: ${E_REMOTE_RENEW_MISMATCH}`);
     fail(E_REMOTE_RENEW_MISMATCH);
   }
   await verifyRemote('renew-remote-server', parsed, deps, probeMs);
-  storeToken('renew-remote-server', entry.serverKey, parsed.token, deps);
+  // The saved server may have been renamed or removed during verification.
+  const entry = savedRemote();
+  storeToken('renew-remote-server', serverKey, parsed.token, deps);
   deps.upsertRemoteEntry({ ...entry, lastSeenAt: new Date(now()).toISOString() });
-  return { status: 'renewed', serverKey: entry.serverKey };
+  return { status: 'renewed', serverKey };
 }

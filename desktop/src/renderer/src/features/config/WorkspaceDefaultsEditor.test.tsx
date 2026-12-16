@@ -201,4 +201,62 @@ describe('WorkspaceDefaultsEditor', () => {
     expect(inquireness('None')).toBeChecked();
     expect(mock.api.saveWorkspaceDefaultsTarget).not.toHaveBeenCalled();
   });
+
+  it('keeps unresolved conflicts through revalidation and pane navigation', async () => {
+    let current = target();
+    const mock = setup(() => current);
+    const user = userEvent.setup();
+    const first = render(<WorkspaceDefaultsEditor owner={OWNER} />);
+    await ready();
+    await user.click(inquireness('High'));
+    current = target({ inquireness: 'none' });
+    for (const kind of ['config.updated', 'resync']) {
+      await act(async () => mock.emitAppEvent({ type: 'invalidated', kind }));
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    }
+    first.unmount();
+    render(<WorkspaceDefaultsEditor owner={OWNER} />);
+    await ready();
+    expect(
+      screen.getByRole('region', { name: 'Changed elsewhere while you were editing' }),
+    ).toBeVisible();
+    expect(mock.api.saveWorkspaceDefaultsTarget).not.toHaveBeenCalled();
+  });
+
+  it('waits for a switching workspace to become ready before reading', async () => {
+    const mock = setup();
+    const view = render(<WorkspaceDefaultsEditor owner={{ ...OWNER, status: 'connecting' }} />);
+    expect(mock.api.readWorkspaceDefaultsTarget).not.toHaveBeenCalled();
+    view.rerender(<WorkspaceDefaultsEditor owner={OWNER} />);
+    await ready();
+  });
+
+  it('checks the binding again after a stopped save without resubmitting', async () => {
+    const mock = setup();
+    mock.api.saveWorkspaceDefaultsTarget.mockResolvedValue({ outcome: 'target-changed' });
+    const user = userEvent.setup();
+    render(<WorkspaceDefaultsEditor owner={OWNER} />);
+    await ready();
+    await user.click(inquireness('High'));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(mock.api.readWorkspaceDefaultsTarget).toHaveBeenCalledTimes(2));
+    expect(mock.api.saveWorkspaceDefaultsTarget).toHaveBeenCalledTimes(1);
+    expect(inquireness('High')).toBeChecked();
+  });
+
+  it('does not resurrect edits reset during an uncertain save', async () => {
+    const mock = setup();
+    mock.api.saveWorkspaceDefaultsTarget.mockRejectedValue(new Error('connection lost'));
+    const user = userEvent.setup();
+    const view = render(<WorkspaceDefaultsEditor owner={OWNER} />);
+    await ready();
+    await user.click(inquireness('High'));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByRole('button', { name: 'Check saved values' });
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    view.unmount();
+    render(<WorkspaceDefaultsEditor owner={OWNER} />);
+    await ready();
+    expect(inquireness('Medium')).toBeChecked();
+  });
 });

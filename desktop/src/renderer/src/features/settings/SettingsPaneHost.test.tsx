@@ -141,10 +141,17 @@ describe('Settings provider refresh', () => {
       await refreshPromise;
     });
 
-    // The refreshed catalogue lives on the panel, not the section, so the
-    // model pickers show it as soon as the Workspace defaults pane is shown.
+    // The next catalogue read can supersede the response to Recheck.
+    mock.api.getModelCatalogue.mockResolvedValue(OLD_CATALOGUE);
     rerender(<SettingsPaneHost pane="workspace-defaults" />);
     await screen.findByRole('button', { name: 'Implementation model' });
+    const trigger = screen.getByRole('button', { name: 'Implementation model' });
+    await waitFor(() => expect(trigger).toHaveTextContent('Old Claude'));
+    trigger.focus();
+    mock.api.getModelCatalogue.mockResolvedValue(refreshed.catalogue);
+    act(() => mock.emitAppEvent({ type: 'invalidated', kind: 'config.providers.rechecked' }));
+    await waitFor(() => expect(trigger).toHaveTextContent('unavailable'));
+    expect(trigger).toHaveFocus();
     const panel = await openModelPicker(userEvent.setup(), 'Implementation model');
     await waitFor(() =>
       expect(within(panel).getByRole('option', { name: /New Claude/ })).toHaveAttribute(

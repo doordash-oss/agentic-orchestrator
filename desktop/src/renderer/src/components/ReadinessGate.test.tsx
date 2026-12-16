@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReadinessSnapshot } from '../../../shared/ipc';
@@ -188,6 +188,25 @@ function modelsPartialSnapshot(): ReadinessSnapshot {
 const setupBanner = () => screen.queryByRole('region', { name: 'Setup incomplete' });
 
 describe('ReadinessGate partial readiness', () => {
+  it('updates the banner in place on a provider recheck and ignores a late result', async () => {
+    const mock = installAgenticoMock({ readiness: modelsPartialSnapshot() });
+    render(<ReadinessGate />);
+    const button = await screen.findByRole('button', { name: 'New feature' });
+    button.focus();
+    const late = deferred<ReadinessSnapshot>();
+    mock.api.getRuntimeReadiness
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(readySnapshot());
+    const notify = () =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'config.providers.rechecked' });
+    act(notify);
+    act(notify);
+    await waitFor(() => expect(setupBanner()).toBeNull());
+    await act(async () => late.resolve(unreadySnapshot()));
+    expect(setupBanner()).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
   it('keeps the full-page wizard while no provider is ready', async () => {
     installAgenticoMock({ readiness: unreadySnapshot() });
     render(<ReadinessGate />);

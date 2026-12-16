@@ -128,10 +128,33 @@ export function ReadinessGate({
     [],
   );
   const { state, reload, replace } = useIpcLoad(load, []);
+  // Background updates must leave the shell and any open draft mounted.
+  const revision = useRef(0);
   const onSnapshot = useCallback(
-    (snapshot: RuntimeReadinessSnapshot) => replace({ snapshot, checkedAt: Date.now() }),
+    (snapshot: RuntimeReadinessSnapshot) => {
+      ++revision.current;
+      replace({ snapshot, checkedAt: Date.now() });
+    },
     [replace],
   );
+  useEffect(() => {
+    const unsubscribe = window.agentico.onAppEvent((event) => {
+      if (event.type !== 'invalidated' || event.kind !== 'config.providers.rechecked') return;
+      const request = ++revision.current;
+      void load().then(
+        (result) => {
+          if (request === revision.current) replace(result);
+        },
+        () => {
+          // Preserve the last verified snapshot while the server is unavailable.
+        },
+      );
+    });
+    return () => {
+      ++revision.current;
+      unsubscribe();
+    };
+  }, [load, replace]);
   // One check shared by the page, the sheet and the banner.
   const check = useReadinessCheck(onSnapshot);
   const mode = state.phase === 'loaded' ? readinessGateMode(state.data.snapshot) : null;

@@ -5323,6 +5323,8 @@ export const FeatureConfigTargetRequestSchema = z.strictObject({ featureId: Feat
 export type FeatureConfigTargetRequest = z.output<typeof FeatureConfigTargetRequestSchema>;
 
 export const FeatureConfigSaveRequestSchema = z.strictObject({
+  expectedWorkspaceSkip: z.boolean().optional(),
+  activeRun: z.number().int().nonnegative(),
   featureId: FeatureIdSchema,
   binding: ConfigBindingSchema,
   /** The verified values the draft was edited against. */

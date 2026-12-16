@@ -497,6 +497,12 @@ test('settings create: chooser-added root persists across relaunch and survives 
     auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
     presetWorkspaceRoot: true,
   });
+  // A closed port may silently drop packets for longer than the test timeout.
+  // Give the real git client a deterministic repository-not-found response.
+  const missingRemote = http.createServer((_request, response) => {
+    response.writeHead(404);
+    response.end('not found');
+  });
   const secondRoot = path.join(world.root, 'second-root');
   fs.mkdirSync(secondRoot, { recursive: true });
   const ctx: WorldHandle = { world, handle: null };
@@ -541,7 +547,13 @@ test('settings create: chooser-added root persists across relaunch and survives 
       timeout: 30_000,
     });
     await cloneForm.getByLabel('Destination root').selectOption(secondRoot);
-    await cloneForm.getByLabel('Repository URL').fill('http://127.0.0.1:9/dead.git');
+    await new Promise<void>((resolve, reject) => {
+      missingRemote.once('error', reject);
+      missingRemote.listen(0, '127.0.0.1', resolve);
+    });
+    const address = missingRemote.address();
+    if (address === null || typeof address === 'string') throw new Error('No HTTP port');
+    await cloneForm.getByLabel('Repository URL').fill(`http://127.0.0.1:${address.port}/dead.git`);
     await cloneForm.getByLabel('Folder name').fill('never-made');
     await cloneForm.getByRole('button', { name: 'Clone repository' }).click();
     const failedCard = settings.locator('.settings-panel__clone-operation', {
@@ -580,6 +592,7 @@ test('settings create: chooser-added root persists across relaunch and survives 
     await closeApp(ctx.handle);
     ctx.handle = null;
   } finally {
+    missingRemote.close();
     if (ctx.handle !== null) {
       await closeApp(ctx.handle).catch(() => undefined);
     }

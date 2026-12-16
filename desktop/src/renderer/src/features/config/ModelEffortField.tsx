@@ -55,24 +55,46 @@ export function useCatalogueState(): CatalogueState {
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null);
   const [status, setStatus] = useState<CatalogueStatus>('loading');
   const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
-    let alive = true;
-    setStatus('loading');
-    void window.agentico
-      .getModelCatalogue()
-      .then((cat) => {
-        if (!alive) return;
-        setCatalogue(cat);
-        setStatus('ready');
-      })
-      .catch(() => {
-        if (alive) setStatus('failed');
-      });
+    let generation = 0;
+    let connected = true;
+    const read = () => {
+      if (!connected) return;
+      const request = ++generation;
+      setStatus('loading');
+      void window.agentico.getModelCatalogue().then(
+        (cat) => {
+          if (request !== generation) return;
+          setCatalogue(cat);
+          setStatus('ready');
+        },
+        () => {
+          if (request === generation) setStatus('failed');
+        },
+      );
+    };
+    const unsubscribe = window.agentico.onAppEvent((event) => {
+      if (
+        event.type === 'invalidated' &&
+        (event.kind === 'config.providers.rechecked' || event.kind === 'resync')
+      )
+        read();
+    });
+    const disconnect = window.agentico.onConnectionChanged((connection) => {
+      ++generation;
+      connected = connection.status === 'ready';
+      setCatalogue(null);
+      setStatus('loading');
+      read();
+    });
+    read();
     return () => {
-      alive = false;
+      ++generation;
+      unsubscribe();
+      disconnect();
     };
   }, [attempt]);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return { catalogue, status, retry };
 }
 

@@ -394,7 +394,8 @@ export class ConfigService {
       if (!this.isBound(req.binding)) return { outcome: 'target-changed' };
       return { outcome: 'rejected', error: toCanonicalError(err, 'E_INTERNAL') };
     }
-    if (!sameBinding(fresh.binding, req.binding)) return { outcome: 'target-changed' };
+    if (fresh.activeRun !== req.activeRun || !sameBinding(fresh.binding, req.binding))
+      return { outcome: 'target-changed' };
     const pairNow = fresh.pair;
     if (
       fresh.pairBlocked !== undefined ||
@@ -416,6 +417,9 @@ export class ConfigService {
     }
     const fullCompare = { checkpoints: true, automaticReviewMode: true };
     if (
+      (!omit.automaticReviewMode &&
+        req.expected.automaticReviewMode !== req.config.automaticReviewMode &&
+        req.expectedWorkspaceSkip !== (fresh.workspace.dangerouslySkipPermissions === true)) ||
       !sameFeatureConfig(fresh.snapshot, req.expected, fullCompare) ||
       (req.pair !== undefined &&
         pairNow !== undefined &&
@@ -453,7 +457,7 @@ export class ConfigService {
         error: toCanonicalError(err, 'E_INTERNAL'),
       };
     }
-    if (!sameBinding(readback.binding, req.binding)) {
+    if (readback.activeRun !== req.activeRun || !sameBinding(readback.binding, req.binding)) {
       return {
         outcome: 'uncertain',
         stage: 'readback',
@@ -472,7 +476,7 @@ export class ConfigService {
           readback.pair.childId === req.pair.childId &&
           sameFeatureConfig(
             readback.pair.other,
-            { ...req.config, pipeline: readback.pair.other.current.pipeline },
+            { ...req.config, pipeline: req.pair.otherExpected.pipeline },
             compare,
           )));
     return { outcome: matches ? 'saved' : 'mismatch', target: readback };
@@ -720,6 +724,7 @@ function sameFeatureConfig(
   compare: { checkpoints: boolean; automaticReviewMode: boolean },
 ): boolean {
   const current = record.current;
+  if (current.pipeline !== config.pipeline) return false;
   if (!sameRecord(current.models, config.models)) return false;
   if (!sameRecord(current.effort, config.effort)) return false;
   if (current.inquireness !== config.inquireness) return false;

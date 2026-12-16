@@ -220,16 +220,19 @@ export function FeatureConfigEditor({
     if (target.pairBlocked !== undefined || checkingConsent.current) return;
     // The effective scope is rechecked against fresh workspace values before
     // a save that changes Auto mode; a changed scope needs renewed consent.
+    let expectedWorkspaceSkip = target.workspace.dangerouslySkipPermissions === true;
     if (draft.automaticReviewMode !== baseline.automaticReviewMode) {
       checkingConsent.current = true;
       let fresh: FeatureConfigTarget = target;
       try {
         fresh = await window.agentico.readFeatureConfigTarget({ featureId });
       } catch {
-        // The verified save rechecks the record itself; consent uses what is known.
+        await revalidate();
+        return;
       } finally {
         checkingConsent.current = false;
       }
+      expectedWorkspaceSkip = fresh.workspace.dangerouslySkipPermissions === true;
       const freshPair = fresh.pair === undefined ? [] : [fresh.pair.parentId, fresh.pair.childId];
       const scope = featureConsentScope(draft, baseline, fresh.workspace, featureId, freshPair);
       if (scope !== null && consented.current !== scope) {
@@ -252,6 +255,8 @@ export function FeatureConfigEditor({
         window.agentico.saveFeatureConfigTarget({
           featureId,
           binding: bound.binding,
+          activeRun: bound.activeRun,
+          expectedWorkspaceSkip,
           expected: bound.snapshot.current,
           config: plan.config,
           ...(plan.omit === undefined ? {} : { omit: plan.omit }),
@@ -391,7 +396,14 @@ export function FeatureConfigEditor({
           <div className="config-editor__blocked" data-tone="attention">
             <p>{blockedReason}</p>
             {editor.orphaned === null ? null : (
-              <button type="button" className="config-editor__btn" onClick={editor.discard}>
+              <button
+                type="button"
+                className="config-editor__btn"
+                onClick={() => {
+                  editor.discard();
+                  editor.reload();
+                }}
+              >
                 Discard these edits
               </button>
             )}

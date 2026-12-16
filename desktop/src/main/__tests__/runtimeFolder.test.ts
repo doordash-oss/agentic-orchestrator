@@ -24,6 +24,7 @@ import {
   RuntimeFolderCoordinator,
   type RuntimeFolderDeps,
 } from '../gateway/runtimeFolder';
+import { detectActiveWork } from '../quitCoordinator';
 import { registryEntryKey } from '../gateway/registry';
 
 const OLD = '/rt/old';
@@ -100,7 +101,14 @@ function makeWorld(): {
       if (world.sessions instanceof Error) throw world.sessions;
       return world.sessions;
     },
-    supervisorState: async () => ({ lifecycle: world.supervisor }) as SupervisorState,
+    connectionGeneration: () => 1,
+    listClones: async () => ({ operations: [] }),
+    detectActiveWork: () =>
+      detectActiveWork({
+        listFeatures: async () => ({ features: [] }),
+        getFeature: async (id) => ({ id, actions: [] }),
+        getSupervisorState: async () => ({ lifecycle: world.supervisor }),
+      }),
     restart: async () => {
       world.restarts += 1;
       const next = await world.restartTo();
@@ -229,6 +237,53 @@ describe('RuntimeFolderCoordinator apply', () => {
     const result = await coordinator.apply({ runtimeDir: NEW });
 
     expect(result).toMatchObject({ status: 'blocked', check: { reason: 'waiting' } });
+    expect(world.restarts).toBe(0);
+  });
+
+  it.each([
+    { featureIds: ['running'], detectionFailed: false, reason: 'busy' },
+    { featureIds: [], detectionFailed: true, reason: 'unknown' },
+  ])(
+    'blocks a restart when feature work becomes $reason between sessions',
+    async ({ featureIds, detectionFailed, reason }) => {
+      const { world, coordinator, deps } = makeWorld();
+      expect((await coordinator.check({ runtimeDir: NEW })).eligible).toBe(true);
+      deps.detectActiveWork = async () => ({
+        featureIds,
+        detectionFailed,
+        supervisorActive: false,
+        supervisorWaiting: false,
+      });
+      await expect(coordinator.apply({ runtimeDir: NEW })).resolves.toMatchObject({
+        status: 'blocked',
+        check: { reason },
+      });
+      expect(world.restarts).toBe(0);
+    },
+  );
+
+  it('blocks a restart when the same folder reconnects during the work check', async () => {
+    const { world, coordinator, deps } = makeWorld();
+    let generation = 1;
+    deps.connectionGeneration = () => generation;
+    deps.listSessions = async () => {
+      generation++;
+      return [];
+    };
+    await expect(coordinator.apply({ runtimeDir: NEW })).resolves.toMatchObject({
+      status: 'blocked',
+      check: { reason: 'unknown' },
+    });
+    expect(world.restarts).toBe(0);
+  });
+
+  it('blocks a restart during clone publication without active sessions', async () => {
+    const { world, coordinator, deps } = makeWorld();
+    deps.listClones = async () => ({ operations: [{ state: 'finalizing' }] });
+    await expect(coordinator.apply({ runtimeDir: NEW })).resolves.toMatchObject({
+      status: 'blocked',
+      check: { reason: 'busy' },
+    });
     expect(world.restarts).toBe(0);
   });
 

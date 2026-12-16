@@ -439,6 +439,61 @@ describe('ConfigService verified saves', () => {
     expect(read.workspace.models.implementation).toBe('claude:sonnet');
   });
 
+  it('never applies a draft to a newer run with identical values', async () => {
+    const details = { 'feat-1': { active_run: 2 } };
+    const server = fakeServer({ configs: { 'feat-1': wireConfig() }, details });
+    const target = await server.service.readFeatureConfigTarget({ featureId: 'feat-1' });
+    details['feat-1'].active_run++;
+    const result = await server.service.saveFeatureConfigTarget({
+      featureId: 'feat-1',
+      binding: target.binding,
+      activeRun: target.activeRun,
+      expected: target.snapshot.current,
+      config: { ...target.snapshot.current, inquireness: 'high' },
+    });
+    expect(result.outcome).toBe('target-changed');
+    expect(server.writes).toHaveLength(0);
+  });
+
+  it('stops when the workspace skip setting has changed since consent was checked', async () => {
+    const server = fakeServer({
+      configs: { 'feat-1': wireConfig({ automatic_review_mode: 'enabled' }) },
+    });
+    const target = await server.service.readFeatureConfigTarget({ featureId: 'feat-1' });
+    const result = await server.service.saveFeatureConfigTarget({
+      featureId: 'feat-1',
+      binding: target.binding,
+      activeRun: target.activeRun,
+      expectedWorkspaceSkip: true,
+      expected: target.snapshot.current,
+      config: { ...target.snapshot.current, automaticReviewMode: 'default' },
+    });
+    expect(result.outcome).toBe('changed');
+    expect(server.writes).toHaveLength(0);
+  });
+
+  it('rejects a matching readback from a different run', async () => {
+    const details = { 'feat-1': { active_run: 2 } };
+    const server = fakeServer({
+      configs: { 'feat-1': wireConfig() },
+      details,
+      onWrite: () => {
+        details['feat-1'].active_run++;
+        return { status: 200, body: {} };
+      },
+    });
+    const target = await server.service.readFeatureConfigTarget({ featureId: 'feat-1' });
+    const result = await server.service.saveFeatureConfigTarget({
+      featureId: 'feat-1',
+      binding: target.binding,
+      activeRun: target.activeRun,
+      expected: target.snapshot.current,
+      config: { ...target.snapshot.current, inquireness: 'high' },
+    });
+    expect(result.outcome).toBe('uncertain');
+    expect(server.writes).toHaveLength(1);
+  });
+
   it('rechecks, writes once and accepts only a matching readback', async () => {
     const server = fakeServer({ configs: { 'feat-1': wireConfig() } });
     const target = await server.service.readFeatureConfigTarget({ featureId: 'feat-1' });
@@ -446,6 +501,7 @@ describe('ConfigService verified saves', () => {
     const outcome = await server.service.saveFeatureConfigTarget({
       featureId: 'feat-1',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config,
     });
@@ -461,6 +517,7 @@ describe('ConfigService verified saves', () => {
     const outcome = await server.service.saveFeatureConfigTarget({
       featureId: 'feat-1',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config: { ...target.snapshot.current, inquireness: 'high' },
     });
@@ -480,6 +537,7 @@ describe('ConfigService verified saves', () => {
     const outcome = await server.service.saveFeatureConfigTarget({
       featureId: 'feat-1',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config: { ...target.snapshot.current, inquireness: 'high' },
     });
@@ -490,6 +548,7 @@ describe('ConfigService verified saves', () => {
     const again = await server.service.saveFeatureConfigTarget({
       featureId: 'feat-1',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config: { ...target.snapshot.current, inquireness: 'high' },
     });
@@ -506,6 +565,7 @@ describe('ConfigService verified saves', () => {
     const r1 = await rejected.service.saveFeatureConfigTarget({
       featureId: 'feat-1',
       binding: t1.binding,
+      activeRun: t1.activeRun,
       expected: t1.snapshot.current,
       config: { ...t1.snapshot.current, inquireness: 'high' },
     });
@@ -519,6 +579,7 @@ describe('ConfigService verified saves', () => {
     const r2 = await lost.service.saveFeatureConfigTarget({
       featureId: 'feat-1',
       binding: t2.binding,
+      activeRun: t2.activeRun,
       expected: t2.snapshot.current,
       config: { ...t2.snapshot.current, inquireness: 'high' },
     });
@@ -538,6 +599,7 @@ describe('ConfigService verified saves', () => {
     const outcome = await server.service.saveFeatureConfigTarget({
       featureId: 'feat-1',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config: { ...target.snapshot.current, inquireness: 'high' },
     });
@@ -558,6 +620,7 @@ describe('ConfigService verified saves', () => {
     const outcome = await server.service.saveFeatureConfigTarget({
       featureId: 'feat-1',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config: { ...target.snapshot.current, inquireness: 'high' },
     });
@@ -588,6 +651,7 @@ describe('ConfigService verified saves', () => {
     const outcome = await server.service.saveFeatureConfigTarget({
       featureId: 'child',
       binding: fromChild.binding,
+      activeRun: fromChild.activeRun,
       expected: fromChild.snapshot.current,
       config,
       omit: { checkpoints: false, automaticReviewMode: true },
@@ -612,6 +676,7 @@ describe('ConfigService verified saves', () => {
     const outcome = await server.service.saveFeatureConfigTarget({
       featureId: 'parent',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config: target.snapshot.current,
       pair: { parentId: 'parent', childId: 'child', otherExpected: target.pair!.other.current },
@@ -633,6 +698,7 @@ describe('ConfigService verified saves', () => {
     const outcome = await server.service.saveFeatureConfigTarget({
       featureId: 'parent',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config: target.snapshot.current,
       omit: { checkpoints: true, automaticReviewMode: false },
@@ -643,6 +709,7 @@ describe('ConfigService verified saves', () => {
     const unpaired = await server.service.saveFeatureConfigTarget({
       featureId: 'parent',
       binding: target.binding,
+      activeRun: target.activeRun,
       expected: target.snapshot.current,
       config: target.snapshot.current,
       omit: { checkpoints: true, automaticReviewMode: false },

@@ -880,26 +880,27 @@ describe('WorkspaceShell sidebar', () => {
   it('unmounts and unsubscribes a cockpit when Supervisor is selected', async () => {
     const feature = featureSnapshot({ id: FEATURE_ID, name: 'Search revamp' });
     const mock = installAgenticoMock({
-      settings: settingsWithActive(FEATURE_ID),
+      settings: settingsWithActive(null),
       // The list must carry the open feature: a complete list without it is
       // an authoritative deletion.
       features: [summaryOf(feature)],
       feature,
     });
     render(<WorkspaceShell />);
+    // Compare like destinations. Supervisor has its own live catalogue subscription.
+    await screen.findByRole('region', { name: 'Supervisor' });
+    const supervisorListeners = mock.appEventListenerCount();
+    await userEvent.click(await screen.findByRole('option', { name: /Search revamp/ }));
     await screen.findByRole('region', { name: 'Feature Search revamp' });
     await screen.findByRole('option', { name: 'Supervisor' });
-    const cockpitListeners = mock.appEventListenerCount();
     await userEvent.click(screen.getByRole('option', { name: 'Supervisor' }));
     await waitFor(() =>
       expect(
         screen.queryByRole('region', { name: 'Feature Search revamp' }),
       ).not.toBeInTheDocument(),
     );
-    // Even with the Supervisor page's own subscriptions mounted in its place,
-    // the cockpit's are gone.
     await screen.findByRole('region', { name: 'Supervisor' });
-    expect(mock.appEventListenerCount()).toBeLessThan(cockpitListeners);
+    expect(mock.appEventListenerCount()).toBe(supervisorListeners);
   });
 });
 

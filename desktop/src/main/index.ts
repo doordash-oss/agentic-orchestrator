@@ -1579,7 +1579,9 @@ if (!hasSingleInstanceLock) {
       ownedRuntimeDir: () =>
         gateway.hasOwnedChild() ? gateway.getBundledRuntime().runtimeDir : null,
       listSessions: () => sessions.list(),
-      supervisorState: () => supervisor.getState(),
+      detectActiveWork,
+      connectionGeneration: () => gateway.connectionGeneration,
+      listClones: () => clones.listCloneOperations(),
       restart: () => gateway.restart(),
       log: (line) => console.warn(`[agentico-runtime] ${redactText(line)}`),
     });

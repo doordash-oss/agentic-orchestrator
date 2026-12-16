@@ -289,15 +289,16 @@ describe('ProvidersPane recheck', () => {
     expect(mock.api.refreshProviderModels).not.toHaveBeenCalled();
   });
 
-  it('re-reads on a resync but not on its own recheck broadcast', async () => {
+  it('re-reads on a resync and on a provider recheck broadcast', async () => {
     const mock = installAgenticoMock({ connection: ALPHA, readiness: snapshot([READY_CLAUDE]) });
     render(<SettingsPaneHost pane="providers" />);
     await providerRow('claude');
     await waitFor(() => expect(mock.api.getReadiness).toHaveBeenCalledTimes(1));
 
+    mock.api.getReadiness.mockResolvedValue(snapshot([UNAUTHENTICATED]));
     act(() => mock.emitAppEvent({ type: 'invalidated', kind: 'config.providers.rechecked' }));
-    expect(mock.api.getReadiness).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Needs attention')).toBeVisible();
     act(() => mock.emitAppEvent({ type: 'invalidated', kind: 'resync' }));
-    await waitFor(() => expect(mock.api.getReadiness).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mock.api.getReadiness).toHaveBeenCalledTimes(3));
   });
 });

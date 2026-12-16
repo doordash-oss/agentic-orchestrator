@@ -75,9 +75,8 @@ test('changing Settings workspace inquireness keeps the packaged renderer alive'
     const before = await settings.evaluate(() => window.agentico.getWorkspaceDefaults());
     const target = before.inquireness === 'high' ? 'none' : 'high';
     const targetLabel = target === 'high' ? /High/ : /None/;
-    const targetText = target === 'high' ? 'High' : 'None';
 
-    await defaultsEditor.locator('.config-editor__segment', { hasText: targetText }).click();
+    await defaultsEditor.getByRole('radio', { name: targetLabel }).press('Space');
 
     await expect(settings.getByRole('heading', { name: 'Workspace defaults' })).toBeVisible();
     await expect(defaultsEditor).toBeVisible();
@@ -91,7 +90,15 @@ test('changing Settings workspace inquireness keeps the packaged renderer alive'
     const defaultsPane = settings.getByRole('region', { name: 'Workspace defaults', exact: true });
     const save = defaultsPane.getByRole('button', { name: 'Save changes' });
     await expect(save).toBeEnabled();
-    await save.click();
+    const row = settings.getByRole('option', { name: 'Workspace defaults', exact: true });
+    await row.press('ArrowUp');
+    await expect(settings.getByRole('option', { name: 'Advanced' })).toBeFocused();
+    await expect(row).toHaveAccessibleDescription('Unsaved changes');
+    await settings.keyboard.press('Home');
+    await expect(settings.getByRole('option', { name: 'Workspace roots' })).toBeFocused();
+    await settings.keyboard.press('ArrowUp');
+    await expect(defaultsEditor.getByRole('radio', { name: targetLabel })).toBeChecked();
+    await save.press('Enter');
     await expect(defaultsPane.locator('.config-editor__status')).toContainText('Saved', {
       timeout: 15_000,
     });

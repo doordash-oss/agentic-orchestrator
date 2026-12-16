@@ -378,6 +378,31 @@ describe('renewRemoteServer', () => {
     expect(harness.logs.join('\n')).not.toContain(NEW_TOKEN);
   });
 
+  it('keeps a nickname changed during verification', async () => {
+    const harness = renewHarness();
+    const renewal = renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: `agentico://${NEW_TOKEN}@10.1.2.3:8080` },
+      harness.deps,
+    );
+    harness.prefs.known = [{ ...SAVED, nickname: 'new nickname' }];
+    await expect(renewal).resolves.toMatchObject({ status: 'renewed' });
+    expect(harness.prefs.known[0]?.nickname).toBe('new nickname');
+    expect(harness.blobs.get(SERVER_KEY)).toBe(NEW_TOKEN);
+  });
+
+  it('does not restore a server removed during verification', async () => {
+    const harness = renewHarness();
+    const renewal = renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: `agentico://${NEW_TOKEN}@10.1.2.3:8080` },
+      harness.deps,
+    );
+    harness.prefs.known = [];
+    harness.blobs.delete(SERVER_KEY);
+    await expect(renewal).rejects.toMatchObject({ canonical: { code: 'E_SERVER_UNKNOWN' } });
+    expect(harness.prefs.known).toEqual([]);
+    expect(harness.blobs.has(SERVER_KEY)).toBe(false);
+  });
+
   it('rejects a different server identity before probing or storing anything', async () => {
     const harness = renewHarness();
     const probed: string[] = [];

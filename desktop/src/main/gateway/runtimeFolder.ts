@@ -44,8 +44,9 @@ import type {
   RuntimeRestartRequest,
   RuntimeRestartResult,
   SessionSummary,
-  SupervisorState,
+  CloneOperation,
 } from '../../shared/ipc';
+import type { ActiveWorkCheck } from '../quitCoordinator';
 import { registryEntryKey } from './registry';
 import type { SelectedRuntime } from './runtimeGateway';
 
@@ -62,8 +63,9 @@ export interface RuntimeFolderDeps {
   ownedRuntimeDir(): string | null;
   /** Sessions on the connected server (throws when unreadable). */
   listSessions(): Promise<SessionSummary[]>;
-  /** The Supervisor conversation's state (throws when unreadable). */
-  supervisorState(): Promise<SupervisorState>;
+  connectionGeneration(): number;
+  detectActiveWork(): Promise<ActiveWorkCheck>;
+  listClones(): Promise<{ operations: Pick<CloneOperation, 'state'>[]; nextPageToken?: string }>;
   /** The existing graceful restart cycle (stops only the app-owned child). */
   restart(): Promise<ConnectionState>;
   log(line: string): void;
@@ -172,11 +174,14 @@ export class RuntimeFolderCoordinator {
     if (!status.connected.isBundled) return { eligible: false, reason: 'connected-elsewhere' };
 
     let sessions: SessionSummary[];
-    let supervisor: SupervisorState;
+    const generation = this.deps.connectionGeneration();
+    let work: ActiveWorkCheck;
+    let clones: Awaited<ReturnType<RuntimeFolderDeps['listClones']>>;
     try {
-      [sessions, supervisor] = await Promise.all([
+      [sessions, work, clones] = await Promise.all([
         this.deps.listSessions(),
-        this.deps.supervisorState(),
+        this.deps.detectActiveWork(),
+        this.deps.listClones(),
       ]);
     } catch {
       return { eligible: false, reason: 'unknown' };
@@ -189,14 +194,25 @@ export class RuntimeFolderCoordinator {
     ) {
       return { eligible: false, reason: 'path-changed' };
     }
+    if (work.detectionFailed || generation !== this.deps.connectionGeneration()) {
+      return { eligible: false, reason: 'unknown' };
+    }
+    const cloning = clones.operations.some(({ state }) =>
+      ['accepted', 'running', 'finalizing', 'cancelling'].includes(state),
+    );
+    // Unresolved clones sort first. A full page of cleanup records could hide live work.
+    if (
+      !cloning &&
+      clones.nextPageToken &&
+      clones.operations.every(({ state }) => state === 'cleanup_pending')
+    ) {
+      return { eligible: false, reason: 'unknown' };
+    }
     const active = sessions.filter(
       (session) => !TERMINAL_SESSION_STATUSES.has(session.status.trim().toLowerCase()),
     );
     const waitingSession = active.some((session) => WAITING_TURN.test(session.turnState ?? ''));
-    const lifecycle = supervisor.lifecycle;
-    const supervisorWaiting =
-      lifecycle === 'waiting_permission' || lifecycle === 'waiting_question';
-    const supervisorWorking = lifecycle === 'starting' || lifecycle === 'running';
+    const { supervisorWaiting, supervisorActive: supervisorWorking } = work;
     if (supervisorWaiting || waitingSession) {
       return {
         eligible: false,
@@ -205,7 +221,7 @@ export class RuntimeFolderCoordinator {
         ...(supervisorWaiting ? { supervisor: 'waiting' as const } : {}),
       };
     }
-    if (active.length > 0 || supervisorWorking) {
+    if (active.length > 0 || supervisorWorking || work.featureIds.length > 0 || cloning) {
       return {
         eligible: false,
         reason: 'busy',

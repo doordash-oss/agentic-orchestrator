@@ -114,7 +114,11 @@ export interface ConfigDraft<T, Target> {
 
 export function useConfigDraft<T, Target>(
   adapter: ConfigDraftAdapter<T, Target>,
-  options: { orphanReason?: (parked: ParkedDraft<T>, target: Target) => string | null } = {},
+  options: {
+    paused?: boolean;
+    generation?: number;
+    orphanReason?: (parked: ParkedDraft<T>, target: Target) => string | null;
+  } = {},
 ): ConfigDraft<T, Target> {
   const adapterRef = useRef(adapter);
   adapterRef.current = adapter;
@@ -133,6 +137,10 @@ export function useConfigDraft<T, Target>(
   const [attempt, setAttempt] = useState(0);
 
   // Refs mirror the latest values for async continuations.
+  const readSequence = useRef(0);
+  // Only unresolved units retain their original comparison value. Reset and
+  // Save always use the latest verified server baseline.
+  const mergeBaseRef = useRef<T | null>(null);
   const targetRef = useRef<Target | null>(null);
   const baselineRef = useRef<T | null>(null);
   const draftRef = useRef<T | null>(null);
@@ -156,7 +164,7 @@ export function useConfigDraft<T, Target>(
       return;
     }
     const parked: ParkedDraft<T> = {
-      baseline: nextBaseline,
+      baseline: mergeBaseRef.current ?? nextBaseline,
       draft: nextDraft,
       identity: identityRef.current,
       ...(uncertainRef.current === null ? {} : { uncertain: { submitted: uncertainRef.current } }),
@@ -168,6 +176,12 @@ export function useConfigDraft<T, Target>(
     (target: Target, nextBaseline: T, nextDraft: T, nextConflicts: MergeConflict[]) => {
       targetRef.current = target;
       baselineRef.current = nextBaseline;
+      let mergeBase = nextBaseline;
+      for (const conflict of nextConflicts) {
+        const unit = adapterRef.current.units.find((u) => u.id === conflict.id);
+        if (unit) mergeBase = unit.set(mergeBase, conflict.base);
+      }
+      mergeBaseRef.current = mergeBase;
       draftRef.current = nextDraft;
       identityRef.current = adapterRef.current.identityOf(target);
       setLoad({ phase: 'ready', target });
@@ -183,6 +197,14 @@ export function useConfigDraft<T, Target>(
   /** Reconciles the draft against fresh values; independent changes survive. */
   const reconcile = useCallback(
     (target: Target, base: T, mine: T) => {
+      if (identityRef.current && identityRef.current !== adapterRef.current.identityOf(target)) {
+        setOrphaned({
+          reason:
+            'The active run or pairing changed. Discard these edits and reopen configuration to review the current target.',
+        });
+        setLoad({ phase: 'ready', target });
+        return;
+      }
       const fresh = adapterRef.current.baselineOf(target);
       const { merged, conflicts: found } = threeWayMerge(
         adapterRef.current.units,
@@ -198,6 +220,8 @@ export function useConfigDraft<T, Target>(
 
   // First read, and re-read on reload or a change of owner.
   useEffect(() => {
+    readSequence.current++;
+    if (options.paused) return;
     let cancelled = false;
     setLoad({ phase: 'loading' });
     setSave({ kind: 'idle' });
@@ -253,7 +277,7 @@ export function useConfigDraft<T, Target>(
     return () => {
       cancelled = true;
     };
-  }, [keyId, attempt, adopt, reconcile, park]);
+  }, [options.paused, options.generation, keyId, attempt, adopt, reconcile, park]);
 
   const setDraft = useCallback(
     (next: T) => {
@@ -279,6 +303,7 @@ export function useConfigDraft<T, Target>(
       if (choice === undefined) return;
       next = resolveConflict(adapterRef.current.units, next, conflict, choice);
     }
+    mergeBaseRef.current = baselineRef.current;
     setConflicts([]);
     setChoices({});
     setDraft(next);
@@ -289,12 +314,12 @@ export function useConfigDraft<T, Target>(
     if (base === null) return;
     draftRef.current = base;
     setDraftState(base);
+    mergeBaseRef.current = baselineRef.current;
     setConflicts([]);
     setChoices({});
     setSave((current) => (current.kind === 'uncertain' ? current : { kind: 'idle' }));
-    const key = adapterRef.current.draftKey;
-    if (key !== null && uncertainRef.current === null) settingsDrafts.clear(key);
-  }, []);
+    park(base, base);
+  }, [park]);
 
   const discard = useCallback(() => {
     const key = adapterRef.current.draftKey;
@@ -302,27 +327,34 @@ export function useConfigDraft<T, Target>(
     const base = baselineRef.current;
     draftRef.current = base;
     setDraftState(base);
+    mergeBaseRef.current = baselineRef.current;
     setConflicts([]);
     setChoices({});
     setOrphaned(null);
   }, []);
 
   const revalidate = useCallback(async () => {
-    if (inFlight.current) return;
+    if (inFlight.current || optionsRef.current.paused) return;
+    const sequence = ++readSequence.current;
     const base = baselineRef.current;
     const mine = draftRef.current;
     if (base === null || mine === null) return;
     let target: Target;
     try {
       target = await adapterRef.current.read();
-    } catch {
-      return; // The next invalidation or return retries; the draft stays as it is.
+    } catch (err) {
+      if (alive.current && sequence === readSequence.current) {
+        setLoad({ phase: 'error', error: parseIpcError(err) });
+      }
+      return;
     }
-    if (!alive.current || inFlight.current) return;
+    if (!alive.current || inFlight.current || sequence !== readSequence.current) return;
     // Only the draft as it is now is reconciled; edits made while reading survive.
-    reconcile(target, baselineRef.current ?? base, draftRef.current ?? mine);
+    reconcile(target, mergeBaseRef.current ?? base, draftRef.current ?? mine);
   }, [reconcile]);
 
+  // An asynchronous consent check must never authorize a newer draft or target.
+  const loadTarget = load.phase === 'ready' ? load.target : null;
   const submit = useCallback(
     async (
       send: (ctx: { target: Target; baseline: T; draft: T }) => Promise<VerifiedOutcome<Target>>,
@@ -331,7 +363,18 @@ export function useConfigDraft<T, Target>(
       const target = targetRef.current;
       const base = baselineRef.current;
       const mine = draftRef.current;
-      if (inFlight.current || target === null || base === null || mine === null) return null;
+      if (
+        !alive.current ||
+        inFlight.current ||
+        target === null ||
+        base === null ||
+        mine === null ||
+        target !== loadTarget ||
+        mine !== draft ||
+        uncertainRef.current !== null
+      )
+        return null;
+      readSequence.current++;
       inFlight.current = true;
       setSave({ kind: 'saving' });
       let outcome: VerifiedOutcome<Target>;
@@ -367,6 +410,7 @@ export function useConfigDraft<T, Target>(
           break;
         case 'target-changed':
           setSave({ kind: 'stopped', reason: 'target-changed' });
+          await revalidate();
           break;
         case 'rejected':
           setSave({ kind: 'rejected', error: outcome.error });
@@ -379,13 +423,14 @@ export function useConfigDraft<T, Target>(
       }
       return outcome;
     },
-    [park, reconcile],
+    [park, reconcile, revalidate, loadTarget, draft],
   );
 
   const verify = useCallback(async () => {
     const submitted = uncertainRef.current;
     const base = baselineRef.current;
     if (submitted === null || base === null || inFlight.current) return;
+    readSequence.current++;
     inFlight.current = true;
     setSave({ kind: 'verifying' });
     let target: Target;

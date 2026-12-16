@@ -4424,6 +4424,8 @@ body {
 /* --- Consent dialog ----------------------------------------------------------------------------- */
 
 .consent-dialog__scrim {
+  /* Keep nested consent above the feature editor’s sticky save bar. */
+  z-index: 2;
   position: fixed;
   inset: 0;
   background: rgb(0 0 0 / 45%);
@@ -4435,6 +4437,9 @@ body {
 
 .consent-dialog {
   width: min(480px, 100%);
+  max-height: calc(100dvh - 2 * var(--space-4));
+  overflow: auto;
+  overflow-wrap: anywhere;
   background: var(--raised);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
@@ -4453,6 +4458,8 @@ body {
 }
 
 .consent-dialog__body {
+  min-height: 0;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -4471,6 +4478,7 @@ body {
 
 .consent-dialog__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
 }
@@ -4481,7 +4489,7 @@ body {
   font-size: 13px;
   color: var(--text);
   background: transparent;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--boundary);
   border-radius: var(--radius);
   padding: var(--space-2) var(--space-4);
   cursor: pointer;
@@ -7823,6 +7831,8 @@ body {
 }
 
 .config-editor__group {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   padding: var(--space-4);
   border: 1px solid var(--hairline);
@@ -7863,9 +7873,10 @@ body {
 
 /* Models render as one grouped inset list. Each phase is a single compact
  * row: the phase name and its hint lead, the model and effort pickers trail
- * as one right-aligned unit. When a row is too narrow the unit wraps to its
- * own line as a whole (still right-aligned) — the pickers never split. */
+ * as one right-aligned unit. On narrow sheets the pickers take their own
+ * lines so the effort selector cannot squeeze the model down to its arrow. */
 .config-editor__phase-rows {
+  container: config-phases / inline-size;
   display: flex;
   flex-direction: column;
   border: var(--bench-hairline-width) solid var(--hairline);
@@ -7920,7 +7931,7 @@ body {
   flex: none;
   min-width: 0;
   max-width: 100%;
-  border: var(--bench-hairline-width) solid var(--hairline);
+  border: var(--bench-hairline-width) solid var(--boundary);
   border-radius: var(--bench-radius-control);
   padding: 4px var(--space-2);
   background: var(--content);
@@ -7938,9 +7949,22 @@ body {
   text-overflow: ellipsis;
 }
 
+@container config-phases (max-width: 320px) {
+  .config-editor__phase-row-picks {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .config-editor__pick {
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
+}
+
 .config-editor__pick:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -1px;
+  outline-offset: 2px;
 }
 
 .config-editor__row--stacked {
@@ -7970,7 +7994,7 @@ body {
   justify-self: stretch;
   min-width: 0;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--boundary);
   border-radius: var(--radius);
   background: var(--content);
   color: inherit;
@@ -7980,7 +8004,7 @@ body {
 
 .config-editor__select:focus-visible {
   outline: 2px solid var(--attention);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 .config-editor__segments {
@@ -7999,7 +8023,7 @@ body {
   flex-direction: column;
   gap: 2px;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--boundary);
   border-radius: var(--radius);
   cursor: pointer;
   background: var(--content);
@@ -8027,7 +8051,14 @@ body {
 
 .config-editor__segment:has(input:focus-visible) {
   outline: 2px solid var(--attention);
-  outline-offset: 1px;
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .config-editor__segment[data-selected='true'] {
+    border: 3px double Highlight;
+    padding: calc(var(--space-2) - 2px) calc(var(--space-3) - 2px);
+  }
 }
 
 .config-editor__gate {

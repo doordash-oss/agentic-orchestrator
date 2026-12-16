@@ -35,7 +35,7 @@ import {
   supervisorState,
 } from '../../test/agenticoMock';
 import { ServerUpdateCard } from '../ServerUpdateCard';
-import { SettingsPanel } from '../SettingsPanel';
+import { SettingsPaneHost } from '../settings/SettingsPaneHost';
 import { SUPERVISOR_UPDATE_COPY, supervisorUpdateCopyApplies } from './SupervisorUpdateCopy';
 import { SupervisorStatusContext, SupervisorStatusStore } from './supervisorStatus';
 
@@ -112,7 +112,7 @@ describe.each(ONE_LIVE_ONE_GONE)('update copy with the supervisor %s', (lifecycl
   it('the Settings app-update card and its stop-work dialog', async () => {
     const user = userEvent.setup();
     installMock();
-    render(withLifecycle(lifecycle, <SettingsPanel pane="updates" />));
+    render(withLifecycle(lifecycle, <SettingsPaneHost pane="updates" />));
 
     const updates = await screen.findByRole('region', { name: 'Updates' });
     await within(updates).findByText('1 workflow. The supervisor is working.');

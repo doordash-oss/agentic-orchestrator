@@ -22,16 +22,16 @@ import type {
   ModelCatalogue,
   ProviderModelRefreshResult,
   WorkspaceDefaults,
-} from '../../../shared/ipc';
+} from '../../../../shared/ipc';
 import {
   defaultServerUpdateState,
   defaultUpdateState,
   installAgenticoMock as installBaseAgenticoMock,
   ipcError,
   readySnapshot,
-} from '../test/agenticoMock';
-import { openModelPicker } from '../test/modelPicker';
-import { SettingsPanel } from './SettingsPanel';
+} from '../../test/agenticoMock';
+import { openModelPicker } from '../../test/modelPicker';
+import { SettingsPaneHost } from './SettingsPaneHost';
 
 function installAgenticoMock(overrides: Parameters<typeof installBaseAgenticoMock>[0] = {}) {
   return installBaseAgenticoMock({
@@ -79,7 +79,7 @@ const OLD_CATALOGUE: ModelCatalogue = {
   },
 };
 
-describe('SettingsPanel provider refresh', () => {
+describe('Settings provider refresh', () => {
   it('always shows row actions and applies the selected provider refresh to model pickers', async () => {
     const initialReadiness = readySnapshot({
       providers: [
@@ -113,7 +113,7 @@ describe('SettingsPanel provider refresh', () => {
     mock.api.getModelCatalogue.mockResolvedValue(OLD_CATALOGUE);
     mock.api.refreshProviderModels.mockReturnValue(refreshPromise);
 
-    const { rerender } = render(<SettingsPanel pane="providers" />);
+    const { rerender } = render(<SettingsPaneHost pane="providers" />);
 
     const providers = await screen.findByRole('region', { name: 'Provider readiness' });
     await within(providers).findByText('claude');
@@ -139,7 +139,7 @@ describe('SettingsPanel provider refresh', () => {
 
     // The refreshed catalogue lives on the panel, not the section, so the
     // model pickers show it as soon as the Workspace defaults pane is shown.
-    rerender(<SettingsPanel pane="workspace-defaults" />);
+    rerender(<SettingsPaneHost pane="workspace-defaults" />);
     await screen.findByRole('button', { name: 'Implementation model' });
     const panel = await openModelPicker(userEvent.setup(), 'Implementation model');
     await waitFor(() =>
@@ -159,7 +159,7 @@ describe('SettingsPanel provider refresh', () => {
       ipcError('E_INTERNAL', 'Model refresh failed. Retry the provider.'),
     );
 
-    render(<SettingsPanel pane="providers" />);
+    render(<SettingsPaneHost pane="providers" />);
     const recheck = await screen.findByRole('button', { name: 'Recheck' });
     await userEvent.click(recheck);
 
@@ -191,7 +191,7 @@ describe('SettingsPanel provider refresh', () => {
       ],
     });
     const mock = installAgenticoMock({ readiness: degraded });
-    render(<SettingsPanel pane="providers" />);
+    render(<SettingsPaneHost pane="providers" />);
 
     const row = (await screen.findByText('claude')).closest('li')!;
     const surface = within(row).getByRole('alert');
@@ -225,7 +225,7 @@ describe('SettingsPanel provider refresh', () => {
         ],
       }),
     });
-    render(<SettingsPanel pane="providers" />);
+    render(<SettingsPaneHost pane="providers" />);
 
     const row = (await screen.findByText('opencode')).closest('li')!;
     expect(within(row).getByText('Ready')).toBeVisible();
@@ -239,7 +239,7 @@ describe('SettingsPanel provider refresh', () => {
 // These update and diagnostics behaviours were asserted through App while
 // Settings lived in the main window's content pane. Settings is its own window
 // now, so they belong to the panel that actually owns the controls.
-describe('SettingsPanel updates pane', () => {
+describe('Settings updates pane', () => {
   it('renders DEB update guidance as a copyable package-manager command without install controls', async () => {
     const user = userEvent.setup();
     installAgenticoMock({
@@ -258,7 +258,7 @@ describe('SettingsPanel updates pane', () => {
         ],
       }),
     });
-    render(<SettingsPanel pane="updates" />);
+    render(<SettingsPaneHost pane="updates" />);
 
     const updates = await screen.findByRole('region', { name: 'Updates' });
     // The section renders before its update state arrives, so the first
@@ -296,7 +296,7 @@ describe('SettingsPanel updates pane', () => {
         message: 'A verified update is downloaded and ready to install.',
       }),
     });
-    render(<SettingsPanel pane="updates" />);
+    render(<SettingsPaneHost pane="updates" />);
 
     const updates = await screen.findByRole('region', { name: 'Updates' });
     expect(await within(updates).findByRole('button', { name: 'Restart to Update' })).toBeVisible();
@@ -322,7 +322,7 @@ describe('SettingsPanel updates pane', () => {
         },
       }),
     });
-    render(<SettingsPanel pane="updates" />);
+    render(<SettingsPaneHost pane="updates" />);
 
     const updates = await screen.findByRole('region', { name: 'Updates' });
     const surface = await within(updates).findByRole('alert');
@@ -347,7 +347,7 @@ describe('SettingsPanel updates pane', () => {
         activeWorkSummary: '1 workflow and the supervisor',
       }),
     });
-    render(<SettingsPanel pane="updates" />);
+    render(<SettingsPaneHost pane="updates" />);
 
     const updates = await screen.findByRole('region', { name: 'Updates' });
     expect(await within(updates).findByText('1 workflow and the supervisor')).toBeVisible();
@@ -371,7 +371,7 @@ describe('SettingsPanel updates pane', () => {
         activeWorkSummary: '1 workflow and the supervisor',
       }),
     });
-    render(<SettingsPanel pane="updates" />);
+    render(<SettingsPaneHost pane="updates" />);
 
     const trigger = await screen.findByRole('button', { name: 'Stop Work and Install Now' });
     await user.click(trigger);
@@ -397,7 +397,7 @@ describe('SettingsPanel updates pane', () => {
   });
 });
 
-describe('SettingsPanel server update card', () => {
+describe('Settings server update card', () => {
   it('renders the connected server card with the auto policy and no idle verb', async () => {
     installAgenticoMock({
       connection: {
@@ -417,7 +417,7 @@ describe('SettingsPanel server update card', () => {
         releaseUrl: 'https://github.com/doordash-oss/agentic-orchestrator/releases/tag/v0.2.0',
       }),
     });
-    render(<SettingsPanel pane="updates" />);
+    render(<SettingsPaneHost pane="updates" />);
 
     const card = await screen.findByRole('region', { name: 'Server updates' });
     expect(
@@ -444,7 +444,7 @@ describe('SettingsPanel server update card', () => {
         activeWorkSummary: '1 feature and the supervisor active on the server.',
       }),
     });
-    render(<SettingsPanel pane="updates" />);
+    render(<SettingsPaneHost pane="updates" />);
 
     const card = await screen.findByRole('region', { name: 'Server updates' });
     await user.click(
@@ -483,7 +483,7 @@ describe('SettingsPanel server update card', () => {
         installation: 'app_bundle',
       }),
     });
-    render(<SettingsPanel pane="updates" />);
+    render(<SettingsPaneHost pane="updates" />);
     const card = await screen.findByRole('region', { name: 'Server updates' });
     expect(
       await within(card).findByRole('heading', { name: 'Server: Local runtime (v0.1.0)' }),
@@ -496,11 +496,11 @@ describe('SettingsPanel server update card', () => {
   });
 });
 
-describe('SettingsPanel diagnostics pane', () => {
+describe('Settings diagnostics pane', () => {
   it('keeps keyboard focus inside Clear Diagnostics confirmation and restores the trigger', async () => {
     const user = userEvent.setup();
     installAgenticoMock({ readiness: readySnapshot() });
-    render(<SettingsPanel pane="diagnostics" />);
+    render(<SettingsPaneHost pane="diagnostics" />);
 
     const trigger = await screen.findByRole('button', { name: 'Clear Diagnostics' });
     await user.click(trigger);
@@ -520,7 +520,7 @@ describe('SettingsPanel diagnostics pane', () => {
   });
 });
 
-describe('SettingsPanel workspace defaults pane', () => {
+describe('Settings workspace defaults pane', () => {
   it('stays rendered when the workspace inquireness default changes', async () => {
     const user = userEvent.setup();
     const mock = installAgenticoMock({ readiness: readySnapshot() });
@@ -531,7 +531,7 @@ describe('SettingsPanel workspace defaults pane', () => {
       phaseDefaults: {},
       phaseProviderModels: {},
     });
-    render(<SettingsPanel pane="workspace-defaults" />);
+    render(<SettingsPaneHost pane="workspace-defaults" />);
 
     await user.click(await screen.findByRole('radio', { name: /High/ }));
 
@@ -549,7 +549,7 @@ const READY_REMOTE: ConnectionState = {
   kind: 'remote',
 };
 
-describe('SettingsPanel workspace roots on a remote server', () => {
+describe('Settings workspace roots on a remote server', () => {
   it('exposes no root mutation controls and explains the administrator action', async () => {
     installAgenticoMock({
       connection: READY_REMOTE,
@@ -557,7 +557,7 @@ describe('SettingsPanel workspace roots on a remote server', () => {
         workspaceRoots: [{ path: '/srv/work', valid: true, cloneEligible: true }],
       }),
     });
-    render(<SettingsPanel pane="workspace-roots" />);
+    render(<SettingsPaneHost pane="workspace-roots" />);
 
     // The root list is still visible (the clone form's root selector may
     // list the same path, so assert on at least one match).
@@ -595,7 +595,7 @@ describe('SettingsPanel workspace roots on a remote server', () => {
         ],
       }),
     });
-    render(<SettingsPanel pane="workspace-roots" />);
+    render(<SettingsPaneHost pane="workspace-roots" />);
 
     const roots = await screen.findByRole('region', { name: 'Workspace roots' });
     const row = await waitFor(() => {
@@ -609,13 +609,13 @@ describe('SettingsPanel workspace roots on a remote server', () => {
   });
 });
 
-describe('SettingsPanel load failures', () => {
+describe('Settings load failures', () => {
   it('renders a rejected load as a compact ErrorSurface whose Retry re-invokes the load', async () => {
     const mock = installAgenticoMock({ readiness: readySnapshot() });
     mock.api.getReadiness
       .mockRejectedValueOnce(ipcError('E_NOT_CONNECTED', 'The app is not connected.'))
       .mockResolvedValueOnce(readySnapshot());
-    render(<SettingsPanel pane="workspace-roots" />);
+    render(<SettingsPaneHost pane="workspace-roots" />);
 
     const surface = await screen.findByRole('alert');
     expect(within(surface).getByText('E_NOT_CONNECTED')).toBeVisible();

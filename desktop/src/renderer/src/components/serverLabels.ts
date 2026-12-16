@@ -56,6 +56,15 @@ function keyChars(serverKey: string): string {
   return serverKey.toLowerCase().replace(/[^0-9a-z]/g, '');
 }
 
+/**
+ * A fixed-length ID cut from one server's key, for places that name a single
+ * server with no peer list to disambiguate against (the Settings scope
+ * label). Same derivation as the list IDs, so it reads as their prefix.
+ */
+export function serverShortId(serverKey: string, length = 6): string {
+  return keyChars(serverKey).slice(0, length);
+}
+
 function hasLocation(server: ServerIdentity): boolean {
   return server.runtimeDir !== undefined && server.runtimeDir !== '';
 }

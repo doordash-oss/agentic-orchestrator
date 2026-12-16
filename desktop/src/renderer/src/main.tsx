@@ -21,6 +21,8 @@ import SettingsWindow from './SettingsWindow';
 
 import './styles/tokens.css';
 import './styles/app.css';
+// Settings rules follow app.css so the shared control families below override them as before.
+import './styles/settings.css';
 import './styles/sidebar.css';
 import './styles/controls.css';
 import './styles/connection.css';

@@ -28,10 +28,10 @@ limitations under the License.
  * every switch, so reopening the window — or relaunching the app — lands
  * where it was left. The first-ever open lands on Workspace roots.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SettingsPaneId } from '../../shared/ipc';
 import { DEFAULT_RUNTIME_ID, defaultSettingsWindowPrefs } from '../../shared/ipc';
-import { SettingsPanel } from './features/SettingsPanel';
+import { SettingsPaneHost } from './features/settings/SettingsPaneHost';
 import {
   SETTINGS_PANE_CATALOGUE,
   settingsPaneLabel,
@@ -127,13 +127,13 @@ export default function SettingsWindow() {
     persistence.current = persistence.current.then(write, write);
   }, []);
 
-  useEffect(() => {
-    if (pane !== null) {
-      // The window title tracks the pane, so the Window menu and ⌘-Tab name
-      // the pane too. The visible title is the pane's own heading, which sits
-      // where System Settings puts it — the inset title bar shows no text.
-      document.title = settingsPaneLabel(pane);
-    }
+  // The window title tracks the pane, so the Window menu and ⌘-Tab name the
+  // pane too. A layout effect writes it before the browser paints, so the
+  // selected row, the pane heading and the native title change in one frame.
+  // The visible title is the pane's own heading — the inset title bar shows
+  // no text.
+  useLayoutEffect(() => {
+    document.title = pane === null ? 'Settings' : settingsPaneLabel(pane);
   }, [pane]);
 
   /**
@@ -165,7 +165,10 @@ export default function SettingsWindow() {
 
   if (pane === null) {
     return (
-      <div className="settings-window">
+      <div className="settings-window" data-state="restoring">
+        {/* The empty source-list column keeps the window's two-column
+            silhouette, so restoring never paints a different layout. */}
+        <div className="settings-window__nav" aria-hidden="true" />
         <p role="status" aria-live="polite" className="settings-window__restoring">
           Restoring settings…
         </p>
@@ -174,7 +177,7 @@ export default function SettingsWindow() {
   }
 
   return (
-    <div className="settings-window">
+    <div className="settings-window" data-state="ready" data-pane={pane}>
       <nav className="settings-window__nav" aria-label="Settings panes">
         <div className="settings-window__nav-header" aria-hidden="true" />
         <div
@@ -204,13 +207,14 @@ export default function SettingsWindow() {
         </div>
       </nav>
       <div className="settings-window__pane">
+        <div className="settings-window__pane-drag" aria-hidden="true" />
         <SupervisorStatusProvider
           store={supervisorStatusStore.current}
           serverKey={
             connection.status === 'ready' ? (connection.serverKey ?? DEFAULT_RUNTIME_ID) : null
           }
         >
-          <SettingsPanel pane={pane} focusIntent={focusIntent} />
+          <SettingsPaneHost pane={pane} focusIntent={focusIntent} />
         </SupervisorStatusProvider>
       </div>
     </div>

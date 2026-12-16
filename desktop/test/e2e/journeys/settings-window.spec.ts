@@ -103,7 +103,9 @@ test(
       transcript.section('Switching panes moves the title and the rendered pane together');
       await selectSettingsPane(settings, 'Notifications');
       await expectPane(handle, settings, 'Notifications');
-      await expect(settings.locator('section[aria-label="Workspace roots"]')).toHaveCount(0);
+      await expect(
+        settings.getByRole('region', { name: 'Workspace roots', exact: true }),
+      ).toHaveCount(0);
       await selectSettingsPane(settings, 'Appearance');
       await expectPane(handle, settings, 'Appearance');
       await expect(settings.getByRole('radiogroup', { name: 'Appearance theme' })).toBeVisible();

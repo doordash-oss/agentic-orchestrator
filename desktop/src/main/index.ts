@@ -86,6 +86,11 @@ import {
   type TrustedSender,
 } from './security';
 import { SettingsStore } from './settings';
+import {
+  createSettingsWindowOpener,
+  settingsWindowChrome,
+  settingsWindowCloseHandler,
+} from './settingsWindow';
 import { LocalDraftStore } from './localDraftStore';
 import { OperationCheckStore } from './operationChecks';
 import { ReviewService } from './reviews';
@@ -100,10 +105,6 @@ import {
   DEFAULT_RUNTIME_ID,
   disabledMainWindowUiState,
   CREATION_IMAGE_FORMATS,
-  SETTINGS_WINDOW_DEFAULT_HEIGHT,
-  SETTINGS_WINDOW_DEFAULT_WIDTH,
-  SETTINGS_WINDOW_MIN_HEIGHT,
-  SETTINGS_WINDOW_MIN_WIDTH,
   WINDOW_PURPOSE_ARGUMENT_PREFIX,
   type AppEvent,
   type AppRouteEvent,
@@ -111,8 +112,6 @@ import {
   type FeaturesListResult,
   type RemoteServerAddRequest,
   type RemoteServerAddResult,
-  type SettingsFocus,
-  type SettingsSection,
   type WindowPurpose,
 } from '../shared/ipc';
 import {
@@ -413,29 +412,9 @@ function createSettingsWindow(
   settings: SettingsStore,
   getCurrentAccent: () => string | null,
 ): BrowserWindow {
-  const bounds = settings.get().settingsWindow.bounds;
   const window = new BrowserWindow({
-    title: 'Settings',
-    width: bounds?.width ?? SETTINGS_WINDOW_DEFAULT_WIDTH,
-    height: bounds?.height ?? SETTINGS_WINDOW_DEFAULT_HEIGHT,
-    ...defined('x', bounds?.x),
-    ...defined('y', bounds?.y),
-    minWidth: SETTINGS_WINDOW_MIN_WIDTH,
-    minHeight: SETTINGS_WINDOW_MIN_HEIGHT,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    show: false,
+    ...settingsWindowChrome(process.platform, settings.get().settingsWindow.bounds),
     backgroundColor: firstPaintBackground(),
-    ...(process.platform === 'darwin'
-      ? {
-          titleBarStyle: 'hiddenInset',
-          // Centred in the pane list's 44px drag strip (a 12px cluster).
-          trafficLightPosition: { x: 18, y: 16 },
-          vibrancy: 'sidebar',
-          visualEffectState: 'active',
-        }
-      : {}),
     webPreferences: windowWebPreferences('settings'),
   });
 
@@ -446,16 +425,10 @@ function createSettingsWindow(
 
   // Closing Settings saves its geometry and nothing else: it never enters the
   // quit-decision flow and never disturbs the main window or the app.
-  window.on('close', () => {
-    const { x, y, width, height } = window.getBounds();
-    try {
-      settings.update({
-        settingsWindow: { ...settings.get().settingsWindow, bounds: { x, y, width, height } },
-      });
-    } catch {
-      // Geometry is a preference; never block closing on persisting it.
-    }
-  });
+  window.on(
+    'close',
+    settingsWindowCloseHandler(settings, () => window.getBounds()),
+  );
 
   loadRenderer(window);
   return window;
@@ -877,37 +850,13 @@ if (!hasSingleInstanceLock) {
      * route event so an already open window switches; both paths land on
      * the same pane and intent. The window clears a consumed focus intent.
      */
-    const openSettingsWindow = (
-      pane: SettingsSection | null,
-      focus: SettingsFocus | null = null,
-    ): boolean => {
-      if (gateway.getState().status !== 'ready') {
-        return false;
-      }
-      if (pane !== null) {
-        try {
-          settings.update({
-            settingsWindow: {
-              ...settings.get().settingsWindow,
-              pane,
-              ...(focus === null ? {} : { focus }),
-            },
-          });
-        } catch {
-          // A pane preference is never worth failing the open for.
-        }
-      }
-      const alreadyOpen = windows.peek('settings') !== null;
-      const window = windows.openOrFocus('settings');
-      if (alreadyOpen && pane !== null && !window.isDestroyed()) {
-        window.webContents.send(IPC_EVENTS.routeRequested, {
-          target: 'settings',
-          settingsSection: pane,
-          ...(focus === null ? {} : { settingsFocus: focus }),
-        });
-      }
-      return true;
-    };
+    const openSettingsWindow = createSettingsWindowOpener<BrowserWindow>({
+      isReady: () => gateway.getState().status === 'ready',
+      store: settings,
+      windows,
+      isDestroyed: (window) => window.isDestroyed(),
+      sendRoute: (window, event) => window.webContents.send(IPC_EVENTS.routeRequested, event),
+    });
 
     /**
      * Window-aware dispatch: settings-targeted routes are delivered by

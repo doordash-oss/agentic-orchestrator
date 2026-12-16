@@ -401,7 +401,7 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     // The remote's configured root (copied from the preset world config) is
     // listed read-only with the shared explanation; every local entry
     // point is absent.
-    const rootsSection = settings.locator('section[aria-label="Workspace roots"]');
+    const rootsSection = settings.getByRole('region', { name: 'Workspace roots', exact: true });
     await expect(rootsSection.getByText(world.workspaceRoot)).toBeVisible({ timeout: 30_000 });
     await expect(rootsSection.getByText(/managed by the server administrator/i)).toBeVisible();
     await expect(settings.getByLabel('Folder path on the server')).toHaveCount(0);

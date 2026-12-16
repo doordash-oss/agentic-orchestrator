@@ -20,11 +20,11 @@ limitations under the License.
  * and a temporary parent whose removal cannot be verified stays flagged.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { SettingsPanel } from './SettingsPanel';
-import { installAgenticoMock, ipcError, readySnapshot } from '../test/agenticoMock';
-import type { ReadinessSnapshot, RepositoryState } from '../../../shared/ipc';
+import { SettingsPaneHost } from './SettingsPaneHost';
+import { installAgenticoMock, ipcError, readySnapshot } from '../../test/agenticoMock';
+import type { ConnectionState, ReadinessSnapshot, RepositoryState } from '../../../../shared/ipc';
 
 afterEach(cleanup);
 
@@ -52,7 +52,7 @@ function snapshot(roots: string[], repositories: RepositoryState[] = []): Readin
 
 function setup(initial: ReadinessSnapshot) {
   const mock = installAgenticoMock({ connection: LOCAL, readiness: initial });
-  render(<SettingsPanel pane="workspace-roots" />);
+  render(<SettingsPaneHost pane="workspace-roots" />);
   return mock;
 }
 
@@ -250,5 +250,34 @@ describe('Settings: an empty saved folder', () => {
     expect(await within(panel).findByText('The folder is not empty.')).toBeVisible();
     expect(mock.api.addWorkspaceRoot).toHaveBeenCalledTimes(1);
     expect(mock.api.removeWorkspaceRoot).not.toHaveBeenCalled();
+  });
+});
+
+describe('Settings: workspace roots follow the target, not the connection', () => {
+  it('never offers local folder controls for a remote that lost its connection', async () => {
+    const mock = installAgenticoMock({
+      connection: { ...LOCAL, kind: 'remote', serverKey: 'b'.repeat(32), serverName: 'far' },
+      readiness: snapshot(['/srv/work']),
+    });
+    render(<SettingsPaneHost pane="workspace-roots" />);
+    const section = await rootsSection();
+    expect(await within(section).findByText(/managed by the server administrator/)).toBeVisible();
+    expect(within(section).getByText('Remote · far · bbbbbb')).toBeVisible();
+
+    act(() =>
+      mock.emitConnection({
+        status: 'crashed',
+        stage: 'connect',
+        detail: 'The server stopped.',
+        ownership: 'none',
+        error: { code: 'E_CRASHED', message: 'The server stopped.' },
+      } as unknown as ConnectionState),
+    );
+
+    expect(screen.queryByRole('button', { name: 'Add workspace root' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Remove / })).toBeNull();
+    // The scope still names the remote that owns these roots.
+    expect(within(await rootsSection()).getByText('Remote · far · bbbbbb')).toBeVisible();
   });
 });

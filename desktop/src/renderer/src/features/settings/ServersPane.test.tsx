@@ -25,14 +25,14 @@ import {
   type ServerListRow,
   type ServerListSnapshot,
   type Settings,
-} from '../../../shared/ipc';
+} from '../../../../shared/ipc';
 import {
   installAgenticoMock,
   ipcError,
   readySnapshot,
   type AgenticoMock,
-} from '../test/agenticoMock';
-import { SettingsPanel } from './SettingsPanel';
+} from '../../test/agenticoMock';
+import { SettingsPaneHost } from './SettingsPaneHost';
 
 afterEach(cleanup);
 
@@ -115,10 +115,10 @@ const READY_CONNECTION: ConnectionState = {
   serverKey: REMOTE.serverKey,
 };
 
-describe('SettingsPanel servers pane', () => {
+describe('Settings servers pane', () => {
   it('renders local and remote servers with kind badges, names, endpoints, and joined status', async () => {
     installServersMock({ rows: serversRows({ currentKey: LOCAL.serverKey }) });
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     const items = await within(pane).findAllByRole('listitem');
@@ -145,7 +145,7 @@ describe('SettingsPanel servers pane', () => {
     const user = userEvent.setup();
     const { mock, settings } = installServersMock({});
     livePatching(mock, settings);
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     await user.click(await within(pane).findByRole('button', { name: 'Rename far-box' }));
@@ -167,7 +167,7 @@ describe('SettingsPanel servers pane', () => {
     const user = userEvent.setup();
     const { mock, settings } = installServersMock({});
     livePatching(mock, settings);
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     await user.click(await within(pane).findByRole('button', { name: 'Rename main box' }));
@@ -200,7 +200,7 @@ describe('SettingsPanel servers pane', () => {
       };
       return Promise.resolve(READY_CONNECTION);
     });
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     await user.click(await within(pane).findByRole('button', { name: 'Remove far-box' }));
@@ -235,7 +235,7 @@ describe('SettingsPanel servers pane', () => {
       rows: serversRows({ currentKey: REMOTE.serverKey }),
     });
     mock.api.removeServer.mockResolvedValue(READY_CONNECTION);
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     const remoteRow = (await within(pane).findAllByRole('listitem'))[1]!;
@@ -259,7 +259,7 @@ describe('SettingsPanel servers pane', () => {
     mock.api.getServerTokenStatus.mockImplementation(({ serverKey }) =>
       Promise.resolve({ status: serverKey === REMOTE.serverKey ? 're-paste-required' : 'saved' }),
     );
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     const remoteRow = within(pane)
@@ -291,7 +291,7 @@ describe('SettingsPanel servers pane', () => {
     const store = { current: serversSettings([REMOTE]) };
     mock.api.getSettings.mockImplementation(() => Promise.resolve(store.current));
     mock.api.getServerTokenStatus.mockResolvedValueOnce({ status: 'saved' });
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     const row = within(pane).getByText('far-box').closest('li')!;
@@ -303,7 +303,7 @@ describe('SettingsPanel servers pane', () => {
   describe('add server form', () => {
     it('focuses the paste field for the add-server route intent', async () => {
       installServersMock({});
-      render(<SettingsPanel pane="servers" focusIntent={{ intent: 'add-server', seq: 1 }} />);
+      render(<SettingsPaneHost pane="servers" focusIntent={{ intent: 'add-server', seq: 1 }} />);
 
       await screen.findByRole('region', { name: 'Servers' });
       await waitFor(() =>
@@ -338,7 +338,7 @@ describe('SettingsPanel servers pane', () => {
         const user = userEvent.setup();
         const { mock } = installServersMock({});
         mock.api.addRemoteServer.mockRejectedValue(ipcError(code, message, { title: lead }));
-        render(<SettingsPanel pane="servers" />);
+        render(<SettingsPaneHost pane="servers" />);
 
         const pane = await screen.findByRole('region', { name: 'Servers' });
         const pasted = 'agentico://tok-layered-123@10.1.2.3:8080';
@@ -362,7 +362,7 @@ describe('SettingsPanel servers pane', () => {
       const user = userEvent.setup();
       const { mock } = installServersMock({});
       mock.api.addRemoteServer.mockResolvedValue({ status: 'added', serverKey: 'c'.repeat(32) });
-      render(<SettingsPanel pane="servers" />);
+      render(<SettingsPaneHost pane="servers" />);
 
       const pane = await screen.findByRole('region', { name: 'Servers' });
       await user.type(
@@ -387,7 +387,7 @@ describe('SettingsPanel servers pane', () => {
         status: 'session-only',
         serverKey: 'c'.repeat(32),
       });
-      render(<SettingsPanel pane="servers" />);
+      render(<SettingsPaneHost pane="servers" />);
 
       const pane = await screen.findByRole('region', { name: 'Servers' });
       await user.type(
@@ -409,7 +409,7 @@ describe('SettingsPanel servers pane', () => {
         status: 'duplicate-local',
         serverKey: LOCAL.serverKey,
       });
-      render(<SettingsPanel pane="servers" />);
+      render(<SettingsPaneHost pane="servers" />);
 
       const pane = await screen.findByRole('region', { name: 'Servers' });
       await user.type(
@@ -438,7 +438,7 @@ describe('SettingsPanel servers pane', () => {
           release = () => resolve({ status: 'added', serverKey: 'c'.repeat(32) });
         }),
       );
-      render(<SettingsPanel pane="servers" />);
+      render(<SettingsPaneHost pane="servers" />);
 
       const pane = await screen.findByRole('region', { name: 'Servers' });
       const field = within(pane).getByRole('textbox', { name: /add a remote server/i });
@@ -460,7 +460,7 @@ describe('SettingsPanel servers pane', () => {
   });
 });
 
-describe('SettingsPanel servers pane: This machine', () => {
+describe('Settings servers pane: This machine', () => {
   const BUNDLED_KEY = 'c'.repeat(32);
 
   it('always lists the bundled runtime, with Start when it is not running', async () => {
@@ -471,7 +471,7 @@ describe('SettingsPanel servers pane: This machine', () => {
         bundled: { serverKey: BUNDLED_KEY, runtimeDir: '/rt/bundled', running: false },
       },
     });
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     const items = await within(pane).findAllByRole('listitem');
@@ -497,7 +497,7 @@ describe('SettingsPanel servers pane: This machine', () => {
         bundled: { serverKey: LOCAL.serverKey, runtimeDir: '/rt/alpha', running: true },
       },
     });
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     const items = await within(pane).findAllByRole('listitem');
@@ -525,7 +525,7 @@ describe('SettingsPanel servers pane: This machine', () => {
         bundled: { serverKey: LOCAL.serverKey, runtimeDir: '/rt/alpha', running: true },
       },
     });
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     const machine = (await within(pane).findAllByRole('listitem'))[0]!;
@@ -543,7 +543,7 @@ describe('SettingsPanel servers pane: This machine', () => {
         bundled: { serverKey: LOCAL.serverKey, runtimeDir: '/rt/alpha', running: false },
       },
     });
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     const machine = (await within(pane).findAllByRole('listitem'))[0]!;
@@ -562,7 +562,7 @@ describe('SettingsPanel servers pane: This machine', () => {
         bundled: { serverKey: BUNDLED_KEY, runtimeDir: '/rt/bundled', running: false },
       },
     });
-    render(<SettingsPanel pane="servers" />);
+    render(<SettingsPaneHost pane="servers" />);
 
     const pane = await screen.findByRole('region', { name: 'Servers' });
     expect(await within(pane).findByText('This machine')).toBeVisible();

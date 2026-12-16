@@ -687,10 +687,30 @@ limitations under the License.
 /* Short windows: the review fits the window. The feature's bands tighten
  * and its secondary facts fold away, the document body takes whatever
  * height is left as the only scrolling region, and the decision strip
- * stays pinned beneath it. Nothing outside the body scrolls. */
+ * stays pinned beneath it.
+ *
+ * The body never yields its first lines, though. When the window is too
+ * short for the controls plus a few lines of the document (a zoomed short
+ * window), the content column scrolls as one page instead: the frame keeps
+ * its reserved lines and its whole decision strip, and nothing is cut. */
 @media (max-height: 560px) {
-  .content-pane--flush:has(.cockpit__surface--document) {
+  .content-column:has(.cockpit__surface--document) {
+    overflow-y: auto;
+  }
+
+  /* The pane is never shorter than its content (the cockpit with the
+   * body at its reserve), and grows to the window when there is room. */
+  .content-column > .content-pane--flush:has(.cockpit__surface--document) {
+    flex: 1 0 auto;
     padding-block: var(--space-2);
+  }
+
+  /* The body's own height says nothing about the column's: it measures as
+   * its reserve, three prose lines, and stretches over whatever is left. */
+  .cockpit__surface--document .review-doc__body {
+    contain: size;
+    contain-intrinsic-block-size: calc(var(--type-prose-line) * 3 + var(--space-3));
+    min-height: calc(var(--type-prose-line) * 3 + var(--space-3));
   }
 
   .cockpit:has(.cockpit__surface--document) {
@@ -722,9 +742,15 @@ limitations under the License.
     gap: var(--space-2);
   }
 
+  /* The kind gives way first; only then does the artifact name truncate,
+   * so it never runs under the view buttons. */
   .review-doc__identity h3 {
     flex: none;
     order: -1;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .review-doc__kind {
@@ -738,6 +764,17 @@ limitations under the License.
 
   .review-doc__strip {
     padding-block: var(--space-1);
+  }
+
+  /* In a zoomed column the three decisions wrap rather than leave one
+   * beyond the frame's edge. */
+  .review-doc__actions {
+    flex-wrap: wrap;
+  }
+
+  .review-doc__actions > .review-doc__button {
+    flex: 1 1 0;
+    min-width: max-content;
   }
 
   .review-doc__problems {
@@ -786,11 +823,22 @@ limitations under the License.
     }
 
     .cockpit:has(.cockpit__surface--document) .delivery-menu__summary {
+      overflow: hidden;
       white-space: nowrap;
     }
 
+    /* At the narrowest zoomed widths the label itself ellipsizes rather
+     * than running under the view controls beside it. */
+    .cockpit:has(.cockpit__surface--document) .delivery-menu__label-text {
+      flex: none;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* The repository tag gives way before the verb does. */
     .cockpit:has(.cockpit__surface--document) .delivery-menu__attention {
-      flex: 0 1 auto;
+      flex: 0 1000 auto;
       min-width: 3ch;
     }
 
@@ -798,6 +846,62 @@ limitations under the License.
     .cockpit:has(.cockpit__surface--document) .cockpit__stage,
     .cockpit:has(.cockpit__surface--document) .cockpit__stage-bar {
       row-gap: var(--space-1);
+    }
+
+    /* Every stage tab stays on screen: the segments tighten, then wrap. */
+    .cockpit:has(.cockpit__surface--document) .cockpit__segmented {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .cockpit:has(.cockpit__surface--document) .cockpit__segment {
+      padding-inline: var(--space-1);
+    }
+  }
+
+  /* Where they fit side by side, the tabs and the run switcher share one
+   * row: the switcher's label truncates (its name stays whole) so the
+   * document keeps that row's height. */
+  @container workspace-content (300px <= width <= 520px) {
+    .cockpit:has(.cockpit__surface--document) .cockpit__stage-bar {
+      flex-wrap: nowrap;
+      column-gap: var(--space-1);
+    }
+
+    .cockpit:has(.cockpit__surface--document) .cockpit__segmented {
+      flex: none;
+      flex-wrap: nowrap;
+      padding: 2px;
+    }
+
+    .cockpit:has(.cockpit__surface--document) .cockpit__segment {
+      padding-inline: 3px;
+    }
+
+    .cockpit:has(.cockpit__surface--document) .run-switcher__trigger {
+      gap: var(--space-1);
+      padding-inline: 5px;
+    }
+  }
+
+  /* A zoomed column too narrow for both drops the repository tag (it still
+   * describes the trigger) so the verb keeps its words. */
+  @container workspace-content (max-width: 360px) {
+    .cockpit:has(.cockpit__surface--document) .delivery-menu__attention {
+      display: none;
+    }
+  }
+
+  @container workspace-content (max-width: 320px) {
+    /* Too narrow to share a line with the view buttons, the artifact's
+     * name takes its own line rather than vanishing. */
+    .review-doc__head {
+      flex-wrap: wrap;
+    }
+
+    .review-doc__identity {
+      flex-basis: auto;
     }
   }
 }

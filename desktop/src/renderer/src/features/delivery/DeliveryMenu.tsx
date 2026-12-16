@@ -61,7 +61,9 @@ export function DeliveryMenu({
         aria-label="Delivery"
         aria-describedby={attentionRepo === null ? undefined : 'delivery-menu-attention'}
       >
-        {primary === undefined ? 'Delivery' : `Delivery: ${primary.label}`}{' '}
+        <span className="delivery-menu__label-text">
+          {primary === undefined ? 'Delivery' : `Delivery: ${primary.label}`}
+        </span>{' '}
         {attentionRepo === null ? null : (
           <span id="delivery-menu-attention" className="delivery-menu__attention">
             {attentionRepo}

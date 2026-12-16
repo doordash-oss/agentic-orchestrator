@@ -14,9 +14,17 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { UpdateState } from '../../../shared/ipc';
-import { canInstallInApp, hasActiveWork, installWhenIdleLabel } from '../../../shared/updateState';
+import {
+  canInstallInApp,
+  desktopImpactLines,
+  desktopRestartEffect,
+  desktopRestartEndsSupervisor,
+  desktopStatusLabel,
+  hasActiveWork,
+  installWhenIdleLabel,
+} from '../../../shared/updateState';
 import { SupervisorUpdateCopy } from '../features/supervisor/SupervisorUpdateCopy';
 import { UpdateIcon } from './icons';
 import { ToolbarPopover, ToolbarPopoverAnchor } from './ToolbarPopover';
@@ -70,11 +78,48 @@ export function UpdatePopover({
   onInstallWhenIdle(): Promise<void>;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const [failure, setFailure] = useState<string | null>(null);
 
   if (!updateNoticePending(update, dismissedVersion)) return null;
   const targetVersion = update.targetVersion;
   const updateHasActiveWork = hasActiveWork(update);
   const isScheduled = update.status === 'scheduled';
+  const runtime = update.impact?.runtime;
+  // Scheduling is offered only where it applies: an in-app package with work
+  // to wait for, on a runtime this app can restart.
+  const canSchedule =
+    canInstallInApp(update) &&
+    updateHasActiveWork &&
+    runtime !== 'background-bundled' &&
+    runtime !== 'unknown';
+  const impactLines = desktopImpactLines(update.impact);
+  const feedback =
+    failure ??
+    (scheduling
+      ? 'Scheduling…'
+      : isScheduled
+        ? 'Installs once work is idle. Cancel it any time before then in Settings › Updates.'
+        : null);
+
+  /**
+   * Dismissing removes the trigger itself, so focus moves to the next
+   * toolbar control (or the previous one) instead of falling to the page.
+   */
+  const dismiss = () => {
+    const anchor = trigger.current?.closest('.toolbar-popover-anchor') ?? trigger.current;
+    const survivor =
+      anchor?.nextElementSibling?.querySelector<HTMLElement>('button') ??
+      (anchor?.nextElementSibling instanceof HTMLButtonElement
+        ? anchor.nextElementSibling
+        : null) ??
+      (anchor?.previousElementSibling instanceof HTMLElement
+        ? (anchor.previousElementSibling.querySelector<HTMLElement>('button') ??
+          anchor.previousElementSibling)
+        : null);
+    onOpenChange(false);
+    onDismiss(targetVersion);
+    requestAnimationFrame(() => survivor?.focus());
+  };
 
   return (
     <ToolbarPopoverAnchor>
@@ -103,30 +148,58 @@ export function UpdatePopover({
         onDismiss={() => onOpenChange(false)}
       >
         <h2 className="update-popover__headline">Agentico {targetVersion} is available</h2>
+        <p className="update-popover__versions">
+          <span className="update-popover__status">{desktopStatusLabel(update)}</span>
+          <span className="update-popover__figures">
+            {update.currentVersion} → {targetVersion}
+          </span>
+        </p>
         <p className="update-popover__message">{update.message}</p>
         {updateHasActiveWork ? (
           <p className="update-popover__active-work">{update.activeWorkSummary}</p>
         ) : null}
-        <SupervisorUpdateCopy className="update-popover__message" />
+        {impactLines.length > 0 ? (
+          <ul className="update-popover__impact">
+            {impactLines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ) : null}
+        {runtime === 'external' || runtime === 'background-bundled' ? (
+          <p className="update-popover__message">{desktopRestartEffect(update.impact)}</p>
+        ) : null}
+        {desktopRestartEndsSupervisor(update) ? (
+          <SupervisorUpdateCopy className="update-popover__message" />
+        ) : null}
+        {canSchedule ? (
+          <p className="update-popover__message">
+            Install when idle waits for workflows and a running supervisor. A supervisor waiting for
+            your answer is ended when the install starts.
+          </p>
+        ) : null}
+        <p className="update-popover__feedback" role="status" aria-live="polite">
+          {feedback}
+        </p>
         <div className="update-popover__actions">
           <button type="button" className="update-popover__action" onClick={onOpenSettings}>
             Updates
           </button>
-          {canInstallInApp(update) && updateHasActiveWork ? (
+          {canSchedule ? (
             <button
               type="button"
               className="update-popover__action update-popover__action--primary"
-              onClick={() => void onInstallWhenIdle()}
+              onClick={() => {
+                setFailure(null);
+                onInstallWhenIdle().catch(() =>
+                  setFailure('Scheduling failed. Open Updates to see why and try again.'),
+                );
+              }}
               disabled={scheduling || isScheduled}
             >
               {installWhenIdleLabel({ scheduling, scheduled: isScheduled })}
             </button>
           ) : null}
-          <button
-            type="button"
-            className="update-popover__action"
-            onClick={() => onDismiss(targetVersion)}
-          >
+          <button type="button" className="update-popover__action" onClick={dismiss}>
             Dismiss
           </button>
         </div>

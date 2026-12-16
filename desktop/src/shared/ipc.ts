@@ -1094,6 +1094,63 @@ const UpdateProgressSchema = z.strictObject({
   totalBytes: z.number().int().positive().optional(),
 });
 
+/**
+ * Which runtime a desktop restart would touch. `external`: only an attached
+ * or remote server, whose work continues. `background-bundled`: the bundled
+ * child still runs behind an external connection, so installing waits for an
+ * explicit switch back. `unknown`: ownership could not be established.
+ */
+const UpdateRuntimeSchema = z.enum(['app-owned', 'external', 'background-bundled', 'unknown']);
+export type UpdateRuntime = z.output<typeof UpdateRuntimeSchema>;
+
+/** Main's latest account of what a desktop restart would interrupt. */
+const UpdateImpactSchema = z.strictObject({
+  runtime: UpdateRuntimeSchema,
+  workflows: z.number().int().nonnegative().max(100_000),
+  /** `busy`: starting or running; `waiting`: on a permission or question. */
+  supervisor: z.enum(['none', 'busy', 'waiting']),
+  /** Clones, uploads, origin checks and other operations that must finish. */
+  protectedOperations: z.number().int().nonnegative().max(100_000),
+  /** False when ownership or activity could not be read; never inferred idle. */
+  verified: z.boolean(),
+});
+export type UpdateImpact = z.output<typeof UpdateImpactSchema>;
+
+const UpdateDraftHoldKindSchema = z.enum([
+  'supervisor-message',
+  'supervisor-queue',
+  'attention-answer',
+  'creation-form',
+  'configuration-form',
+  'review-edit',
+]);
+export type UpdateDraftHoldKind = z.output<typeof UpdateDraftHoldKindSchema>;
+
+/**
+ * One piece of unsent local work holding a desktop restart. Names the
+ * workspace and the kind of draft only — never its contents.
+ */
+const UpdateDraftHoldSchema = z.strictObject({
+  id: z.string().min(1).max(300),
+  kind: UpdateDraftHoldKindSchema,
+  workspace: z.string().min(1).max(200),
+  window: z.enum(['main', 'settings']),
+});
+export type UpdateDraftHold = z.output<typeof UpdateDraftHoldSchema>;
+
+/** The Settings window's own unsaved configuration forms, by workspace. */
+export const DraftHoldReportSchema = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(300),
+        workspace: z.string().min(1).max(200),
+      }),
+    )
+    .max(64),
+});
+export type DraftHoldReport = z.output<typeof DraftHoldReportSchema>;
+
 export const UpdateStateSchema = z
   .strictObject({
     status: UpdateStatusSchema,
@@ -1108,6 +1165,11 @@ export const UpdateStateSchema = z
     guidance: z.array(z.string().max(240)).max(6).optional(),
     progress: UpdateProgressSchema.optional(),
     activeWorkSummary: z.string().max(240).optional(),
+    impact: UpdateImpactSchema.optional(),
+    /** Unsent local work that held the last install attempt. */
+    holds: z.array(UpdateDraftHoldSchema).max(64).optional(),
+    /** Why an Install when idle choice was withdrawn; cleared by a fresh choice. */
+    withdrawn: z.string().max(300).optional(),
     // Present exactly when status is 'failed': the canonical error the
     // coordinator authored from the desktop catalog for that failure.
     error: CanonicalErrorSchema.optional(),
@@ -1154,14 +1216,36 @@ const ServerUpdateStatusSchema = z.enum([
   'restarting',
   'confirmed',
   'failed',
+  'unsupported',
   'disabled',
 ]);
 
 const ServerUpdatePolicySchema = z.enum(['off', 'notify', 'auto']);
 
+/** Structured live-work counts from the same snapshot; advisory, never reservations. */
+const ServerUpdateActivitySchema = z.strictObject({
+  features: z.number().int().nonnegative(),
+  supervisorActive: z.boolean(),
+  supervisorWaiting: z.boolean(),
+  /** Clones, uploads and origin checks: they block an immediate install. */
+  repository: z.number().int().nonnegative(),
+  /** Held admission reservations (protected or unknown work). */
+  pendingAdmissions: z.number().int().nonnegative(),
+  detectionFailed: z.boolean(),
+});
+export type ServerUpdateActivity = z.output<typeof ServerUpdateActivitySchema>;
+
+/** The server and connection a reading came from; every mutation repeats it. */
+const ServerUpdateBindingSchema = z.strictObject({
+  serverKey: z.string().min(1).max(200),
+  generation: z.number().int().nonnegative(),
+});
+export type ServerUpdateBinding = z.output<typeof ServerUpdateBindingSchema>;
+
 export const ServerUpdateStateSchema = z.strictObject({
   status: ServerUpdateStatusSchema,
   policy: ServerUpdatePolicySchema,
+  binding: ServerUpdateBindingSchema.optional(),
   currentVersion: z.string().min(1).max(80),
   latestVersion: z.string().max(80).optional(),
   targetVersion: z.string().max(80).optional(),
@@ -1175,18 +1259,45 @@ export const ServerUpdateStateSchema = z.strictObject({
   /** Next maintenance-window opening an automatic install waits for. */
   scheduledFor: z.string().datetime().optional(),
   lastCheckAt: z.string().datetime().optional(),
+  lastSuccessAt: z.string().datetime().optional(),
   nextCheckAt: z.string().datetime().optional(),
+  /** Server-imposed floor before another explicit check is accepted. */
+  retryNotBefore: z.string().datetime().optional(),
   /** Prose summary of live work on the server; absent when idle. */
   activeWorkSummary: z.string().max(240).optional(),
+  activity: ServerUpdateActivitySchema.optional(),
+  /** The latest release was rolled back or suppressed; it is not installable. */
+  rolledBack: z.boolean().optional(),
+  /** The last settled installation, from the server's public receipt. */
+  receipt: z
+    .strictObject({
+      outcome: z.enum(['pending', 'confirmed', 'rolled_back']),
+      fromVersion: z.string().max(80),
+      toVersion: z.string().max(80),
+      completedAt: z.string().datetime().optional(),
+    })
+    .optional(),
   error: CanonicalErrorSchema.optional(),
 });
 export type ServerUpdateState = z.output<typeof ServerUpdateStateSchema>;
 
+/** The reading a choice was made from: same server, connection and version. */
+const ServerUpdateExpectationSchema = ServerUpdateBindingSchema.extend({
+  version: z.string().min(1).max(80),
+});
+export type ServerUpdateExpectation = z.output<typeof ServerUpdateExpectationSchema>;
+
 const ServerUpdateInstallRequestSchema = z.strictObject({
   when: z.enum(['now', 'idle']),
   stopActiveWork: z.boolean().optional(),
+  expected: ServerUpdateExpectationSchema,
 });
 export type ServerUpdateInstallRequest = z.output<typeof ServerUpdateInstallRequestSchema>;
+
+const ServerUpdateCancelRequestSchema = z.strictObject({
+  expected: ServerUpdateExpectationSchema,
+});
+export type ServerUpdateCancelRequest = z.output<typeof ServerUpdateCancelRequestSchema>;
 
 // --- Local diagnostics ------------------------------------------------------
 // Diagnostics payloads contain already-redacted bounded records only. They do
@@ -5835,13 +5946,21 @@ export const ipcContracts = {
     response: UpdateStateSchema,
   },
   restartToUpdate: { request: z.tuple([]), response: UpdateStateSchema },
+  cancelScheduledUpdate: { request: z.tuple([]), response: UpdateStateSchema },
+  reportDraftHolds: {
+    request: z.tuple([DraftHoldReportSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
   getServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
   checkServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
   installServerUpdate: {
     request: z.tuple([ServerUpdateInstallRequestSchema]),
     response: ServerUpdateStateSchema,
   },
-  cancelServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
+  cancelServerUpdate: {
+    request: z.tuple([ServerUpdateCancelRequestSchema]),
+    response: ServerUpdateStateSchema,
+  },
   getDiagnostics: { request: z.tuple([]), response: DiagnosticsSnapshotSchema },
   revealDiagnostics: { request: z.tuple([]), response: DiagnosticsRevealResultSchema },
   clearDiagnostics: { request: z.tuple([]), response: DiagnosticsSnapshotSchema },
@@ -6153,10 +6272,14 @@ export interface AgenticoApi {
   installUpdateWhenIdle(): Promise<UpdateState>;
   installUpdateNow(request: UpdateInstallNowRequest): Promise<UpdateState>;
   restartToUpdate(): Promise<UpdateState>;
+  /** Withdraws an Install when idle choice; the verified download stays ready. */
+  cancelScheduledUpdate(): Promise<UpdateState>;
+  /** Settings window only: its unsaved configuration forms, without contents. */
+  reportDraftHolds(report: DraftHoldReport): Promise<{ accepted: boolean }>;
   getServerUpdate(): Promise<ServerUpdateState>;
   checkServerUpdate(): Promise<ServerUpdateState>;
   installServerUpdate(request: ServerUpdateInstallRequest): Promise<ServerUpdateState>;
-  cancelServerUpdate(): Promise<ServerUpdateState>;
+  cancelServerUpdate(request: ServerUpdateCancelRequest): Promise<ServerUpdateState>;
   getDiagnostics(): Promise<DiagnosticsSnapshot>;
   revealDiagnostics(): Promise<DiagnosticsRevealResult>;
   clearDiagnostics(): Promise<DiagnosticsSnapshot>;

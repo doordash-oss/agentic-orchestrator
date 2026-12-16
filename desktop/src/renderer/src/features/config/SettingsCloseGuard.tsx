@@ -22,7 +22,25 @@ limitations under the License.
  */
 import { useEffect, useId, useState } from 'react';
 import { SettingsConfirmationDialog } from '../SettingsConfirmationDialog';
-import { settingsDrafts, useSettingsDrafts } from '../settings/settingsDrafts';
+import { draftKeyId, settingsDrafts, useSettingsDrafts } from '../settings/settingsDrafts';
+
+/**
+ * Tells main which configuration forms are unsaved, by name only, so a
+ * desktop update never restarts over them. Values stay in this window.
+ */
+function reportDraftHolds(): void {
+  const items = settingsDrafts
+    .list()
+    .slice(0, 64)
+    .map((entry) => ({
+      id: draftKeyId(entry.key).slice(0, 300),
+      workspace: (entry.label ?? 'Configuration changes').slice(0, 200) || 'Configuration changes',
+    }));
+  void window.agentico.reportDraftHolds?.({ items })?.catch(() => {
+    // Main treats a missing report as no Settings drafts only while this
+    // window is closed; an open window simply reports again on the next edit.
+  });
+}
 
 export function SettingsCloseGuard() {
   const [asking, setAsking] = useState(false);
@@ -37,12 +55,15 @@ export function SettingsCloseGuard() {
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', hold);
+    reportDraftHolds();
+    const unsubscribeDrafts = settingsDrafts.subscribe(reportDraftHolds);
     const unsubscribe = window.agentico.onSettingsCloseRequested(() => {
       if (settingsDrafts.hasDirty()) setAsking(true);
     });
     return () => {
       window.removeEventListener('beforeunload', hold);
       unsubscribe();
+      unsubscribeDrafts();
     };
   }, []);
 

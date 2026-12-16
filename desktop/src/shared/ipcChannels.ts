@@ -152,6 +152,8 @@ export const IPC_CHANNELS = {
   installUpdateWhenIdle: 'agentico:updates:install-when-idle',
   installUpdateNow: 'agentico:updates:install-now',
   restartToUpdate: 'agentico:updates:restart',
+  cancelScheduledUpdate: 'agentico:updates:cancel-scheduled',
+  reportDraftHolds: 'agentico:updates:draft-holds',
   getServerUpdate: 'agentico:server-updates:get',
   checkServerUpdate: 'agentico:server-updates:check',
   installServerUpdate: 'agentico:server-updates:install',

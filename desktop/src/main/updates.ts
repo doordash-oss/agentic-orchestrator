@@ -27,7 +27,14 @@ import {
 } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { UpdateInstallNowRequest, UpdatePackageFormat, UpdateState } from '../shared/ipc';
+import type {
+  UpdateDraftHold,
+  UpdateImpact,
+  UpdateInstallNowRequest,
+  UpdatePackageFormat,
+  UpdateRuntime,
+  UpdateState,
+} from '../shared/ipc';
 import { buildCanonicalError, redactText } from '../shared/errors';
 import type { DiagnosticsService } from './diagnostics';
 import { supervisorActivitySentence } from './quitCoordinator';
@@ -73,6 +80,13 @@ export interface UpdateActiveWork {
   /** The supervisor is waiting on a permission or question; implies supervisorActive. */
   supervisorWaiting: boolean;
   detectionFailed: boolean;
+  /**
+   * Which runtime a desktop restart touches; omitted means the connected
+   * app-owned runtime. External work is never stopped or waited for.
+   */
+  runtime?: UpdateRuntime;
+  /** Clones, uploads, origin checks and other operations that must finish. */
+  protectedOperations?: number;
 }
 
 export interface VerifiedUpdatePackage {
@@ -105,6 +119,11 @@ interface UpdateCoordinatorOptions {
    */
   endWaitingSupervisor(): Promise<{ ended: boolean; message?: string }>;
   restart(update: VerifiedUpdatePackage): Promise<void> | void;
+  /**
+   * Unsent local work a restart would lose, across both windows and retained
+   * workspace state. A rejection is an incomplete check and holds the restart.
+   */
+  detectDraftHolds?(): Promise<UpdateDraftHold[]>;
 }
 
 /**
@@ -191,6 +210,13 @@ export class UpdateCoordinator {
   private state: UpdateState;
   private inFlight: Promise<UpdateState> | null = null;
   private scheduledInstallInFlight: Promise<UpdateState> | null = null;
+  /** One install decision at a time across both windows and idle callbacks. */
+  private dispatchInFlight: Promise<UpdateState> | null = null;
+  /**
+   * Bumped whenever Install when idle consent is granted or withdrawn. An
+   * idle callback that began under an older grant never installs.
+   */
+  private consentGeneration = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stagedPackage: VerifiedUpdatePackage | null = null;
 
@@ -238,10 +264,19 @@ export class UpdateCoordinator {
     if (!isInstallable(this.state)) {
       return this.state;
     }
-    this.state = {
-      ...this.state,
-      activeWorkSummary: await this.activeWorkSummaryForInstallSurface(),
-    };
+    const active = await this.readActivity();
+    if (!isInstallable(this.state)) return this.state;
+    const activeWorkSummary = installSurfaceSummary(active);
+    const impact = impactOf(active);
+    // Unchanged readings stay quiet: a window refreshing on the change
+    // event must not trigger another one.
+    if (
+      activeWorkSummary === this.state.activeWorkSummary &&
+      JSON.stringify(impact) === JSON.stringify(this.state.impact)
+    ) {
+      return this.state;
+    }
+    this.state = { ...this.state, activeWorkSummary, impact };
     this.notify();
     return this.state;
   }
@@ -268,8 +303,17 @@ export class UpdateCoordinator {
     if (this.inFlight !== null) {
       return this.inFlight;
     }
+    // Installation already started: a check cannot change its outcome.
+    if (this.state.status === 'installing') {
+      return Promise.resolve(this.state);
+    }
+    const scheduled =
+      this.state.status === 'scheduled' && this.stagedPackage !== null
+        ? { ...this.stagedPackage, consent: this.consentGeneration }
+        : null;
     this.inFlight = this.performCheck()
       .then(() => {
+        if (scheduled !== null) this.reconcileConsentAfterCheck(scheduled);
         this.notify();
         return this.state;
       })
@@ -279,18 +323,37 @@ export class UpdateCoordinator {
     return this.inFlight;
   }
 
-  async installWhenIdle(): Promise<UpdateState> {
+  installWhenIdle(): Promise<UpdateState> {
+    return this.dispatch(() => this.performInstallWhenIdle());
+  }
+
+  private async performInstallWhenIdle(): Promise<UpdateState> {
     if (!isInstallable(this.state)) {
       return this.fail('E_UPDATE_NOT_READY');
     }
-    const active = await this.options.detectActiveWork();
-    if (!blocksIdleInstall(active)) {
-      return this.applyStagedUpdate({ endWaitingSupervisor: active.supervisorWaiting });
+    if (this.state.status === 'scheduled') {
+      return this.state;
     }
+    const active = await this.readActivity();
+    if (!isInstallable(this.state)) return this.state;
+    if (runtimeOf(active) === 'background-bundled') {
+      return this.holdReady(active, BACKGROUND_BUNDLED_MESSAGE);
+    }
+    if (!blocksIdleInstall(active)) {
+      const holds = await this.readDraftHolds();
+      if (holds !== null && holds.length === 0) {
+        return this.applyStagedUpdate({ endWaitingSupervisor: active.supervisorWaiting });
+      }
+      // Drafts at the moment of choosing: wait for them like busy work.
+    }
+    this.consentGeneration += 1;
     this.state = {
       ...this.state,
       status: 'scheduled',
       activeWorkSummary: activeSummary(active),
+      impact: impactOf(active),
+      holds: undefined,
+      withdrawn: undefined,
       message: 'Update installation is scheduled for the next idle window.',
     };
     this.options.diagnostics?.record('update', 'info', this.state.message);
@@ -311,25 +374,64 @@ export class UpdateCoordinator {
     return this.scheduledInstallInFlight;
   }
 
-  async installNow(request: UpdateInstallNowRequest): Promise<UpdateState> {
+  /**
+   * Withdraws Install when idle consent while it is still waiting. The
+   * verified download stays ready; once installation has begun the actual
+   * state is reported instead.
+   */
+  cancelScheduledInstall(): Promise<UpdateState> {
+    if (this.state.status !== 'scheduled') {
+      return Promise.resolve(this.state);
+    }
+    this.consentGeneration += 1;
+    this.state = {
+      ...this.state,
+      status: 'ready',
+      withdrawn: undefined,
+      message: 'Install when idle was cancelled. The verified update stays ready.',
+    };
+    this.options.diagnostics?.record('update', 'info', this.state.message);
+    this.notify();
+    return Promise.resolve(this.state);
+  }
+
+  installNow(request: UpdateInstallNowRequest): Promise<UpdateState> {
+    return this.dispatch(() => this.performInstallNow(request));
+  }
+
+  private async performInstallNow(request: UpdateInstallNowRequest): Promise<UpdateState> {
     if (!request.consent) {
       return this.fail('E_UPDATE_CONSENT_REQUIRED');
     }
     if (!isInstallable(this.state)) {
       return this.fail('E_UPDATE_NOT_READY');
     }
-    const active = await this.options.detectActiveWork();
-    if (blocksImmediateInstall(active) && !request.stopActiveWork) {
+    const active = await this.readActivity();
+    if (runtimeOf(active) === 'background-bundled') {
+      return this.holdReady(active, BACKGROUND_BUNDLED_MESSAGE);
+    }
+    if ((active.protectedOperations ?? 0) > 0 && runtimeOf(active) !== 'external') {
+      return this.holdReady(
+        active,
+        'Repository operations must finish before installing. Install when idle waits for them.',
+      );
+    }
+    const stoppable = blocksImmediateInstall(active);
+    if (stoppable && (!request.stopActiveWork || !impactOf(active).verified)) {
       this.state = {
         ...this.state,
         activeWorkSummary: activeSummary(active),
+        impact: impactOf(active),
         message: 'Active work must be stopped before installing now.',
       };
       this.options.diagnostics?.record('update', 'warn', this.state.message);
       this.notify();
       return this.state;
     }
-    if (request.stopActiveWork) {
+    // Drafts are checked before anything is stopped, never after.
+    const held = await this.holdForDrafts();
+    if (held !== null) return held;
+    if (request.stopActiveWork && stoppable) {
       const result = await this.options.stopActiveWork(active);
       if (!result.stopped) {
         this.state = {
@@ -346,31 +448,131 @@ export class UpdateCoordinator {
     return this.applyStagedUpdate();
   }
 
-  async restartToUpdate(): Promise<UpdateState> {
+  restartToUpdate(): Promise<UpdateState> {
     if (this.state.status === 'installing') {
-      return this.state;
+      return Promise.resolve(this.state);
     }
+    return this.dispatch(() => this.performRestartToUpdate());
+  }
+
+  private async performRestartToUpdate(): Promise<UpdateState> {
     if (!isInstallable(this.state)) {
       return this.fail('E_UPDATE_NOT_READY');
     }
-    let active: UpdateActiveWork;
-    try {
-      active = await this.options.detectActiveWork();
-    } catch {
-      active = UNVERIFIED_ACTIVE_WORK;
+    const active = await this.readActivity();
+    if (runtimeOf(active) === 'background-bundled') {
+      return this.holdReady(active, BACKGROUND_BUNDLED_MESSAGE);
     }
     if (blocksImmediateInstall(active)) {
+      return this.holdReady(active, 'Active work must be stopped before installing now.');
+    }
+    const held = await this.holdForDrafts();
+    if (held !== null) return held;
+    return this.applyStagedUpdate();
+  }
+
+  /** Repeated input from either window joins the decision already running. */
+  private dispatch(run: () => Promise<UpdateState>): Promise<UpdateState> {
+    if (this.dispatchInFlight !== null) return this.dispatchInFlight;
+    this.dispatchInFlight = run().finally(() => {
+      this.dispatchInFlight = null;
+    });
+    return this.dispatchInFlight;
+  }
+
+  private async readActivity(): Promise<UpdateActiveWork> {
+    try {
+      return await this.options.detectActiveWork();
+    } catch {
+      return UNVERIFIED_ACTIVE_WORK;
+    }
+  }
+
+  /** Null when the check itself could not complete. */
+  private async readDraftHolds(): Promise<UpdateDraftHold[] | null> {
+    if (this.options.detectDraftHolds === undefined) return [];
+    try {
+      return await this.options.detectDraftHolds();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Holds an install for unsent work: the package stays ready, any idle
+   * consent is withdrawn, and the holds are named without their contents.
+   * Returns null when nothing holds the install.
+   */
+  private async holdForDrafts(): Promise<UpdateState | null> {
+    const holds = await this.readDraftHolds();
+    if (holds !== null && holds.length === 0) return null;
+    const wasScheduled = this.state.status === 'scheduled';
+    const message =
+      holds === null
+        ? 'Agentico could not confirm that no unsent work would be lost. The update stays ready.'
+        : 'Unsent work would be lost by restarting. Send, save or discard it, then choose again.';
+    if (wasScheduled) this.consentGeneration += 1;
+    this.state = {
+      ...this.state,
+      status: 'ready',
+      holds: holds ?? [],
+      ...(wasScheduled ? { withdrawn: `Install when idle was withdrawn. ${message}` } : {}),
+      message,
+    };
+    this.options.diagnostics?.record('update', 'info', 'Update restart held for unsent work.');
+    this.notify();
+    return this.state;
+  }
+
+  /** Keeps the verified package ready, withdrawing any idle consent. */
+  private holdReady(active: UpdateActiveWork, message: string): UpdateState {
+    const wasScheduled = this.state.status === 'scheduled';
+    if (wasScheduled) this.consentGeneration += 1;
+    this.state = {
+      ...this.state,
+      status: 'ready',
+      activeWorkSummary: activeSummary(active),
+      impact: impactOf(active),
+      ...(wasScheduled ? { withdrawn: `Install when idle was withdrawn. ${message}` } : {}),
+      message,
+    };
+    this.options.diagnostics?.record('update', 'warn', message);
+    this.notify();
+    return this.state;
+  }
+
+  /**
+   * After a check that began while Install when idle was waiting: the same
+   * verified package keeps its consent; anything else withdraws it and says
+   * why. Consent never moves to a newer package.
+   */
+  private reconcileConsentAfterCheck(scheduled: VerifiedUpdatePackage & { consent: number }): void {
+    if (scheduled.consent !== this.consentGeneration) return;
+    const same =
+      this.state.status === 'ready' &&
+      this.stagedPackage !== null &&
+      this.stagedPackage.packagePath === scheduled.packagePath &&
+      this.stagedPackage.targetVersion === scheduled.targetVersion;
+    if (same) {
       this.state = {
         ...this.state,
-        status: 'ready',
-        activeWorkSummary: activeSummary(active),
-        message: 'Active work must be stopped before installing now.',
+        status: 'scheduled',
+        message: 'Update installation is scheduled for the next idle window.',
       };
-      this.options.diagnostics?.record('update', 'warn', this.state.message);
-      this.notify();
-      return this.state;
+      return;
     }
-    return this.applyStagedUpdate();
+    this.consentGeneration += 1;
+    const reason =
+      this.state.status === 'ready' || this.state.status === 'available'
+        ? `A newer package (${this.state.targetVersion ?? 'unknown'}) replaced the scheduled one.`
+        : this.state.status === 'failed'
+          ? 'The update check or verification failed.'
+          : 'The scheduled package is no longer the current verified update.';
+    this.state = {
+      ...this.state,
+      withdrawn: `Install when idle was withdrawn. ${reason} Choose again to install.`,
+    };
+    this.options.diagnostics?.record('update', 'info', 'Scheduled update consent withdrawn.');
   }
 
   /**
@@ -390,6 +592,8 @@ export class UpdateCoordinator {
       status: 'installing',
       message: 'Restarting to apply the verified update.',
       activeWorkSummary: undefined,
+      holds: undefined,
+      withdrawn: undefined,
     };
     this.options.diagnostics?.record('update', 'info', this.state.message);
     this.notify();
@@ -415,14 +619,19 @@ export class UpdateCoordinator {
           ...readyState,
           status: 'ready',
           activeWorkSummary: undefined,
+          ...(readyState.status === 'scheduled'
+            ? { withdrawn: 'Install when idle was postponed. Choose again to install.' }
+            : {}),
           message:
             'Restart was postponed. The verified update remains staged and ready to install.',
         };
+        this.consentGeneration += 1;
         this.options.diagnostics?.record('update', 'info', this.state.message);
         this.notify();
         return this.state;
       }
-      this.state = readyState;
+      this.state = { ...readyState, status: 'ready' };
+      this.consentGeneration += 1;
       this.fail(
         'E_UPDATE_INSTALL_FAILED',
         {
@@ -579,7 +788,8 @@ export class UpdateCoordinator {
         progress: undefined,
         message: 'A verified update is downloaded and ready to install.',
         guidance: undefined,
-        activeWorkSummary: await this.activeWorkSummaryForInstallSurface(),
+        holds: undefined,
+        ...(await this.installSurfaceActivity()),
       };
       return this.state;
     } catch (error) {
@@ -839,26 +1049,30 @@ export class UpdateCoordinator {
     this.options.onStateChanged?.(this.state);
   }
 
-  private async activeWorkSummaryForInstallSurface(): Promise<string | undefined> {
-    try {
-      const active = await this.options.detectActiveWork();
-      if (blocksImmediateInstall(active)) {
-        return activeSummary(active);
-      }
-    } catch {
-      return activeSummary(UNVERIFIED_ACTIVE_WORK);
-    }
-    return undefined;
+  private async installSurfaceActivity(): Promise<
+    Pick<UpdateState, 'activeWorkSummary' | 'impact'>
+  > {
+    const active = await this.readActivity();
+    return { activeWorkSummary: installSurfaceSummary(active), impact: impactOf(active) };
   }
 
   private async performScheduledInstallReconciliation(): Promise<UpdateState> {
-    let active: UpdateActiveWork;
-    try {
-      active = await this.options.detectActiveWork();
-    } catch {
-      active = UNVERIFIED_ACTIVE_WORK;
+    const consent = this.consentGeneration;
+    const active = await this.readActivity();
+    // Cancelled, replaced or already decided while the read was out.
+    if (consent !== this.consentGeneration || this.state.status !== 'scheduled') {
+      return this.state;
+    }
+    if (runtimeOf(active) === 'background-bundled') {
+      return this.holdReady(active, BACKGROUND_BUNDLED_MESSAGE);
     }
     if (!blocksIdleInstall(active)) {
+      const held = await this.holdForDrafts();
+      if (consent !== this.consentGeneration && held === null) return this.state;
+      if (held !== null) return held;
+      if (consent !== this.consentGeneration || this.state.status !== 'scheduled') {
+        return this.state;
+      }
       this.options.diagnostics?.record(
         'update',
         'info',
@@ -870,6 +1084,7 @@ export class UpdateCoordinator {
       ...this.state,
       status: 'scheduled',
       activeWorkSummary: activeSummary(active),
+      impact: impactOf(active),
       message: 'Update installation is scheduled for the next idle window.',
     };
     this.notify();
@@ -1075,6 +1290,14 @@ function isInstallable(state: UpdateState): boolean {
   );
 }
 
+/** The idle shape a desktop-side reading starts from before ownership fills it in. */
+export const UNREAD_DESKTOP_ACTIVITY: UpdateActiveWork = {
+  featureCount: 0,
+  supervisorActive: false,
+  supervisorWaiting: false,
+  detectionFailed: true,
+};
+
 const UNVERIFIED_ACTIVE_WORK: UpdateActiveWork = {
   featureCount: 0,
   supervisorActive: false,
@@ -1082,9 +1305,44 @@ const UNVERIFIED_ACTIVE_WORK: UpdateActiveWork = {
   detectionFailed: true,
 };
 
-/** Install now and restart-to-update on demand: any of the four busy lifecycles refuses. */
+const BACKGROUND_BUNDLED_MESSAGE =
+  'The bundled runtime is still running behind the external connection. Switch back to it before installing; the update stays ready.';
+
+function runtimeOf(active: UpdateActiveWork): UpdateRuntime {
+  return active.runtime ?? 'app-owned';
+}
+
+/** Ownership or activity that could not be read; never taken as idle. */
+function unverified(active: UpdateActiveWork): boolean {
+  return active.detectionFailed || runtimeOf(active) === 'unknown';
+}
+
+export function impactOf(active: UpdateActiveWork): UpdateImpact {
+  const external = runtimeOf(active) === 'external';
+  return {
+    runtime: runtimeOf(active),
+    workflows: external ? 0 : active.featureCount,
+    supervisor:
+      external || !active.supervisorActive ? 'none' : active.supervisorWaiting ? 'waiting' : 'busy',
+    protectedOperations: external ? 0 : (active.protectedOperations ?? 0),
+    verified: !unverified(active),
+  };
+}
+
+/**
+ * Install now and restart-to-update on demand: any busy lifecycle, protected
+ * operation or unread activity refuses. Only external work never does.
+ */
 function blocksImmediateInstall(active: UpdateActiveWork): boolean {
-  return active.detectionFailed || active.featureCount > 0 || active.supervisorActive;
+  const runtime = runtimeOf(active);
+  if (runtime === 'external') return false;
+  return (
+    unverified(active) ||
+    runtime === 'background-bundled' ||
+    active.featureCount > 0 ||
+    active.supervisorActive ||
+    (active.protectedOperations ?? 0) > 0
+  );
 }
 
 /**
@@ -1092,18 +1350,39 @@ function blocksImmediateInstall(active: UpdateActiveWork): boolean {
  * the user does not hold the install up — only `starting | running` does.
  */
 function blocksIdleInstall(active: UpdateActiveWork): boolean {
+  const runtime = runtimeOf(active);
+  if (runtime === 'external') return false;
   return (
-    active.detectionFailed ||
+    unverified(active) ||
+    runtime === 'background-bundled' ||
     active.featureCount > 0 ||
-    (active.supervisorActive && !active.supervisorWaiting)
+    (active.supervisorActive && !active.supervisorWaiting) ||
+    (active.protectedOperations ?? 0) > 0
   );
 }
 
+/** The install surfaces' summary: present only when something would hold an install now. */
+function installSurfaceSummary(active: UpdateActiveWork): string | undefined {
+  if (runtimeOf(active) === 'external') return undefined;
+  return blocksImmediateInstall(active) ? activeSummary(active) : undefined;
+}
+
 function activeSummary(active: UpdateActiveWork): string {
-  if (active.detectionFailed) return 'Active work status could not be verified.';
+  const runtime = runtimeOf(active);
+  if (runtime === 'external') {
+    return 'Only an external server is connected; its work and any accepted server update continue.';
+  }
+  if (runtime === 'background-bundled') return BACKGROUND_BUNDLED_MESSAGE;
+  if (unverified(active)) return 'Active work status could not be verified.';
   const parts: string[] = [];
   if (active.featureCount > 0) {
     parts.push(`${active.featureCount} workflow${active.featureCount === 1 ? '' : 's'}`);
+  }
+  const protectedOperations = active.protectedOperations ?? 0;
+  if (protectedOperations > 0) {
+    parts.push(
+      `${protectedOperations} repository operation${protectedOperations === 1 ? '' : 's'} must finish`,
+    );
   }
   const supervisor = supervisorActivitySentence(active);
   if (supervisor !== null) parts.push(supervisor);

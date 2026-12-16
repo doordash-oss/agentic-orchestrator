@@ -161,7 +161,18 @@ export const WireSnapshotSchema = z
     stop_active_work: z.boolean().optional(),
     scheduled_for: z.string().nullable(),
     last_check_at: z.string().optional(),
+    last_success_at: z.string().optional(),
     next_check_at: z.string().optional(),
+    retry_not_before: z.string().optional(),
+    receipt: z
+      .object({
+        outcome: z.string(),
+        from_version: z.string(),
+        to_version: z.string(),
+        completed_at: z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
     error: z.unknown().optional(),
     active_work_summary: z
       .object({

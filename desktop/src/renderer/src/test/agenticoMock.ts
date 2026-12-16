@@ -568,6 +568,8 @@ export interface AgenticoMock {
     installUpdateWhenIdle: ReturnType<typeof vi.fn>;
     installUpdateNow: ReturnType<typeof vi.fn>;
     restartToUpdate: ReturnType<typeof vi.fn>;
+    cancelScheduledUpdate: ReturnType<typeof vi.fn>;
+    reportDraftHolds: ReturnType<typeof vi.fn>;
     getServerUpdate: ReturnType<typeof vi.fn>;
     checkServerUpdate: ReturnType<typeof vi.fn>;
     installServerUpdate: ReturnType<typeof vi.fn>;
@@ -1303,6 +1305,14 @@ export function installAgenticoMock(
       }),
     ),
     cancelServerUpdate: vi.fn(() => Promise.resolve({ ...serverUpdate, status: 'available' })),
+    cancelScheduledUpdate: vi.fn(() =>
+      Promise.resolve({
+        ...updates,
+        status: 'ready',
+        message: 'Install when idle was cancelled. The verified update stays ready.',
+      }),
+    ),
+    reportDraftHolds: vi.fn(() => Promise.resolve({ accepted: true })),
     restartToUpdate: vi.fn(() =>
       Promise.resolve({
         ...updates,
@@ -1377,6 +1387,15 @@ export function defaultServerUpdateState(
     latestVersion: '0.1.0',
     installation: 'tarball',
     signature: 'unverified',
+    binding: { serverKey: 'default-runtime', generation: 0 },
+    activity: {
+      features: 0,
+      supervisorActive: false,
+      supervisorWaiting: false,
+      repository: 0,
+      pendingAdmissions: 0,
+      detectionFailed: false,
+    },
     ...overrides,
   };
 }

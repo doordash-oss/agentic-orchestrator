@@ -2320,6 +2320,8 @@ function makeMockApi(
         status: 'installing' as const,
         message: 'Restarting to apply the verified update.',
       }),
+    cancelScheduledUpdate: () => Promise.resolve(readyUpdateState()),
+    reportDraftHolds: () => Promise.resolve({ accepted: true }),
     getServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
     checkServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
     installServerUpdate: () => Promise.resolve(disabledServerUpdateState()),

@@ -85,10 +85,12 @@ import { SessionService } from './serverClient';
 import { SupervisorService } from './supervisor';
 import { SupervisorStreamRunner } from './supervisorStream';
 import { ServerUpdateService } from './serverUpdates';
+import { withServerUpdateFixture } from './serverUpdateFixture';
 import { UploadService } from './uploads';
 import { randomUUID } from 'node:crypto';
 import { registerIpcHandlers, type IpcServices } from './ipcHandlers';
 import { SessionHandoffStore } from './sessionHandoff';
+import { SettingsDraftHolds, draftHoldsFromHandoff } from './updateDraftHolds';
 import {
   installSecurityPolicies,
   mainWindowWebPreferences,
@@ -153,6 +155,7 @@ import { installMainProcessFaultHandlers } from './faults';
 import { applyLoginShellPath } from './shellEnv';
 import {
   FIXTURE_RELEASE_PUBLIC_KEY,
+  UNREAD_DESKTOP_ACTIVITY,
   UpdateCoordinator,
   UpdateRestartPostponedError,
   createUpdateFixtureFetch,
@@ -806,7 +809,13 @@ if (!hasSingleInstanceLock) {
     // The switcher popover's server list: union of registry scan and
     // persisted known-servers, health probed only while the popover signals
     // open. Rows are renderer-safe — no token or base URL crosses.
-    const serverUpdates = new ServerUpdateService(gateway);
+    // Hermetic packaged journeys may answer update endpoints from a fixture.
+    const serverUpdateTransport =
+      testUserData === null ? gateway : withServerUpdateFixture(gateway);
+    const serverUpdates = new ServerUpdateService(serverUpdateTransport, {
+      serverKey: () => gateway.connectedServerKey,
+      generation: () => gateway.connectionGeneration,
+    });
     const serverList = new ServerListService({
       scanRegistry,
       knownServers: () => settings.get().servers,
@@ -1276,6 +1285,13 @@ if (!hasSingleInstanceLock) {
     });
     const updateFixturePath =
       testPackagedResources === null ? undefined : process.env.AGENTICO_UPDATE_FIXTURE;
+    const settingsDraftHolds = new SettingsDraftHolds();
+    // Holds name the workspace the person knows, never a key or address.
+    const workspaceLabel = (serverKey: string): string => {
+      const known = settings.get().servers.known.find((item) => item.serverKey === serverKey);
+      if (known?.name !== undefined && known.name !== null && known.name !== '') return known.name;
+      return serverKey === DEFAULT_RUNTIME_ID ? 'Local runtime' : 'Another server';
+    };
     const updates = new UpdateCoordinator({
       currentVersion: app.getVersion(),
       isPackaged: isPackagedRuntime,
@@ -1290,14 +1306,51 @@ if (!hasSingleInstanceLock) {
             releasePublicKey: FIXTURE_RELEASE_PUBLIC_KEY,
           }),
       onStateChanged: () => broadcastAppEvent({ type: 'invalidated', kind: 'updates.changed' }),
+      // A desktop restart only touches the app-owned runtime: an external
+      // server's work is never read, waited for or stopped from here.
       detectActiveWork: async () => {
+        const connection = gateway.getState();
+        if (connection.status !== 'ready') {
+          return { ...UNREAD_DESKTOP_ACTIVITY, runtime: 'unknown' as const };
+        }
+        if (connection.ownership === 'external') {
+          return gateway.hasOwnedChild()
+            ? {
+                ...UNREAD_DESKTOP_ACTIVITY,
+                detectionFailed: false,
+                runtime: 'background-bundled' as const,
+              }
+            : { ...UNREAD_DESKTOP_ACTIVITY, detectionFailed: false, runtime: 'external' as const };
+        }
         const active = await detectActiveWork();
+        const protectedOperations = await serverUpdates.get().then(
+          (state) =>
+            state.activity === undefined || state.activity.detectionFailed
+              ? null
+              : // Held admissions include stoppable feature work; the server
+                // itself refuses those in protected categories.
+                state.activity.repository,
+          () => null,
+        );
         return {
           featureCount: active.featureIds.length,
           supervisorActive: active.supervisorActive,
           supervisorWaiting: active.supervisorWaiting,
-          detectionFailed: active.detectionFailed,
+          detectionFailed: active.detectionFailed || protectedOperations === null,
+          runtime: 'app-owned' as const,
+          protectedOperations: protectedOperations ?? 0,
         };
+      },
+      detectDraftHolds: () => {
+        const settingsWindow = windows.peek('settings');
+        const settingsSender =
+          settingsWindow === null || settingsWindow.isDestroyed()
+            ? null
+            : settingsWindow.webContents.id;
+        return Promise.resolve([
+          ...draftHoldsFromHandoff(sessionHandoff.peek(), workspaceLabel),
+          ...settingsDraftHolds.read(settingsSender),
+        ]);
       },
       stopActiveWork: async () => {
         const result = await stopActiveWork(await detectActiveWork());
@@ -1824,15 +1877,18 @@ if (!hasSingleInstanceLock) {
       executeRecovery: (request) => recovery.execute(request),
       readRecoveryLog: (request) => recovery.readLog(request),
       bulkPreview: () => bulk.preview(),
-      getUpdates: () => updates.getState(),
+      getUpdates: () => updates.refreshActiveWorkSummary(),
       checkForUpdates: () => updates.checkNow(),
       installUpdateWhenIdle: () => updates.installWhenIdle(),
       installUpdateNow: (request) => updates.installNow(request),
       restartToUpdate: () => updates.restartToUpdate(),
+      cancelScheduledUpdate: () => updates.cancelScheduledInstall(),
       getServerUpdate: () => serverUpdates.get(),
       checkServerUpdate: () => serverUpdates.check(),
-      installServerUpdate: (request) => serverUpdates.install(request),
-      cancelServerUpdate: () => serverUpdates.cancel(),
+      installServerUpdate: (request) =>
+        serverUpdates.install(request).finally(() => serverList.notifyConnectionChanged()),
+      cancelServerUpdate: (request) =>
+        serverUpdates.cancel(request).finally(() => serverList.notifyConnectionChanged()),
       getDiagnostics: () => diagnostics.snapshot(),
       revealDiagnostics: () =>
         revealDiagnosticsFolder(diagnostics, (folder) => shell.openPath(folder)),
@@ -1868,6 +1924,12 @@ if (!hasSingleInstanceLock) {
         isMainWindowSender(senderId)
           ? attentionClicks.check(senderId, request.clickId)
           : { status: 'expired' as const },
+      reportDraftHolds: (senderId, report) => {
+        if (!isSettingsWindowSender(senderId)) return { accepted: false };
+        settingsDraftHolds.replace(senderId, report);
+        void updates.reconcileScheduledInstall();
+        return { accepted: true };
+      },
       publishSettingsBlocking: (senderId, request) => {
         if (!isSettingsWindowSender(senderId)) return { accepted: false };
         settingsBlocking = request.blocking;

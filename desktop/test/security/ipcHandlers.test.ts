@@ -413,6 +413,8 @@ function makeServices(): IpcServices {
       Promise.resolve({ ...updateState(), status: 'installing' as const }),
     ),
     restartToUpdate: vi.fn(() => ({ ...updateState(), status: 'installing' as const })),
+    cancelScheduledUpdate: vi.fn(() => updateState()),
+    reportDraftHolds: vi.fn(() => ({ accepted: true })),
     getServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),
     checkServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),
     installServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),

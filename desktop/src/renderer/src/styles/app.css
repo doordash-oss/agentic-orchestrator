@@ -439,10 +439,45 @@ body {
 }
 
 .update-popover__message,
-.update-popover__active-work {
+.update-popover__active-work,
+.update-popover__impact {
   margin: 0;
   color: var(--muted);
   font: var(--type-meta);
+}
+
+.update-popover__impact {
+  padding-left: var(--space-4);
+}
+
+.update-popover__versions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+}
+
+.update-popover__status {
+  color: var(--text);
+  font: 600 var(--type-meta-size) / var(--type-meta-line) var(--bench-font-text);
+}
+
+.update-popover__figures {
+  color: var(--muted);
+  font: 500 var(--type-meta-size) / var(--type-meta-line) var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-popover__feedback {
+  margin: 0;
+  color: var(--text);
+  font: var(--type-meta);
+}
+
+.update-popover__feedback:empty {
+  /* Kept in the tree so the live region stays registered; takes no space. */
+  margin-top: calc(-1 * var(--space-2));
 }
 
 .update-popover__actions {

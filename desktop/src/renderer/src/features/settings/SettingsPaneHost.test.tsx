@@ -436,10 +436,11 @@ describe('Settings server update card', () => {
     ).toBeVisible();
     expect(
       await within(card).findByText(
-        'Version 0.2.0 will install automatically when the server is idle.',
+        'Version 0.2.0 is available. Automatic policy installs it once the server is idle; nothing is scheduled yet.',
       ),
     ).toBeVisible();
     expect(within(card).getByText('Installs automatically when idle')).toBeVisible();
+    expect(within(card).getByText(/Install now is the only manual choice/)).toBeVisible();
     expect(within(card).getByRole('button', { name: 'Check now' })).toBeVisible();
     expect(within(card).getByRole('button', { name: 'Install now' })).toBeVisible();
     expect(within(card).queryByRole('button', { name: 'Install when idle' })).toBeNull();
@@ -453,6 +454,14 @@ describe('Settings server update card', () => {
         status: 'available',
         latestVersion: '0.2.0',
         activeWorkSummary: '1 feature and the supervisor active on the server.',
+        activity: {
+          features: 1,
+          supervisorActive: true,
+          supervisorWaiting: false,
+          repository: 0,
+          pendingAdmissions: 0,
+          detectionFailed: false,
+        },
       }),
     });
     render(<SettingsPaneHost pane="updates" />);
@@ -472,6 +481,7 @@ describe('Settings server update card', () => {
       expect(mock.api.installServerUpdate).toHaveBeenCalledWith({
         when: 'now',
         stopActiveWork: true,
+        expected: { serverKey: 'default-runtime', generation: 0, version: '0.2.0' },
       }),
     );
     expect(await within(card).findByRole('button', { name: 'Cancel install' })).toBeVisible();

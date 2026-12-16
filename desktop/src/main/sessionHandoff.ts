@@ -43,6 +43,11 @@ export class SessionHandoffStore {
     return { handoff: this.handoff };
   }
 
+  /** Main-process read for update draft holds; never crosses IPC. */
+  peek(): SessionHandoff | null {
+    return this.handoff;
+  }
+
   replace(senderId: number, next: SessionHandoff): { accepted: boolean } {
     this.authorize(senderId);
     if (this.handoff !== null && next.generation < this.handoff.generation) {

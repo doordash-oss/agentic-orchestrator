@@ -783,6 +783,36 @@ export const ERROR_CATALOG = {
     title: 'Update install failed',
     summary: () => 'Agentico could not install the verified update.',
   }),
+  /**
+   * A server update choice was made from a reading that no longer matches:
+   * another server, a reconnect, a different release or changed activity.
+   * Nothing was requested.
+   */
+  E_UPDATE_CHOICE_STALE: entry({
+    class: 'warning',
+    title: 'Update choice is out of date',
+    summary: () =>
+      'The server, its connection or its release changed after this choice was shown. Nothing was requested.',
+    remediationHint: () => 'Review the refreshed update state and choose again.',
+  }),
+  /** Another update action for the same server is still running. */
+  E_UPDATE_ACTION_IN_FLIGHT: entry({
+    class: 'warning',
+    title: 'An update action is already running',
+    summary: () => 'Another update action for this server is still running.',
+    remediationHint: () => 'Wait for it to finish, then review the result.',
+  }),
+  /**
+   * Cancelling an operation produced no clear result: the request failed,
+   * timed out or the follow-up reading still shows it active.
+   */
+  E_UPDATE_CANCEL_UNCERTAIN: entry({
+    class: 'warning',
+    title: 'Cancellation is not confirmed',
+    summary: () =>
+      'The server did not confirm that the installation was cancelled. Nothing else was requested.',
+    remediationHint: () => 'Refresh to see what is still scheduled before choosing again.',
+  }),
 } as const;
 
 export type CatalogCode = keyof typeof ERROR_CATALOG;

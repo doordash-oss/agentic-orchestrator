@@ -336,8 +336,16 @@ limitations under the License.
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .settings-panel__update-grid {
-    grid-template-columns: max-content minmax(0, 1fr);
+  .update-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .update-ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .update-ledger__arrow {
+    display: none;
   }
 
   .runtime-folder {
@@ -463,26 +471,9 @@ limitations under the License.
   color: var(--bad);
 }
 
-.settings-panel__update-grid {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--content);
-}
-
-.settings-panel__update-grid span,
 .settings-panel__diagnostic-summary span {
   color: var(--muted);
   font: 500 0.6875rem/1.3 var(--bench-font-mono);
-}
-
-.settings-panel__update-grid strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font: 700 0.8125rem/1.3 var(--bench-font-text);
 }
 
 .settings-panel__update-work {
@@ -1828,4 +1819,268 @@ limitations under the License.
 .settings-panel__root-btn[aria-disabled='true'] {
   opacity: 0.55;
   cursor: default;
+}
+
+/* --- Settings › Updates ----------------------------------------------------
+ * Two independent targets on the shared paper. Each head stays pinned while
+ * its own target scrolls past, so the status word and name are never out of
+ * view beside the actions they govern. The version ledger is the one
+ * emphasized figure: installed and target versions in aligned tabular mono.
+ */
+.settings-pane__body:has(.update-targets) {
+  scroll-padding-top: calc(var(--space-7) + var(--space-4));
+}
+
+.update-targets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.update-target {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-4) var(--space-4);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+}
+
+.update-target__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 calc(-1 * var(--space-4));
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card) var(--bench-radius-card) 0 0;
+  background: var(--raised);
+}
+
+.update-target__identity {
+  min-width: 0;
+}
+
+.update-target__name {
+  overflow-wrap: anywhere;
+}
+
+.update-target__kind {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.update-target__status {
+  white-space: nowrap;
+}
+
+.update-target[data-stale='true'] .update-target__status {
+  border-style: dashed;
+}
+
+.update-target__effect,
+.update-target__message {
+  margin: 0;
+  color: var(--text);
+  font: 400 0.8125rem/1.45 var(--bench-font-text);
+}
+
+.update-target__effect {
+  color: var(--muted);
+}
+
+.update-target__note {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--hairline);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.update-target__notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--bench-hairline-width) solid
+    color-mix(in srgb, var(--attention) 44%, var(--hairline));
+  border-radius: var(--bench-radius-control);
+  color: var(--attention);
+  font: 600 0.8125rem/1.4 var(--bench-font-text);
+}
+
+.update-target__actions {
+  padding-top: var(--space-1);
+}
+
+/* The ledger: Installed → target, labels in small mono, figures tabular. */
+.update-ledger {
+  display: grid;
+  grid-template-columns: max-content max-content max-content;
+  align-items: end;
+  justify-content: start;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.update-ledger__cell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.update-ledger dt {
+  color: var(--muted);
+  font: 600 0.6875rem/1.2 var(--bench-font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.update-ledger dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font: 600 1.25rem/1.2 var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-ledger[data-has-target='false'] .update-ledger__cell:last-child dd {
+  color: var(--faint);
+  font-weight: 500;
+}
+
+.update-ledger__arrow {
+  padding-bottom: 2px;
+  color: var(--boundary);
+  font: 500 1.25rem/1.2 var(--bench-font-mono);
+}
+
+.update-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-control);
+  background: var(--content);
+}
+
+.update-facts__row {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.update-facts dt {
+  color: var(--muted);
+  font: 500 0.6875rem/1.3 var(--bench-font-mono);
+}
+
+.update-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 600 0.8125rem/1.3 var(--bench-font-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-progress {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.update-progress__track {
+  height: 6px;
+  overflow: hidden;
+  border: var(--bench-hairline-width) solid var(--boundary);
+  border-radius: 999px;
+  background: var(--content);
+}
+
+.update-progress__fill {
+  display: block;
+  block-size: 100%;
+  background: var(--accent);
+  transition: inline-size 240ms ease-out;
+}
+
+.update-progress__fill[data-indeterminate='true'] {
+  inline-size: 30%;
+}
+
+.update-progress__detail {
+  color: var(--muted);
+  font: 500 0.75rem/1.3 var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-holds {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--bench-hairline-width) solid
+    color-mix(in srgb, var(--attention) 44%, var(--hairline));
+  border-radius: var(--bench-radius-control);
+}
+
+.update-holds__title {
+  margin: 0;
+  color: var(--attention);
+  font: 700 0.8125rem/1.3 var(--bench-font-text);
+}
+
+.update-holds__list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.update-holds__item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  font: 600 0.8125rem/1.35 var(--bench-font-text);
+}
+
+.update-holds__where,
+.update-holds__hint {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.restart-prompt__impact {
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--text);
+  font: 400 0.8125rem/1.45 var(--bench-font-text);
+}
+
+.restart-prompt__changed {
+  margin: 0;
+  color: var(--attention);
+  font: 600 0.8125rem/1.4 var(--bench-font-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-progress__fill {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .update-progress__fill {
+    background: Highlight;
+  }
+
+  .update-target__head {
+    border-bottom-color: CanvasText;
+  }
 }

@@ -87,6 +87,14 @@ function installMock() {
       status: 'available',
       latestVersion: '0.2.0',
       activeWorkSummary: '1 feature active on the server. The supervisor is working.',
+      activity: {
+        features: 1,
+        supervisorActive: true,
+        supervisorWaiting: false,
+        repository: 0,
+        pendingAdmissions: 0,
+        detectionFailed: false,
+      },
     }),
   });
 }

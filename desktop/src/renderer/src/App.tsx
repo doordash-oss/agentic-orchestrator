@@ -14,6 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import {
+  backgroundRecoveryScan,
+  invalidateRecoveryScan,
+  setRecoveryServer,
+} from './features/recovery/recoveryScans';
 import { DEFAULT_RUNTIME_ID, disabledMainWindowUiState } from '../../shared/ipc';
 import type { AppRouteEvent, AttentionItem, RoutedRequest, UpdateState } from '../../shared/ipc';
 import { ConnectionShell } from './components/ConnectionShell';
@@ -91,6 +96,8 @@ export default function App() {
   // refresh can read under the previous server.
   useLayoutEffect(() => {
     attentionRead.current!.setServer(attentionServerKey);
+    // Scans and late replies are scoped to the ready server alone.
+    setRecoveryServer(attentionServerKey);
     // Answer holds follow the server; a reconnect blip keeps them.
     if (attentionServerKey !== null) attentionSubmissionGate.setServer(attentionServerKey);
   }, [attentionServerKey]);
@@ -391,21 +398,20 @@ export default function App() {
     [],
   );
 
-  const refreshRecovery = useCallback(async () => {
-    if (!runtimeReady) return;
-    try {
-      // The watchdog owns routine recovery. Its scan stays deliberately quiet;
-      // only an exhausted lifecycle failure is promoted by the server.
-      await window.agentico.scanRecovery();
-    } catch {
-      // A best-effort watchdog scan must not become user-visible attention.
-    }
-  }, [runtimeReady]);
+  const refreshRecovery = useCallback(() => {
+    if (attentionServerKey === null) return;
+    // The watchdog owns routine recovery. Its scan stays deliberately quiet —
+    // failures included — and goes through the scan coordinator, so an open
+    // Recovery sheet learns its own snapshot was superseded instead of acting
+    // on one the server has already forgotten. Only an exhausted lifecycle
+    // failure is promoted by the server.
+    backgroundRecoveryScan(attentionServerKey);
+  }, [attentionServerKey]);
 
   useEffect(() => {
     if (!runtimeReady) return;
     void refreshAttention();
-    void refreshRecovery();
+    refreshRecovery();
     return window.agentico.onAppEvent((event) => {
       if (event.type === 'status') {
         void refreshAttention();
@@ -414,7 +420,10 @@ export default function App() {
       if (event.type !== 'invalidated') return;
       if (event.kind === 'resync') {
         void refreshAttention();
-        void refreshRecovery();
+        // A reconnect may have missed anything: the held scan is untrusted
+        // and a new connection generation begins before the quiet rescan.
+        if (attentionServerKey !== null) invalidateRecoveryScan(attentionServerKey, 'resync');
+        refreshRecovery();
         return;
       }
       if (

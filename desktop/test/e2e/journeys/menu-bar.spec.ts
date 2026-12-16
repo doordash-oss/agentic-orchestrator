@@ -254,9 +254,11 @@ test(
       await clickMenuItem(handle, 'global.recovery');
       const recoverySheet = handle.page.getByRole('dialog', { name: 'Recovery', exact: true });
       await expect(recoverySheet).toBeVisible({ timeout: 15_000 });
-      await expect(recoverySheet.getByRole('region', { name: 'Recovery workspace' })).toBeVisible();
+      await expect(recoverySheet.getByRole('region', { name: 'Orphan sessions' })).toBeVisible();
+      // Navigate ▸ Recovery starts on the orphan section, with no preview.
+      await expect(recoverySheet.getByRole('heading', { name: 'Orphan sessions' })).toBeFocused();
       await expect(
-        recoverySheet.getByRole('region', { name: 'Bulk resume and retry' }),
+        recoverySheet.getByRole('region', { name: 'Bulk resume / retry' }),
       ).toBeVisible();
       await handle.page.keyboard.press('Escape');
       await expect(recoverySheet).toHaveCount(0);
@@ -322,24 +324,37 @@ test(
       // A pre-start feature has nothing to stop or merge — dimmed, still listed.
       expect(enabledById.get('feature.pause-stop')).toBe(false);
       expect(enabledById.get('feature.merge')).toBe(false);
-      // Enablement matches the authoritative catalogue verb for verb.
-      const catalogue = await probe('the authoritative action catalogue', () =>
-        handle!.page.evaluate(async () => {
-          const settings = await window.agentico.getSettings();
-          const state = await window.agentico.getConnectionStatus();
-          const id =
-            state.serverKey == null
-              ? null
-              : (settings.shell.featureByServer[state.serverKey] ?? null);
-          if (id === null) throw new Error('no feature is selected');
-          return (await window.agentico.getFeature(id)).actions;
-        }),
-      );
-      for (const action of catalogue) {
-        const id = `feature.${action.id}`;
-        if (!enabledById.has(id)) continue;
-        expect(enabledById.get(id), `${id} drifted from the action catalogue`).toBe(action.enabled);
-      }
+      // Enablement matches the authoritative catalogue verb for verb. A fresh
+      // feature's catalogue can still settle (workspace readiness, cleanup)
+      // after the menu was read, so compare the menu and catalogue read
+      // together until they agree rather than two reads from different moments.
+      const readCatalogue = () =>
+        probe('the authoritative action catalogue', () =>
+          handle!.page.evaluate(async () => {
+            const settings = await window.agentico.getSettings();
+            const state = await window.agentico.getConnectionStatus();
+            const id =
+              state.serverKey == null
+                ? null
+                : (settings.shell.featureByServer[state.serverKey] ?? null);
+            if (id === null) throw new Error('no feature is selected');
+            return (await window.agentico.getFeature(id)).actions;
+          }),
+        );
+      const drift = async (): Promise<string[]> => {
+        const catalogue = await readCatalogue();
+        const menu = new Map((await menuState(handle!)).feature.map((i) => [i.id, i.enabled]));
+        return catalogue
+          .filter((action) => menu.has(`feature.${action.id}`))
+          .filter((action) => menu.get(`feature.${action.id}`) !== action.enabled)
+          .map((action) => `feature.${action.id} (catalogue ${String(action.enabled)})`);
+      };
+      await expect
+        .poll(drift, {
+          message: 'the Feature menu drifted from the action catalogue',
+          timeout: 20_000,
+        })
+        .toEqual([]);
       await evidenceShot(handle, 'menu-bar-feature-selected');
       transcript.step(
         'the Feature menu mirrored the selected feature’s action catalogue verb by verb',

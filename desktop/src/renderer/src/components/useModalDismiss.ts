@@ -102,7 +102,7 @@ export function useModalDismiss(
         const focused = document.activeElement;
         const abandoned =
           focused === null || focused === document.body || node?.contains(focused) === true;
-        if (abandoned) previouslyFocused?.focus();
+        if (abandoned) previouslyFocused?.focus({ preventScroll: true });
       });
     };
   }, [active, ref]);

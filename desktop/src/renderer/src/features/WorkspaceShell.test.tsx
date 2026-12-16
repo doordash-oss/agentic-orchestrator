@@ -16,7 +16,7 @@ limitations under the License.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   actionableAttentionCount,
   defaultSettings,
@@ -37,6 +37,8 @@ import {
 } from '../test/agenticoMock';
 import { dispatchMediaChange, matchMediaState } from '../test/setup';
 import { WorkspaceShell } from './WorkspaceShell';
+import { resetRecoveryScansForTests, setRecoveryServer } from './recovery/recoveryScans';
+import { DEFAULT_RUNTIME_ID } from '../../../shared/ipc';
 import { SupervisorDraftsContext, SupervisorDraftsStore } from './supervisor/supervisorDrafts';
 import { SessionNavigation, SessionNavigationContext } from '../navigation/sessionNavigation';
 
@@ -756,8 +758,8 @@ describe('WorkspaceShell sidebar', () => {
     render(<WorkspaceShell />);
 
     expect(await screen.findByRole('region', { name: 'Supervisor' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Recovery workspace' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Bulk resume and retry' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Orphan sessions' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Bulk resume / retry' })).toBeNull();
     expect(mock.api.scanRecovery).not.toHaveBeenCalled();
   });
 
@@ -902,6 +904,10 @@ describe('WorkspaceShell sidebar', () => {
 });
 
 describe('WorkspaceShell Recovery sheet', () => {
+  // The app root scopes scans to the ready server; the shell renders alone here.
+  beforeEach(() => setRecoveryServer(DEFAULT_RUNTIME_ID));
+  afterEach(() => resetRecoveryScansForTests());
+
   function emptyRecovery(mock: ReturnType<typeof installAgenticoMock>) {
     mock.api.scanRecovery.mockResolvedValue({ snapshotId: 'recovery-1', items: [] });
     mock.api.bulkPreview.mockResolvedValue({ previewId: 'p-1', eligible: [], excluded: [] });
@@ -939,8 +945,10 @@ describe('WorkspaceShell Recovery sheet', () => {
     const button = recoveryButton();
     await user.click(button);
     const sheet = screen.getByRole('dialog', { name: 'Recovery' });
-    expect(within(sheet).getByRole('region', { name: 'Recovery workspace' })).toBeVisible();
-    expect(within(sheet).getByRole('region', { name: 'Bulk resume and retry' })).toBeVisible();
+    expect(within(sheet).getByRole('region', { name: 'Orphan sessions' })).toBeVisible();
+    expect(within(sheet).getByRole('region', { name: 'Bulk resume / retry' })).toBeVisible();
+    // The ordinary route starts on the orphan section.
+    expect(within(sheet).getByRole('heading', { name: 'Orphan sessions' })).toHaveFocus();
     await waitFor(() => expect(mock.api.scanRecovery).toHaveBeenCalledTimes(1));
     expect(mock.api.bulkPreview).not.toHaveBeenCalled();
 
@@ -963,8 +971,9 @@ describe('WorkspaceShell Recovery sheet', () => {
     rerender(<WorkspaceShell routeRequest={{ id: 42, event: { target: 'bulk' } }} />);
     const sheet = await screen.findByRole('dialog', { name: 'Recovery' });
     expect(
-      await within(sheet).findByText('No features are eligible for resume or retry.'),
+      await within(sheet).findByText(/No features to resume or retry\. Nothing is stalled/),
     ).toBeVisible();
+    expect(within(sheet).getByRole('heading', { name: 'Bulk resume / retry' })).toHaveFocus();
     expect(mock.api.bulkPreview).toHaveBeenCalledTimes(1);
 
     await user.click(within(sheet).getByRole('button', { name: 'Close' }));
@@ -1032,10 +1041,62 @@ describe('WorkspaceShell Recovery sheet', () => {
     await screen.findByRole('region', { name: 'Supervisor' });
 
     await user.click(recoveryButton());
-    const queue = await screen.findByRole('list', { name: 'Recovery items' });
+    const queue = await screen.findByRole('list', { name: 'Orphan session rows' });
     await user.click(within(queue).getByRole('button', { name: 'Search revamp' }));
     expect(screen.queryByRole('dialog', { name: 'Recovery' })).toBeNull();
     expect(await screen.findByLabelText('Feature Search revamp')).toBeVisible();
+  });
+
+  it('closes the sheet when Explain in chat carries a recovery reference to Supervisor', async () => {
+    const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
+    emptyRecovery(mock);
+    const { rerender } = render(<WorkspaceShell />);
+    const user = userEvent.setup();
+    await screen.findByRole('option', { name: 'Supervisor' });
+    await user.click(recoveryButton());
+    expect(await screen.findByRole('dialog', { name: 'Recovery' })).toBeVisible();
+    rerender(
+      <WorkspaceShell
+        routeRequest={{
+          id: 51,
+          event: {
+            target: 'supervisor',
+            draft: 'Explain the orphan session.',
+            errorReference: {
+              scope: 'recovery',
+              code: 'orphan_session_live',
+              snapshotId: 'recovery-1',
+              key: `${FEATURE_ID}:repo-a`,
+            },
+          },
+        }}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Recovery' })).toBeNull());
+    expect(screen.getByRole('option', { name: 'Supervisor' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('keeps one modal boundary: a recovery or bulk route under another open form is dropped', async () => {
+    const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
+    emptyRecovery(mock);
+    const { rerender } = render(<WorkspaceShell />);
+    await screen.findByRole('option', { name: 'Supervisor' });
+    const blocker = document.createElement('div');
+    blocker.setAttribute('role', 'dialog');
+    blocker.setAttribute('aria-modal', 'true');
+    document.body.append(blocker);
+    try {
+      rerender(<WorkspaceShell routeRequest={{ id: 61, event: { target: 'recovery' } }} />);
+      rerender(<WorkspaceShell routeRequest={{ id: 62, event: { target: 'bulk' } }} />);
+      await act(async () => {});
+      expect(screen.queryByRole('dialog', { name: 'Recovery' })).toBeNull();
+      expect(mock.api.scanRecovery).not.toHaveBeenCalled();
+    } finally {
+      blocker.remove();
+    }
   });
 });
 

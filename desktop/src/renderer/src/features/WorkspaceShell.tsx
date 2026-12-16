@@ -270,6 +270,13 @@ function detailFetchIds(
   return ids;
 }
 
+/** True while a modal other than the Recovery sheet (or its own nested dialogs) owns the window. */
+function blockingModalOutsideRecovery(): boolean {
+  return [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].some(
+    (dialog) => dialog.closest('.recovery-sheet') === null,
+  );
+}
+
 export function WorkspaceShell({
   attentionItems = [],
   refreshAttention = EMPTY_REFRESH,
@@ -1401,6 +1408,9 @@ export function WorkspaceShell({
       // Explain in chat and compose carry their own content and may come from
       // inside a dialog; a bare Message Supervisor is chrome navigation.
       if (routedDraft === undefined && routedReference === undefined && blockingModalOpen()) return;
+      // Explain in chat from Recovery lands on an editable draft, never under
+      // the sheet it came from.
+      setRecoverySheet(null);
       selectSupervisor();
       const { draft, errorReference } = routeRequest.event;
       setSupervisorCompose({
@@ -1413,8 +1423,11 @@ export function WorkspaceShell({
       if (blockingModalOpen()) return;
       requestNewConversation();
     } else if (routeRequest.event.target === 'recovery') {
+      // An open form or confirmation keeps the one modal focus boundary.
+      if (blockingModalOutsideRecovery()) return;
       openRecoverySheet(null);
     } else if (routeRequest.event.target === 'bulk') {
+      if (blockingModalOutsideRecovery()) return;
       openRecoverySheet(routeRequest.id);
     } else if (routeRequest.event.target === 'setup') {
       // A complete runtime has nothing to set up: the route is a no-op.
@@ -2058,6 +2071,7 @@ export function WorkspaceShell({
 
       {recoverySheet !== null ? (
         <RecoverySheet
+          serverKey={scopeKey}
           bulkPreviewKey={recoverySheet.bulkPreviewKey}
           onClose={closeRecoverySheet}
           onNavigateToFeature={(featureId) => {

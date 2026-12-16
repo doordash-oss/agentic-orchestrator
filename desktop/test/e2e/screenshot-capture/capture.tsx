@@ -39,6 +39,7 @@ import '../../../src/renderer/src/styles/delivery-summary.css';
 import '../../../src/renderer/src/styles/delivery-publish.css';
 import '../../../src/renderer/src/styles/delivery-sheets.css';
 import '../../../src/renderer/src/styles/passes.css';
+import '../../../src/renderer/src/styles/recovery.css';
 
 import {
   installMockApi,
@@ -68,6 +69,7 @@ import { ChangesScene, FeedbackScene, installFeedbackFixture } from './changes-f
 import { installOperationsFixture, OperationsScene } from './operations-scenes';
 import { DeliveryScene, installDeliveryFixture } from './delivery-scenes';
 import { installPassesFixture, PassesScene } from './passes-scenes';
+import { installRecoveryFixture, RecoveryScene } from './recovery-scenes';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -756,6 +758,9 @@ function CaptureApp() {
   if (scene === 'delivery') {
     return <DeliveryScene />;
   }
+  if (scene === 'recovery') {
+    return <RecoveryScene />;
+  }
   if (scene === 'passes') {
     return <PassesScene />;
   }
@@ -776,6 +781,7 @@ if (getScene() === 'review-feedback') installFeedbackFixture();
 if (getScene() === 'operations') installOperationsFixture();
 if (getScene() === 'delivery') installDeliveryFixture();
 if (getScene() === 'passes') installPassesFixture();
+if (getScene() === 'recovery') installRecoveryFixture();
 
 createRoot(container).render(
   <React.StrictMode>

@@ -71,7 +71,8 @@ limitations under the License.
   .changes__action,
   .changes__step,
   .changes__toggle,
-  .operation-sheet__button
+  .operation-sheet__button,
+  .recovery-section__button
 ) {
   display: inline-flex;
   align-items: center;
@@ -168,7 +169,8 @@ limitations under the License.
   .history-notice__route,
   .toolbar__new-feature,
   .review-doc__primary,
-  .operation-sheet__button--primary
+  .operation-sheet__button--primary,
+  .recovery-section__button--primary
 ) {
   --control-fill: var(--control-primary-fill);
   --control-ink: var(--control-primary-ink);
@@ -189,7 +191,8 @@ limitations under the License.
   .toolbar__inspector-toggle,
   .toolbar__recovery,
   .update-trigger,
-  .live-preview__icon-button
+  .live-preview__icon-button,
+  .recovery-section__button--quiet
 ) {
   --control-edge: transparent;
   --control-ink: var(--muted);

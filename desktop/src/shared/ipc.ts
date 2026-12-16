@@ -2041,6 +2041,8 @@ const BulkPreviewRowSchema = z.strictObject({
   enabled: z.boolean(),
   disabledReason: z.string().optional(),
   repos: z.array(z.string()).optional(),
+  /** The feature's active run when previewed; the queue skips a row whose run moved on. */
+  run: z.number().int().nonnegative().optional(),
 });
 export type BulkPreviewRow = z.output<typeof BulkPreviewRowSchema>;
 

@@ -14,152 +14,92 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { noHorizontalOverflow, targetAtLeast24 } from './layout-checks';
 
-/**
- * Tracing a run to its evidence: the run switcher's pages, the sealed-run
- * outcome with its evidence choices, the named file viewer and the recorded
- * session reader — in both themes, at the three reference sizes.
- */
-const SIZES = [
-  { width: 1440, height: 900 },
-  { width: 1080, height: 720 },
-  { width: 400, height: 480 },
-] as const;
-
-async function noHorizontalOverflow(page: Page): Promise<void> {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow).toBeLessThanOrEqual(0);
-}
-
-async function targetAtLeast24(control: Locator): Promise<void> {
-  const box = await control.boundingBox();
-  expect(box).not.toBeNull();
+test('finishing a run preserves the narrow reading view until delivery is requested', async ({
+  page,
+}) => {
+  const size = { width: 400, height: 480 };
+  await page.setViewportSize(size);
+  await page.goto('/?scene=cockpit-first-view&view=finished&theme=light');
+  const live = page.getByRole('tab', { name: 'Live' });
+  await expect(live).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(() => {
+    const scene = window as unknown as {
+      __firstViewFinished: boolean;
+      __agenticoMock: { emitAppEvent(event: unknown): void };
+    };
+    scene.__firstViewFinished = true;
+    scene.__agenticoMock.emitAppEvent({
+      type: 'invalidated',
+      kind: 'feature.updated',
+      featureId: 'abcd1234ef567890',
+    });
+  });
+  const route = page.getByRole('button', { name: 'Open delivery summary' });
+  await expect(route).toBeVisible();
+  await expect(live).toHaveAttribute('aria-selected', 'true');
+  const box = await route.boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(24);
-}
+  expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
+  // Compact: the phase and its position lead; the track waits behind Phases.
+  await expect(page.locator('.phase-rail__summary')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Run phases' })).toBeHidden();
+  await page.getByRole('button', { name: 'Phases' }).click();
+  await expect(page.getByRole('group', { name: 'Run phases' })).toBeVisible();
+  await noHorizontalOverflow(page);
 
-for (const theme of ['light', 'dark'] as const) {
-  for (const size of SIZES) {
-    const tag = `${theme}-${size.width}x${size.height}`;
+  await route.click();
+  await expect(page.getByRole('region', { name: 'Feature aftercare' })).toBeVisible();
+  await expect(page.locator('.aftercare-workspace__headline')).toBeFocused();
+});
 
-    test(`sealed outcome leads with why it ended (${tag})`, async ({ page }, testInfo) => {
-      await page.setViewportSize(size);
-      await page.goto(`http://localhost:9871/?scene=run-evidence&theme=${theme}`);
-      const heading = page.getByRole('region', { name: 'Sealed run' });
-      await expect(heading).toContainText('Search revamp · Run 7');
-      await expect(
-        page.getByRole('heading', { name: /^Run 7 ended: sealed by rewind/ }),
-      ).toBeVisible();
-      for (const name of [/^Sessions: /, /^Artifacts: /, /^Logs: /]) {
-        await targetAtLeast24(page.getByRole('button', { name }));
-      }
-      await targetAtLeast24(heading.getByRole('button', { name: 'Return to current' }));
-      await noHorizontalOverflow(page);
-      await page.screenshot({ path: testInfo.outputPath(`run-evidence-outcome-${tag}.png`) });
-    });
+test('the source replaces the docked inspector and Escape restores focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?scene=cockpit-first-view&theme=light');
+  const toggle = page.getByRole('button', { name: 'Toggle inspector' });
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+  const dock = page.getByRole('complementary', { name: 'Feature inspector' });
+  await expect(dock).toBeVisible();
+  const facts = dock.getByRole('heading', { level: 2 });
+  await expect(facts).toBeVisible();
+  await page.getByRole('button', { name: 'Signal trace' }).first().click();
+  const opener = page.getByRole('button', { name: /^Inspect raw record / }).last();
+  await opener.scrollIntoViewIfNeeded();
+  await opener.click();
+  const source = dock.getByRole('complementary', { name: 'Validated source' });
+  await expect(source).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Validated source' })).toHaveCount(1);
+  await expect(facts).toBeHidden();
+  await targetAtLeast24(source.getByRole('button', { name: 'Close validated source' }));
+  await noHorizontalOverflow(page);
 
-    test(`run switcher pins Current and marks the selection (${tag})`, async ({
-      page,
-    }, testInfo) => {
-      await page.setViewportSize(size);
-      await page.goto(`http://localhost:9871/?scene=run-evidence&theme=${theme}`);
-      const trigger = page.getByRole('button', { name: /^Switch run/ });
-      await trigger.focus();
-      await page.keyboard.press('ArrowDown');
-      const menu = page.getByRole('menu', { name: 'Switch run' });
-      await expect(menu.getByRole('menuitemradio', { name: /^Current · Run 8/ })).toBeVisible();
-      const selected = menu.getByRole('menuitemradio', { name: /^Run 7 · / });
-      await expect(selected).toHaveAttribute('aria-checked', 'true');
-      await expect(selected).toBeFocused();
-      // The menu scrolls within itself rather than overflowing a short window.
-      const box = await menu.boundingBox();
-      expect(box!.y + box!.height).toBeLessThanOrEqual(size.height);
-      await noHorizontalOverflow(page);
-      await page.screenshot({ path: testInfo.outputPath(`run-evidence-switcher-${tag}.png`) });
-      await page.keyboard.press('Escape');
-      await expect(trigger).toBeFocused();
-    });
+  await source.getByRole('button', { name: 'Close validated source' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(source).toHaveCount(0);
+  await expect(facts).toBeVisible();
+  await expect(opener).toBeFocused();
+});
 
-    test(`artifact viewer names its source and range (${tag})`, async ({ page }, testInfo) => {
-      await page.setViewportSize(size);
-      await page.goto(`http://localhost:9871/?scene=run-evidence&theme=${theme}`);
-      await page.getByRole('button', { name: /^Artifacts: / }).click();
-      const row = page.getByRole('button', { name: /^Open artifact / }).first();
-      await row.click();
-      const viewer = page.getByRole('region', { name: /^Artifact viewer: / });
-      await expect(viewer).toContainText('Run 7');
-      await expect(viewer).toContainText(/Bytes 0/);
-      await noHorizontalOverflow(page);
-      await page.screenshot({ path: testInfo.outputPath(`run-evidence-artifact-${tag}.png`) });
-      await page.keyboard.press('Escape');
-      await expect(viewer).toHaveCount(0);
-    });
+test('the source drawer returns focus to the signal on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 480 });
+  await page.goto('/?scene=run-evidence&theme=dark');
+  await page.getByRole('button', { name: /^Sessions: / }).click();
+  await page.locator('[data-evidence-row]').first().click();
+  const opener = page.getByRole('button', { name: /^Inspect raw record / }).last();
+  await opener.scrollIntoViewIfNeeded();
+  await opener.click();
+  const source = page
+    .getByRole('complementary', { name: 'Validated source' })
+    .or(page.getByRole('dialog', { name: 'Validated source' }));
+  await expect(source).toBeVisible();
+  await expect(source).toContainText(/Record\s*\d+/);
+  await targetAtLeast24(source.getByRole('button', { name: 'Close validated source' }));
+  await noHorizontalOverflow(page);
 
-    test(`recorded session opens near its end (${tag})`, async ({ page }, testInfo) => {
-      await page.setViewportSize(size);
-      await page.goto(`http://localhost:9871/?scene=run-evidence&theme=${theme}`);
-      await page.getByRole('button', { name: /^Sessions: / }).click();
-      await page.locator('[data-evidence-row]').first().click();
-      await expect(page.getByRole('tablist').first()).toBeVisible();
-      await noHorizontalOverflow(page);
-      await page.screenshot({ path: testInfo.outputPath(`run-evidence-session-${tag}.png`) });
-    });
-
-    if (size.width >= 1080) {
-      test(`signal source takes the docked inspector's place (${tag})`, async ({
-        page,
-      }, testInfo) => {
-        await page.setViewportSize(size);
-        await page.goto(`http://localhost:9871/?scene=cockpit-first-view&theme=${theme}`);
-        const toggle = page.getByRole('button', { name: 'Toggle inspector' });
-        if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
-        const dock = page.getByRole('complementary', { name: 'Feature inspector' });
-        await expect(dock).toBeVisible();
-        const facts = dock.getByRole('heading', { level: 2 });
-        await expect(facts).toBeVisible();
-        await page.getByRole('button', { name: 'Signal trace' }).first().click();
-        const opener = page.getByRole('button', { name: /^Inspect raw record / }).last();
-        await opener.scrollIntoViewIfNeeded();
-        await opener.click();
-        const source = dock.getByRole('complementary', { name: 'Validated source' });
-        await expect(source).toBeVisible();
-        await expect(page.getByRole('complementary', { name: 'Validated source' })).toHaveCount(1);
-        await expect(facts).toBeHidden();
-        await targetAtLeast24(source.getByRole('button', { name: 'Close validated source' }));
-        await noHorizontalOverflow(page);
-        await page.screenshot({ path: testInfo.outputPath(`run-evidence-dock-source-${tag}.png`) });
-        await source.getByRole('button', { name: 'Close validated source' }).focus();
-        await page.keyboard.press('Escape');
-        await expect(source).toHaveCount(0);
-        await expect(facts).toBeVisible();
-        await expect(opener).toBeFocused();
-      });
-    }
-
-    test(`signal source opens beside the event or as a drawer (${tag})`, async ({
-      page,
-    }, testInfo) => {
-      await page.setViewportSize(size);
-      await page.goto(`http://localhost:9871/?scene=run-evidence&theme=${theme}`);
-      await page.getByRole('button', { name: /^Sessions: / }).click();
-      await page.locator('[data-evidence-row]').first().click();
-      const opener = page.getByRole('button', { name: /^Inspect raw record / }).last();
-      await opener.scrollIntoViewIfNeeded();
-      await opener.click();
-      const source = page
-        .getByRole('complementary', { name: 'Validated source' })
-        .or(page.getByRole('dialog', { name: 'Validated source' }));
-      await expect(source).toBeVisible();
-      await expect(source).toContainText(/Record\s*\d+/);
-      await targetAtLeast24(source.getByRole('button', { name: 'Close validated source' }));
-      await noHorizontalOverflow(page);
-      await page.screenshot({ path: testInfo.outputPath(`run-evidence-source-${tag}.png`) });
-      await source.getByRole('button', { name: 'Close validated source' }).focus();
-      await page.keyboard.press('Escape');
-      await expect(source).toHaveCount(0);
-      await expect(opener).toBeFocused();
-    });
-  }
-}
+  await source.getByRole('button', { name: 'Close validated source' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(source).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});

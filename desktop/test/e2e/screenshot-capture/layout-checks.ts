@@ -14,24 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/**
- * Rendered-layout checks shared by the Phase 18 connection and setup scene
- * specs: ledger capture, overflow, target size, focus ring and contrast.
- */
-import { copyFileSync, mkdirSync } from 'node:fs';
-import path from 'node:path';
-import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
-
-const LEDGER_DIR = process.env['PHASE_SCREENSHOT_DIR'];
-
-export async function shot(page: Page, testInfo: TestInfo, name: string): Promise<void> {
-  const file = testInfo.outputPath(`${name}.png`);
-  await page.screenshot({ path: file, fullPage: true });
-  if (LEDGER_DIR !== undefined) {
-    mkdirSync(LEDGER_DIR, { recursive: true });
-    copyFileSync(file, path.join(LEDGER_DIR, `${name}.png`));
-  }
-}
+import { expect, type Locator, type Page } from '@playwright/test';
 
 export async function noHorizontalOverflow(page: Page): Promise<void> {
   const overflow = await page.evaluate(
@@ -53,10 +36,15 @@ export async function visibleFocusRing(page: Page, control: Locator): Promise<vo
   await control.focus();
   const ring = await control.evaluate((element) => {
     const style = getComputedStyle(element);
-    return { width: parseFloat(style.outlineWidth), style: style.outlineStyle };
+    return {
+      width: parseFloat(style.outlineWidth),
+      offset: parseFloat(style.outlineOffset),
+      style: style.outlineStyle,
+    };
   });
   expect(ring.style).not.toBe('none');
   expect(ring.width).toBeGreaterThanOrEqual(2);
+  expect(ring.offset).toBeGreaterThanOrEqual(2);
 }
 
 /**

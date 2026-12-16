@@ -36,8 +36,9 @@ export default defineConfig({
   webServer: {
     command: `node ${path.join(repoRoot, 'node_modules/vite/bin/vite.js')} --port 9871 --strictPort`,
     cwd: __dirname,
-    port: 9871,
-    reuseExistingServer: true,
+    // A closed loopback port can stall Playwright's preflight on WSL.
+    // Wait for this checkout's Vite process to announce its listener.
+    wait: { stdout: /Local:.*:9871\// },
     timeout: 30_000,
   },
 });

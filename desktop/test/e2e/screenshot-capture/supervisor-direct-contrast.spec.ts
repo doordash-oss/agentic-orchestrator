@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { writeFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 /*
  * Rendered contrast of what directing a turn adds, measured from computed
@@ -186,23 +186,27 @@ async function measure(page: Page, probes: Probe[]): Promise<Measured[]> {
   }, probes);
 }
 
-async function openScene(page: Page, supervisor: string, theme: string, extra = '') {
+// Keep the Vite module requests from successive scenes out of the same
+// renderer. A long sequence of navigations can exhaust Chromium's resources.
+async function openScene(context: BrowserContext, supervisor: string, theme: string, extra = '') {
+  const page = await context.newPage();
   await page.clock.setFixedTime(new Date('2026-10-08T14:00:00'));
   await page.setViewportSize({ width: 1080, height: 720 });
   await page.goto(`/?scene=overview-lanes&theme=${theme}&supervisor=${supervisor}${extra}`);
   await expect(page.getByRole('textbox', { name: 'Message the supervisor' })).toBeVisible();
+  return page;
 }
 
 const HELD = '.supervisor-queue__item[data-held="true"]';
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`contrast of the directing-a-turn elements (${theme})`, async ({ page }, testInfo) => {
+  test(`contrast of the directing-a-turn elements (${theme})`, async ({ context }, testInfo) => {
     const rows: Measured[] = [];
 
-    await openScene(page, 'holds', theme);
-    await page.getByRole('button', { name: 'Show all 4' }).click();
+    const holds = await openScene(context, 'holds', theme);
+    await holds.getByRole('button', { name: 'Show all 4' }).click();
     rows.push(
-      ...(await measure(page, [
+      ...(await measure(holds, [
         { name: 'Queue row text', selector: '.supervisor-queue__text', kind: 'text' },
         { name: 'Queue row order (meta)', selector: '.supervisor-queue__order', kind: 'text' },
         { name: 'Queue total', selector: '.supervisor-queue__total', kind: 'text' },
@@ -218,11 +222,11 @@ for (const theme of ['light', 'dark'] as const) {
         { name: 'Show all / Show less', selector: '.supervisor-queue__toggle', kind: 'text' },
       ])),
     );
-    await page.getByRole('button', { name: 'Resume queue with Demo' }).focus();
-    await page.keyboard.press('Shift+Tab');
-    await page.keyboard.press('Tab');
+    await holds.getByRole('button', { name: 'Resume queue with Demo' }).focus();
+    await holds.keyboard.press('Shift+Tab');
+    await holds.keyboard.press('Tab');
     rows.push(
-      ...(await measure(page, [
+      ...(await measure(holds, [
         {
           name: 'Focus ring (Resume queue)',
           selector: '.supervisor-queue__resume:focus-visible',
@@ -231,17 +235,19 @@ for (const theme of ['light', 'dark'] as const) {
         },
       ])),
     );
+    await holds.close();
 
-    await openScene(page, 'held-stopped', theme);
+    const stopped = await openScene(context, 'held-stopped', theme);
     rows.push(
-      ...(await measure(page, [
+      ...(await measure(stopped, [
         { name: 'Queue status line', selector: '.supervisor-queue__note', kind: 'text' },
       ])),
     );
+    await stopped.close();
 
-    await openScene(page, 'pending-harness', theme, '&catalogue=multi');
+    const pending = await openScene(context, 'pending-harness', theme, '&catalogue=multi');
     rows.push(
-      ...(await measure(page, [
+      ...(await measure(pending, [
         { name: 'Pending tray text', selector: '.supervisor-pending-tray > span', kind: 'text' },
         { name: 'Pending tray target', selector: '.supervisor-pending-tray strong', kind: 'text' },
         { name: 'Pending tray buttons', selector: '.supervisor-pending-tray button', kind: 'text' },
@@ -253,11 +259,11 @@ for (const theme of ['light', 'dark'] as const) {
         },
       ])),
     );
-    await page.getByRole('button', { name: 'Stop turn & apply' }).focus();
-    await page.keyboard.press('Shift+Tab');
-    await page.keyboard.press('Tab');
+    await pending.getByRole('button', { name: 'Stop turn & apply' }).focus();
+    await pending.keyboard.press('Shift+Tab');
+    await pending.keyboard.press('Tab');
     rows.push(
-      ...(await measure(page, [
+      ...(await measure(pending, [
         {
           name: 'Focus ring (Stop turn & apply)',
           selector: '.supervisor-pending-tray button:focus-visible',
@@ -266,11 +272,12 @@ for (const theme of ['light', 'dark'] as const) {
         },
       ])),
     );
+    await pending.close();
 
-    await openScene(page, 'waiting', theme);
-    await page.getByRole('textbox', { name: 'Message the supervisor' }).fill('Draft');
+    const waiting = await openScene(context, 'waiting', theme);
+    await waiting.getByRole('textbox', { name: 'Message the supervisor' }).fill('Draft');
     rows.push(
-      ...(await measure(page, [
+      ...(await measure(waiting, [
         {
           name: 'Blocked reason line',
           selector: '.supervisor-composer__blocked',
@@ -285,12 +292,13 @@ for (const theme of ['light', 'dark'] as const) {
         },
       ])),
     );
+    await waiting.close();
 
-    await openScene(page, 'context-high', theme);
-    await page.getByTestId('supervisor-model-chip').focus();
-    await page.keyboard.press('Tab');
+    const high = await openScene(context, 'context-high', theme);
+    await high.getByTestId('supervisor-model-chip').focus();
+    await high.keyboard.press('Tab');
     rows.push(
-      ...(await measure(page, [
+      ...(await measure(high, [
         {
           name: 'Context ring stroke (82 %, warning)',
           selector: '.supervisor-context-ring',
@@ -312,10 +320,11 @@ for (const theme of ['light', 'dark'] as const) {
         { name: 'Status line text', selector: '.supervisor-status__text', kind: 'text' },
       ])),
     );
+    await high.close();
 
-    await openScene(page, 'running', theme);
+    const running = await openScene(context, 'running', theme);
     rows.push(
-      ...(await measure(page, [
+      ...(await measure(running, [
         {
           name: 'Context ring stroke (unknown)',
           selector: '.supervisor-context-ring',
@@ -325,6 +334,7 @@ for (const theme of ['light', 'dark'] as const) {
         },
       ])),
     );
+    await running.close();
 
     writeFileSync(testInfo.outputPath(`contrast-${theme}.json`), JSON.stringify(rows, null, 2));
     const failures = rows.filter((row) => !row.pass && row.required > 1);

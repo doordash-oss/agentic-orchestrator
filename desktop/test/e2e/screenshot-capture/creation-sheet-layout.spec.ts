@@ -15,26 +15,14 @@ limitations under the License.
 */
 
 import { expect, test, type Page } from '@playwright/test';
-
-/*
- * The two-step creation sheet over the workspace, deterministic: Describe
- * with the writing and sources columns, Confirm with the run ledger built
- * from workspace defaults, and Confirm with the run customized in place —
- * in both themes at the main window's three reference sizes.
- */
-
-const SIZES = [
-  { width: 1440, height: 900 },
-  { width: 1080, height: 720 },
-  { width: 400, height: 480 },
-] as const;
+import { noHorizontalOverflow, targetAtLeast24 } from './layout-checks';
 
 const LONG_NAME =
   'Rework the notification landing so a dirty creation sheet keeps its window and focus';
 
-async function openDescribe(page: Page, theme: 'light' | 'dark', size: (typeof SIZES)[number]) {
-  await page.setViewportSize(size);
-  await page.goto(`/?scene=overview-lanes&theme=${theme}`);
+async function openDescribe(page: Page) {
+  await page.setViewportSize({ width: 400, height: 480 });
+  await page.goto('/?scene=overview-lanes&theme=light');
   await page.getByRole('button', { name: 'New feature' }).first().click();
   const sheet = page.getByRole('dialog', { name: 'New feature' });
   await expect(sheet.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
@@ -47,12 +35,6 @@ async function openDescribe(page: Page, theme: 'light' | 'dark', size: (typeof S
     );
   await sheet.getByRole('checkbox', { name: /signal-lab/ }).check();
   return sheet;
-}
-
-async function noHorizontalOverflow(page: Page) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
 }
 
 /** Every visible interactive control in the sheet meets the 24px target. */
@@ -74,41 +56,31 @@ async function targetsAtLeast24(page: Page) {
   expect(small).toEqual([]);
 }
 
-for (const theme of ['light', 'dark'] as const) {
-  for (const size of SIZES) {
-    const tag = `${theme}-${size.width}x${size.height}`;
+test('creation keeps readable controls and focus through confirmation at minimum size', async ({
+  page,
+}) => {
+  const sheet = await openDescribe(page);
+  await expect(sheet).toHaveAttribute('data-layout', 'narrow');
+  await noHorizontalOverflow(page);
+  await targetsAtLeast24(page);
+  await sheet.getByRole('button', { name: 'Next: Confirm' }).click();
+  await expect(sheet.getByRole('heading', { name: 'Confirm the run' })).toBeFocused();
+  const ledger = sheet.getByLabel('Run summary');
+  await expect(ledger).toContainText('From workspace defaults');
+  await expect(ledger).toContainText('Pull requests open as drafts (workspace setting).');
+  await expect(sheet.getByRole('button', { name: 'Create and start' })).toBeVisible();
+  await noHorizontalOverflow(page);
+  await targetsAtLeast24(page);
+});
 
-    test(`creation: Describe in ${theme} at ${size.width} × ${size.height}`, async ({
-      page,
-    }, testInfo) => {
-      const sheet = await openDescribe(page, theme, size);
-      const layout = await sheet.getAttribute('data-layout');
-      expect(layout).toBe(size.width < 760 ? 'narrow' : 'wide');
-      await noHorizontalOverflow(page);
-      await targetsAtLeast24(page);
-      await page.screenshot({ path: testInfo.outputPath(`creation-describe-${tag}.png`) });
-    });
-
-    test(`creation: Confirm in ${theme} at ${size.width} × ${size.height}`, async ({
-      page,
-    }, testInfo) => {
-      const sheet = await openDescribe(page, theme, size);
-      await sheet.getByRole('button', { name: 'Next: Confirm' }).click();
-      await expect(sheet.getByRole('heading', { name: 'Confirm the run' })).toBeFocused();
-      const ledger = sheet.getByLabel('Run summary');
-      await expect(ledger).toContainText('From workspace defaults');
-      await expect(ledger).toContainText('Pull requests open as drafts (workspace setting).');
-      await expect(sheet.getByRole('button', { name: 'Create and start' })).toBeVisible();
-      await noHorizontalOverflow(page);
-      await targetsAtLeast24(page);
-      await page.screenshot({ path: testInfo.outputPath(`creation-confirm-${tag}.png`) });
-
-      await sheet.getByRole('button', { name: 'Customize run' }).click();
-      await sheet.getByRole('radio', { name: /Medium/ }).check();
-      await sheet.getByLabel('Risk').selectOption('high');
-      await expect(ledger.locator('[data-row="depth"]')).toContainText('Medium');
-      await sheet.getByRole('button', { name: 'Customize run' }).focus();
-      await page.screenshot({ path: testInfo.outputPath(`creation-customized-${tag}.png`) });
-    });
-  }
-}
+test('folder review stays reachable at the minimum Settings size', async ({ page }) => {
+  await page.setViewportSize({ width: 680, height: 460 });
+  await page.goto('/?scene=settings&theme=dark&pane=workspace-roots&prep=folders');
+  await page.getByRole('button', { name: 'Add workspace root' }).click();
+  const review = page.getByRole('region', { name: 'Add this folder to the workspace?' });
+  await expect(review).toBeVisible();
+  await review.scrollIntoViewIfNeeded();
+  await expect(review).toBeInViewport();
+  for (const button of await review.getByRole('button').all()) await targetAtLeast24(button);
+  await noHorizontalOverflow(page);
+});

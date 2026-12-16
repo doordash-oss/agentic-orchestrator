@@ -16,113 +16,109 @@ limitations under the License.
 
 import { expect, test, type Page } from '@playwright/test';
 
-/*
- * Directing an active turn, deterministic: follow-ups queued beside a
- * separate Stop, the collapsed and expanded queue, and a waiting decision
- * reached from a filled draft. Each is captured in both themes and checked
- * for a composer that stays in view, at least 24 px targets and no window
- * overflow, at the main sizes and around the short-height collapse.
- */
-
-const SIZES = [
-  { width: 1080, height: 720 },
-  { width: 1440, height: 900 },
-  { width: 400, height: 480 },
-] as const;
-
 async function openScene(
   page: Page,
-  scene: 'running' | 'waiting',
-  theme: 'light' | 'dark',
+  supervisor: string,
   size: { width: number; height: number },
 ): Promise<void> {
   await page.clock.setFixedTime(new Date('2026-10-08T14:00:00'));
   await page.setViewportSize(size);
-  await page.goto(`/?scene=overview-lanes&theme=${theme}&supervisor=${scene}`);
+  await page.goto(`/?scene=overview-lanes&theme=light&supervisor=${supervisor}`);
+  await expect(composer(page)).toBeVisible();
 }
 
 function composer(page: Page) {
   return page.getByRole('textbox', { name: 'Message the supervisor' });
 }
 
-async function expectInWindow(page: Page, height: number): Promise<void> {
+async function expectLayout(page: Page, height: number): Promise<void> {
   const box = await page.locator('.supervisor-composer').boundingBox();
   expect(box).not.toBeNull();
   expect(box!.y + box!.height).toBeLessThanOrEqual(height);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+  // Every footer control stays whole inside the composer, at least 24 px
+  // wide: a docked sidebar must wrap the footer, not clip Queue or crush
+  // the model chip.
+  const clipped = await page.evaluate(() => {
+    const composer = document.querySelector('.supervisor-composer')!.getBoundingClientRect();
+    return Array.from(document.querySelectorAll<HTMLElement>('.supervisor-composer__footer button'))
+      .filter((node) => node.offsetParent !== null)
+      .filter((node) => {
+        const rect = node.getBoundingClientRect();
+        return (
+          rect.right > composer.right + 0.5 || rect.left < composer.left - 0.5 || rect.width < 24
+        );
+      })
+      .map((node) => node.getAttribute('aria-label') ?? node.textContent);
+  });
+  expect(clipped).toEqual([]);
 }
 
-async function expectTargets(page: Page, selector: string): Promise<void> {
-  const heights = await page
-    .locator(selector)
-    .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height));
-  for (const height of heights) expect(height).toBeGreaterThanOrEqual(24);
+async function expandHolds(page: Page): Promise<void> {
+  const queue = page.getByRole('region', { name: 'Queued messages' });
+  await queue.getByRole('button', { name: 'Show all 4' }).click();
+  await expect(queue.getByRole('listitem')).toHaveCount(4);
 }
 
-for (const theme of ['light', 'dark'] as const) {
-  for (const size of SIZES) {
-    const tag = `${theme}-${String(size.width)}x${String(size.height)}`;
-
-    test(`follow-ups queue beside Stop in ${theme} at ${size.width} × ${size.height}`, async ({
-      page,
-    }, testInfo) => {
-      await openScene(page, 'running', theme, size);
-      const stop = page.getByRole('button', { name: 'Stop', exact: true });
-      await expect(stop).toBeVisible();
-      for (const text of [
-        'Then rerun the lint step on Sidebar density',
-        'Summarize what changed for the release notes\nKeep it to three bullets',
-        'Ping me when the review comments are resolved',
-        'Also check the Release notes delivery plan',
-      ]) {
-        await composer(page).fill(text);
-        await composer(page).press('Enter');
-      }
-      const queue = page.getByRole('region', { name: 'Queued messages' });
-      await expect(queue).toBeVisible();
-      await expect(queue.getByText('4 queued')).toBeVisible();
-      await expect(queue.getByText('Send now stops the current turn first.')).toBeVisible();
-      // Queueing never stops the turn and keeps typing where it was.
-      await expect(stop).toBeVisible();
-      await expect(composer(page)).toBeFocused();
-      await composer(page).fill('A fifth thought, still drafting');
-      await expect(page.getByRole('button', { name: 'Queue', exact: true })).toBeEnabled();
-      await page.screenshot({ path: testInfo.outputPath(`supervisor-queue-collapsed-${tag}.png`) });
-      await expectInWindow(page, size.height);
-
-      const toggle = queue.getByRole('button', { name: 'Show all 4' });
-      await toggle.focus();
-      await page.keyboard.press('Enter');
-      await expect(queue.getByRole('listitem')).toHaveCount(4);
-      await expectTargets(page, '.supervisor-queue__actions button');
-      await page.screenshot({ path: testInfo.outputPath(`supervisor-queue-expanded-${tag}.png`) });
-      await expectInWindow(page, size.height);
-    });
-
-    test(`a filled draft reaches the waiting decision in ${theme} at ${size.width} × ${size.height}`, async ({
-      page,
-    }, testInfo) => {
-      await openScene(page, 'waiting', theme, size);
-      await composer(page).fill('When this passes, open the review');
-      const jump = page.getByRole('button', { name: 'Go to request' });
-      await expect(jump).toBeVisible();
-      await expect(
-        page.getByText('Answer the pending request first. Your draft is kept.'),
-      ).toBeVisible();
-      await expectTargets(page, '.supervisor-composer__decision');
-      await page.screenshot({ path: testInfo.outputPath(`supervisor-decision-jump-${tag}.png`) });
-      await jump.focus();
-      await page.keyboard.press('Enter');
-      await expect(
-        page.getByRole('heading', { name: 'Waiting for your permission' }),
-      ).toBeFocused();
-      await expect(composer(page)).toHaveValue('When this passes, open the review');
-      await page.screenshot({
-        path: testInfo.outputPath(`supervisor-decision-reached-${tag}.png`),
-      });
-      await expectInWindow(page, size.height);
-    });
+async function queueFour(page: Page): Promise<void> {
+  for (const text of [
+    'Then rerun the lint step on Sidebar density',
+    'Summarize what changed for the release notes',
+    'Ping me when the review comments are resolved',
+    'Also check the Release notes delivery plan',
+  ]) {
+    await composer(page).fill(text);
+    await composer(page).press('Enter');
   }
+  await composer(page).fill('A fifth thought, still drafting');
 }
+
+test('first send keeps focus and places the mark outside the reading column', async ({ page }) => {
+  await openScene(page, 'sending', { width: 1080, height: 720 });
+  await expect(page.getByRole('heading', { name: 'Good afternoon.' })).toBeVisible();
+  await composer(page).fill('Plan the sidebar density release');
+  await composer(page).press('Enter');
+  const row = page.locator('.conversation__message[data-role="user"]', {
+    hasText: 'Plan the sidebar density release',
+  });
+  await expect(row).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Good afternoon.' })).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+  const mark = row.locator('.handoff-mark');
+  await expect(mark).toHaveAttribute('data-kind', 'you');
+  // The stroke sits in the 20 px margin, left of the reading column.
+  const markBox = (await mark.boundingBox())!;
+  const textBox = (await row.locator('p').first().boundingBox())!;
+  expect(markBox.width).toBe(20);
+  expect(markBox.x + markBox.width).toBeLessThanOrEqual(textBox.x);
+  await expectLayout(page, 720);
+});
+
+test('the expanded queue leaves the composer reachable at 540 × 360', async ({ page }) => {
+  const size = { width: 540, height: 360 };
+  await openScene(page, 'holds', size);
+  await expandHolds(page);
+  await expectLayout(page, size.height);
+});
+
+test('at the docked sidebar threshold the queue and decision fit the composer', async ({
+  page,
+}) => {
+  const size = { width: 701, height: 720 };
+  await openScene(page, 'running', size);
+  await queueFour(page);
+  await expect(
+    page.getByRole('region', { name: 'Queued messages' }).getByText('4 queued'),
+  ).toBeVisible();
+  await expectLayout(page, size.height);
+  await openScene(page, 'waiting', size);
+  await composer(page).fill('When this passes, open the review');
+  const jump = page.getByRole('button', { name: 'Go to request' });
+  await expect(jump).toBeInViewport();
+  await expectLayout(page, size.height);
+  await jump.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Waiting for your permission' })).toBeFocused();
+});

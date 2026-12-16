@@ -138,10 +138,7 @@ test('at 1080 × 720 the review keeps the full feature context', async ({ page }
 /** Two boxes share no area. */
 function apart(a: Box, b: Box): boolean {
   return (
-    a.x + a.width <= b.x ||
-    b.x + b.width <= a.x ||
-    a.y + a.height <= b.y ||
-    b.y + b.height <= a.y
+    a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
   );
 }
 

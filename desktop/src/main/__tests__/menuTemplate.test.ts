@@ -210,13 +210,18 @@ describe('application menu structure', () => {
     expect(forceReload?.accelerator).toBe('CommandOrControl+Shift+R');
   });
 
-  it('leaves the ⌘⌃S binding displayed but unregistered, so the renderer toggles exactly once', () => {
-    const item = itemById(
-      buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
-      'global.toggle-sidebar',
-    );
-    expect(item?.accelerator).toBe(commandById('global.toggle-sidebar').accelerator);
-    expect(item?.registerAccelerator).toBe(false);
+  it('leaves the sidebar binding displayed but unregistered, so the renderer toggles exactly once', () => {
+    for (const [isMac, accelerator] of [
+      [true, 'Command+Control+S'],
+      [false, 'CommandOrControl+Shift+S'],
+    ] as const) {
+      const item = itemById(
+        buildApplicationMenuTemplate(deps(disabledMainWindowUiState(), { isMac })),
+        'global.toggle-sidebar',
+      );
+      expect(item?.accelerator).toBe(accelerator);
+      expect(item?.registerAccelerator).toBe(false);
+    }
   });
 
   it('lists Recovery in Navigate beside Bulk Resume / Retry', () => {

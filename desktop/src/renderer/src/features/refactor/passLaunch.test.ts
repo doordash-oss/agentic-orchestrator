@@ -24,6 +24,7 @@ import type {
 import { featureSnapshot, installAgenticoMock } from '../../test/agenticoMock';
 import {
   admitOperation,
+  loadOperationChecks,
   resetOperationLedgerForTests,
   unresolvedChecks,
 } from '../operations/operationLedger';
@@ -140,6 +141,7 @@ describe('runPassLaunch', () => {
 
   it('refuses while another operation on the parent or its pass is in flight', async () => {
     install({ [PARENT]: parent() });
+    await loadOperationChecks(SERVER);
     const held = admitOperation({ serverKey: SERVER, featureId: PARENT });
     const send = vi.fn();
     expect((await launch(send)).kind).toBe('refused');

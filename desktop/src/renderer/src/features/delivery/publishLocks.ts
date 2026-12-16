@@ -21,12 +21,29 @@ limitations under the License.
  *
  * Electron main holds the lock for the life of the process, so closing the
  * sheet, reloading or reopening the window cannot lift it; only a quit and
- * reopen does. This module mirrors main's list per server for rendering. The
- * local mirror is set first, so a failed read or write never unlocks.
+ * reopen does. This module mirrors main's list per server. The local mirror
+ * is set first, so a failed read or write never unlocks.
+ *
+ * The mirror starts unread for every server (a recreated window knows
+ * nothing yet). `isPublishLocked` reports only what is known; the final
+ * check before a Publish must first `ensurePublishLocks`, which refuses on a
+ * failed read rather than treating an unread lock as absent.
  */
 import { useEffect, useState } from 'react';
+import type { CanonicalError } from '../../../../shared/ipc';
+import { parseIpcError } from '../../wizard/ipcError';
+
+/** Where the mirror of one server's publish locks stands. */
+export type PublishLocksRead =
+  | { status: 'unread' }
+  | { status: 'loading' }
+  /** Read successfully at least once; later refreshes keep it ready. */
+  | { status: 'ready' }
+  | { status: 'failed'; error: CanonicalError };
 
 const locked = new Map<string, Set<string>>();
+const readStates = new Map<string, PublishLocksRead>();
+const inflightLoads = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -42,6 +59,16 @@ function setFor(serverKey: string): Set<string> {
   return set;
 }
 
+export function publishLocksRead(serverKey: string): PublishLocksRead {
+  return readStates.get(serverKey) ?? { status: 'unread' };
+}
+
+function setReadState(serverKey: string, state: PublishLocksRead): void {
+  readStates.set(serverKey, state);
+  notify();
+}
+
+/** What is known locally; see `ensurePublishLocks` before relying on a false. */
 export function isPublishLocked(serverKey: string, featureId: string): boolean {
   return locked.get(serverKey)?.has(featureId) === true;
 }
@@ -53,16 +80,48 @@ export async function lockPublish(serverKey: string, featureId: string): Promise
   await window.agentico.lockPublish({ serverKey, featureId });
 }
 
-/** Merges main's list into the mirror; a lock is never removed by a read. */
-export async function loadPublishLocks(serverKey: string): Promise<void> {
-  const features = await window.agentico.listPublishLocks(serverKey);
-  const set = setFor(serverKey);
-  const before = set.size;
-  for (const featureId of features) set.add(featureId);
-  if (set.size !== before) notify();
+/**
+ * Merges main's list into the mirror; a lock is never removed by a read, so a
+ * late response can never undo a newer lock. Rejects with the read error
+ * (recorded as `failed` unless already ready).
+ */
+export function loadPublishLocks(serverKey: string): Promise<void> {
+  if (publishLocksRead(serverKey).status !== 'ready') {
+    setReadState(serverKey, { status: 'loading' });
+  }
+  const load = (async () => {
+    let features: string[];
+    try {
+      features = await window.agentico.listPublishLocks(serverKey);
+    } catch (error) {
+      if (publishLocksRead(serverKey).status !== 'ready') {
+        setReadState(serverKey, { status: 'failed', error: parseIpcError(error) });
+      }
+      throw error;
+    }
+    const set = setFor(serverKey);
+    for (const featureId of features) set.add(featureId);
+    setReadState(serverKey, { status: 'ready' });
+  })();
+  inflightLoads.set(serverKey, load);
+  const forget = () => {
+    if (inflightLoads.get(serverKey) === load) inflightLoads.delete(serverKey);
+  };
+  load.then(forget, forget);
+  return load;
 }
 
-/** Re-renders on lock changes; loads main's list once per server. */
+/**
+ * Resolves once main's locks for the server have been read successfully,
+ * starting or joining a read when needed. Rejects with the read error.
+ */
+export async function ensurePublishLocks(serverKey: string): Promise<void> {
+  while (publishLocksRead(serverKey).status !== 'ready') {
+    await (inflightLoads.get(serverKey) ?? loadPublishLocks(serverKey));
+  }
+}
+
+/** Re-renders on lock changes; reads main's list on mount. */
 export function usePublishLocked(serverKey: string, featureId: string): boolean {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -81,5 +140,7 @@ export function usePublishLocked(serverKey: string, featureId: string): boolean 
 /** Test seam: forgets the mirror (main's lock is the process's own). */
 export function resetPublishLocksForTests(): void {
   locked.clear();
+  readStates.clear();
+  inflightLoads.clear();
   notify();
 }

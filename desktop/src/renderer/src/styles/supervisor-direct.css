@@ -216,6 +216,64 @@ limitations under the License.
   }
 }
 
+/* --- reading room in small and zoomed windows ---------------------------- */
+
+/* The model popover hangs from its chip but lives in the window, not the
+ * conversation pane: it opens upward, never runs past the window's top or
+ * right edge (sliding in from the right when the chip sits too far along),
+ * and scrolls inside whatever height is left above the chip. */
+@supports (anchor-name: --supervisor-chip) {
+  .supervisor-chip__trigger {
+    anchor-name: --supervisor-chip;
+  }
+
+  .supervisor-chip__popover {
+    position: fixed;
+    position-anchor: --supervisor-chip;
+    top: var(--space-2);
+    right: auto;
+    bottom: calc(anchor(top) + var(--space-2));
+    left: anchor(left);
+    align-self: end;
+    width: min(300px, calc(100vw - 2 * var(--space-2)));
+    height: fit-content;
+    /* No taller than the room between the window's top and the chip. */
+    max-height: stretch;
+    position-try-fallbacks: --supervisor-chip-inset;
+  }
+}
+
+@position-try --supervisor-chip-inset {
+  right: var(--space-2);
+  left: auto;
+}
+
+/* A narrow column (a 400 px window zoomed past 125 %): the gutters shrink
+ * so the reading column and the composer keep their width. */
+@container workspace-content (max-width: 360px) {
+  .supervisor-page__dock {
+    width: calc(100% - 2 * var(--space-2));
+  }
+
+  .supervisor-composer {
+    padding-inline: var(--space-2);
+  }
+
+  .supervisor-page__transcript {
+    padding-inline: var(--space-3);
+  }
+
+  /* The model's name gets the room: tighter gaps, and Send drops its
+   * decorative return glyph. */
+  .supervisor-composer__footer {
+    column-gap: var(--space-1);
+  }
+
+  .supervisor-composer__send > [aria-hidden='true'] {
+    display: none;
+  }
+}
+
 /* Short windows: the expanded list scrolls inside one slip's height so the
  * composer and its controls never leave the window. */
 @media (max-height: 560px) {
@@ -223,8 +281,11 @@ limitations under the License.
     max-height: 40px;
   }
 
-  /* The transcript's breathing room goes before the composer's rows do. */
+  /* The transcript's breathing room goes before the composer's rows do,
+   * and the composer yields before the reply does: four lines of the
+   * conversation always stay readable above it. */
   .supervisor-page__transcript {
+    min-height: calc(4 * var(--type-prose-line) + 2 * var(--space-2));
     padding-block: var(--space-2);
   }
 
@@ -233,19 +294,57 @@ limitations under the License.
   .supervisor-composer .form-field__input--multiline {
     max-height: 96px;
   }
+
+  /* Attach moves beside the draft and its paste-or-drop sentence leaves the
+   * screen (the button keeps its name), so the draft and its controls take
+   * two rows instead of four. Staged files keep their own row. */
+  .supervisor-composer .composer {
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--space-2);
+  }
+
+  .supervisor-composer .composer > * {
+    grid-column: 1 / -1;
+  }
+
+  .supervisor-composer .composer > .form-field {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .supervisor-composer .composer > .composer__toolbar:not(:has(.composer__chips)) {
+    grid-row: 1;
+    grid-column: 1;
+    align-self: start;
+  }
+
+  .supervisor-composer .composer__hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
-/* Very short windows (a 1080 × 720 window at 200 % zoom): the dock's top
- * padding and the header's Send now sentence give way so the total and the
- * toggle stay on one line. The sentence stays the Send now description for
- * assistive technology. The queue clips rather than painting over the
- * composer when even that does not fit. */
+/* Very short windows (a 1080 × 720 window at 200 % zoom, a 400 × 480 one
+ * at 144 %): the dock's top padding and the header's Send now sentence give
+ * way so the total and the toggle stay on one line. The sentence stays the
+ * Send now description for assistive technology. The queue clips rather
+ * than painting over the composer when even that does not fit. */
 @media (max-height: 420px) {
   .supervisor-page__dock {
     padding-top: var(--space-2);
+    padding-bottom: var(--space-2);
   }
 
   .supervisor-page__transcript {
+    min-height: calc(3 * var(--type-prose-line) + 2 * var(--space-1));
+    padding-block: var(--space-1);
+  }
+
+  .supervisor-composer {
     padding-block: var(--space-1);
   }
 
@@ -257,9 +356,11 @@ limitations under the License.
     min-height: 24px;
   }
 
-  /* An empty draft starts at one line here; it still grows as it fills. */
+  /* An empty draft starts at one line here; it still grows to two, then
+   * scrolls. */
   .supervisor-composer .form-field__input--multiline {
     min-height: 32px;
+    max-height: 56px;
   }
 
   .supervisor-queue__hint {
@@ -269,6 +370,76 @@ limitations under the License.
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+
+  /* The live status rejoins the chip's line, ellipsized after its lamp,
+   * instead of taking a row of its own. */
+  .supervisor-composer__footer {
+    flex-wrap: nowrap;
+  }
+
+  .supervisor-composer__footer .supervisor-chip {
+    flex: 1 1 auto;
+  }
+
+  .supervisor-composer__footer .supervisor-status {
+    order: 0;
+    flex: 0 100 auto;
+    min-width: 6px;
+  }
+
+  /* An empty draft shows its placeholder's first line, not a wrapped
+   * second one that would push the controls down. */
+  .supervisor-composer .form-field__input--multiline:placeholder-shown {
+    max-height: 32px;
+    overflow-y: hidden;
+  }
+}
+
+/* The shortest windows (a 400 × 480 window at 170 % zoom and beyond): the
+ * workspace toolbar keeps one line above the conversation. The sidebar,
+ * the command palette, the inbox, the update notice and New feature stay;
+ * Back, Forward, the server, New conversation and a quiet Recovery leave
+ * the line and stay one command-palette search away. */
+@media (max-height: 320px) {
+  .content-column:has(.supervisor-page) .toolbar {
+    flex-wrap: nowrap;
+    min-height: 0;
+    padding-inline: var(--space-2);
+    column-gap: var(--space-1);
+  }
+
+  .content-column:has(.supervisor-page) .toolbar__trailing {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+  }
+
+  .content-column:has(.supervisor-page)
+    :is(
+      .toolbar__history,
+      .toolbar__server,
+      .toolbar__page-actions,
+      .toolbar__recovery:not([data-attention='true'])
+    ) {
+    display: none;
+  }
+
+  /* Too narrow for its words as well: New feature keeps its accent and its
+   * name for assistive technology and shows the plus it stands for. */
+  @container workspace-content (max-width: 360px) {
+    .content-column:has(.supervisor-page) .toolbar__new-feature {
+      width: var(--hit-target);
+      height: var(--hit-target);
+      padding: 0;
+      font-size: 0;
+    }
+
+    .content-column:has(.supervisor-page) .toolbar__new-feature::before {
+      content: '+' / '';
+      font-size: 18px;
+      line-height: 1;
+    }
   }
 }
 

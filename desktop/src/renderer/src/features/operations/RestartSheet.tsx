@@ -36,9 +36,10 @@ import {
 import { ErrorSurface } from '../../components/ErrorSurface';
 import { parseIpcError } from '../../wizard/ipcError';
 import { displayPhaseLabel } from '../featureView';
+import { OperationChecksUnread } from './OperationChecksUnread';
 import { ConsequenceGroup, OperationSheet } from './OperationSheet';
 import {
-  admitOperation,
+  admitOperationAfterRead,
   classifyOperationError,
   clearOperation,
   markUncertain,
@@ -52,6 +53,7 @@ type Phase =
   | { kind: 'ready' }
   | { kind: 'checking' }
   | { kind: 'refused'; reason: string }
+  | { kind: 'checks-unread'; error?: CanonicalError }
   | { kind: 'read-failed'; error: CanonicalError }
   | { kind: 'edits-unsaved' }
   | { kind: 'save-failed'; error: CanonicalError }
@@ -116,14 +118,24 @@ export function RestartSheet({
 
   const send = useCallback(
     async (fresh: FeatureSnapshot) => {
-      const admission = admitOperation({ serverKey, featureId });
-      if (admission === null) {
+      const decision = await admitOperationAfterRead({ serverKey, featureId });
+      if (decision.kind === 'unread') {
+        if (live.current) {
+          setPhase({
+            kind: 'checks-unread',
+            ...(decision.error === undefined ? {} : { error: decision.error }),
+          });
+        }
+        return;
+      }
+      if (decision.kind !== 'admitted') {
         setPhase({
           kind: 'refused',
           reason: 'Another change to this feature is still being sent or checked.',
         });
         return;
       }
+      const { admission } = decision;
       try {
         if (!(await edits.secure())) {
           if (live.current) setPhase({ kind: 'edits-unsaved' });
@@ -270,7 +282,7 @@ export function RestartSheet({
             >
               Retry saving
             </button>
-          ) : !finished && phase.kind !== 'read-failed' ? (
+          ) : !finished && phase.kind !== 'read-failed' && phase.kind !== 'checks-unread' ? (
             <button
               type="button"
               className="operation-sheet__button operation-sheet__button--primary"
@@ -288,6 +300,13 @@ export function RestartSheet({
         <p className="operation-sheet__notice" role="status">
           {phase.reason}
         </p>
+      ) : null}
+      {phase.kind === 'checks-unread' ? (
+        <OperationChecksUnread
+          serverKey={serverKey}
+          {...(phase.error === undefined ? {} : { error: phase.error })}
+          onReady={() => setPhase({ kind: 'ready' })}
+        />
       ) : null}
       <p>
         Restart reruns <strong>{phaseLabel}</strong> in Run {shown.activeRun}. The run stays the

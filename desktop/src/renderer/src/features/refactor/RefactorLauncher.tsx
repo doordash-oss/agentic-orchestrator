@@ -420,296 +420,304 @@ export function RefactorLauncher({
       noValidate
       onSubmit={submit}
     >
-      <section className="refactor-wizard__inherited" aria-label="Inherited repositories">
-        <p className="eyebrow-label">Where · Inherited from {snapshot.name}</p>
-        <ul className="refactor-wizard__repos">
-          {snapshot.repos.map((repo) => (
-            <li key={repo}>
-              <code>{repo}</code>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <nav className="creation-wizard__spine" aria-label="Refactor steps">
-        {STEPS.map((step, index) => {
-          const state = index < stepIndex ? 'done' : index === stepIndex ? 'current' : 'upcoming';
-          return (
-            <button
-              key={step}
-              type="button"
-              data-state={state}
-              aria-current={index === stepIndex ? 'step' : undefined}
-              disabled={index > stepIndex || pending}
-              onClick={() => setStepIndex(index)}
-            >
-              <span className="creation-wizard__step-marker" aria-hidden="true">
-                {state === 'done' ? '✓' : index + 1}
-              </span>
-              <span className="creation-wizard__step-label">{step}</span>
-            </button>
-          );
-        })}
-      </nav>
-      {otherPass !== undefined ? (
-        <div className="pass-lock" role="status">
-          <p>
-            <strong>{otherPass.name}</strong> is now active on {snapshot.name}, so this refactor
-            can’t launch. Your entries stay here.
-          </p>
-          {onOpenPass === undefined ? null : (
-            <button type="button" className="pass-lock__return" onClick={onOpenPass}>
-              Open pass
-            </button>
-          )}
-        </div>
-      ) : null}
-      {notice !== null ? (
-        <p className="refactor-wizard__notice" role="status" data-tone={notice.tone}>
-          {notice.text}
-        </p>
-      ) : null}
-      {formError !== null ? (
-        <ErrorSurface
-          error={formError}
-          variant="compact"
-          rootRef={formErrorRef}
-          rootTabIndex={-1}
-        />
-      ) : null}
-
-      {currentStep === 'What' ? (
-        <section className="creation-wizard__panel" aria-labelledby="refactor-what">
-          <p className="eyebrow-label">What</p>
-          <h2 id="refactor-what">Define the refactor</h2>
-          <label className="form-field">
-            <span className="form-field__label">Child name</span>
-            <input
-              ref={nameRef}
-              autoFocus
-              id="refactor-child-name"
-              className="form-field__input"
-              value={name}
-              maxLength={NAME_LIMIT}
-              aria-invalid={fieldAriaInvalid(nameError !== null)}
-              aria-describedby={fieldAriaDescribedBy(
-                'refactor-child-name-error',
-                nameError !== null,
-              )}
-              onChange={(event) => {
-                setName(event.target.value);
-                setNameError(null);
-              }}
-            />
-            <FieldError id="refactor-child-name-error" message={nameError} />
-          </label>
-          <DescriptionComposer
-            id="refactor-brief"
-            label="Brief"
-            placeholder="Describe the refactor. Type @ to reference files in the inherited repositories; paste or drop files to attach them."
-            value={description}
-            searchRepositories={snapshot.repos.map((key) => ({ key }))}
-            images={images}
-            attachments={attachments}
-            imageUploads={imageUploads}
-            attachmentUploads={attachmentUploads}
-            repositoryFiles={repositoryFiles}
-            onValueChange={setDescription}
-            onImagesChange={setImages}
-            onAttachmentsChange={setAttachments}
-            onImageUploadsChange={setImageUploads}
-            onAttachmentUploadsChange={setAttachmentUploads}
-            onRepositoryFilesChange={setRepositoryFiles}
-            onError={setFormError}
-          />
-        </section>
-      ) : null}
-
-      {currentStep === 'Pipeline' ? (
-        <section className="creation-wizard__panel" aria-labelledby="refactor-pipeline">
-          <p className="eyebrow-label">Pipeline</p>
-          <h2 id="refactor-pipeline">Set the depth</h2>
-          <p className="config-editor__group-desc">
-            The pipeline is the pass’s own; {snapshot.name}’s pipeline stays as it is.
-          </p>
-          <div className="pipeline-grid">
-            {PIPELINES.map((profile) => (
-              <label
-                key={profile.id}
-                className="pipeline-card"
-                data-selected={pipeline === profile.id}
-              >
-                <input
-                  type="radio"
-                  name="pipeline"
-                  checked={pipeline === profile.id}
-                  onChange={() => setPipeline(profile.id)}
-                />
-                <b>{profile.title}</b>
-                <span>{profile.note}</span>
-                <small>{checkpointSummary(profile.id, profile.checkpoints)}</small>
-              </label>
+      {/* The actions sit outside this scroller so a focused control scrolls
+          into view above them instead of underneath. Chromium only reveals a
+          text field's caret on focus, so bring the whole control in. */}
+      <div
+        className="refactor-wizard__body"
+        onFocus={(event) => event.target.scrollIntoView?.({ block: 'nearest' })}
+      >
+        <section className="refactor-wizard__inherited" aria-label="Inherited repositories">
+          <p className="eyebrow-label">Where · Inherited from {snapshot.name}</p>
+          <ul className="refactor-wizard__repos">
+            {snapshot.repos.map((repo) => (
+              <li key={repo}>
+                <code>{repo}</code>
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
-      ) : null}
-
-      {currentStep === 'Review' ? (
-        <section className="creation-wizard__panel" aria-labelledby="refactor-review">
-          <p className="eyebrow-label">Review</p>
-          <h2 id="refactor-review">Review the run contract</h2>
-          <div className="review-knobs">
-            <div className="review-controls">
-              <label>
-                Risk
-                <select value={riskLevel} onChange={(e) => setValue('risk', e.target.value)}>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </label>
-              <label>
-                Inquireness
-                <select
-                  value={values.inquireness}
-                  onChange={(e) => setValue('inquireness', e.target.value)}
-                >
-                  <option value="none">None</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </label>
-            </div>
-            <label className="form-field">
-              <span className="form-field__label">Exit criteria</span>
-              <textarea
-                value={values.exitCriteria}
-                maxLength={EXIT_CRITERIA_LIMIT}
-                rows={3}
-                aria-describedby="refactor-exit-hint"
-                placeholder="What must be true for this refactor to be considered done?"
-                onChange={(event) => setValue('exitCriteria', event.target.value)}
-              />
-              <span id="refactor-exit-hint" className="config-editor__group-desc">
-                Up to 4,000 characters. Left blank, the server keeps {snapshot.name}’s current
-                criteria for both records.
-              </span>
-            </label>
+        <nav className="creation-wizard__spine" aria-label="Refactor steps">
+          {STEPS.map((step, index) => {
+            const state = index < stepIndex ? 'done' : index === stepIndex ? 'current' : 'upcoming';
+            return (
+              <button
+                key={step}
+                type="button"
+                data-state={state}
+                aria-current={index === stepIndex ? 'step' : undefined}
+                disabled={index > stepIndex || pending}
+                onClick={() => setStepIndex(index)}
+              >
+                <span className="creation-wizard__step-marker" aria-hidden="true">
+                  {state === 'done' ? '✓' : index + 1}
+                </span>
+                <span className="creation-wizard__step-label">{step}</span>
+              </button>
+            );
+          })}
+        </nav>
+        {otherPass !== undefined ? (
+          <div className="pass-lock" role="status">
+            <p>
+              <strong>{otherPass.name}</strong> is now active on {snapshot.name}, so this refactor
+              can’t launch. Your entries stay here.
+            </p>
+            {onOpenPass === undefined ? null : (
+              <button type="button" className="pass-lock__return" onClick={onOpenPass}>
+                Open pass
+              </button>
+            )}
           </div>
-          <section className="review-contract" aria-label="Models and checkpoints">
-            <fieldset className="config-editor__group">
-              <legend className="config-editor__group-title">Models</legend>
-              <p className="config-editor__group-desc">
-                Seeded from {snapshot.name}. Untouched rows use the workspace default. Only models
-                available from provider discovery can be selected.
-              </p>
-              <div className="config-editor__phase-rows">
-                {applicablePhaseFields(pipeline, false).map((field) => (
-                  <ModelEffortRow
-                    key={field.key}
-                    field={field}
-                    modelValue={values[`model.${field.key}`] ?? ''}
-                    defaultModel={modelDefaults[field.key as PhaseKey] ?? ''}
-                    effortValue={
-                      (values[`effort.${field.key}`] ?? '') === ''
-                        ? undefined
-                        : (values[`effort.${field.key}`] as EffortLevel)
-                    }
-                    defaultEffort={
-                      field.key === 'automaticReview' ? undefined : effortDefaults[field.key]
-                    }
-                    catalogue={catalogue}
-                    pipeline={pipeline}
-                    onModelChange={(model, resetEffort) => {
-                      setValue(`model.${field.key}`, model);
-                      if (resetEffort !== undefined) setValue(`effort.${field.key}`, resetEffort);
-                    }}
-                    onEffortChange={(effort) => setValue(`effort.${field.key}`, effort ?? '')}
-                  />
-                ))}
-              </div>
-            </fieldset>
-            <fieldset className="config-editor__group">
-              <legend className="config-editor__group-title">Review checkpoints</legend>
-              <p className="config-editor__group-desc">
-                Checkpoints pause the pass for your review before continuing. The {pipeline}{' '}
-                pipeline supports the checkpoints below; {snapshot.name} keeps its own values for
-                the rest.
-              </p>
-              {visibleGates.map((gate) => (
-                <label key={gate.key} className="config-editor__gate">
+        ) : null}
+        {notice !== null ? (
+          <p className="refactor-wizard__notice" role="status" data-tone={notice.tone}>
+            {notice.text}
+          </p>
+        ) : null}
+        {formError !== null ? (
+          <ErrorSurface
+            error={formError}
+            variant="compact"
+            rootRef={formErrorRef}
+            rootTabIndex={-1}
+          />
+        ) : null}
+
+        {currentStep === 'What' ? (
+          <section className="creation-wizard__panel" aria-labelledby="refactor-what">
+            <p className="eyebrow-label">What</p>
+            <h2 id="refactor-what">Define the refactor</h2>
+            <label className="form-field">
+              <span className="form-field__label">Child name</span>
+              <input
+                ref={nameRef}
+                autoFocus
+                id="refactor-child-name"
+                className="form-field__input"
+                value={name}
+                maxLength={NAME_LIMIT}
+                aria-invalid={fieldAriaInvalid(nameError !== null)}
+                aria-describedby={fieldAriaDescribedBy(
+                  'refactor-child-name-error',
+                  nameError !== null,
+                )}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameError(null);
+                }}
+              />
+              <FieldError id="refactor-child-name-error" message={nameError} />
+            </label>
+            <DescriptionComposer
+              id="refactor-brief"
+              label="Brief"
+              placeholder="Describe the refactor. Type @ to reference files in the inherited repositories; paste or drop files to attach them."
+              value={description}
+              searchRepositories={snapshot.repos.map((key) => ({ key }))}
+              images={images}
+              attachments={attachments}
+              imageUploads={imageUploads}
+              attachmentUploads={attachmentUploads}
+              repositoryFiles={repositoryFiles}
+              onValueChange={setDescription}
+              onImagesChange={setImages}
+              onAttachmentsChange={setAttachments}
+              onImageUploadsChange={setImageUploads}
+              onAttachmentUploadsChange={setAttachmentUploads}
+              onRepositoryFilesChange={setRepositoryFiles}
+              onError={setFormError}
+            />
+          </section>
+        ) : null}
+
+        {currentStep === 'Pipeline' ? (
+          <section className="creation-wizard__panel" aria-labelledby="refactor-pipeline">
+            <p className="eyebrow-label">Pipeline</p>
+            <h2 id="refactor-pipeline">Set the depth</h2>
+            <p className="config-editor__group-desc">
+              The pipeline is the pass’s own; {snapshot.name}’s pipeline stays as it is.
+            </p>
+            <div className="pipeline-grid">
+              {PIPELINES.map((profile) => (
+                <label
+                  key={profile.id}
+                  className="pipeline-card"
+                  data-selected={pipeline === profile.id}
+                >
                   <input
-                    type="checkbox"
-                    checked={gateOn(gate.key)}
-                    onChange={(event) => {
-                      const on = event.target.checked ? 'on' : 'off';
-                      setValue(`gate.${gate.key}`, on);
-                      // Roadmap review and phase plan review move together.
-                      if (gate.key === 'roadmapReview') setValue('gate.phasePlanReview', on);
-                    }}
+                    type="radio"
+                    name="pipeline"
+                    checked={pipeline === profile.id}
+                    onChange={() => setPipeline(profile.id)}
                   />
-                  <span className="config-editor__gate-text">
-                    <b>{gate.label}</b>
-                    <span>{gate.hint}</span>
-                  </span>
+                  <b>{profile.title}</b>
+                  <span>{profile.note}</span>
+                  <small>{checkpointSummary(profile.id, profile.checkpoints)}</small>
                 </label>
               ))}
-            </fieldset>
+            </div>
           </section>
+        ) : null}
 
-          <SharedChangesReview
-            parentName={snapshot.name}
-            changes={changes}
-            overlaps={overlaps}
-            acknowledged={acknowledged}
-            onAcknowledge={setAcknowledged}
-            onResolve={resolveOverlap}
-          />
+        {currentStep === 'Review' ? (
+          <section className="creation-wizard__panel" aria-labelledby="refactor-review">
+            <p className="eyebrow-label">Review</p>
+            <h2 id="refactor-review">Review the run contract</h2>
+            <div className="review-knobs">
+              <div className="review-controls">
+                <label>
+                  Risk
+                  <select value={riskLevel} onChange={(e) => setValue('risk', e.target.value)}>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
+                <label>
+                  Inquireness
+                  <select
+                    value={values.inquireness}
+                    onChange={(e) => setValue('inquireness', e.target.value)}
+                  >
+                    <option value="none">None</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
+              </div>
+              <label className="form-field">
+                <span className="form-field__label">Exit criteria</span>
+                <textarea
+                  value={values.exitCriteria}
+                  maxLength={EXIT_CRITERIA_LIMIT}
+                  rows={3}
+                  aria-describedby="refactor-exit-hint"
+                  placeholder="What must be true for this refactor to be considered done?"
+                  onChange={(event) => setValue('exitCriteria', event.target.value)}
+                />
+                <span id="refactor-exit-hint" className="config-editor__group-desc">
+                  Up to 4,000 characters. Left blank, the server keeps {snapshot.name}’s current
+                  criteria for both records.
+                </span>
+              </label>
+            </div>
+            <section className="review-contract" aria-label="Models and checkpoints">
+              <fieldset className="config-editor__group">
+                <legend className="config-editor__group-title">Models</legend>
+                <p className="config-editor__group-desc">
+                  Seeded from {snapshot.name}. Untouched rows use the workspace default. Only models
+                  available from provider discovery can be selected.
+                </p>
+                <div className="config-editor__phase-rows">
+                  {applicablePhaseFields(pipeline, false).map((field) => (
+                    <ModelEffortRow
+                      key={field.key}
+                      field={field}
+                      modelValue={values[`model.${field.key}`] ?? ''}
+                      defaultModel={modelDefaults[field.key as PhaseKey] ?? ''}
+                      effortValue={
+                        (values[`effort.${field.key}`] ?? '') === ''
+                          ? undefined
+                          : (values[`effort.${field.key}`] as EffortLevel)
+                      }
+                      defaultEffort={
+                        field.key === 'automaticReview' ? undefined : effortDefaults[field.key]
+                      }
+                      catalogue={catalogue}
+                      pipeline={pipeline}
+                      onModelChange={(model, resetEffort) => {
+                        setValue(`model.${field.key}`, model);
+                        if (resetEffort !== undefined) setValue(`effort.${field.key}`, resetEffort);
+                      }}
+                      onEffortChange={(effort) => setValue(`effort.${field.key}`, effort ?? '')}
+                    />
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset className="config-editor__group">
+                <legend className="config-editor__group-title">Review checkpoints</legend>
+                <p className="config-editor__group-desc">
+                  Checkpoints pause the pass for your review before continuing. The {pipeline}{' '}
+                  pipeline supports the checkpoints below; {snapshot.name} keeps its own values for
+                  the rest.
+                </p>
+                {visibleGates.map((gate) => (
+                  <label key={gate.key} className="config-editor__gate">
+                    <input
+                      type="checkbox"
+                      checked={gateOn(gate.key)}
+                      onChange={(event) => {
+                        const on = event.target.checked ? 'on' : 'off';
+                        setValue(`gate.${gate.key}`, on);
+                        // Roadmap review and phase plan review move together.
+                        if (gate.key === 'roadmapReview') setValue('gate.phasePlanReview', on);
+                      }}
+                    />
+                    <span className="config-editor__gate-text">
+                      <b>{gate.label}</b>
+                      <span>{gate.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            </section>
 
-          <label className="config-editor__gate creation-autostart">
-            <input
-              type="checkbox"
-              checked={autoStart}
-              onChange={(event) => setAutoStart(event.target.checked)}
+            <SharedChangesReview
+              parentName={snapshot.name}
+              changes={changes}
+              overlaps={overlaps}
+              acknowledged={acknowledged}
+              onAcknowledge={setAcknowledged}
+              onResolve={resolveOverlap}
             />
-            <span className="config-editor__gate-text">
-              <b>Start immediately</b>
-              <span>
-                Begin the first phase as soon as the pass&apos;s worktrees are ready. Setup runs
-                either way, and you can cancel the automatic start until it is sent.
+
+            <label className="config-editor__gate creation-autostart">
+              <input
+                type="checkbox"
+                checked={autoStart}
+                onChange={(event) => setAutoStart(event.target.checked)}
+              />
+              <span className="config-editor__gate-text">
+                <b>Start immediately</b>
+                <span>
+                  Begin the first phase as soon as the pass&apos;s worktrees are ready. Setup runs
+                  either way, and you can cancel the automatic start until it is sent.
+                </span>
               </span>
-            </span>
-          </label>
-          <dl className="creation-summary">
-            <div>
-              <dt>Where</dt>
-              <dd>{snapshot.repos.join(', ')} (inherited)</dd>
-            </div>
-            <div>
-              <dt>What</dt>
-              <dd>{name}</dd>
-            </div>
-            <div>
-              <dt>Pipeline</dt>
-              <dd>{pipeline}</dd>
-            </div>
-            <div>
-              <dt>Review</dt>
-              <dd>
-                {riskLevel} risk ·{' '}
-                {checkpointSummary(pipeline, {
-                  inquiryReview: gateOn('inquiryReview'),
-                  researchReview: gateOn('researchReview'),
-                  designReview: gateOn('designReview'),
-                  roadmapReview: gateOn('roadmapReview'),
-                  phasePlanReview: gateOn('phasePlanReview'),
-                  manualPublish: gateOn('manualPublish'),
-                  draftPublish: gateOn('draftPublish'),
-                })}
-              </dd>
-            </div>
-          </dl>
-        </section>
-      ) : null}
+            </label>
+            <dl className="creation-summary">
+              <div>
+                <dt>Where</dt>
+                <dd>{snapshot.repos.join(', ')} (inherited)</dd>
+              </div>
+              <div>
+                <dt>What</dt>
+                <dd>{name}</dd>
+              </div>
+              <div>
+                <dt>Pipeline</dt>
+                <dd>{pipeline}</dd>
+              </div>
+              <div>
+                <dt>Review</dt>
+                <dd>
+                  {riskLevel} risk ·{' '}
+                  {checkpointSummary(pipeline, {
+                    inquiryReview: gateOn('inquiryReview'),
+                    researchReview: gateOn('researchReview'),
+                    designReview: gateOn('designReview'),
+                    roadmapReview: gateOn('roadmapReview'),
+                    phasePlanReview: gateOn('phasePlanReview'),
+                    manualPublish: gateOn('manualPublish'),
+                    draftPublish: gateOn('draftPublish'),
+                  })}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        ) : null}
+      </div>
 
       <footer className="creation-wizard__actions">
         {stepIndex > 0 ? (

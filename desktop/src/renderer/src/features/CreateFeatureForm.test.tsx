@@ -758,6 +758,86 @@ describe('the creation sheet across its two steps', () => {
     expect(screen.queryByRole('dialog', { name: 'Discard feature draft' })).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['Shift+Tab', '{Shift>}{Tab}{/Shift}'],
+    ['Tab', '{Tab}'],
+  ])('keeps Escape, %s and Enter inside the discard prompt on Confirm', async (_label, tabKeys) => {
+    const { mock, onClose, onCreated, user } = await renderForm();
+    await reachContract(user);
+    const create = screen.getByRole('button', { name: 'Create and start' });
+    create.focus();
+
+    await user.keyboard('{Escape}');
+    const dialog = await screen.findByRole('dialog', { name: 'Discard feature draft' });
+    expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toHaveFocus();
+    expect(screen.getByRole('form', { name: 'Create a feature' })).toHaveAttribute('inert');
+
+    // Tab in either direction cycles the prompt's own actions.
+    await user.keyboard(tabKeys);
+    expect(within(dialog).getByRole('button', { name: 'Discard draft' })).toHaveFocus();
+    await user.keyboard(tabKeys);
+    expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toHaveFocus();
+    await user.keyboard(tabKeys);
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+
+    await user.keyboard('{Enter}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mock.api.createFeature).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('creates nothing from Keep editing and returns focus to the control that cancelled', async () => {
+    const { mock, onClose, user } = await renderForm();
+    await reachContract(user);
+    const create = screen.getByRole('button', { name: 'Create and start' });
+    create.focus();
+
+    await user.keyboard('{Escape}');
+    const dialog = await screen.findByRole('dialog', { name: 'Discard feature draft' });
+    // A submission reaching the form behind the prompt is ignored (jsdom
+    // does not enforce inert, so this click does submit the form).
+    fireEvent.click(create);
+    expect(mock.api.createFeature).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+
+    expect(screen.queryByRole('dialog', { name: 'Discard feature draft' })).toBeNull();
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.getByRole('form', { name: 'Create a feature' })).not.toHaveAttribute('inert');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create and start' })).toHaveFocus(),
+    );
+    expect(mock.api.createFeature).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('creates nothing from Discard draft', async () => {
+    const { mock, onClose, onCreated, user } = await renderForm();
+    await reachContract(user);
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Discard draft' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mock.api.createFeature).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('ignores an Escape that ends an IME composition in Name, then honours the next one', async () => {
+    const { onClose, user } = await renderForm();
+    await reachDescribe(user);
+    const nameInput = screen.getByRole('textbox', { name: /^Name/ });
+    nameInput.focus();
+
+    fireEvent.keyDown(nameInput, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(nameInput, { key: 'Escape', keyCode: 229 });
+    expect(screen.queryByRole('dialog', { name: 'Discard feature draft' })).toBeNull();
+    expect(nameInput).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(await screen.findByRole('dialog', { name: 'Discard feature draft' })).toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
 
 describe('the creation sheet local source contract', () => {

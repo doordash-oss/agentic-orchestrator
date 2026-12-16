@@ -149,7 +149,7 @@ import {
   type Destination,
 } from '../navigation/sessionNavigation';
 import { HISTORY_BLOCKED_REASON, useBlockingModalOpen } from '../navigation/blockingModal';
-import { isMacPlatform } from '../../../shared/commands';
+import { isMacPlatform, isSidebarToggleKey } from '../../../shared/commands';
 import {
   capturePaneFocus,
   restorePaneFocus,
@@ -679,7 +679,7 @@ export function WorkspaceShell({
         return;
       }
       if (isEditingShortcutTarget(event.target)) return;
-      if (event.metaKey && event.ctrlKey && event.key.toLowerCase() === 's') {
+      if (isSidebarToggleKey(event, isMac)) {
         event.preventDefault();
         shortcutRef.current.toggleSidebar();
         return;

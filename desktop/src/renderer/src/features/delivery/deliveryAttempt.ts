@@ -46,7 +46,8 @@ import type {
 } from '../../../../shared/ipc';
 import { parseIpcError } from '../../wizard/ipcError';
 import {
-  admitOperation,
+  admitOperationAfterRead,
+  CHECKS_UNREAD_REASON,
   classifyOperationError,
   clearOperation,
   markUncertain,
@@ -128,8 +129,10 @@ export async function runDeliveryAttempt(
   const related = [snapshot.parentId, snapshot.activeChild?.id].filter(
     (id): id is string => id !== undefined,
   );
-  const admission = admitOperation({ serverKey, featureId: snapshot.id }, related);
-  if (admission === null) return { kind: 'refused', reason: ADMISSION_REFUSED_REASON };
+  const decision = await admitOperationAfterRead({ serverKey, featureId: snapshot.id }, related);
+  if (decision.kind === 'unread') return { kind: 'refused', reason: CHECKS_UNREAD_REASON };
+  if (decision.kind !== 'admitted') return { kind: 'refused', reason: ADMISSION_REFUSED_REASON };
+  const { admission } = decision;
   try {
     let check: OperationCheck;
     try {

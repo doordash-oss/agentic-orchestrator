@@ -634,17 +634,32 @@ limitations under the License.
 
 /* --- narrow and short windows ---------------------------------------------- */
 
-/* The strip folds to two rows: state and reasons, then the three actions,
- * each at least a 24 px target. */
+/* The strip folds to three short rows: the save state with Details, the
+ * issue count and first reason across the full width, then the three
+ * actions, each at least a 24 px target. The save state keeps its word
+ * however long the reason runs. */
 @media (max-width: 760px) {
   .review-doc__strip {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      'state gate'
+      'state details'
+      'blocker blocker'
       'actions actions'
       'notice notice'
       'problems problems';
     padding-inline: var(--space-3);
+  }
+
+  .review-doc__gate {
+    display: contents;
+  }
+
+  .review-doc__blocker {
+    grid-area: blocker;
+  }
+
+  .review-doc__gate-tools {
+    grid-area: details;
   }
 
   .review-doc__actions {
@@ -669,15 +684,60 @@ limitations under the License.
   }
 }
 
+/* Short windows: the review fits the window. The feature's bands tighten
+ * and its secondary facts fold away, the document body takes whatever
+ * height is left as the only scrolling region, and the decision strip
+ * stays pinned beneath it. Nothing outside the body scrolls. */
 @media (max-height: 560px) {
-  /* The cockpit's own bands leave little room: the frame keeps a usable
-   * minimum and the stage scrolls to it rather than cutting the strip. */
-  .cockpit__surface--document {
-    overflow: auto;
+  .content-pane--flush:has(.cockpit__surface--document) {
+    padding-block: var(--space-2);
   }
 
-  .cockpit__surface--document .review-doc {
-    min-height: 300px;
+  .cockpit:has(.cockpit__surface--document) {
+    gap: var(--space-2);
+  }
+
+  /* The stage's live announcement reserves a line only while it speaks. */
+  .cockpit__stage:has(> .cockpit__surface--document) .cockpit__announcement:empty {
+    min-height: 0;
+  }
+
+  /* While reviewing, the review's own heading names the state, so the
+   * status chip steps aside; an error chip, which acts, stays. */
+  .cockpit:has(.cockpit__surface--document) p.cockpit__phase-status {
+    display: none;
+  }
+
+  /* Identity and view buttons share one line: the artifact, then its kind,
+   * which truncates before any button wraps. */
+  .review-doc__head {
+    flex-wrap: nowrap;
+    padding-block: var(--space-1);
+  }
+
+  .review-doc__identity {
+    display: flex;
+    flex: 1 1 0;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .review-doc__identity h3 {
+    flex: none;
+    order: -1;
+  }
+
+  .review-doc__kind {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .review-doc__views {
+    flex: none;
+  }
+
+  .review-doc__strip {
+    padding-block: var(--space-1);
   }
 
   .review-doc__problems {
@@ -699,6 +759,46 @@ limitations under the License.
 
   .review-doc__compare-intro {
     display: none;
+  }
+
+  /* A narrow, short column folds the feature context to one line of
+   * commands: the repository and branch already head the toolbar, the
+   * review's kind line names the phase it gates, and the Inspector holds
+   * the rest. The navigation keeps every tab and the run switcher. */
+  @container workspace-content (max-width: 520px) {
+    .cockpit:has(.cockpit__surface--document) :is(.cockpit__repo-line, .phase-rail) {
+      display: none;
+    }
+
+    .cockpit:has(.cockpit__surface--document) .cockpit__status-row {
+      flex-wrap: nowrap;
+    }
+
+    .cockpit:has(.cockpit__surface--document) .cockpit__status-commands {
+      flex: 0 1 auto;
+    }
+
+    /* The delivery summary yields its repository tag before the row wraps. */
+    .cockpit:has(.cockpit__surface--document) .delivery-menu,
+    .cockpit:has(.cockpit__surface--document) .delivery-menu__summary {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .cockpit:has(.cockpit__surface--document) .delivery-menu__summary {
+      white-space: nowrap;
+    }
+
+    .cockpit:has(.cockpit__surface--document) .delivery-menu__attention {
+      flex: 0 1 auto;
+      min-width: 3ch;
+    }
+
+    .cockpit:has(.cockpit__surface--document),
+    .cockpit:has(.cockpit__surface--document) .cockpit__stage,
+    .cockpit:has(.cockpit__surface--document) .cockpit__stage-bar {
+      row-gap: var(--space-1);
+    }
   }
 }
 

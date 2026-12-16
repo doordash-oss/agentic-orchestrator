@@ -1682,21 +1682,21 @@ describe('WorkspaceShell keyboard shortcuts', () => {
         'false',
       );
 
-      fireEvent.keyDown(input, { key: 's', metaKey: true, ctrlKey: true });
+      fireEvent.keyDown(input, { key: 'S', ctrlKey: true, shiftKey: true });
       expect(mock.api.updateSettings).not.toHaveBeenCalled();
     } finally {
       input.remove();
     }
   });
 
-  it('toggles and persists shell.sidebarCollapsed from ⌘⌃S through the same path as the toolbar button', async () => {
+  it('toggles and persists shell.sidebarCollapsed from the sidebar shortcut (Ctrl+Shift+S off macOS) through the same path as the toolbar button', async () => {
     const mock = installAgenticoMock({ settings: settingsWithActive(null), features: [] });
     render(<WorkspaceShell />);
     const user = userEvent.setup();
     await screen.findByRole('option', { name: 'Supervisor' });
     expectSidebarCollapsed(false);
 
-    await user.keyboard('{Meta>}{Control>}s{/Control}{/Meta}');
+    await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
     await waitFor(() =>
       expect(mock.api.updateSettings).toHaveBeenCalledWith({
         shell: { sidebarCollapsed: true },
@@ -2538,7 +2538,8 @@ describe('WorkspaceShell native-menu UI state', () => {
     await waitFor(() => expect(mock.api.publishUiState).toHaveBeenCalled());
     expect(lastPush(mock).sidebarCollapsed).toBe(false);
 
-    fireEvent.keyDown(window, { key: 's', metaKey: true, ctrlKey: true });
+    // jsdom reports a non-Mac platform, so the Linux/Windows binding applies.
+    fireEvent.keyDown(window, { key: 'S', ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(lastPush(mock).sidebarCollapsed).toBe(true));
   });
 

@@ -17,6 +17,7 @@ limitations under the License.
 import { describe, expect, it, vi } from 'vitest';
 import type { FeatureSnapshot, RecoverySnapshot } from '../../../../shared/ipc';
 import { ipcError, orphanSessionError } from '../../test/agenticoMock';
+import { parseIpcError } from '../../wizard/ipcError';
 import { runBulkQueue, tallyQueue, type QueueDeps } from './bulkQueue';
 import type { BulkCandidate } from './recoveryModel';
 
@@ -70,7 +71,7 @@ function harness(overrides: Partial<QueueDeps> = {}) {
     dispatch,
     connected: () => connected,
     cancelled: () => cancelled,
-    admit: () => ({ release: () => {} }),
+    admit: async () => ({ kind: 'admitted', release: () => {} }),
     onStage: vi.fn(),
     onSettled: vi.fn(),
     ...overrides,
@@ -266,12 +267,33 @@ describe('runBulkQueue', () => {
   });
 
   it('refuses a row another entry point already holds', async () => {
-    const h = harness({ admit: () => null });
+    const h = harness({ admit: async () => ({ kind: 'busy' }) });
     const result = await runBulkQueue(rows(1), h.deps);
     expect(result.results[0]).toEqual({
       kind: 'ineligible',
       reason: 'Another operation on this feature is still in progress.',
     });
+    expect(h.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('skips a row whose earlier action still has an unresolved saved check', async () => {
+    const h = harness({ admit: async () => ({ kind: 'unresolved' }) });
+    const result = await runBulkQueue(rows(1), h.deps);
+    expect(result.results[0]).toEqual({
+      kind: 'ineligible',
+      reason:
+        'An earlier action on this feature has an unconfirmed outcome. Check it on the feature first.',
+    });
+    expect(h.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('stops before sending anything when the saved checks cannot be read', async () => {
+    const error = parseIpcError(ipcError('E_INTERNAL', 'The checks store is unreadable.'));
+    const h = harness({ admit: async () => ({ kind: 'unread', error }) });
+    const result = await runBulkQueue(rows(2), h.deps);
+    expect(result.cause).toBe('checks-unread');
+    expect(result.stopError).toEqual(error);
+    expect(result.results.map((r) => r.kind)).toEqual(['not-started', 'not-started']);
     expect(h.dispatch).not.toHaveBeenCalled();
   });
 });

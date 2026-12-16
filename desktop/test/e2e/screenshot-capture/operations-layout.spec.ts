@@ -126,3 +126,71 @@ test('the refactor consent and launch controls remain reachable on a short windo
   await expect(launch).toBeInViewport();
   await noHorizontalOverflow(page);
 });
+
+/**
+ * Reads where keyboard focus landed: a control in the scrolling body must sit
+ * fully inside that body, clear of the actions, and be the topmost element at
+ * its centre. Returns null once focus has left the dialog.
+ */
+async function focusedClearOfActions(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    const dialog = document.querySelector('[role="dialog"]')!;
+    if (el === null || el === document.body || !dialog.contains(el)) return null;
+    const name = `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}"`;
+    const r = el.getBoundingClientRect();
+    const footer = dialog.querySelector('.creation-wizard__actions')!.getBoundingClientRect();
+    const body = dialog.querySelector('.refactor-wizard__body');
+    const problems: string[] = [];
+    if (body !== null && body.contains(el)) {
+      const port = body.getBoundingClientRect();
+      if (r.top < port.top - 0.5 || r.bottom > port.bottom + 0.5) problems.push('clipped by body');
+      if (r.bottom > footer.top + 0.5 && r.top < footer.bottom - 0.5)
+        problems.push('under actions');
+    }
+    if (r.top < 0 || r.bottom > window.innerHeight + 0.5) problems.push('outside window');
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (hit === null || !(el === hit || el.contains(hit) || hit.contains(el)))
+      problems.push(`covered by ${hit?.outerHTML.slice(0, 60) ?? 'nothing'}`);
+    return problems.length === 0 ? `ok ${name}` : `${name}: ${problems.join(', ')}`;
+  });
+}
+
+async function tabThroughLauncher(page: Page, key: 'Tab' | 'Shift+Tab'): Promise<number> {
+  let visited = 0;
+  for (let step = 0; step < 80; step += 1) {
+    await page.keyboard.press(key);
+    const state = await focusedClearOfActions(page);
+    if (state === null) break;
+    expect(state, `${key} step ${step}`).toMatch(/^ok /);
+    visited += 1;
+  }
+  return visited;
+}
+
+for (const [theme, width, height] of [
+  ['light', 400, 480],
+  ['dark', 400, 480],
+  ['light', 1080, 720],
+] as const) {
+  test(`every refactor launcher control stays clear of the actions when tabbing (${theme}, ${width}x${height})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/?scene=passes&theme=${theme}&variant=launcher-review`);
+    const dialog = page.getByRole('dialog', { name: 'Start refactor' });
+    const form = dialog.getByRole('form', { name: 'Start refactor' });
+    await expect(form.getByRole('button', { name: 'Research model' })).toBeAttached();
+    // Consent enables Launch, so the walk covers every action as well.
+    const ack = form.getByRole('region', { name: /^Changes to / }).getByRole('checkbox');
+    await ack.check();
+    await dialog.getByRole('button', { name: 'Close' }).focus();
+    const forward = await tabThroughLauncher(page, 'Tab');
+    expect(forward).toBeGreaterThan(10);
+    await form.getByRole('button', { name: 'Launch and start' }).focus();
+    const backward = await tabThroughLauncher(page, 'Shift+Tab');
+    // Backward starts on Launch and ends on Close, one stop short of forward.
+    expect(backward).toBe(forward);
+  });
+}

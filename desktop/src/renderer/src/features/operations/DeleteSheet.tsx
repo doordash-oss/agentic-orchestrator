@@ -50,8 +50,9 @@ import {
   type DeleteImpact,
 } from './deleteImpact';
 import { ConsequenceGroup, OperationSheet, type OperationTargetFact } from './OperationSheet';
+import { OperationChecksUnread } from './OperationChecksUnread';
 import {
-  admitOperation,
+  admitOperationAfterRead,
   classifyOperationError,
   clearOperation,
   markIncompleteDeletion,
@@ -71,6 +72,7 @@ type Phase =
   | { kind: 'save-failed'; error: CanonicalError }
   | { kind: 'sending' }
   | { kind: 'refused'; reason: string }
+  | { kind: 'checks-unread'; error?: CanonicalError }
   | { kind: 'rejected'; error: CanonicalError }
   | { kind: 'uncertain'; error: CanonicalError; message: string }
   | {
@@ -299,12 +301,21 @@ export function DeleteSheet({
 
   const send = useCallback(
     async (impact: DeleteImpact) => {
-      const admission = admitOperation(
+      const decision = await admitOperationAfterRead(
         { serverKey, featureId },
         impact.passIds,
         continuing === undefined ? {} : { continuing: continuing.id },
       );
-      if (admission === null) {
+      if (decision.kind === 'unread') {
+        if (live.current) {
+          setPhase({
+            kind: 'checks-unread',
+            ...(decision.error === undefined ? {} : { error: decision.error }),
+          });
+        }
+        return;
+      }
+      if (decision.kind !== 'admitted') {
         setPhase({
           kind: 'refused',
           reason:
@@ -312,6 +323,7 @@ export function DeleteSheet({
         });
         return;
       }
+      const { admission } = decision;
       try {
         if (!(await edits.secure())) {
           if (!live.current) return;
@@ -526,6 +538,13 @@ export function DeleteSheet({
         <p className="operation-sheet__notice" role="status">
           {phase.reason}
         </p>
+      ) : null}
+      {phase.kind === 'checks-unread' ? (
+        <OperationChecksUnread
+          serverKey={serverKey}
+          {...(phase.error === undefined ? {} : { error: phase.error })}
+          onReady={() => setPhase({ kind: 'ready' })}
+        />
       ) : null}
       {phase.kind === 'incomplete' ? (
         <section className="delete-sheet__outcome" aria-label="Deletion state">

@@ -190,7 +190,25 @@ test('the creation sheet covers scoped files, initialization, the contract, setu
       'creation-lab': gitText(repo, 'rev-parse', 'HEAD'),
       'initialized-lab': gitText(emptyRepository, 'rev-parse', 'HEAD'),
     };
-    await app.page.getByRole('button', { name: 'Create feature', exact: true }).click();
+    // The discard prompt holds the keyboard: Tab never reaches the submit
+    // button behind it, and Keep editing returns to it having created nothing.
+    const createButton = creationSheet.getByRole('button', { name: 'Create feature', exact: true });
+    await createButton.focus();
+    await app.page.keyboard.press('Escape');
+    const discardPrompt = app.page.getByRole('dialog', { name: 'Discard feature draft' });
+    await expect(discardPrompt.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+    await app.page.keyboard.press('Shift+Tab');
+    await expect(discardPrompt.getByRole('button', { name: 'Discard draft' })).toBeFocused();
+    await app.page.keyboard.press('Tab');
+    await expect(discardPrompt.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+    await app.page.keyboard.press('Enter');
+    await expect(discardPrompt).toHaveCount(0);
+    await expect(createButton).toBeFocused();
+    expect(durableFeatureIds(world.stateDir)).toEqual([]);
+    transcript.step(
+      'The discard prompt kept Tab and Shift+Tab inside it, and Keep editing returned focus to Create feature without creating anything',
+    );
+    await createButton.click();
 
     const cockpit = app.page.getByLabel('Feature Zero gap creation');
     await expect(cockpit).toBeVisible({ timeout: 30_000 });

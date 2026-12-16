@@ -21,7 +21,7 @@ for (const theme of ['light', 'dark'] as const) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`http://localhost:9871/?scene=feature-question&theme=${theme}`);
+    await page.goto(`/?scene=feature-question&theme=${theme}`);
 
     await expect(page.getByRole('group', { name: 'Run phases' })).toBeVisible();
     await expect(page.locator('.phase-rail__segment')).toHaveCount(8);

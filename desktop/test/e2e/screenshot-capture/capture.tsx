@@ -75,6 +75,7 @@ import { installPassesFixture, PassesScene } from './passes-scenes';
 import { installRecoveryFixture, RecoveryScene } from './recovery-scenes';
 import { ConnectionScene, installConnectionFixture } from './connection-scenes';
 import { installSetupFixture, SetupScene } from './setup-scenes';
+import { installReviewDocumentFixture, ReviewDocumentScene } from './review-document-scenes';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -775,6 +776,9 @@ function CaptureApp() {
   if (scene === 'setup') {
     return <SetupScene />;
   }
+  if (scene === 'review-document') {
+    return <ReviewDocumentScene />;
+  }
   return <div>Unknown scene: {scene}</div>;
 }
 
@@ -795,6 +799,7 @@ if (getScene() === 'passes') installPassesFixture();
 if (getScene() === 'recovery') installRecoveryFixture();
 if (getScene() === 'connection') installConnectionFixture();
 if (getScene() === 'setup') installSetupFixture();
+if (getScene() === 'review-document') installReviewDocumentFixture();
 
 createRoot(container).render(
   <React.StrictMode>

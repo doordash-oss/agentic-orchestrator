@@ -23,9 +23,13 @@ import { featureSnapshot, installAgenticoMock, type AgenticoMock } from '../../t
 import { OperationCheckNotice } from './OperationCheckNotice';
 import {
   admitOperation,
+  admitOperationAfterRead,
   checkFor,
   classifyOperationError,
+  clearOperation,
   loadOperationChecks,
+  operationChecksRead,
+  recordOperation,
   resetOperationLedgerForTests,
   unresolvedChecks,
 } from './operationLedger';
@@ -60,7 +64,9 @@ describe('operation ledger', () => {
     ).toBe('rejected');
   });
 
-  it('admits one operation per feature across entry points and blocks related passes', () => {
+  it('admits one operation per feature across entry points and blocks related passes', async () => {
+    await loadOperationChecks('server-a');
+    await loadOperationChecks('server-b');
     const first = admitOperation({ serverKey: 'server-a', featureId: 'parent' }, ['pass']);
     expect(first).not.toBeNull();
     expect(admitOperation({ serverKey: 'server-a', featureId: 'parent' })).toBeNull();
@@ -93,6 +99,65 @@ describe('operation ledger', () => {
     await loadOperationChecks('server-a');
     resolveOld([check()]);
     await old;
+    expect(unresolvedChecks('server-a')).toEqual([]);
+  });
+
+  it('refuses admission until the checks are read, whichever screen asks', async () => {
+    expect(operationChecksRead('server-a')).toEqual({ status: 'unread' });
+    expect(admitOperation({ serverKey: 'server-a', featureId: 'f' })).toBeNull();
+    vi.mocked(mock.api.listOperationChecks).mockResolvedValue([check({ featureId: 'f' })]);
+    // The read-first admission reads by itself and finds the persisted check.
+    expect(await admitOperationAfterRead({ serverKey: 'server-a', featureId: 'f' })).toMatchObject({
+      kind: 'unresolved',
+    });
+    expect(operationChecksRead('server-a')).toEqual({ status: 'ready' });
+    expect(mock.api.listOperationChecks).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses on a failed read, records it, and admits once a retry succeeds', async () => {
+    vi.mocked(mock.api.listOperationChecks)
+      .mockRejectedValueOnce(new Error('store unreadable'))
+      .mockResolvedValueOnce([]);
+    const refused = await admitOperationAfterRead({ serverKey: 'server-a', featureId: 'f' });
+    expect(refused.kind).toBe('unread');
+    expect(refused).toHaveProperty('error');
+    expect(operationChecksRead('server-a').status).toBe('failed');
+    expect(admitOperation({ serverKey: 'server-a', featureId: 'f' })).toBeNull();
+
+    const admitted = await admitOperationAfterRead({ serverKey: 'server-a', featureId: 'f' });
+    expect(admitted.kind).toBe('admitted');
+    expect(operationChecksRead('server-a')).toEqual({ status: 'ready' });
+  });
+
+  it('keeps a check recorded while an earlier list read was in flight', async () => {
+    await loadOperationChecks('server-a');
+    let resolveList!: (value: OperationCheck[]) => void;
+    vi.mocked(mock.api.listOperationChecks).mockImplementationOnce(
+      () => new Promise((resolve) => (resolveList = resolve)),
+    );
+    const recorded = check({ id: '22222222-2222-4222-8222-222222222222', featureId: 'f' });
+    vi.mocked(mock.api.recordOperationCheck).mockResolvedValueOnce(recorded);
+    const list = loadOperationChecks('server-a');
+    await recordOperation({ serverKey: 'server-a', featureId: 'f', sourceRun: 1, effect: 'stop' });
+    // Main answered the list before it saw the write.
+    resolveList([]);
+    await list;
+    expect(unresolvedChecks('server-a')).toEqual([recorded]);
+    expect(admitOperation({ serverKey: 'server-a', featureId: 'f' })).toBeNull();
+  });
+
+  it('never resurrects a check cleared while an earlier list read was in flight', async () => {
+    const stale = check({ featureId: 'f' });
+    vi.mocked(mock.api.listOperationChecks).mockResolvedValueOnce([stale]);
+    await loadOperationChecks('server-a');
+    let resolveList!: (value: OperationCheck[]) => void;
+    vi.mocked(mock.api.listOperationChecks).mockImplementationOnce(
+      () => new Promise((resolve) => (resolveList = resolve)),
+    );
+    const list = loadOperationChecks('server-a');
+    await clearOperation(stale);
+    resolveList([stale]);
+    await list;
     expect(unresolvedChecks('server-a')).toEqual([]);
   });
 });

@@ -143,6 +143,8 @@ describe('SettingsWindow pane list', () => {
     for (const row of rows.slice(1)) {
       expect(row).toHaveAttribute('tabindex', '-1');
     }
+    // Settings carries no session history of its own: no Back or Forward.
+    expect(screen.queryByRole('group', { name: 'History' })).toBeNull();
   });
 
   it('switches the pane on click, persists it, and titles the window with the pane label', async () => {

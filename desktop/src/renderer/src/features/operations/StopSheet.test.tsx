@@ -266,6 +266,41 @@ describe('StopSheet', () => {
     await waitFor(() => expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1));
   });
 
+  it('sends nothing until the saved checks are read, and Retry reads them again', async () => {
+    mock.api.listOperationChecks.mockRejectedValueOnce(canonicalRejection('E_INTERNAL'));
+    renderSheet();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Stop feature' }));
+    expect(
+      await screen.findByText(/saved operation checks could not be read, so nothing was sent/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop feature' })).toBeNull();
+    expect(mock.api.recordOperationCheck).not.toHaveBeenCalled();
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop feature' }));
+    await waitFor(() => expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1));
+    expect(mock.api.listOperationChecks).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses Stop for a feature whose earlier operation is still unresolved', async () => {
+    mock.api.listOperationChecks.mockResolvedValue([
+      {
+        id: '44444444-4444-4444-8444-444444444444',
+        serverKey: SERVER,
+        featureId: running().id,
+        sourceRun: 2,
+        effect: 'stop',
+        recordedAt: '2026-12-15T10:00:00.000Z',
+        status: 'uncertain',
+      },
+    ]);
+    renderSheet();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Stop feature' }));
+    expect(await findNotice()).toHaveTextContent('Another change to this feature');
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+  });
+
   it('clears the check and shows the server error on a definitive rejection', async () => {
     mock.api.dispatchFeatureAction.mockRejectedValue(serverRejection());
     renderSheet();

@@ -63,6 +63,9 @@ export function useModalDismiss(
     const onKey = (event: KeyboardEvent): void => {
       if (node?.querySelector('[role="dialog"][aria-modal="true"]') !== null) return;
       if (event.key === 'Escape') {
+        // An IME composition's Escape cancels the composition, never the
+        // modal; 229 is the keyCode browsers report for keys an IME consumes.
+        if (event.isComposing || event.keyCode === 229) return;
         // Innermost first: a palette, help or nested sheet above this one
         // takes the keystroke.
         if (!ownsEscape(layer.token, event)) return;

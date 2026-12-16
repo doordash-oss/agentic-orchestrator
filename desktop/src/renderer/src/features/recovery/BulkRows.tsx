@@ -167,6 +167,8 @@ const CAUSE_TEXT: Record<QueueStopCause, string> = {
   cancelled: 'Cancelled after the current feature. Nothing else was sent.',
   'scan-failed':
     'Stopped before sending: the check for live orphan sessions failed, so nothing more was sent.',
+  'checks-unread':
+    'Stopped before sending: saved operation checks for this server could not be read, so nothing more was sent.',
   'connection-lost':
     'Stopped: the connection to the server changed. Nothing more was sent, and nothing will be replayed when it reconnects.',
   unconfirmed:

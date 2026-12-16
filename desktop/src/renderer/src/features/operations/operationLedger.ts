@@ -25,8 +25,13 @@ limitations under the License.
  * definitive answer, verified supersession or a deliberate acknowledgment.
  * A lost reply therefore leaves an unresolved check that survives window
  * recreation, reconnects and relaunch — it never turns into a retry.
+ *
+ * The renderer mirror starts unread for every server. Admission requires a
+ * successful read of main's list first, whichever screen asks: an unread or
+ * failed read is a refusal, never an empty list.
  */
 import { useEffect, useState } from 'react';
+import { parseIpcError } from '../../wizard/ipcError';
 import type {
   CanonicalError,
   OperationCheck,
@@ -85,45 +90,94 @@ export interface OperationAdmission {
   release(): void;
 }
 
+/** The refusal shown when a server's durable checks could not be read. */
+export const CHECKS_UNREAD_REASON =
+  "This server's saved operation checks could not be read, so nothing was sent. Try again.";
+
+/** Why an admission was refused, or the held admission. */
+export type AdmissionDecision =
+  | { kind: 'admitted'; admission: OperationAdmission }
+  /** Another operation is admitted for the owner or a related pass or parent. */
+  | { kind: 'busy' }
+  /** A durable check from an earlier operation is still unresolved. */
+  | { kind: 'unresolved'; check: OperationCheck }
+  /** The server's durable checks have not been read successfully. */
+  | { kind: 'unread'; error?: CanonicalError };
+
+/**
+ * Decides admission against what is known now. Refuses as `unread` until the
+ * server's durable checks have been read successfully at least once.
+ */
+export function decideAdmission(
+  owner: OwnerKey,
+  related: readonly string[] = [],
+  options: { continuing?: string } = {},
+): AdmissionDecision {
+  const read = operationChecksRead(owner.serverKey);
+  if (read.status !== 'ready') {
+    return read.status === 'failed' ? { kind: 'unread', error: read.error } : { kind: 'unread' };
+  }
+  const featureIds = [owner.featureId, ...related];
+  const keys = featureIds.map((featureId) => ownerKeyOf({ serverKey: owner.serverKey, featureId }));
+  if (keys.some((key) => admitted.has(key))) return { kind: 'busy' };
+  const blocking = unresolvedChecks(owner.serverKey).find(
+    (check) =>
+      check.id !== options.continuing &&
+      featureIds.some((featureId) => check.featureId === featureId || check.passId === featureId),
+  );
+  if (blocking !== undefined) return { kind: 'unresolved', check: blocking };
+  const token = Symbol('operation');
+  for (const key of keys) admitted.set(key, token);
+  notify();
+  let released = false;
+  return {
+    kind: 'admitted',
+    admission: {
+      token,
+      release: () => {
+        if (released) return;
+        released = true;
+        for (const key of keys) if (admitted.get(key) === token) admitted.delete(key);
+        notify();
+      },
+    },
+  };
+}
+
 /**
  * Admits one operation for the owner (and any related pass or parent named in
- * `related`). Returns null while another is admitted or a check is
- * unresolved for any of them: equivalent retries and conflicting parent or
- * pass actions are refused alike.
+ * `related`). Returns null while another is admitted, a check is unresolved
+ * for any of them, or the server's checks have not been read: equivalent
+ * retries and conflicting parent or pass actions are refused alike.
  */
 export function admitOperation(
   owner: OwnerKey,
   related: readonly string[] = [],
   options: { continuing?: string } = {},
 ): OperationAdmission | null {
-  const keys = [owner.featureId, ...related].map((featureId) =>
-    ownerKeyOf({ serverKey: owner.serverKey, featureId }),
-  );
-  if (keys.some((key) => admitted.has(key))) return null;
-  if (
-    [owner.featureId, ...related].some((featureId) =>
-      unresolvedChecks(owner.serverKey).some(
-        (check) =>
-          check.id !== options.continuing &&
-          (check.featureId === featureId || check.passId === featureId),
-      ),
-    )
-  ) {
-    return null;
+  const decision = decideAdmission(owner, related, options);
+  return decision.kind === 'admitted' ? decision.admission : null;
+}
+
+/**
+ * Admission that first reads the server's durable checks when they are not
+ * yet known, whichever screen asks. When they are already read the decision
+ * is made synchronously, so a repeated click is still refused at once. A
+ * failed read refuses as `unread` with the read's error.
+ */
+export async function admitOperationAfterRead(
+  owner: OwnerKey,
+  related: readonly string[] = [],
+  options: { continuing?: string } = {},
+): Promise<AdmissionDecision> {
+  if (operationChecksRead(owner.serverKey).status !== 'ready') {
+    try {
+      await ensureOperationChecks(owner.serverKey);
+    } catch (error) {
+      return { kind: 'unread', error: parseIpcError(error) };
+    }
   }
-  const token = Symbol('operation');
-  for (const key of keys) admitted.set(key, token);
-  notify();
-  let released = false;
-  return {
-    token,
-    release: () => {
-      if (released) return;
-      released = true;
-      for (const key of keys) if (admitted.get(key) === token) admitted.delete(key);
-      notify();
-    },
-  };
+  return decideAdmission(owner, related, options);
 }
 
 /** True while any operation is admitted for this owner. */
@@ -133,16 +187,52 @@ export function operationAdmitted(owner: OwnerKey): boolean {
 
 // --- Durable checks -------------------------------------------------------------
 
-/** The last authoritative list per server, as read from main. */
+/** Where the mirror of one server's durable checks stands. */
+export type OperationChecksRead =
+  | { status: 'unread' }
+  | { status: 'loading' }
+  /** Read successfully at least once; later refreshes keep it ready. */
+  | { status: 'ready' }
+  | { status: 'failed'; error: CanonicalError };
+
+/** The mirror per server: main's last list plus this renderer's later writes. */
 const checksByServer = new Map<string, OperationCheck[]>();
+const readStates = new Map<string, OperationChecksRead>();
 const loadGeneration = new Map<string, number>();
+const inflightLoads = new Map<string, Promise<readonly OperationCheck[]>>();
+/** A per-server write counter, and the counter value of each check's last local write. */
+const writeSeq = new Map<string, number>();
+const touchedAt = new Map<string, Map<string, number>>();
 
 function setChecks(serverKey: string, checks: OperationCheck[]): void {
   checksByServer.set(serverKey, checks);
   notify();
 }
 
-/** Unresolved checks known for a server (empty until loaded). */
+function setReadState(serverKey: string, state: OperationChecksRead): void {
+  readStates.set(serverKey, state);
+  notify();
+}
+
+/** Records a local write so a list read that started earlier cannot undo it. */
+function writeChecks(serverKey: string, checkId: string, checks: OperationCheck[]): void {
+  const seq = (writeSeq.get(serverKey) ?? 0) + 1;
+  writeSeq.set(serverKey, seq);
+  let touched = touchedAt.get(serverKey);
+  if (touched === undefined) {
+    touched = new Map();
+    touchedAt.set(serverKey, touched);
+  }
+  touched.set(checkId, seq);
+  setChecks(serverKey, checks);
+}
+
+/** The read state of a server's durable checks. */
+export function operationChecksRead(serverKey: string): OperationChecksRead {
+  return readStates.get(serverKey) ?? { status: 'unread' };
+}
+
+/** Unresolved checks known for a server (empty until read; see `operationChecksRead`). */
 export function unresolvedChecks(serverKey: string): readonly OperationCheck[] {
   return checksByServer.get(serverKey) ?? [];
 }
@@ -156,14 +246,60 @@ export function checkFor(serverKey: string, featureId: string): OperationCheck |
 
 /**
  * Reads the durable checks for a server. A slower read for an older request
- * never overwrites a newer one.
+ * never overwrites a newer one, and a list that was read before a local
+ * write never replaces that write: written checks keep their local state.
+ * Rejects with the read error (recorded as `failed` unless already ready).
  */
-export async function loadOperationChecks(serverKey: string): Promise<readonly OperationCheck[]> {
+export function loadOperationChecks(serverKey: string): Promise<readonly OperationCheck[]> {
   const generation = (loadGeneration.get(serverKey) ?? 0) + 1;
   loadGeneration.set(serverKey, generation);
-  const checks = await window.agentico.listOperationChecks(serverKey);
-  if (loadGeneration.get(serverKey) === generation) setChecks(serverKey, checks);
-  return unresolvedChecks(serverKey);
+  const startedAt = writeSeq.get(serverKey) ?? 0;
+  const current = () => loadGeneration.get(serverKey) === generation;
+  if (operationChecksRead(serverKey).status !== 'ready') {
+    setReadState(serverKey, { status: 'loading' });
+  }
+  const load = (async (): Promise<readonly OperationCheck[]> => {
+    let listed: OperationCheck[];
+    try {
+      listed = await window.agentico.listOperationChecks(serverKey);
+    } catch (error) {
+      if (!current()) return supersededBy(serverKey);
+      if (operationChecksRead(serverKey).status !== 'ready') {
+        setReadState(serverKey, { status: 'failed', error: parseIpcError(error) });
+      }
+      throw error;
+    }
+    if (!current()) return supersededBy(serverKey);
+    const touched = touchedAt.get(serverKey);
+    const writtenSince = (id: string) => (touched?.get(id) ?? 0) > startedAt;
+    setChecks(serverKey, [
+      ...listed.filter((check) => !writtenSince(check.id)),
+      ...unresolvedChecks(serverKey).filter((check) => writtenSince(check.id)),
+    ]);
+    setReadState(serverKey, { status: 'ready' });
+    return unresolvedChecks(serverKey);
+  })();
+  inflightLoads.set(serverKey, load);
+  const forget = () => {
+    if (inflightLoads.get(serverKey) === load) inflightLoads.delete(serverKey);
+  };
+  load.then(forget, forget);
+  return load;
+}
+
+/** A superseded read settles as the newest one does. */
+function supersededBy(serverKey: string): Promise<readonly OperationCheck[]> {
+  return inflightLoads.get(serverKey) ?? Promise.resolve(unresolvedChecks(serverKey));
+}
+
+/**
+ * Resolves once the server's checks have been read successfully, starting or
+ * joining a read when needed. Rejects with the read error otherwise.
+ */
+export async function ensureOperationChecks(serverKey: string): Promise<void> {
+  while (operationChecksRead(serverKey).status !== 'ready') {
+    await (inflightLoads.get(serverKey) ?? loadOperationChecks(serverKey));
+  }
 }
 
 function newCheckId(): string {
@@ -195,7 +331,7 @@ export async function recordOperation(request: BeginOperationRequest): Promise<O
     ...(request.rewind === undefined ? {} : { rewind: request.rewind }),
     ...(request.targets === undefined ? {} : { targets: request.targets }),
   });
-  setChecks(request.serverKey, [
+  writeChecks(request.serverKey, check.id, [
     ...unresolvedChecks(request.serverKey).filter((existing) => existing.id !== check.id),
     check,
   ]);
@@ -225,8 +361,9 @@ async function updateCheck(
     Partial<Pick<OperationCheck, 'error' | 'serverOperationId' | 'deletionStatus'>>,
 ): Promise<void> {
   const local: OperationCheck = { ...check, ...changes };
-  setChecks(
+  writeChecks(
     check.serverKey,
+    check.id,
     unresolvedChecks(check.serverKey).map((existing) =>
       existing.id === check.id ? local : existing,
     ),
@@ -237,8 +374,9 @@ async function updateCheck(
     ...changes,
   });
   if (stored !== null) {
-    setChecks(
+    writeChecks(
       check.serverKey,
+      check.id,
       unresolvedChecks(check.serverKey).map((existing) =>
         existing.id === check.id ? stored : existing,
       ),
@@ -254,13 +392,18 @@ export async function clearOperation(
   check: Pick<OperationCheck, 'id' | 'serverKey'>,
 ): Promise<void> {
   await window.agentico.clearOperationCheck({ id: check.id, serverKey: check.serverKey });
-  setChecks(
+  writeChecks(
     check.serverKey,
+    check.id,
     unresolvedChecks(check.serverKey).filter((existing) => existing.id !== check.id),
   );
 }
 
-/** Re-renders on admission or check changes; loads the server's checks once per server. */
+/**
+ * Re-renders on admission, check or read-state changes; reads the server's
+ * checks on mount. A failed read is kept in `operationChecksRead`, where
+ * admission refuses on it.
+ */
 export function useOperationChecks(serverKey: string): readonly OperationCheck[] {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -280,6 +423,10 @@ export function useOperationChecks(serverKey: string): readonly OperationCheck[]
 export function resetOperationLedgerForTests(): void {
   admitted.clear();
   checksByServer.clear();
+  readStates.clear();
   loadGeneration.clear();
+  inflightLoads.clear();
+  writeSeq.clear();
+  touchedAt.clear();
   notify();
 }

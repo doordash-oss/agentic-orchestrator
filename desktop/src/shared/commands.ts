@@ -189,7 +189,8 @@ export const COMMAND_CATALOGUE: readonly CommandDescriptor[] = [
     id: 'global.toggle-sidebar',
     label: 'Show/Hide Sidebar',
     group: 'view',
-    accelerator: 'Command+Control+S',
+    // ⌘⌃S is the macOS convention; Linux and Windows have no Command key.
+    platformAccelerator: { mac: 'Command+Control+S', other: 'CommandOrControl+Shift+S' },
     target: 'toggle-sidebar',
     paletteVisible: true,
     rendererAccelerator: true,
@@ -575,6 +576,27 @@ export function commandAccelerator(
     return isMac ? command.platformAccelerator.mac : command.platformAccelerator.other;
   }
   return command.accelerator;
+}
+
+/**
+ * True for the Show/Hide Sidebar keystroke on this platform: ⌘⌃S on macOS,
+ * Ctrl+Shift+S elsewhere. Mirrors the catalogue's `platformAccelerator`.
+ */
+export function isSidebarToggleKey(
+  event: {
+    key: string;
+    metaKey: boolean;
+    ctrlKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    isComposing?: boolean;
+  },
+  isMac: boolean,
+): boolean {
+  if (event.isComposing === true || event.altKey || event.key.toLowerCase() !== 's') return false;
+  return isMac
+    ? event.metaKey && event.ctrlKey && !event.shiftKey
+    : event.ctrlKey && event.shiftKey && !event.metaKey;
 }
 
 /** True when `platform` (a `navigator.platform` or `process.platform` value) is macOS. */

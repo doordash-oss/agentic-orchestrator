@@ -258,12 +258,50 @@ limitations under the License.
 }
 
 /* --- Refactor launcher: restored drafts, parent changes, overlaps --------- */
-/* The modal body's padding sits below a sticky bar's scrollport edge, which
-   let scrolled content show beneath the actions; the bar covers it instead. */
-.cockpit__modal-body .refactor-wizard .creation-wizard__actions {
-  bottom: calc(-1 * var(--space-5));
-  margin-bottom: calc(-1 * var(--space-5));
-  padding-bottom: calc(1rem + var(--space-5));
+/* In the modal the actions are a fixed row below the scroll area, not a
+   sticky bar over it: a sticky bar covered whichever control keyboard focus
+   had scrolled to the bottom edge. Only the form body scrolls. */
+.cockpit__modal-body:has(> form.refactor-wizard) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.cockpit__modal-body > form.refactor-wizard {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+
+.refactor-wizard__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5) var(--space-5) var(--space-3);
+  /* Focus scrolling keeps the ring clear of the scrollport edges. */
+  scroll-padding-block: var(--space-3);
+
+  & .creation-wizard__panel {
+    min-height: 0;
+    padding-bottom: var(--space-3);
+  }
+}
+
+.cockpit__modal-body > form.refactor-wizard > .creation-wizard__actions {
+  position: relative;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+
+  /* The fade stays inside the body's focus clearance. */
+  &::before {
+    height: var(--space-3);
+  }
 }
 
 .refactor-wizard__notice {

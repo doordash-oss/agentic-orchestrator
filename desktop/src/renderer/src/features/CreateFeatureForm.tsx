@@ -711,6 +711,9 @@ export function CreateFeatureForm({
     );
   }, [activeUncertainty, reconciledSelections]);
 
+  // Keep editing hands focus back to the control that asked to cancel, after
+  // the form has left its inert state.
+  const discardOpenerRef = useRef<HTMLElement | null>(null);
   const requestCancel = useCallback(() => {
     // The request is already with the server: closing cannot take it back,
     // and the outcome must stay reachable here.
@@ -721,11 +724,23 @@ export function CreateFeatureForm({
       return;
     }
     if (dirty) {
+      // Keep editing returns focus here once the form is interactive again.
+      const focused = document.activeElement;
+      discardOpenerRef.current = focused instanceof HTMLElement ? focused : null;
       setDiscardOpen(true);
       return;
     }
     handleClose();
   }, [dirty, handleClose]);
+
+  useEffect(() => {
+    if (discardOpen) return;
+    const opener = discardOpenerRef.current;
+    discardOpenerRef.current = null;
+    if (opener !== null && opener.isConnected && sheetRef.current?.contains(opener) === true) {
+      opener.focus({ preventScroll: true });
+    }
+  }, [discardOpen]);
 
   // Escape routes to the same Cancel path; the hook's nested-dialog bail
   // leaves Escape to the consent and discard dialogs while either is open.
@@ -2548,6 +2563,8 @@ export function CreateFeatureForm({
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
+    // The discard prompt is open: nothing behind it may create a feature.
+    if (discardOpen) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter ?? null;
     if (stepIndex !== 1 || submitter === null || submitter !== createButtonRef.current) return;
     void startSubmit();
@@ -4132,7 +4149,7 @@ export function CreateFeatureForm({
           focusIdRef.current = target instanceof HTMLElement && target.id !== '' ? target.id : null;
         }}
       >
-        <header className="creation-sheet__head">
+        <header className="creation-sheet__head" inert={discardOpen}>
           <h1 id="creation-sheet-title" className="creation-sheet__title">
             New feature
           </h1>
@@ -4167,6 +4184,8 @@ export function CreateFeatureForm({
         <form
           className="creation-sheet__form"
           aria-label="Create a feature"
+          // Behind the discard prompt the form takes no focus or input.
+          inert={discardOpen}
           noValidate
           onSubmit={submit}
           onKeyDown={blockImplicitSubmit}
@@ -4333,19 +4352,43 @@ export function CreateFeatureForm({
  * Focus lands on the safe action first.
  */
 function DiscardDialog({ onKeepEditing, onDiscard }: { onKeepEditing(): void; onDiscard(): void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const keepRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     keepRef.current?.focus();
+    // Tab and Shift+Tab cycle the dialog's own actions, wherever focus is:
+    // the sheet's focus trap yields to a nested dialog, so this one owns it.
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Tab') return;
+      const node = dialogRef.current;
+      if (node === null) return;
+      const items = Array.from(node.querySelectorAll<HTMLElement>('button:not([disabled])'));
+      event.preventDefault();
+      if (items.length === 0) return;
+      const index =
+        document.activeElement instanceof HTMLElement ? items.indexOf(document.activeElement) : -1;
+      const next = event.shiftKey
+        ? index <= 0
+          ? items.length - 1
+          : index - 1
+        : index === -1 || index === items.length - 1
+          ? 0
+          : index + 1;
+      items[next]?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
     <div className="impact-dialog__backdrop">
       <div
+        ref={dialogRef}
         className="impact-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="Discard feature draft"
         onKeyDown={(event) => {
-          if (event.key === 'Escape') {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
             event.stopPropagation();
             onKeepEditing();
           }

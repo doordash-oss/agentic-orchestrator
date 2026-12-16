@@ -40,6 +40,11 @@ import { createRepo, createWorld, destroyWorld } from '../helpers/world';
 const RUN_NAME = `workspace-sidebar-${
   process.env['AGENTICO_E2E_VARIANT'] ?? (process.platform === 'darwin' ? 'macos' : 'linux')
 }`;
+// The keys Help shows for Show/Hide Sidebar, and the Playwright chord for them.
+const SIDEBAR_KEYS =
+  process.platform === 'darwin'
+    ? { label: '⌃ ⌘ S', chord: 'Meta+Control+S' }
+    : { label: 'Ctrl Shift S', chord: 'Control+Shift+S' };
 
 test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the packaged app', async ({}, testInfo) => {
   const transcript = new Transcript(RUN_NAME, 'Bench sidebar shell-mechanics journey');
@@ -224,13 +229,24 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     settings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(settings.shell.sidebarCollapsed).toBe(false);
 
-    transcript.section('⌘⌃S toggles the same persisted collapse path');
-    await handle.page.keyboard.press('Meta+Control+S');
+    transcript.section('The sidebar shortcut Help lists toggles the same persisted collapse path');
+    // Through the palette: synthetic keys never reach the native menu's ⌘/ binding.
+    await handle.page.keyboard.press('ControlOrMeta+K');
+    await handle.page.getByLabel('Search features and commands').fill('keyboard shortcuts');
+    await handle.page.keyboard.press('Enter');
+    const help = handle.page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    const sidebarRow = help.locator('dl > div').filter({
+      has: handle.page.locator('dt', { hasText: /^Show\/Hide Sidebar$/ }),
+    });
+    await expect(sidebarRow.locator('kbd')).toHaveText(SIDEBAR_KEYS.label);
+    await help.getByRole('button', { name: 'Close' }).click();
+    await expect(help).toBeHidden();
+    await handle.page.keyboard.press(SIDEBAR_KEYS.chord);
     await expect(nav).toBeHidden();
     settings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(settings.shell.sidebarCollapsed).toBe(true);
     transcript.step(
-      '⌘⌃S collapsed the sidebar and persisted shell.sidebarCollapsed, same as the button',
+      `${SIDEBAR_KEYS.label} (as Help lists it) collapsed the sidebar and persisted shell.sidebarCollapsed, same as the button`,
     );
 
     transcript.section('The explicit collapse survives a full app restart');
@@ -250,7 +266,7 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
 
     // Un-collapse before the narrow-viewport check so the breakpoint's own
     // auto-collapse (not the persisted explicit choice) is what's exercised.
-    await handle.page.keyboard.press('Meta+Control+S');
+    await handle.page.keyboard.press(SIDEBAR_KEYS.chord);
     await expect(handle.page.locator('nav.sidebar')).toBeVisible();
 
     transcript.section(

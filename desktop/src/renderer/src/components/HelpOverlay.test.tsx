@@ -33,4 +33,12 @@ describe('HelpOverlay', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it('lists Back and Forward by their platform keys', async () => {
+    render(<HelpOverlay routeRequest={{ id: 1, event: { target: 'help' } }} />);
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    const terms = [...dialog.querySelectorAll('dt')].map((term) => term.textContent);
+    expect(terms).toContain('Back');
+    expect(terms).toContain('Forward');
+  });
 });

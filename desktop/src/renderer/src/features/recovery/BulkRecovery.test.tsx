@@ -17,8 +17,9 @@ limitations under the License.
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BulkPreview, FeatureSnapshot } from '../../../../shared/ipc';
+import type { BulkPreview, FeatureSnapshot, OperationCheck } from '../../../../shared/ipc';
 import { installAgenticoMock, ipcError } from '../../test/agenticoMock';
+import { resetOperationLedgerForTests } from '../operations/operationLedger';
 import { BulkRecovery } from './BulkRecovery';
 import {
   invalidateRecoveryScan,
@@ -31,6 +32,7 @@ beforeEach(() => setRecoveryServer('local'));
 afterEach(() => {
   cleanup();
   resetRecoveryScansForTests();
+  resetOperationLedgerForTests();
 });
 
 function renderBulk(props: Partial<Parameters<typeof BulkRecovery>[0]> = {}) {
@@ -243,5 +245,74 @@ describe('BulkRecovery queue', () => {
     expect(summary).toHaveTextContent('1 unconfirmed');
     expect(screen.getByText(/Failed · outcome unconfirmed/)).toBeVisible();
     expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('BulkRecovery saved operation checks', () => {
+  function savedCheck(featureId: string): OperationCheck {
+    return {
+      id: '33333333-3333-4333-8333-333333333333',
+      serverKey: 'local',
+      featureId,
+      sourceRun: 1,
+      effect: 'stop',
+      recordedAt: '2026-12-15T10:00:00.000Z',
+      status: 'uncertain',
+      error: { code: 'E_REQUEST_TIMEOUT', title: 'Request timed out', summary: 'Maybe stopped.' },
+    };
+  }
+
+  it('reads the saved checks when opened directly and never resumes a feature with one unresolved', async () => {
+    const mock = installAgenticoMock();
+    // After a relaunch only Recovery is open: nothing else has read the checks.
+    mock.api.listOperationChecks.mockResolvedValue([savedCheck(BULK_IDS[0]!)]);
+    mock.api.bulkPreview.mockResolvedValue(bulkPreviewOf(BULK_IDS.slice(0, 2)));
+    mock.api.scanRecovery.mockResolvedValue(scanOf('s1', []));
+    mock.api.getFeature.mockImplementation(async (id: string) =>
+      featureWith(id, BULK_IDS.indexOf(id) % 2 === 0 ? 'resume' : 'retry'),
+    );
+    renderBulk();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select all eligible' }));
+    await user.click(runButton());
+    const summary = await screen.findByRole('region', { name: 'Outcome' });
+    expect(summary).toHaveTextContent('Finished.');
+    expect(screen.getByText(/has an unconfirmed outcome/)).toBeVisible();
+    expect(mock.api.listOperationChecks).toHaveBeenCalledWith('local');
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
+      featureId: BULK_IDS[1],
+      action: 'retry',
+    });
+  });
+
+  it('keeps Run off after a failed read and offers a Retry that reads again', async () => {
+    const mock = installAgenticoMock();
+    mock.api.listOperationChecks
+      .mockRejectedValueOnce(ipcError('E_INTERNAL', 'The saved checks could not be read.'))
+      .mockResolvedValue([]);
+    mock.api.bulkPreview.mockResolvedValue(bulkPreviewOf(BULK_IDS.slice(0, 1)));
+    mock.api.scanRecovery.mockResolvedValue(scanOf('s1', []));
+    mock.api.getFeature.mockImplementation(async (id: string) => featureWith(id, 'resume'));
+    renderBulk();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Bulk 1 to resume' }));
+    expect(
+      await screen.findByText(/Couldn't read this server's saved operation checks/),
+    ).toBeVisible();
+    expect(runButton()).toBeDisabled();
+    expect(
+      screen.getByText('Run needs the saved operation checks. Retry reading them.'),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    expect(screen.queryByText(/Couldn't read this server's saved operation checks/)).toBeNull();
+    await user.click(runButton());
+    await screen.findByRole('region', { name: 'Outcome' });
+    expect(mock.api.dispatchFeatureAction).toHaveBeenCalledWith({
+      featureId: BULK_IDS[0],
+      action: 'resume',
+    });
   });
 });

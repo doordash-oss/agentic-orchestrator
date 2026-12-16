@@ -28,15 +28,25 @@ limitations under the License.
  * else in it can start; Cancel after current stays reachable. When the queue
  * settles every selected row is accounted for exactly once, and only a fresh,
  * unchecked preview can start more work.
+ *
+ * Run also needs this server's saved operation checks read successfully,
+ * whichever screen opened first: a feature with an unresolved check is never
+ * resumed or retried, and an unread or failed read is never taken as none.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BulkPreview, CanonicalError } from '../../../../shared/ipc';
 import { ErrorSurface } from '../../components/ErrorSurface';
 import { parseIpcError } from '../../wizard/ipcError';
-import { admitOperation } from '../operations/operationLedger';
+import {
+  admitOperationAfterRead,
+  loadOperationChecks,
+  operationChecksRead,
+  useOperationChecks,
+} from '../operations/operationLedger';
 import {
   runBulkQueue,
   tallyQueue,
+  type QueueAdmission,
   type QueueRowResult,
   type QueueStage,
   type QueueStopCause,
@@ -111,6 +121,9 @@ export function BulkRecovery({
   onShowOrphan(key: string): void;
 }) {
   const head = useRecoveryScanHead(serverKey);
+  // Reads the saved operation checks even when Recovery is the first screen.
+  useOperationChecks(serverKey);
+  const checksRead = operationChecksRead(serverKey);
   const [preview, setPreview] = useState<PreviewState>({ kind: 'none' });
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [queue, setQueue] = useState<QueueState | null>(null);
@@ -213,9 +226,13 @@ export function BulkRecovery({
             ? 'Run needs a successful orphan scan. Run Fresh preview.'
             : orphanBusy
               ? 'Wait for the orphan action to finish.'
-              : checkedRows.length === 0
-                ? 'Select at least one feature.'
-                : null;
+              : checksRead.status === 'failed'
+                ? 'Run needs the saved operation checks. Retry reading them.'
+                : checksRead.status !== 'ready'
+                  ? 'Wait for the saved operation checks to load.'
+                  : checkedRows.length === 0
+                    ? 'Select at least one feature.'
+                    : null;
 
   const toggle = (featureId: string) =>
     setSelected((prev) => {
@@ -250,7 +267,18 @@ export function BulkRecovery({
         activeRecoveryServer() === serverKey &&
         recoveryConnectionGeneration(serverKey) === generation,
       cancelled: () => cancelRef.current,
-      admit: (featureId) => admitOperation({ serverKey, featureId }),
+      admit: async (featureId): Promise<QueueAdmission> => {
+        const decision = await admitOperationAfterRead({ serverKey, featureId });
+        if (decision.kind === 'admitted') {
+          return { kind: 'admitted', release: () => decision.admission.release() };
+        }
+        if (decision.kind === 'unread') {
+          return decision.error === undefined
+            ? { kind: 'unread' }
+            : { kind: 'unread', error: decision.error };
+        }
+        return { kind: decision.kind };
+      },
       onStage: (index, stage) => {
         if (live.current) setQueue((q) => (q === null ? q : { ...q, active: { index, stage } }));
       },
@@ -383,6 +411,18 @@ export function BulkRecovery({
           variant="compact"
           caption="Couldn't check for live orphan sessions, so Run stays off. The rows below still reflect the server's actions."
           localAction={{ label: 'Fresh preview', onAction: () => void loadPreview() }}
+        />
+      ) : null}
+
+      {checksRead.status === 'failed' && !queueActive ? (
+        <ErrorSurface
+          error={checksRead.error}
+          variant="compact"
+          caption="Couldn't read this server's saved operation checks, so Run stays off."
+          localAction={{
+            label: 'Retry',
+            onAction: () => void loadOperationChecks(serverKey).catch(() => {}),
+          }}
         />
       ) : null}
 

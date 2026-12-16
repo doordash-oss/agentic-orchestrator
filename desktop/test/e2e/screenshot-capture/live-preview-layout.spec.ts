@@ -75,7 +75,7 @@ async function measureLayoutOn(
   height: number,
 ): Promise<LayoutMeasurements> {
   await page.setViewportSize({ width: 1440, height });
-  await page.goto(`http://localhost:9871/?scene=${scene}&theme=dark`);
+  await page.goto(`/?scene=${scene}&theme=dark`);
   await expect(page.locator('.phase-rail')).toBeVisible();
   await expect(page.locator('.conversation__scroll > *')).toHaveCount(5);
   await expect(page.locator('.live-preview__strip [role="tab"]')).toHaveCount(3);
@@ -235,7 +235,7 @@ test('expanded artifact content floats without changing the live surface scroll 
   await page.setViewportSize({ width: 1440, height: 900 });
   // Files is a top-level stage segment now, not reachable via a button
   // inside this scene's live surface — go straight to the files scene.
-  await page.goto('http://localhost:9871/?scene=run-gauge-files&theme=dark');
+  await page.goto('/?scene=run-gauge-files&theme=dark');
   await page
     .getByRole('button', { name: /Open artifact/ })
     .first()
@@ -251,7 +251,7 @@ test('expanded artifact content floats without changing the live surface scroll 
 
 test('transcript accepts wheel and focused keyboard scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 600 });
-  await page.goto('http://localhost:9871/?scene=run-gauge&theme=dark');
+  await page.goto('/?scene=run-gauge&theme=dark');
   const transcript = page.getByRole('region', { name: 'Live agent transcript' });
   await expect(transcript).toBeVisible();
   await expect(transcript).toHaveAttribute('tabindex', '0');
@@ -278,7 +278,7 @@ test('aftercare keeps its delivery summary legible at rest', async ({ page }) =>
     { width: 760, height: 900 },
   ]) {
     await page.setViewportSize(viewport);
-    await page.goto('http://localhost:9871/?scene=aftercare&theme=dark');
+    await page.goto('/?scene=aftercare&theme=dark');
 
     const desk = page.getByRole('region', { name: 'Feature aftercare' });
     await expect(desk).toBeVisible();
@@ -316,7 +316,7 @@ test('aftercare already-up-to-date notice sits above its pass and stays reachabl
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('http://localhost:9871/?scene=aftercare-rebase-up-to-date&theme=dark');
+  await page.goto('/?scene=aftercare-rebase-up-to-date&theme=dark');
 
   const aftercare = page.getByRole('region', { name: 'Feature aftercare' });
   await expect(aftercare).toBeVisible();
@@ -356,7 +356,7 @@ test('aftercare already-up-to-date notice sits above its pass and stays reachabl
 });
 
 test('aftercare names later unpublished work apart from first delivery', async ({ page }) => {
-  await page.goto('http://localhost:9871/?scene=aftercare-unpublished&theme=dark');
+  await page.goto('/?scene=aftercare-unpublished&theme=dark');
 
   const aftercare = page.getByRole('region', { name: 'Feature aftercare' });
   await expect(aftercare).toBeVisible();

@@ -31,8 +31,9 @@ import { ErrorSurface } from '../../components/ErrorSurface';
 import { buildCanonicalError } from '../../../../shared/errors';
 import { parseIpcError } from '../../wizard/ipcError';
 import { impactSignature, markImpactChanges, repositoryWarning } from '../operations/deleteImpact';
+import { OperationChecksUnread } from '../operations/OperationChecksUnread';
 import {
-  admitOperation,
+  admitOperationAfterRead,
   classifyOperationError,
   clearOperation,
   markUncertain,
@@ -49,6 +50,7 @@ type Phase =
   | { kind: 'checking' }
   | { kind: 'sending' }
   | { kind: 'refused'; reason: string }
+  | { kind: 'checks-unread'; error?: CanonicalError }
   | { kind: 'save-failed'; error: CanonicalError }
   | { kind: 'result'; result: DiscardRefactorChildResult }
   | { kind: 'rejected'; error: CanonicalError }
@@ -163,14 +165,24 @@ export function DiscardPassSheet({
     const fresh = await load();
     if (fresh === null || seen === null) return;
     if (impactSignature(seen) !== impactSignature(fresh) || fresh.blockers.length > 0) return;
-    const admission = admitOperation({ serverKey, featureId: childId }, [parentId]);
-    if (admission === null) {
+    const decision = await admitOperationAfterRead({ serverKey, featureId: childId }, [parentId]);
+    if (decision.kind === 'unread') {
+      if (live.current) {
+        setPhase({
+          kind: 'checks-unread',
+          ...(decision.error === undefined ? {} : { error: decision.error }),
+        });
+      }
+      return;
+    }
+    if (decision.kind !== 'admitted') {
       setPhase({
         kind: 'refused',
         reason: 'Another change to this pass or its parent is still being sent or checked.',
       });
       return;
     }
+    const { admission } = decision;
     try {
       let check;
       try {
@@ -278,6 +290,13 @@ export function DiscardPassSheet({
         <p className="operation-sheet__notice" role="status">
           {phase.reason}
         </p>
+      ) : null}
+      {phase.kind === 'checks-unread' ? (
+        <OperationChecksUnread
+          serverKey={serverKey}
+          {...(phase.error === undefined ? {} : { error: phase.error })}
+          onReady={() => setPhase({ kind: 'ready' })}
+        />
       ) : null}
       {phase.kind === 'save-failed' ? (
         <ErrorSurface

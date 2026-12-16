@@ -22,8 +22,11 @@ limitations under the License.
  * completion preflight together, then rechecks the target: the same server,
  * feature, run and pass the reader chose, the same verb effect, the server's
  * authority (catalogue) plus the window's gates, a current non-empty source
- * revision and — for Publish — no lock. A read that fails never falls back to
- * cached data: the dialog shows a local Retry and nothing can be confirmed.
+ * revision and — for Publish — no lock. The window's durable operation
+ * checks (and, for Publish, main's publish locks) must have been read
+ * successfully too, so a recreated window never mistakes an unread store for
+ * an empty one. A read that fails never falls back to cached data: the
+ * dialog shows a local Retry and nothing can be confirmed.
  * Late answers for an older read, or for a dialog that has closed, are
  * dropped by generation.
  */
@@ -38,8 +41,8 @@ import { parseIpcError } from '../../wizard/ipcError';
 import { featureCommandContextOf, featureCommandOwnerOf } from '../featureCommands';
 import { classifyRepos, type DeliveryVerb, type RepoDelivery } from './deliveryRepos';
 import { deliveryVerbModels, type DeliveryVerbModel } from './deliveryGate';
-import { isPublishLocked } from './publishLocks';
-import { checkFor } from '../operations/operationLedger';
+import { ensurePublishLocks, isPublishLocked } from './publishLocks';
+import { checkFor, ensureOperationChecks } from '../operations/operationLedger';
 
 export interface DeliveryReading {
   snapshot: FeatureSnapshot;
@@ -151,6 +154,8 @@ export function useDeliveryReview(options: {
       [snapshot, preflight] = await Promise.all([
         window.agentico.getFeature(featureId),
         window.agentico.preflightCompletion({ featureId }),
+        ensureOperationChecks(serverKey),
+        verb === 'publish' ? ensurePublishLocks(serverKey) : undefined,
       ]);
     } catch (error) {
       if (!live.current || mine !== generation.current) return null;

@@ -32,7 +32,8 @@ limitations under the License.
 import type { CanonicalError, FeatureSnapshot, OperationCheck } from '../../../../shared/ipc';
 import { parseIpcError } from '../../wizard/ipcError';
 import {
-  admitOperation,
+  admitOperationAfterRead,
+  CHECKS_UNREAD_REASON,
   classifyOperationError,
   clearOperation,
   markUncertain,
@@ -109,8 +110,10 @@ export async function runPassLaunch<R extends PassLaunchReply>(
 ): Promise<PassLaunchOutcome<R>> {
   const { serverKey, parent, effect } = request;
   const related = parent.activeChild === undefined ? [] : [parent.activeChild.id];
-  const admission = admitOperation({ serverKey, featureId: parent.id }, related);
-  if (admission === null) return { kind: 'refused', reason: LAUNCH_REFUSED_REASON };
+  const decision = await admitOperationAfterRead({ serverKey, featureId: parent.id }, related);
+  if (decision.kind === 'unread') return { kind: 'refused', reason: CHECKS_UNREAD_REASON };
+  if (decision.kind !== 'admitted') return { kind: 'refused', reason: LAUNCH_REFUSED_REASON };
+  const { admission } = decision;
   try {
     if (request.currentServerKey() !== serverKey) {
       return { kind: 'changed', reason: 'The connected server changed. Nothing was sent.' };

@@ -31,8 +31,9 @@ import { ErrorSurface } from '../../components/ErrorSurface';
 import { parseIpcError } from '../../wizard/ipcError';
 import { displayPhaseLabel } from '../featureView';
 import { ConsequenceGroup, OperationSheet, type OperationTargetFact } from './OperationSheet';
+import { OperationChecksUnread } from './OperationChecksUnread';
 import {
-  admitOperation,
+  admitOperationAfterRead,
   classifyOperationError,
   clearOperation,
   markUncertain,
@@ -47,6 +48,7 @@ type Phase =
   | { kind: 'reading' }
   | { kind: 'read-failed'; error: CanonicalError }
   | { kind: 'refused'; reason: string }
+  | { kind: 'checks-unread'; error?: CanonicalError }
   | { kind: 'ready' }
   | { kind: 'checking' }
   | { kind: 'save-failed'; error: CanonicalError }
@@ -141,14 +143,24 @@ export function StopSheet({
 
   const send = useCallback(
     async (options: { withoutCheck: boolean }) => {
-      const admission = admitOperation({ serverKey, featureId });
-      if (admission === null) {
+      const decision = await admitOperationAfterRead({ serverKey, featureId });
+      if (decision.kind === 'unread') {
+        if (live.current) {
+          setPhase({
+            kind: 'checks-unread',
+            ...(decision.error === undefined ? {} : { error: decision.error }),
+          });
+        }
+        return;
+      }
+      if (decision.kind !== 'admitted') {
         setPhase({
           kind: 'refused',
           reason: 'Another change to this feature is still being sent or checked.',
         });
         return;
       }
+      const { admission } = decision;
       try {
         let check = null;
         if (!options.withoutCheck) {
@@ -320,6 +332,13 @@ export function StopSheet({
         <p className="operation-sheet__notice" role="status">
           {phase.reason}
         </p>
+      ) : null}
+      {phase.kind === 'checks-unread' ? (
+        <OperationChecksUnread
+          serverKey={serverKey}
+          {...(phase.error === undefined ? {} : { error: phase.error })}
+          onReady={() => setPhase({ kind: 'ready' })}
+        />
       ) : null}
       <p>
         Stop interrupts the work running now and ends further phase work in Run {snapshot.activeRun}{' '}

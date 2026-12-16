@@ -27,6 +27,7 @@ import {
   FEATURE_COMMAND_IDS,
   NO_ACTIVE_FEATURE_REASON,
   UNAVAILABLE_ACTION_REASON,
+  commandAccelerator,
   commandById,
   displayAccelerator,
   featureActionId,
@@ -35,6 +36,7 @@ import {
   featureCommandViews,
   FEATURE_COMMAND_GATE_REASONS,
   isFeatureCommandId,
+  isSidebarToggleKey,
   type CommandId,
 } from './commands';
 /** The catalogue ids the palette actually builds an entry for. */
@@ -158,7 +160,6 @@ describe('accelerator regression', () => {
     ['global.bulk', 'CommandOrControl+Shift+B'],
     ['global.quit', 'CommandOrControl+Q'],
     ['global.close-window', 'CommandOrControl+W'],
-    ['global.toggle-sidebar', 'Command+Control+S'],
     ['global.new-feature', 'CommandOrControl+N'],
   ];
 
@@ -173,6 +174,42 @@ describe('accelerator regression', () => {
       (command) => command.accelerator,
     );
     expect(new Set(bound).size).toBe(bound.length);
+  });
+
+  it('binds no accelerator twice on either platform', () => {
+    for (const isMac of [true, false]) {
+      const bound = COMMAND_CATALOGUE.map((command) => commandAccelerator(command, isMac)).filter(
+        (accelerator) => accelerator !== undefined,
+      );
+      expect(new Set(bound).size, `duplicate binding with isMac=${isMac}`).toBe(bound.length);
+    }
+  });
+
+  it('shows the sidebar toggle with keys each platform has', () => {
+    const sidebar = commandById('global.toggle-sidebar');
+    expect(displayAccelerator(commandAccelerator(sidebar, true)!, 'MacIntel')).toBe('⌃ ⌘ S');
+    expect(displayAccelerator(commandAccelerator(sidebar, false)!, 'Linux x86_64')).toBe(
+      'Ctrl Shift S',
+    );
+    // No non-Mac label may name a Command key a Linux keyboard lacks.
+    for (const command of COMMAND_CATALOGUE) {
+      const accelerator = commandAccelerator(command, false);
+      if (accelerator === undefined) continue;
+      expect(displayAccelerator(accelerator, 'Linux x86_64'), command.id).not.toMatch(/Command/);
+    }
+  });
+
+  it('matches the sidebar keystroke per platform', () => {
+    const key = { key: 's', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+    expect(isSidebarToggleKey({ ...key, metaKey: true, ctrlKey: true }, true)).toBe(true);
+    expect(isSidebarToggleKey({ ...key, key: 'S', ctrlKey: true, shiftKey: true }, false)).toBe(
+      true,
+    );
+    expect(isSidebarToggleKey({ ...key, metaKey: true, ctrlKey: true }, false)).toBe(false);
+    expect(isSidebarToggleKey({ ...key, ctrlKey: true }, false)).toBe(false);
+    expect(
+      isSidebarToggleKey({ ...key, ctrlKey: true, shiftKey: true, isComposing: true }, false),
+    ).toBe(false);
   });
 
   it('renders macOS modifiers as symbols and other platforms as words', () => {

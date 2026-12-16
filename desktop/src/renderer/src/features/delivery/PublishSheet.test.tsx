@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompletionPreflightRepo, FeatureSnapshot } from '../../../../shared/ipc';
@@ -749,6 +749,40 @@ describe('PublishSheet', () => {
     expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1);
     expect(onDelivered).not.toHaveBeenCalled();
     expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it('waits for a recreated window to read the publish lock and then honours it', async () => {
+    // A fresh renderer knows no locks yet; main still holds one from before.
+    const locks = deferred<string[]>();
+    mock.api.listPublishLocks.mockReturnValueOnce(locks.promise);
+    renderSheet();
+    await waitFor(() => expect(mock.api.preflightCompletion).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    await act(async () => locks.resolve([ID]));
+    expect(await screen.findByText(PUBLISH_LOCKED_REASON)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    expect(mock.api.recordOperationCheck).not.toHaveBeenCalled();
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+  });
+
+  it('never treats a failed publish-lock read as unlocked, and Retry reads again', async () => {
+    mock.api.listPublishLocks.mockRejectedValueOnce(canonicalRejection('E_INTERNAL'));
+    renderSheet();
+    await screen.findByText('Delivery status could not be read, so Publish is unavailable');
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+    await ready();
+    expect(mock.api.listPublishLocks).toHaveBeenCalledTimes(2);
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
+  });
+
+  it('never treats unread saved operation checks as none', async () => {
+    mock.api.listOperationChecks.mockRejectedValueOnce(canonicalRejection('E_INTERNAL'));
+    renderSheet();
+    await screen.findByText('Delivery status could not be read, so Publish is unavailable');
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+    await ready();
   });
 
   it('keeps the attempt running after Close and still delivers', async () => {

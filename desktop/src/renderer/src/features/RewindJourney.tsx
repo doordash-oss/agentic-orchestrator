@@ -35,7 +35,12 @@ import { ErrorSurface } from '../components/ErrorSurface';
 import { FieldError } from '../components/FieldError';
 import { displayPhaseLabel } from './featureView';
 import { OperationSheet, type OperationTargetFact } from './operations/OperationSheet';
-import { admitOperation, recordOperation, useOperationChecks } from './operations/operationLedger';
+import {
+  admitOperationAfterRead,
+  CHECKS_UNREAD_REASON,
+  recordOperation,
+  useOperationChecks,
+} from './operations/operationLedger';
 import {
   claimRewindOutcome,
   determineRecordedRewind,
@@ -365,12 +370,24 @@ export function RewindJourney(props: RewindJourneyProps) {
   const submit = useCallback(async () => {
     if (inFlight.current || reviewed === null || request === null || phrase !== 'REWIND') return;
     inFlight.current = true;
-    const admission = admitOperation({ serverKey, featureId });
-    if (admission === null) {
-      setNotice('Another change to this feature is still being sent or checked. Nothing was sent.');
+    const decision = await admitOperationAfterRead({ serverKey, featureId });
+    if (decision.kind !== 'admitted') {
+      if (live.current) {
+        if (decision.kind === 'unread' && decision.error !== undefined) {
+          setNotice(null);
+          setConfirmError(decision.error);
+        } else {
+          setNotice(
+            decision.kind === 'unread'
+              ? CHECKS_UNREAD_REASON
+              : 'Another change to this feature is still being sent or checked. Nothing was sent.',
+          );
+        }
+      }
       inFlight.current = false;
       return;
     }
+    const { admission } = decision;
     let handedOff = false;
     const releaseHold = holdRewindSubmission(serverKey, featureId);
     try {

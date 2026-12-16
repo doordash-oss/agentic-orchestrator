@@ -88,6 +88,9 @@ describe('FileChangeCard', () => {
     expect(within(diff).queryByText('line 9')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show 32 more lines' }));
     expect(within(diff).getByText('line 40')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show less' }));
+    expect(within(diff).queryByText('line 9')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show 32 more lines' })).toBeVisible();
   });
 
   it('keeps the header without a diff body for placeholder details', () => {

@@ -24,9 +24,9 @@ limitations under the License.
  * skipped as ineligible with its reason. Nothing is ever substituted: not
  * another action, not another feature.
  *
- * Stopping is conservative. A failed orphan check, a lost connection or a
- * mutation whose outcome cannot be confirmed stops the queue before anything
- * else is sent, and every unsent row counts as not started. Cancellation is
+ * Stopping is conservative. A failed orphan check, saved operation checks
+ * that cannot be read, a lost connection or a mutation whose outcome cannot
+ * be confirmed stops the queue before anything else is sent, and every unsent row counts as not started. Cancellation is
  * honoured at every await before a send; once a request is out, its outcome is
  * awaited and nothing after it starts.
  */
@@ -44,7 +44,17 @@ export type QueueRowResult =
 export type QueueStage = 'checking' | 'sending';
 
 export type QueueStopCause =
-  'completed' | 'cancelled' | 'scan-failed' | 'connection-lost' | 'unconfirmed';
+  'completed' | 'cancelled' | 'scan-failed' | 'checks-unread' | 'connection-lost' | 'unconfirmed';
+
+/** The row's admission against other operations and saved checks. */
+export type QueueAdmission =
+  | { kind: 'admitted'; release(): void }
+  /** Another operation holds the feature now. */
+  | { kind: 'busy' }
+  /** An earlier operation on the feature has an unresolved saved check. */
+  | { kind: 'unresolved' }
+  /** The saved operation checks could not be read; nothing may be sent. */
+  | { kind: 'unread'; error?: CanonicalError };
 
 export interface QueueRun {
   results: QueueRowResult[];
@@ -61,8 +71,11 @@ export interface QueueDeps {
   /** False once the server or its connection generation changed, or the sheet went away. */
   connected(): boolean;
   cancelled(): boolean;
-  /** Holds the feature against other operations; null when one is already admitted. */
-  admit(featureId: string): { release(): void } | null;
+  /**
+   * Holds the feature against other operations, after the server's saved
+   * operation checks have been read successfully.
+   */
+  admit(featureId: string): Promise<QueueAdmission>;
   onStage(index: number, stage: QueueStage): void;
   onSettled(index: number, result: QueueRowResult): void;
 }
@@ -163,11 +176,17 @@ export async function runBulkQueue(
       continue;
     }
 
-    const admission = deps.admit(row.featureId);
-    if (admission === null) {
+    const admission = await deps.admit(row.featureId);
+    if (admission.kind === 'unread') {
+      return stop('checks-unread', admission.error);
+    }
+    if (admission.kind !== 'admitted') {
       settle(index, {
         kind: 'ineligible',
-        reason: 'Another operation on this feature is still in progress.',
+        reason:
+          admission.kind === 'unresolved'
+            ? 'An earlier action on this feature has an unconfirmed outcome. Check it on the feature first.'
+            : 'Another operation on this feature is still in progress.',
       });
       continue;
     }

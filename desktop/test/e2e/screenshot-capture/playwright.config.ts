@@ -20,6 +20,8 @@ import path from 'node:path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../../');
+// Lets concurrent local checkouts run the harness side by side.
+const port = Number(process.env.AGENTICO_SCENE_PORT ?? 9871);
 
 export default defineConfig({
   testDir: __dirname,
@@ -29,16 +31,20 @@ export default defineConfig({
   timeout: 120_000,
   expect: { timeout: 15_000 },
   reporter: [['list']],
-  outputDir: path.resolve(__dirname, '../../../test-results/screenshots'),
+  outputDir: path.resolve(
+    __dirname,
+    '../../../test-results',
+    port === 9871 ? 'screenshots' : `screenshots-${port}`,
+  ),
   use: {
-    baseURL: 'http://localhost:9871',
+    baseURL: `http://localhost:${port}`,
   },
   webServer: {
-    command: `node ${path.join(repoRoot, 'node_modules/vite/bin/vite.js')} --port 9871 --strictPort`,
+    command: `node ${path.join(repoRoot, 'node_modules/vite/bin/vite.js')} --port ${port} --strictPort`,
     cwd: __dirname,
     // A closed loopback port can stall Playwright's preflight on WSL.
     // Wait for this checkout's Vite process to announce its listener.
-    wait: { stdout: /Local:.*:9871\// },
+    wait: { stdout: new RegExp(`Local:.*:${port}/`) },
     timeout: 30_000,
   },
 });

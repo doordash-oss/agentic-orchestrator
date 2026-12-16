@@ -107,7 +107,11 @@ export const FeatureConfigResponseSchema = z.object({
   feature_id: z.string(),
   current: ServerFeatureConfigSchema,
   defaults: ServerFeatureConfigSchema,
-  publishability: z.object({ manual_publish: z.boolean() }),
+  publishability: z.object({
+    manual_publish: z.boolean(),
+    /** Repository name -> whether it can be published; drives Manual publish eligibility. */
+    repos: z.record(z.string(), z.boolean()).optional(),
+  }),
 });
 export const RuntimeConfigResponseSchema = z.object({
   api_version: z.string(),

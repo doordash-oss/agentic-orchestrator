@@ -42,6 +42,12 @@ import { PhaseRailTrack } from '../../features/PhaseRailRow';
 import { stepSegments } from '../../features/phaseRail';
 import { ErrorSurface } from '../../components/ErrorSurface';
 import { useModalDismiss } from '../useModalDismiss';
+import {
+  providerAuthenticationLabel,
+  providerExecutableLabel,
+  providerRemedyCommand,
+  providerStateLabel,
+} from './providerReadiness';
 
 const STEP_LABELS: Record<WizardStepId, string> = {
   providers: 'Providers',
@@ -410,22 +416,16 @@ interface ProviderRowProps {
 
 function ProviderRow({ provider, onCopy }: ProviderRowProps) {
   const issue = provider.issue;
-  const remedy = issue?.remediation?.hint;
-  const executable = provider.installed ? 'installed' : 'not found';
-  const authentication = !provider.installed
-    ? '—'
-    : issue?.code === 'unauthenticated'
-      ? 'not signed in'
-      : provider.ready
-        ? 'signed in'
-        : '—';
+  const remedy = providerRemedyCommand(provider);
+  const executable = providerExecutableLabel(provider);
+  const authentication = providerAuthenticationLabel(provider);
   return (
     <li className="provider-row" data-ready={provider.ready}>
       <div className="provider-row__head">
         <span className="provider-row__name">{provider.name}</span>
         <span className="provider-row__state" data-ready={provider.ready}>
           <span aria-hidden="true">{provider.ready ? '●' : '✕'}</span>{' '}
-          {provider.ready ? 'Ready' : 'Needs attention'}
+          {providerStateLabel(provider)}
         </span>
       </div>
       <dl className="provider-row__facts">

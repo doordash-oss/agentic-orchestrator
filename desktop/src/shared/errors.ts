@@ -387,6 +387,14 @@ export const ERROR_CATALOG = {
     remediationHint: () =>
       'The server always prints host:port — recopy the string including the port after the colon.',
   }),
+  E_CONNECTION_STRING_TOO_LONG: entry({
+    class: 'needs_action',
+    title: 'The connection string is too long',
+    summary: ({ limit }: { limit: number }) =>
+      `Connection strings are at most ${limit.toLocaleString('en-US')} characters; nothing was sent.`,
+    remediationHint: () =>
+      'Copy only the agentico:// line the server printed, without surrounding text, and paste it again.',
+  }),
   E_CONNECTION_STRING_PORT_RANGE: entry({
     class: 'needs_action',
     title: 'The connection string port is invalid',
@@ -414,6 +422,22 @@ export const ERROR_CATALOG = {
     summary: () => 'The server rejected the token from the connection string.',
     remediationHint: () =>
       'Re-copy the FULL connection string the server printed — the token is the part before the @ sign — and paste it again.',
+  }),
+  E_REMOTE_KEYCHAIN_UNAVAILABLE: entry({
+    class: 'needs_action',
+    title: 'The credential could not be saved',
+    summary: () =>
+      'The server answered, but the OS keychain on this machine is unavailable, so nothing was saved and Agentico did not switch.',
+    remediationHint: () =>
+      'Unlock or set up the OS keychain (on Linux, a Secret Service keyring), then paste the connection string again.',
+  }),
+  E_REMOTE_RENEW_MISMATCH: entry({
+    class: 'needs_action',
+    title: 'That connection string is for a different server',
+    summary: () =>
+      'The pasted connection string points at a different server address, so the saved credential was left unchanged.',
+    remediationHint: () =>
+      'Paste the connection string this server printed, or use Add a remote server to save the other one.',
   }),
   E_INCOMPATIBLE_SERVER: entry({
     class: 'blocking',

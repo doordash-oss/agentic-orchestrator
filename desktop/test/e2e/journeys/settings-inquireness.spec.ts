@@ -86,10 +86,13 @@ test('changing Settings workspace inquireness keeps the packaged renderer alive'
     // while DOM-level visibility assertions still pass.
     expect(await settings.evaluate(() => document.scrollingElement?.scrollTop ?? 0)).toBe(0);
     await expect(defaultsEditor.getByRole('radio', { name: targetLabel })).toBeChecked();
-    const save = defaultsEditor.getByRole('button', { name: 'Save changes' });
+    // Reset, Save and the save status are pinned in the pane's footer, outside
+    // the scrolling editor body.
+    const defaultsPane = settings.getByRole('region', { name: 'Workspace defaults', exact: true });
+    const save = defaultsPane.getByRole('button', { name: 'Save changes' });
     await expect(save).toBeEnabled();
     await save.click();
-    await expect(defaultsEditor.getByRole('status')).toContainText('Saved', {
+    await expect(defaultsPane.locator('.config-editor__status')).toContainText('Saved', {
       timeout: 15_000,
     });
 

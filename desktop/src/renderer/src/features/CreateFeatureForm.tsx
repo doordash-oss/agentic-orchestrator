@@ -2378,6 +2378,29 @@ export function CreateFeatureForm({
     return changes;
   };
 
+  // An open Confirm step shows inherited values that change on the server
+  // meanwhile, so the run is confirmed again against what it will use.
+  const recheckDefaultsRef = useRef(recheckDefaults);
+  recheckDefaultsRef.current = recheckDefaults;
+  const confirmOpen = stepIndex === 1 && state.phase === 'loaded' && submission === null;
+  useEffect(() => {
+    if (!confirmOpen) return;
+    return window.agentico.onAppEvent((event) => {
+      if (event.type !== 'invalidated') return;
+      const defaultsMoved =
+        event.kind === 'resync' ||
+        (event.kind === 'config.updated' && event.featureId === undefined);
+      if (!defaultsMoved || submitInFlightRef.current) return;
+      void recheckDefaultsRef.current().then((changes) => {
+        if (changes === null || changes.length === 0 || !mountedRef.current) return;
+        setDefaultsChanges(changes);
+        setAnnouncement(
+          'Workspace defaults changed. Review the highlighted values, then create again.',
+        );
+      });
+    });
+  }, [confirmOpen]);
+
   /** The deliberate activation of the final action. */
   const startSubmit = async (): Promise<void> => {
     if (submitInFlightRef.current || frozen || blockedReason !== null) return;

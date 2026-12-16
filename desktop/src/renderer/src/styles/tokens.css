@@ -41,7 +41,8 @@ limitations under the License.
  * Bench token set, from the Bench mock — now the app's only palette and type
  * scale. Dark also answers to a bare `:root` so the first paint is correct
  * before the renderer mirrors the resolved theme onto <html data-theme>; the
- * light block outranks it on specificity.
+ * light block outranks it on specificity. `data-theme-preview` answers to the
+ * same sets so a preview swatch draws either appearance from these tokens.
  *
  * --material/--material-edge are the macOS vibrancy-backed values by
  * default; `[data-platform='linux']` — set on <html> from the
@@ -51,7 +52,8 @@ limitations under the License.
  * through off macOS.
  */
 :root,
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+[data-theme-preview='dark'] {
   color-scheme: dark;
   /* Ink canvas. The named roles follow the design palette: --content is the
    * canvas, --material the sidebar and subdued fields, --raised inputs,
@@ -79,12 +81,14 @@ limitations under the License.
   --shadow: 0 22px 70px rgb(0 0 0 / 55%), 0 0 0 0.5px rgb(255 255 255 / 9%);
   --sheet-shadow: 0 30px 80px rgb(0 0 0 / 62%);
 }
-:root[data-platform='linux'][data-theme='dark'] {
+:root[data-platform='linux'][data-theme='dark'],
+:root[data-platform='linux'] [data-theme-preview='dark'] {
   --material: #191f2d;
   --material-edge: #232b3c;
 }
 
-:root[data-theme='light'] {
+:root[data-theme='light'],
+[data-theme-preview='light'] {
   color-scheme: light;
   /* Paper canvas; the same roles as the ink set above. */
   --material: rgb(236 240 246 / 80%);
@@ -107,7 +111,8 @@ limitations under the License.
   --shadow: 0 22px 70px rgb(20 26 40 / 28%), 0 0 0 0.5px rgb(0 0 0 / 10%);
   --sheet-shadow: 0 30px 80px rgb(20 26 40 / 34%);
 }
-:root[data-platform='linux'][data-theme='light'] {
+:root[data-platform='linux'][data-theme='light'],
+:root[data-platform='linux'] [data-theme-preview='light'] {
   --material: #ecf0f6;
   --material-edge: #dfe5ee;
 }

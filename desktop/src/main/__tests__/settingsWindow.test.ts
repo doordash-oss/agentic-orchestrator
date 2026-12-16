@@ -104,6 +104,18 @@ describe('settingsWindowCloseHandler', () => {
     expect(Object.keys(store.update.mock.calls[0]![0])).toEqual(['settingsWindow']);
   });
 
+  it('drops a leftover one-shot focus intent with the geometry', () => {
+    const store = memoryStore({
+      ...defaultSettings(),
+      settingsWindow: { pane: 'servers', focus: 'add-server' },
+    });
+    settingsWindowCloseHandler(store, () => ({ x: 1, y: 2, width: 900, height: 640 }))();
+    expect(store.current().settingsWindow).toEqual({
+      pane: 'servers',
+      bounds: { x: 1, y: 2, width: 900, height: 640 },
+    });
+  });
+
   it('closes even when the geometry cannot be saved', () => {
     const store = memoryStore();
     store.update.mockImplementation(() => {
@@ -176,9 +188,87 @@ describe('createSettingsWindowOpener', () => {
   it('cold-opens one Settings window on the requested pane without a route event', () => {
     const h = harness();
     expect(h.open('servers', 'add-server')).toBe(true);
-    expect(h.store.current().settingsWindow).toEqual({ pane: 'servers', focus: 'add-server' });
+    // The pane is a preference; the one-shot focus intent is never persisted.
+    expect(h.store.current().settingsWindow).toEqual({ pane: 'servers' });
     expect(h.created.map((entry) => entry.purpose)).toEqual(['settings']);
     expect(h.routes).toEqual([]);
+  });
+
+  it('hands a cold-open request to the new renderer exactly once', () => {
+    const h = harness();
+    h.open('servers', 'add-server');
+    const first = h.open.takeRequest();
+    expect(first).toEqual({ seq: expect.any(Number), pane: 'servers', focus: 'add-server' });
+    // A reload of the same renderer never replays it.
+    expect(h.open.takeRequest()).toBeNull();
+  });
+
+  it('a plain reopen carries no focus request, even after an unconsumed one', () => {
+    const h = harness();
+    h.open('servers', 'add-server');
+    // The window closed before its renderer took the request.
+    h.registry.peek('settings')!.destroyed = true;
+    h.open.windowClosed();
+    h.open(null);
+    expect(h.open.takeRequest()).toBeNull();
+    expect(h.store.current().settingsWindow).toEqual({ pane: 'servers' });
+  });
+
+  it('strips a legacy persisted focus intent when it writes the pane', () => {
+    const h = harness();
+    h.store.update({ settingsWindow: { pane: 'servers', focus: 'add-server' } });
+    h.open('diagnostics');
+    expect(h.store.current().settingsWindow).toEqual({ pane: 'diagnostics' });
+  });
+
+  it('numbers every request so repeated Add Server links each focus once', () => {
+    const h = harness();
+    h.open('servers', 'add-server');
+    expect(h.open.takeRequest()).not.toBeNull();
+    h.open('servers', 'add-server');
+    h.open('servers', 'add-server');
+    const seqs = h.routes.map(
+      (route) => (route.event as { settingsRequest?: number }).settingsRequest,
+    );
+    expect(seqs).toHaveLength(2);
+    expect(seqs[0]).toBeLessThan(seqs[1]!);
+    expect(h.routes[1]!.event).toEqual({
+      target: 'settings',
+      settingsSection: 'servers',
+      settingsFocus: 'add-server',
+      settingsRequest: seqs[1],
+    });
+  });
+
+  it('leaves the persisted pane to an open window; only a cold open writes it', () => {
+    const h = harness();
+    h.open('diagnostics');
+    h.open.takeRequest();
+    h.store.update.mockClear();
+    h.open('updates');
+    expect(h.store.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps a request for a window whose renderer has not taken one yet', () => {
+    const h = harness();
+    h.open(null);
+    // Still loading: the route may arrive before the renderer listens.
+    h.open('servers', 'add-server');
+    const pending = h.open.takeRequest();
+    expect(pending).toMatchObject({ pane: 'servers', focus: 'add-server' });
+    // The same request also went out as a route, with the same number.
+    expect(h.routes.at(-1)!.event).toMatchObject({ settingsRequest: pending!.seq });
+    // Once the renderer took its request, later ones ride routes only.
+    h.open('diagnostics');
+    expect(h.open.takeRequest()).toBeNull();
+  });
+
+  it('records nothing for a request made while unready', () => {
+    const h = harness({ ready: false });
+    h.open('servers', 'add-server');
+    h.setReady(true);
+    h.open(null);
+    expect(h.open.takeRequest()).toBeNull();
   });
 
   it('focuses the existing window and routes it, never creating a second', () => {
@@ -190,7 +280,14 @@ describe('createSettingsWindowOpener', () => {
     const window = h.created[0]!.window;
     expect(window.focused).toBe(2);
     expect(h.routes).toEqual([
-      { window, event: { target: 'settings', settingsSection: 'updates' } },
+      {
+        window,
+        event: {
+          target: 'settings',
+          settingsSection: 'updates',
+          settingsRequest: expect.any(Number),
+        },
+      },
     ]);
   });
 

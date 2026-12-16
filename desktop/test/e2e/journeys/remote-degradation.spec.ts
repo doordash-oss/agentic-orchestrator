@@ -27,8 +27,10 @@ limitations under the License.
  *       server, and the completion surface swaps Reveal in Finder for Copy
  *       Path, copying the server-reported worktree path to the clipboard
  *   (3) the remote's workspace roots are administrator-owned: the pane
- *       lists them read-only with the shared explanation, and no local
- *       entry point (typed path, chooser or add/remove/reorder) exists
+ *       lists them read-only with the shared explanation, no local entry
+ *       point (chooser or add/remove/reorder) exists, and the typed
+ *       server-path lookup only filters the catalogue — it sends no
+ *       mutation and leaves the roots unchanged
  *   (4) the negative invariant: a request-capturing proxy between the app
  *       and the server records every mutation body — none may carry a
  *       file:// URL
@@ -404,12 +406,54 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     const rootsSection = settings.getByRole('region', { name: 'Workspace roots', exact: true });
     await expect(rootsSection.getByText(world.workspaceRoot)).toBeVisible({ timeout: 30_000 });
     await expect(rootsSection.getByText(/managed by the server administrator/i)).toBeVisible();
-    await expect(settings.getByLabel('Folder path on the server')).toHaveCount(0);
     await expect(settings.getByRole('button', { name: 'Add workspace root' })).toHaveCount(0);
     await expect(settings.getByRole('button', { name: 'Add root' })).toHaveCount(0);
     await expect(settings.getByRole('button', { name: /^Remove\b/ })).toHaveCount(0);
+    await expect(settings.getByRole('button', { name: /^Move (up|down)\b/ })).toHaveCount(0);
+    await expect(settings.getByRole('button', { name: /choose folder/i })).toHaveCount(0);
     await evidenceShot(handle, 'remote-degradation-readonly-roots', settings);
     transcript.step('remote roots are read-only with the administrator explanation');
+
+    // The one typed server path is a read-only lookup: it filters the
+    // authorized catalogue and can never mutate the administrator's roots.
+    const rootsBefore = (await settings.evaluate(() => window.agentico.getReadiness()))
+      .workspaceRoots;
+    const mutationsBefore = proxy.requests.length;
+    const lookup = rootsSection.getByRole('search', { name: 'Find repositories by server folder' });
+    const lookupField = lookup.getByLabel('Folder path on the server');
+    await lookupField.fill('relative/path');
+    await lookup.getByRole('button', { name: 'Show repositories' }).click();
+    await expect(
+      lookup.getByText('Enter the path exactly as the server sees it, starting with /.'),
+    ).toBeVisible();
+    await lookupField.fill(`${world.workspaceRoot}/../elsewhere`);
+    await lookup.getByRole('button', { name: 'Show repositories' }).click();
+    await expect(lookup.getByText(/Remove “\.” and “\.\.” segments/)).toBeVisible();
+    await lookupField.fill(world.workspaceRoot);
+    await lookup.getByRole('button', { name: 'Show repositories' }).click();
+    const matches = lookup.getByRole('list', {
+      name: `Repositories at or below ${world.workspaceRoot}`,
+    });
+    await expect(matches.getByText(REPO, { exact: true })).toBeVisible({ timeout: 15_000 });
+    await lookupField.fill(`${world.workspaceRoot}/no-such-folder`);
+    await lookup.getByRole('button', { name: 'Show repositories' }).click();
+    await expect(
+      lookup.getByText(
+        `No repository in the catalogue is at or below ${world.workspaceRoot}/no-such-folder.`,
+      ),
+    ).toBeVisible();
+    await evidenceShot(handle, 'remote-degradation-root-lookup', settings);
+    await lookup.getByRole('button', { name: 'Clear' }).click();
+    await expect(lookupField).toHaveValue('');
+    // Unrelated background writes may share the window; none may touch config.
+    const configWrites = proxy.requests
+      .slice(mutationsBefore)
+      .filter((request) => request.url.startsWith('/api/v1/config'));
+    expect(configWrites).toEqual([]);
+    const rootsAfter = (await settings.evaluate(() => window.agentico.getReadiness()))
+      .workspaceRoots;
+    expect(rootsAfter).toEqual(rootsBefore);
+    transcript.step('server-path lookup filtered the catalogue; no mutation sent, roots unchanged');
 
     transcript.section('Seed completion on the remote server while it is stopped, then restart');
     await stopRemoteServer(remote);

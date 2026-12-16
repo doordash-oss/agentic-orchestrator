@@ -41,9 +41,19 @@ import {
 } from 'electron';
 import { registryEntryKey } from './gateway/registry';
 import { defined } from '../shared/defined';
-import { createRuntimeGateway, fetchJson, MAX_PROBE_RESPONSE_BYTES } from './gateway/wiring';
+import {
+  createRuntimeGateway,
+  fetchJson,
+  MAX_PROBE_RESPONSE_BYTES,
+  selectRuntime,
+} from './gateway/wiring';
+import { RuntimeFolderCoordinator } from './gateway/runtimeFolder';
 import { ServerListService } from './gateway/serverListService';
-import { addRemoteServer } from './gateway/addRemoteServer';
+import {
+  addRemoteServer,
+  renewRemoteServer,
+  type AddRemoteServerDeps,
+} from './gateway/addRemoteServer';
 import { removeKnownServer, serverTokenStatus } from './gateway/removeServer';
 import {
   addServerFromLink,
@@ -98,7 +108,7 @@ import { ConfigService } from './configService';
 import { RunHistoryService } from './runHistory';
 import { SetupService } from './setup';
 import { CreationFilesService } from './creationFiles';
-import { ThemeController } from './theme';
+import { ThemeController, themeBackground } from './theme';
 import { IPC_EVENTS } from '../shared/ipcChannels';
 import {
   actionableAttentionCount,
@@ -112,6 +122,7 @@ import {
   type FeaturesListResult,
   type RemoteServerAddRequest,
   type RemoteServerAddResult,
+  type ThemeInfo,
   type WindowPurpose,
 } from '../shared/ipc';
 import {
@@ -136,7 +147,7 @@ import {
 } from './supervisorNotifications';
 import { NativeCommandController, type NativeCommandSnapshot } from './nativeCommands';
 import { AttentionCountTracker } from './attentionCount';
-import { DiagnosticsService } from './diagnostics';
+import { DiagnosticsService, revealDiagnosticsFolder } from './diagnostics';
 import { armHardExitGuard } from './exitGuard';
 import { installMainProcessFaultHandlers } from './faults';
 import { applyLoginShellPath } from './shellEnv';
@@ -276,15 +287,10 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-// Bench `--content` token (src/renderer/src/styles/tokens.css), mirrored here
-// so first paint never flashes: the window must show the right background
-// before the renderer's own CSS has a chance to load.
-const BENCH_CONTENT_BACKGROUND = { dark: '#111722', light: '#f9fafc' } as const;
-
+// The resolved appearance's `--content` canvas, so first paint never flashes:
+// the window shows the right background before the renderer's CSS loads.
 function firstPaintBackground(): string {
-  return nativeTheme.shouldUseDarkColors
-    ? BENCH_CONTENT_BACKGROUND.dark
-    : BENCH_CONTENT_BACKGROUND.light;
+  return themeBackground(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
 }
 
 /**
@@ -411,6 +417,7 @@ function createMainWindow(
 function createSettingsWindow(
   settings: SettingsStore,
   getCurrentAccent: () => string | null,
+  isQuitting: () => boolean = () => false,
 ): BrowserWindow {
   const window = new BrowserWindow({
     ...settingsWindowChrome(process.platform, settings.get().settingsWindow.bounds),
@@ -429,6 +436,17 @@ function createSettingsWindow(
     'close',
     settingsWindowCloseHandler(settings, () => window.getBounds()),
   );
+
+  // The renderer's `beforeunload` holds a close while configuration drafts
+  // are unsaved. Quitting is never held here (quit coordination stays the
+  // main window's); any other close asks the renderer to account for them.
+  window.webContents.on('will-prevent-unload', (event) => {
+    if (isQuitting()) {
+      event.preventDefault();
+      return;
+    }
+    window.webContents.send(IPC_EVENTS.settingsCloseRequested, { reason: 'close' });
+  });
 
   loadRenderer(window);
   return window;
@@ -676,7 +694,14 @@ if (!hasSingleInstanceLock) {
       locality: () => gateway.connectedLocality,
     });
     const reviews = new ReviewService(gateway);
-    const configService = new ConfigService(gateway);
+    // Verified configuration saves are bound to the connected server and
+    // connection generation the editor read from.
+    const configService = new ConfigService(gateway, {
+      identity: () => ({
+        serverKey: gateway.connectedServerKey,
+        generation: gateway.connectionGeneration,
+      }),
+    });
     const attention = new AttentionService(gateway);
     const runHistory = new RunHistoryService(gateway);
     let nativeCommands: NativeCommandController | null = null;
@@ -716,7 +741,11 @@ if (!hasSingleInstanceLock) {
         create: (purpose) => {
           const created =
             purpose === 'settings'
-              ? createSettingsWindow(settings, () => accent.getCurrent())
+              ? createSettingsWindow(
+                  settings,
+                  () => accent.getCurrent(),
+                  () => quitCoordinator.shouldAllowClose(),
+                )
               : createMainWindow(settings, startConnection, handleWindowClose, () =>
                   accent.getCurrent(),
                 );
@@ -727,6 +756,7 @@ if (!hasSingleInstanceLock) {
             // A closed or reloaded Settings window holds no confirmation.
             created.on('closed', () => {
               settingsBlocking = false;
+              openSettingsWindow.windowClosed();
             });
             created.webContents.on('did-start-navigation', (details) => {
               if (details.isMainFrame && !details.isSameDocument) settingsBlocking = false;
@@ -1126,22 +1156,22 @@ if (!hasSingleInstanceLock) {
     // The single add pipeline (probe → compat gate → token verify → persist),
     // shared verbatim by the Settings add-server IPC and connection-string
     // deep links.
+    const remoteServerDeps: AddRemoteServerDeps = {
+      fetchJson: (url, options) =>
+        fetchJson(url, { ...options, maxResponseBytes: MAX_PROBE_RESPONSE_BYTES }),
+      scanRegistry,
+      knownServers: () => settings.get().servers,
+      upsertRemoteEntry: (entry) => {
+        settings.update({ servers: { upsertKnown: entry } });
+        void refreshBackgroundState();
+      },
+      remoteTokens,
+      registerSecret: (secret) => logBuffer.addSecret(secret),
+      log: (line) => console.warn(`[agentico-servers] ${redactText(line)}`),
+    };
     const performRemoteServerAdd = (
       request: RemoteServerAddRequest,
-    ): Promise<RemoteServerAddResult> =>
-      addRemoteServer(request, {
-        fetchJson: (url, options) =>
-          fetchJson(url, { ...options, maxResponseBytes: MAX_PROBE_RESPONSE_BYTES }),
-        scanRegistry,
-        knownServers: () => settings.get().servers,
-        upsertRemoteEntry: (entry) => {
-          settings.update({ servers: { upsertKnown: entry } });
-          void refreshBackgroundState();
-        },
-        remoteTokens,
-        registerSecret: (secret) => logBuffer.addSecret(secret),
-        log: (line) => console.warn(`[agentico-servers] ${redactText(line)}`),
-      });
+    ): Promise<RemoteServerAddResult> => addRemoteServer(request, remoteServerDeps);
 
     // A settings-targeted relaunch or deep link raises only the Settings
     // window — a hidden main window stays hidden. Anything else (including an
@@ -1537,6 +1567,22 @@ if (!hasSingleInstanceLock) {
         return main !== null && !main.isDestroyed() && main.webContents.id === senderId;
       },
     });
+    // Settings › Advanced: canonical folder comparison, the activation-time
+    // idle recheck and the single restart cycle all live here in main.
+    const runtimeFolder = new RuntimeFolderCoordinator({
+      getSelection: () => settings.get().runtime.selection,
+      setSelection: (selection) => {
+        settings.update({ runtime: { selection } });
+      },
+      resolve: (selection) => selectRuntime(selection),
+      connection: () => gateway.getState(),
+      ownedRuntimeDir: () =>
+        gateway.hasOwnedChild() ? gateway.getBundledRuntime().runtimeDir : null,
+      listSessions: () => sessions.list(),
+      supervisorState: () => supervisor.getState(),
+      restart: () => gateway.restart(),
+      log: (line) => console.warn(`[agentico-runtime] ${redactText(line)}`),
+    });
     const services: IpcServices = {
       getConnectionStatus: () => gateway.getState(),
       retryConnection,
@@ -1571,10 +1617,27 @@ if (!hasSingleInstanceLock) {
           knownServers: () => settings.get().servers,
           loadRemoteToken: (serverKey) => remoteTokens.load(serverKey),
         }),
+      renewRemoteServer: (request) => renewRemoteServer(request, remoteServerDeps),
+      getRuntimeFolderStatus: () => runtimeFolder.status(),
+      setRuntimeFolder: (request) => {
+        const result = runtimeFolder.set(request.path);
+        if (result.changed) void refreshBackgroundState();
+        return result;
+      },
+      checkRuntimeRestart: (request) => runtimeFolder.check(request),
+      applyRuntimeRestart: (request) => runtimeFolder.apply(request),
       getSettings: () => settings.get(),
       updateSettings: (patch) => {
         const next = settings.update(patch);
         void refreshBackgroundState();
+        if (patch.notifications !== undefined) {
+          // The producer reads the stored flag on each alert; this keeps
+          // every window's copy of it in step.
+          broadcastAppEvent({
+            type: 'notifications',
+            previewEnabled: next.notifications.previewEnabled,
+          });
+        }
         return next;
       },
       openSettingsWindow: (request) => ({
@@ -1582,7 +1645,14 @@ if (!hasSingleInstanceLock) {
       }),
       getThemePreference: () => theme.getInfo(),
       setThemePreference: (preference) => {
-        const info = theme.setPreference(preference);
+        let info: ThemeInfo;
+        try {
+          info = theme.setPreference(preference);
+        } catch (err) {
+          // Nothing was applied; every window settles on the stored choice.
+          broadcastAppEvent({ type: 'theme', ...theme.getInfo() });
+          throw err;
+        }
         // The renderer's own sync event cannot cross a window boundary, so
         // the resolved theme is fanned out here: a theme picked in Settings
         // restyles the main window live, and vice versa.
@@ -1696,7 +1766,41 @@ if (!hasSingleInstanceLock) {
       getWorkspaceDefaults: () => configService.getWorkspaceDefaults(),
       updateWorkspaceDefaults: (defaults) => configService.updateWorkspaceDefaults(defaults),
       getModelCatalogue: () => configService.getModelCatalogue(),
-      refreshProviderModels: (provider) => configService.refreshProviderModels(provider),
+      readFeatureConfigTarget: (request) => configService.readFeatureConfigTarget(request),
+      saveFeatureConfigTarget: async (request) => {
+        const outcome = await configService.saveFeatureConfigTarget(request);
+        // Other windows' editors and creation reviews revalidate on this.
+        if (outcome.outcome === 'saved' || outcome.outcome === 'mismatch') {
+          broadcastAppEvent({
+            type: 'invalidated',
+            kind: 'config.updated',
+            resourceType: 'feature',
+            featureId: request.featureId,
+          });
+        }
+        return outcome;
+      },
+      readWorkspaceDefaultsTarget: () => configService.readWorkspaceDefaultsTarget(),
+      saveWorkspaceDefaultsTarget: async (request) => {
+        const outcome = await configService.saveWorkspaceDefaultsTarget(request);
+        if (outcome.outcome === 'saved' || outcome.outcome === 'mismatch') {
+          broadcastAppEvent({
+            type: 'invalidated',
+            kind: 'config.updated',
+            resourceType: 'runtime',
+          });
+        }
+        return outcome;
+      },
+      refreshProviderModels: async (provider) => {
+        const result = await setup.recheckProvider(provider, (name) =>
+          configService.refreshProviderModels(name),
+        );
+        // The server emits no event for a recheck; this one lets every
+        // window re-read readiness and model options for the same server.
+        broadcastAppEvent({ type: 'invalidated', kind: 'config.providers.rechecked' });
+        return result;
+      },
       listRuns: (request) => runHistory.listRuns(request),
       getRun: (request) => runHistory.getRun(request),
       listRunSessions: (request) => runHistory.listRunSessions(request),
@@ -1728,12 +1832,8 @@ if (!hasSingleInstanceLock) {
       installServerUpdate: (request) => serverUpdates.install(request),
       cancelServerUpdate: () => serverUpdates.cancel(),
       getDiagnostics: () => diagnostics.snapshot(),
-      revealDiagnostics: async () => {
-        // Snapshot first so reveal also enforces diagnostics root creation and pruning.
-        diagnostics.snapshot();
-        const result = await shell.openPath(diagnostics.rootPath());
-        return { ok: result === '' };
-      },
+      revealDiagnostics: () =>
+        revealDiagnosticsFolder(diagnostics, (folder) => shell.openPath(folder)),
       clearDiagnostics: () => diagnostics.clear(),
       preflightCompletion: (request) => completion.preflightCompletion(request),
       getRepositoryDiff: (request) => completion.getRepositoryDiff(request),
@@ -1771,6 +1871,9 @@ if (!hasSingleInstanceLock) {
         settingsBlocking = request.blocking;
         return { accepted: true };
       },
+      takeSettingsWindowRequest: (senderId) => ({
+        request: isSettingsWindowSender(senderId) ? openSettingsWindow.takeRequest() : null,
+      }),
     };
     registerIpcHandlers(ipcMain, trusted, services);
 

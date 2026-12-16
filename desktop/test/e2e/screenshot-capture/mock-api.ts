@@ -1728,6 +1728,15 @@ function makeMockApi(
     removeServer: () => Promise.reject(new Error('removeServer not available in capture')),
     getServerTokenStatus: () =>
       Promise.reject(new Error('getServerTokenStatus not available in capture')),
+    renewRemoteServer: () =>
+      Promise.reject(new Error('renewRemoteServer not available in capture')),
+    getRuntimeFolderStatus: () =>
+      Promise.reject(new Error('getRuntimeFolderStatus not available in capture')),
+    setRuntimeFolder: () => Promise.reject(new Error('setRuntimeFolder not available in capture')),
+    checkRuntimeRestart: () =>
+      Promise.reject(new Error('checkRuntimeRestart not available in capture')),
+    applyRuntimeRestart: () =>
+      Promise.reject(new Error('applyRuntimeRestart not available in capture')),
     onServersChanged: () => () => {},
     onConnectionChanged: (listener) => {
       connectionListeners.add(listener);
@@ -2008,6 +2017,22 @@ function makeMockApi(
         automaticReviewEnabled: true,
       }),
     updateWorkspaceDefaults: () => Promise.reject(new Error('unused')),
+    readFeatureConfigTarget: async ({ featureId }) => ({
+      binding: { serverKey: 'local', generation: 1 },
+      featureId,
+      featureName: 'Demo feature',
+      activeRun: 1,
+      snapshot: { ...(await api.getFeatureConfig(featureId)), featureId },
+      workspace: await api.getWorkspaceDefaults(),
+      readAt: 0,
+    }),
+    saveFeatureConfigTarget: () => Promise.reject(new Error('unused')),
+    readWorkspaceDefaultsTarget: async () => ({
+      binding: { serverKey: 'local', generation: 1 },
+      defaults: await api.getWorkspaceDefaults(),
+      readAt: 0,
+    }),
+    saveWorkspaceDefaultsTarget: () => Promise.reject(new Error('unused')),
     getModelCatalogue: () => Promise.resolve(captureModelCatalogue()),
     refreshProviderModels: () =>
       Promise.resolve({
@@ -2320,7 +2345,9 @@ function makeMockApi(
     acknowledgeAttentionClick: () => Promise.resolve({ accepted: true }),
     checkAttentionClick: () => Promise.resolve({ status: 'live' as const }),
     publishSettingsBlocking: () => Promise.resolve({ accepted: true }),
+    takeSettingsWindowRequest: () => Promise.resolve({ request: null }),
     onAttentionClick: () => () => {},
+    onSettingsCloseRequested: () => () => {},
     preflightCompletion: () => {
       if (scene === 'aftercare-unpublished') {
         return Promise.resolve({

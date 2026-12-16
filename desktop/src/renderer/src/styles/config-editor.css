@@ -1,0 +1,311 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/* --- Verified configuration editing ---------------------------------------- */
+/* The save bar, conflict review, consent and draft notices shared by the
+ * live feature editor and Workspace defaults. The groups themselves keep
+ * their rules in app.css. */
+
+.config-editor__host {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* Reset, Save, status and errors stay reachable while the editor scrolls. */
+.config-editor__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-1);
+}
+
+.cockpit__modal-body .config-editor__footer {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  z-index: 1;
+  margin: 0 calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-5);
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+  background: var(--raised);
+}
+
+/* In Settings the pane frame already pins the footer row. */
+.settings-pane__footer .config-editor__footer {
+  flex: 1 1 auto;
+  padding: 0;
+}
+
+.config-editor__footer-status {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.config-editor__status {
+  font-family: var(--bench-font-text);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.config-editor__status[data-state='unsaved'],
+.config-editor__status[data-state='review'],
+.config-editor__status[data-state='uncertain'],
+.config-editor__status[data-state='paused'] {
+  color: var(--text);
+}
+
+.config-editor__status[data-state='rejected'] {
+  color: var(--bad);
+}
+
+.config-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.config-editor__paired-note,
+.config-editor__reminder,
+.config-editor__blocked,
+.config-parked {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.config-editor__paired-note b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.config-editor__blocked,
+.config-parked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-left: 3px solid var(--attention);
+  color: var(--text);
+}
+
+.config-editor__blocked p,
+.config-parked__text {
+  margin: 0;
+  flex: 1 1 260px;
+}
+
+.config-parked__actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.config-parked {
+  margin: var(--space-3) 0;
+}
+
+/* Inline detail under each phase: what runs, at which effort, from where. */
+.config-editor__phase-row-detail,
+.config-editor__group-foot,
+.config-editor__auto-effect,
+.config-editor__remembers,
+.config-editor__split-note,
+.config-editor__copy-note {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.config-editor__notice-inline {
+  color: var(--attention);
+  font-weight: 600;
+}
+
+.config-editor__catalogue-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--attention);
+  border-radius: var(--radius);
+  background: var(--control-warning-fill);
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.config-editor__link {
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.78rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.config-editor__link:focus-visible,
+.config-conflicts :where(input, button):focus-visible,
+.config-parked button:focus-visible,
+.config-close-guard button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.config-editor__reach {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.config-editor__auto-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.config-editor__split-report {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--accent);
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+/* --- Conflict review -------------------------------------------------------- */
+
+.config-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--attention);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.config-conflicts__title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.config-conflicts__lead,
+.config-conflicts__remaining {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.config-conflicts__item {
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--radius);
+}
+
+.config-conflicts__label {
+  padding: 0 var(--space-1);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.config-conflicts__values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0 0 var(--space-2);
+}
+
+.config-conflicts__values dt {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.config-conflicts__values dd {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.config-conflicts__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.config-conflicts__choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
+.config-conflicts__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* --- Consent and close confirmation ----------------------------------------- */
+
+.config-consent__renewal {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--attention);
+  color: var(--text);
+}
+
+.config-consent__targets-label {
+  margin-bottom: 0;
+}
+
+.config-consent__targets,
+.config-close-guard__list {
+  margin: var(--space-1) 0 var(--space-3);
+  padding-left: var(--space-5);
+  color: var(--text);
+}
+
+@media (max-width: 720px) {
+  .config-conflicts__values {
+    grid-template-columns: 1fr;
+  }
+}

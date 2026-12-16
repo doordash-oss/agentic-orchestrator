@@ -14,7 +14,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useCallback, useEffect, useRef, useState, type DependencyList } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DependencyList,
+} from 'react';
 import type { ConnectionState, ThemeInfo, ThemePreference } from '../../shared/ipc';
 import type { CanonicalError } from '../../shared/ipc';
 import type { ErrorSurfaceLocalAction } from './components/ErrorSurface';
@@ -139,91 +147,191 @@ export function useConnectionState(): ConnectionState {
   return state;
 }
 
+/** A theme write main refused; the preference shown is the stored one again. */
+export interface ThemeWriteError {
+  attempted: ThemePreference;
+}
+
 interface ThemeState {
   preference: ThemePreference;
   resolved: 'light' | 'dark';
+  /** The stored preference has been read from main (or a broadcast arrived). */
+  loaded: boolean;
+  /** The choice still on its way to main, if any. */
+  pending: ThemePreference | null;
+  writeError: ThemeWriteError | null;
   setPreference: (preference: ThemePreference) => void;
+  dismissWriteError: () => void;
+}
+
+const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
+
+/**
+ * The appearance this window was created in. Chromium's prefers-color-scheme
+ * follows `nativeTheme.themeSource`, so it already reflects a forced Light or
+ * Dark preference — the same value main painted the native background with.
+ */
+function bootResolvedTheme(): 'light' | 'dark' {
+  return window.matchMedia(DARK_SCHEME_QUERY).matches ? 'dark' : 'light';
 }
 
 /**
- * Owns the light/dark/system theme: loads the persisted preference from main,
- * follows OS appearance while on `system`, and mirrors the resolved theme
- * onto <html data-theme> for the CSS custom properties. Instances in the same
- * document sync through a custom window event; instances in another window
- * follow the main process's `theme` app-event broadcast, since a
- * same-document event cannot cross a window boundary. Both paths carry the
- * same resolved ThemeInfo, so applying either is idempotent.
+ * Marks <html> with the window's appearance before React renders, so the
+ * document's first paint agrees with the native background (the HTML's
+ * static `data-theme` is only a no-script default).
  */
-const THEME_SYNC_EVENT = 'agentico-theme-sync';
+export function applyBootTheme(): void {
+  document.documentElement.dataset['theme'] = bootResolvedTheme();
+}
 
-export function useTheme(): ThemeState {
-  const [info, setInfo] = useState<ThemeInfo>(() => ({
-    preference: 'system',
-    resolved: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
-  }));
-  const infoRef = useRef(info);
-  infoRef.current = info;
+interface ThemeSnapshot {
+  /** What this window shows: the confirmed info, or the pending choice. */
+  info: ThemeInfo;
+  loaded: boolean;
+  pending: ThemePreference | null;
+  writeError: ThemeWriteError | null;
+}
 
-  useEffect(() => {
+/**
+ * One theme state per document, shared by every `useTheme()` instance (the
+ * window shell and the Appearance pane), so a write in flight governs them
+ * all. Only the latest write's outcome is applied; broadcasts arriving while
+ * it is in flight update the confirmed value underneath and never pull the
+ * window back to an older choice.
+ */
+const themeStore = (() => {
+  let confirmed: ThemeInfo = { preference: 'system', resolved: 'light' };
+  // Built from the boot appearance on first read after the last instance left,
+  // so the very first render already carries it.
+  let current: ThemeSnapshot | null = null;
+  const get = (): ThemeSnapshot => {
+    if (current === null) {
+      confirmed = { preference: 'system', resolved: bootResolvedTheme() };
+      current = { info: confirmed, loaded: false, pending: null, writeError: null };
+    }
+    return current;
+  };
+  let writeSeq = 0;
+  const listeners = new Set<() => void>();
+  let detach: (() => void) | null = null;
+
+  const publish = (next: Partial<ThemeSnapshot>): void => {
+    current = { ...get(), ...next };
+    for (const listener of listeners) listener();
+  };
+
+  /** A value main stands behind: a read, an ack or a broadcast. */
+  const confirm = (info: ThemeInfo): void => {
+    confirmed = info;
+    if (get().pending === null) publish({ info, loaded: true });
+  };
+
+  const attach = (): (() => void) => {
     let alive = true;
     void window.agentico
       .getThemePreference()
       .then((loaded) => {
-        if (alive) setInfo(loaded);
+        if (alive) confirm(loaded);
       })
       .catch(() => {
         // Keep the OS-derived fallback; theming must never block the shell.
       });
 
-    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const query = window.matchMedia(DARK_SCHEME_QUERY);
     const onChange = (event: MediaQueryListEvent): void => {
-      if (infoRef.current.preference === 'system') {
-        const resolved: 'light' | 'dark' = event.matches ? 'dark' : 'light';
-        const next = { ...infoRef.current, resolved };
-        setInfo(next);
-        window.dispatchEvent(new CustomEvent(THEME_SYNC_EVENT, { detail: next }));
-      }
+      const next: 'light' | 'dark' = event.matches ? 'dark' : 'light';
+      if (confirmed.preference === 'system') confirmed = { ...confirmed, resolved: next };
+      // Only System follows the OS; a forced Light or Dark ignores it.
+      const shown = get().info;
+      if (shown.preference === 'system') publish({ info: { ...shown, resolved: next } });
     };
     query.addEventListener('change', onChange);
 
-    const onSync = (event: Event): void => {
-      if (event instanceof CustomEvent && event.detail) {
-        setInfo(event.detail as ThemeInfo);
-      }
-    };
-    window.addEventListener(THEME_SYNC_EVENT, onSync);
-
     const unsubscribe = window.agentico.onAppEvent((event) => {
       if (event.type === 'theme') {
-        setInfo({ preference: event.preference, resolved: event.resolved });
+        confirm({ preference: event.preference, resolved: event.resolved });
       }
     });
 
     return () => {
       alive = false;
+      writeSeq += 1;
+      current = null;
       query.removeEventListener('change', onChange);
-      window.removeEventListener(THEME_SYNC_EVENT, onSync);
       unsubscribe();
     };
-  }, []);
+  };
 
-  useEffect(() => {
-    document.documentElement.dataset['theme'] = info.resolved;
-  }, [info.resolved]);
+  return {
+    get,
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      if (listeners.size === 1) detach = attach();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          detach?.();
+          detach = null;
+        }
+      };
+    },
+    setPreference(preference: ThemePreference): void {
+      const seq = ++writeSeq;
+      // Light and Dark resolve to themselves, so they show at once; System
+      // keeps the current appearance until main reports the OS's.
+      const resolved = preference === 'system' ? get().info.resolved : preference;
+      publish({ info: { preference, resolved }, pending: preference, writeError: null });
+      void window.agentico.setThemePreference(preference).then(
+        (info) => {
+          if (seq !== writeSeq) return;
+          confirmed = info;
+          publish({ info, loaded: true, pending: null });
+        },
+        () => {
+          if (seq !== writeSeq) return;
+          const settle = (info: ThemeInfo): void => {
+            if (seq !== writeSeq) return;
+            confirmed = info;
+            publish({ info, loaded: true, pending: null, writeError: { attempted: preference } });
+          };
+          // Read back what is actually stored instead of assuming it.
+          void window.agentico
+            .getThemePreference()
+            .then(settle)
+            .catch(() => settle(confirmed));
+        },
+      );
+    },
+    dismissWriteError(): void {
+      if (get().writeError !== null) publish({ writeError: null });
+    },
+  };
+})();
 
-  const setPreference = useCallback((preference: ThemePreference) => {
-    void window.agentico
-      .setThemePreference(preference)
-      .then((loaded) => {
-        setInfo(loaded);
-        window.dispatchEvent(new CustomEvent(THEME_SYNC_EVENT, { detail: loaded }));
-      })
-      .catch(() => {
-        // Persisting failed; leave the current theme untouched.
-      });
-  }, []);
+/**
+ * Owns the light/dark/system theme: loads the persisted preference from main,
+ * follows OS appearance while on `system`, and mirrors the resolved theme
+ * onto <html data-theme> for the CSS custom properties. Instances in one
+ * document share a single store; another window follows the main process's
+ * `theme` app-event broadcast, which carries the same resolved ThemeInfo.
+ */
+export function useTheme(): ThemeState {
+  const snapshot = useSyncExternalStore(themeStore.subscribe, themeStore.get);
 
-  return { preference: info.preference, resolved: info.resolved, setPreference };
+  // Before paint, so a change never shows a frame in the old appearance.
+  useLayoutEffect(() => {
+    document.documentElement.dataset['theme'] = snapshot.info.resolved;
+  }, [snapshot.info.resolved]);
+
+  return {
+    preference: snapshot.info.preference,
+    resolved: snapshot.info.resolved,
+    loaded: snapshot.loaded,
+    pending: snapshot.pending,
+    writeError: snapshot.writeError,
+    setPreference: themeStore.setPreference,
+    dismissWriteError: themeStore.dismissWriteError,
+  };
 }
 
 /**

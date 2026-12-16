@@ -25,10 +25,10 @@ limitations under the License.
  *    frame is untouched;
  *  - closing saves geometry only — it never prevents the close, never enters
  *    the quit-decision flow and never touches the main window;
- *  - opening is gated on readiness, writes the pane before raising so a cold
- *    open reads it back, and only ever opens or focuses the `settings`
- *    purpose — the main window's destination, visibility and history are not
- *    involved.
+ *  - opening is gated on readiness, writes the pane before a cold open so
+ *    the new window reads it back, numbers every request so each is applied
+ *    once, and only ever opens or focuses the `settings` purpose — the main
+ *    window's destination, visibility and history are not involved.
  */
 import {
   SETTINGS_WINDOW_DEFAULT_HEIGHT,
@@ -40,6 +40,7 @@ import {
   type SettingsFocus,
   type SettingsPatch,
   type SettingsSection,
+  type SettingsWindowRequest,
   type WindowPurpose,
 } from '../shared/ipc';
 
@@ -108,7 +109,7 @@ export function settingsWindowCloseHandler(
   return () => {
     try {
       const bounds = getBounds();
-      store.update({ settingsWindow: { ...store.get().settingsWindow, bounds } });
+      store.update({ settingsWindow: { ...withoutFocus(store.get().settingsWindow), bounds } });
     } catch {
       // Geometry is a preference; never block closing on persisting it.
     }
@@ -124,42 +125,88 @@ interface SettingsOpenerDeps<W> {
   sendRoute(window: W, event: AppRouteEvent): void;
 }
 
+/** Opens or focuses Settings on a pane; also hands cold-open requests over. */
+export interface SettingsWindowOpener {
+  (pane: SettingsSection | null, focus?: SettingsFocus | null): boolean;
+  /**
+   * The Settings renderer's one-time take of the newest request it may have
+   * missed while loading. Later requests reach it as numbered routes only,
+   * so a reload never replays one.
+   */
+  takeRequest(): SettingsWindowRequest | null;
+  /** The Settings window closed: nothing pending carries into the next one. */
+  windowClosed(): void;
+}
+
+/** The persisted prefs without the legacy one-shot focus intent. */
+function withoutFocus(prefs: Settings['settingsWindow']): Settings['settingsWindow'] {
+  const { focus: _focus, ...rest } = prefs;
+  return rest;
+}
+
 /**
  * Raises the one Settings window on `pane`. Before the connection is ready
- * every settings route is a no-op; a drop after the window is open leaves it
- * open — the panes' own degraded states handle it.
+ * every settings route is a no-op and nothing is remembered for later; a
+ * drop after the window is open leaves it open — the panes' own degraded
+ * states handle it.
  *
- * The pane (and any within-pane focus intent) is persisted before the window
- * is raised so a cold open reads them back, and pushed as a route event so an
- * already open window switches; both paths land on the same pane and intent.
+ * Every request is numbered. A cold open persists the pane (a preference)
+ * before the window is raised, and keeps the request — with any one-shot
+ * focus intent, which is never persisted — for the new renderer to take once.
+ * An open window gets the request as a numbered route event and owns the
+ * pane preference itself, so main never rewrites it under a decision the
+ * window is holding back.
  */
-export function createSettingsWindowOpener<W>(
-  deps: SettingsOpenerDeps<W>,
-): (pane: SettingsSection | null, focus?: SettingsFocus | null) => boolean {
-  return (pane, focus = null) => {
+export function createSettingsWindowOpener<W>(deps: SettingsOpenerDeps<W>): SettingsWindowOpener {
+  let seq = 0;
+  let pending: SettingsWindowRequest | null = null;
+  // Whether the current window's renderer already took its request.
+  let taken = false;
+
+  const open = (pane: SettingsSection | null, focus: SettingsFocus | null = null): boolean => {
     if (!deps.isReady()) return false;
-    if (pane !== null) {
-      try {
-        deps.store.update({
-          settingsWindow: {
-            ...deps.store.get().settingsWindow,
-            pane,
-            ...(focus === null ? {} : { focus }),
-          },
-        });
-      } catch {
-        // A pane preference is never worth failing the open for.
+    const existing = deps.windows.peek('settings');
+    const alreadyOpen = existing !== null && !deps.isDestroyed(existing);
+    seq += 1;
+    const request: SettingsWindowRequest | null =
+      pane === null && focus === null ? null : { seq, pane, ...(focus === null ? {} : { focus }) };
+    if (!alreadyOpen) {
+      taken = false;
+      pending = request;
+      if (pane !== null) {
+        try {
+          deps.store.update({
+            settingsWindow: { ...withoutFocus(deps.store.get().settingsWindow), pane },
+          });
+        } catch {
+          // A pane preference is never worth failing the open for.
+        }
       }
+    } else if (request !== null && !taken) {
+      pending = request;
     }
-    const alreadyOpen = deps.windows.peek('settings') !== null;
     const window = deps.windows.openOrFocus('settings');
     if (alreadyOpen && pane !== null && !deps.isDestroyed(window)) {
       deps.sendRoute(window, {
         target: 'settings',
         settingsSection: pane,
         ...(focus === null ? {} : { settingsFocus: focus }),
+        settingsRequest: seq,
       });
     }
     return true;
   };
+
+  return Object.assign(open, {
+    takeRequest(): SettingsWindowRequest | null {
+      const request = pending;
+      pending = null;
+      taken = true;
+      return request;
+    },
+    windowClosed(): void {
+      pending = null;
+      taken = false;
+    },
+  });
 }

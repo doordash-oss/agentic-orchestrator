@@ -593,6 +593,8 @@ const INITIALIZE_CONSENT_COPY =
  */
 export interface InitializeOfferController {
   pending: boolean;
+  /** The owner's data is stale: the offer stays visible but cannot be used. */
+  paused?: boolean;
   error: CanonicalError | null;
   onInitialize(): void;
   onDecline(): void;
@@ -624,7 +626,7 @@ export function InitializeOffer({
         <button
           type="button"
           className="settings-panel__clone-action"
-          disabled={controller.pending}
+          disabled={controller.pending || controller.paused === true}
           aria-describedby={`${idPrefix}-initialize-copy`}
           onClick={controller.onInitialize}
         >
@@ -653,12 +655,15 @@ export function CloneOperationView({
   operation,
   serverLabel,
   actionPending,
+  actionsPaused = false,
   onAction,
   initialize = null,
 }: {
   operation: CloneOperation;
   serverLabel: string;
   actionPending: string | null;
+  /** The owner's data is stale: Cancel, cleanup and Retry wait for a fresh read. */
+  actionsPaused?: boolean;
   onAction(action: 'cancel' | 'cleanup' | 'retry', operation: CloneOperation): void;
   /** The initialize offer controller for an unborn success, when offered. */
   initialize?: InitializeOfferController | null;
@@ -730,7 +735,7 @@ export function CloneOperationView({
           <button
             type="button"
             className="settings-panel__clone-action"
-            disabled={actionPending !== null || operation.cancelRequested}
+            disabled={actionsPaused || actionPending !== null || operation.cancelRequested}
             onClick={() => onAction('cancel', operation)}
           >
             {operation.cancelRequested ? 'Cancelling…' : 'Cancel clone'}
@@ -740,7 +745,7 @@ export function CloneOperationView({
           <button
             type="button"
             className="settings-panel__clone-action"
-            disabled={actionPending !== null}
+            disabled={actionsPaused || actionPending !== null}
             onClick={() => onAction('cleanup', operation)}
           >
             Retry cleanup
@@ -750,7 +755,7 @@ export function CloneOperationView({
           <button
             type="button"
             className="settings-panel__clone-action"
-            disabled={actionPending !== null}
+            disabled={actionsPaused || actionPending !== null}
             onClick={() => onAction('retry', operation)}
           >
             Retry clone

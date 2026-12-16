@@ -1442,23 +1442,6 @@ body {
   line-height: 1.5;
 }
 
-/* Pairing note atop the configuration editor while a pass is active. */
-.config-editor__paired-note {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: var(--bench-hairline-width) solid var(--hairline);
-  border-radius: var(--bench-radius-card);
-  background: var(--raised);
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.config-editor__paired-note b {
-  color: var(--text);
-  font-weight: 600;
-}
-
 .refactor-pass button:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
@@ -8077,26 +8060,8 @@ body {
   color: var(--muted);
 }
 
-.config-editor__footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-1);
-}
-
-.config-editor__status {
-  font-family: var(--bench-font-text);
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-
-.config-editor__actions {
-  display: flex;
-  gap: var(--space-2);
-}
-
-/* .config-editor__btn is a control family in controls.css. */
+/* .config-editor__btn is a control family in controls.css; the save bar,
+ * conflict review and draft notices live in config-editor.css. */
 
 .config-editor__notice {
   margin: 0;

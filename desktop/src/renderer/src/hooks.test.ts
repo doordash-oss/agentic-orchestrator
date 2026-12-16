@@ -16,9 +16,16 @@ limitations under the License.
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ConnectionState } from '../../shared/ipc';
+import type { ConnectionState, ThemeInfo, ThemePreference } from '../../shared/ipc';
 import { installAgenticoMock } from './test/agenticoMock';
-import { useConnectionState, useIpcLoad, useSystemAccentMirror, useTheme } from './hooks';
+import { dispatchMediaChange, matchMediaState } from './test/setup';
+import {
+  applyBootTheme,
+  useConnectionState,
+  useIpcLoad,
+  useSystemAccentMirror,
+  useTheme,
+} from './hooks';
 
 describe('useIpcLoad', () => {
   it('reloads through one request lane and ignores a stale completion', async () => {
@@ -142,5 +149,125 @@ describe('useTheme cross-window sync', () => {
     expect(result.current.resolved).toBe('light');
     // Nothing was written back: the broadcast is already the persisted truth.
     expect(mock.api.setThemePreference).not.toHaveBeenCalled();
+  });
+});
+
+describe('useTheme first paint', () => {
+  afterEach(() => {
+    delete document.documentElement.dataset['theme'];
+    matchMediaState.darkScheme = true;
+  });
+
+  it('marks <html> with the appearance the window was created in before React renders', () => {
+    // prefers-color-scheme follows nativeTheme.themeSource, so the forced or
+    // OS appearance main painted the native background with is what the
+    // document reads synchronously — no dark flash in a light window.
+    matchMediaState.darkScheme = false;
+    document.documentElement.dataset['theme'] = 'dark';
+    applyBootTheme();
+    expect(document.documentElement.dataset['theme']).toBe('light');
+  });
+});
+
+describe('useTheme preference writes', () => {
+  afterEach(() => {
+    delete document.documentElement.dataset['theme'];
+    matchMediaState.darkScheme = true;
+  });
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it('settles rapid changes on the latest choice and ignores stale acknowledgements', async () => {
+    const mock = installAgenticoMock({ theme: { preference: 'system', resolved: 'dark' } });
+    const writes = new Map<ThemePreference, ReturnType<typeof deferred<ThemeInfo>>>();
+    mock.api.setThemePreference.mockImplementation((preference: ThemePreference) => {
+      const write = deferred<ThemeInfo>();
+      writes.set(preference, write);
+      return write.promise;
+    });
+    const { result } = renderHook(() => useTheme());
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+
+    act(() => result.current.setPreference('light'));
+    act(() => result.current.setPreference('dark'));
+    // The newest choice shows at once, before any acknowledgement.
+    expect(result.current.preference).toBe('dark');
+    expect(document.documentElement.dataset['theme']).toBe('dark');
+
+    // Main broadcasts and acknowledges the older write late: neither may
+    // pull the window back to Light while Dark is still on its way.
+    await act(async () => {
+      mock.emitAppEvent({ type: 'theme', preference: 'light', resolved: 'light' });
+      writes.get('light')!.resolve({ preference: 'light', resolved: 'light' });
+      await writes.get('light')!.promise;
+    });
+    expect(result.current.preference).toBe('dark');
+    expect(document.documentElement.dataset['theme']).toBe('dark');
+
+    await act(async () => {
+      writes.get('dark')!.resolve({ preference: 'dark', resolved: 'dark' });
+      await writes.get('dark')!.promise;
+    });
+    expect(result.current).toMatchObject({ preference: 'dark', resolved: 'dark', pending: null });
+    expect(mock.api.setThemePreference).toHaveBeenCalledTimes(2);
+  });
+
+  it('explains a failed write and reconciles to the stored preference', async () => {
+    const mock = installAgenticoMock({ theme: { preference: 'dark', resolved: 'dark' } });
+    mock.api.setThemePreference.mockRejectedValue(new Error('EACCES'));
+    const { result } = renderHook(() => useTheme());
+    await waitFor(() => expect(result.current.preference).toBe('dark'));
+
+    act(() => result.current.setPreference('light'));
+    expect(document.documentElement.dataset['theme']).toBe('light');
+
+    await waitFor(() => expect(result.current.writeError).toEqual({ attempted: 'light' }));
+    expect(result.current.preference).toBe('dark');
+    expect(result.current.resolved).toBe('dark');
+    expect(document.documentElement.dataset['theme']).toBe('dark');
+    // The actual preference was read back rather than assumed.
+    expect(mock.api.getThemePreference).toHaveBeenCalledTimes(2);
+
+    act(() => result.current.dismissWriteError());
+    expect(result.current.writeError).toBeNull();
+  });
+
+  it('keeps every instance in one window on the same choice', async () => {
+    installAgenticoMock({ theme: { preference: 'system', resolved: 'dark' } });
+    const shell = renderHook(() => useTheme());
+    const pane = renderHook(() => useTheme());
+    await waitFor(() => expect(pane.result.current.loaded).toBe(true));
+
+    act(() => pane.result.current.setPreference('light'));
+    expect(shell.result.current.preference).toBe('light');
+    await waitFor(() => expect(shell.result.current.resolved).toBe('light'));
+  });
+
+  it('follows OS appearance changes only while the preference is System', async () => {
+    installAgenticoMock({ theme: { preference: 'light', resolved: 'light' } });
+    matchMediaState.darkScheme = false;
+    const { result } = renderHook(() => useTheme());
+    await waitFor(() => expect(result.current.preference).toBe('light'));
+
+    act(() => dispatchMediaChange('(prefers-color-scheme: dark)', true));
+    expect(result.current.resolved).toBe('light');
+
+    await act(async () => {
+      result.current.setPreference('system');
+      await Promise.resolve();
+    });
+    act(() => dispatchMediaChange('(prefers-color-scheme: dark)', true));
+    await waitFor(() => expect(result.current.resolved).toBe('dark'));
+    act(() => dispatchMediaChange('(prefers-color-scheme: dark)', false));
+    expect(result.current.resolved).toBe('light');
+    expect(document.documentElement.dataset['theme']).toBe('light');
   });
 });

@@ -227,6 +227,21 @@ export class SetupService {
     return snapshot.repositories;
   }
 
+  /**
+   * Runs one provider recheck fenced to the server it was asked of: a result
+   * that returns after a switch or reconnect — even to the same server — is
+   * rejected rather than shown as that provider's current readiness.
+   */
+  async recheckProvider<T>(
+    provider: string,
+    refresh: (provider: string) => Promise<T>,
+  ): Promise<T> {
+    const before = this.captureIdentity();
+    const result = await refresh(provider);
+    this.assertSameServer(before);
+    return result;
+  }
+
   // --- transport helpers -----------------------------------------------------
 
   private api(path: string, init?: ApiRequestInit): Promise<unknown> {

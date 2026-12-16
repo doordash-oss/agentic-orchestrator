@@ -42,6 +42,7 @@ import '../../../src/renderer/src/styles/delivery-publish.css';
 import '../../../src/renderer/src/styles/delivery-sheets.css';
 import '../../../src/renderer/src/styles/passes.css';
 import '../../../src/renderer/src/styles/recovery.css';
+import '../../../src/renderer/src/styles/config-editor.css';
 
 import {
   installMockApi,

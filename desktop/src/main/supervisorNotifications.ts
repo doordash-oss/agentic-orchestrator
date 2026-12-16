@@ -22,12 +22,10 @@ import type {
   SupervisorRecord,
   SupervisorState,
 } from '../shared/ipc';
-import type { NotificationSink } from './notifications';
+import { NOTIFICATION_BODY_LIMIT, type NotificationSink } from './notifications';
 
 /** How long a completed turn must stay idle before it notifies. */
 export const SUPERVISOR_TURN_SETTLE_MS = 10_000;
-/** Upper bound for the reply line a preview carries. */
-const PREVIEW_LINE_MAX = 180;
 const GENERIC_BODY = 'Supervisor finished a turn.';
 
 interface SupervisorNotificationCoordinatorDeps {
@@ -184,15 +182,22 @@ export class SupervisorNotificationCoordinator {
   }
 }
 
-/** "Supervisor · " and the redacted first line of the reply, capped. */
+/**
+ * "Supervisor · " and the redacted first nonempty line of the reply. The line
+ * is redacted before the prefix is added and the whole body is capped only
+ * afterwards, so the cap can never cut a secret into an unrecognisable
+ * fragment that escapes redaction.
+ */
 function previewBody(reply: string): string {
   const line =
     reply
       .split('\n')
       .map((candidate) => candidate.trim())
       .find((candidate) => candidate !== '') ?? '';
-  const redacted = redactText(line).slice(0, PREVIEW_LINE_MAX);
-  return redacted === '' ? GENERIC_BODY : `Supervisor · ${redacted}`;
+  const redacted = redactText(line);
+  return redacted === ''
+    ? GENERIC_BODY
+    : `Supervisor · ${redacted}`.slice(0, NOTIFICATION_BODY_LIMIT);
 }
 
 /**

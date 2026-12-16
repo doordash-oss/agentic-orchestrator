@@ -495,16 +495,133 @@ const RemoteServerAddKeySchema = z.string().regex(/^[0-9a-f]{32}$/);
  * { ok: false, error: CanonicalError } envelope instead, so no failure
  * variant exists here. `duplicate-local` means the probed server IS a known
  * local server (matched on runtime identity); the UI can offer to switch to
- * `serverKey`. `session-only` means the OS keystore was unavailable: the
- * server connected but nothing was persisted and it will require a re-paste
- * next launch.
+ * `serverKey`. An unavailable OS keychain is a failure
+ * (E_REMOTE_KEYCHAIN_UNAVAILABLE): nothing is saved and nothing switches.
  */
 export const RemoteServerAddResultSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('added'), serverKey: RemoteServerAddKeySchema }),
   z.strictObject({ status: z.literal('duplicate-local'), serverKey: RemoteServerAddKeySchema }),
-  z.strictObject({ status: z.literal('session-only'), serverKey: RemoteServerAddKeySchema }),
 ]);
 export type RemoteServerAddResult = z.output<typeof RemoteServerAddResultSchema>;
+
+/**
+ * Renews the saved credential of one known remote. Like add, the connection
+ * string crosses exactly once and is never echoed; the server must be the
+ * one `serverKey` names, or nothing is stored.
+ */
+export const RemoteServerRenewRequestSchema = z.strictObject({
+  serverKey: RemoteServerAddKeySchema,
+  connectionString: z.string().min(1).max(2048),
+});
+export type RemoteServerRenewRequest = z.output<typeof RemoteServerRenewRequestSchema>;
+
+export const RemoteServerRenewResultSchema = z.strictObject({
+  status: z.literal('renewed'),
+  serverKey: RemoteServerAddKeySchema,
+});
+export type RemoteServerRenewResult = z.output<typeof RemoteServerRenewResultSchema>;
+
+// --- Bundled runtime folder (Settings › Advanced) ----------------------------
+// Paths are compared canonically in main (realpath + normalize). A change is
+// pending only while the app-owned bundled runtime runs from a folder other
+// than the configured one; which server is connected never creates one.
+
+const RuntimeFolderPathSchema = z.string().max(4096);
+
+export const RuntimeFolderStatusSchema = z.strictObject({
+  /** The persisted preference (null = default) and the folder it resolves to. */
+  configured: z.strictObject({
+    selection: z.string().max(200).nullable(),
+    runtimeDir: RuntimeFolderPathSchema,
+  }),
+  /** The bundled runtime: the folder its app-owned process runs from, if any. */
+  bundled: z.strictObject({
+    serverKey: z.string().min(1).max(64),
+    runningRuntimeDir: RuntimeFolderPathSchema.nullable(),
+    appOwned: z.boolean(),
+  }),
+  /** The connected server, when one is ready. */
+  connected: z
+    .strictObject({
+      serverKey: z.string().min(1).max(64).nullable(),
+      kind: z.enum(['local', 'remote']),
+      runtimeDir: RuntimeFolderPathSchema.nullable(),
+      ownership: z.enum(['app-owned', 'external', 'none']),
+      isBundled: z.boolean(),
+    })
+    .nullable(),
+  /** The configured folder the next restart of the bundled runtime will use. */
+  pendingRuntimeDir: RuntimeFolderPathSchema.nullable(),
+  /** A restart cycle started from Advanced is in flight. */
+  restarting: z.boolean(),
+});
+export type RuntimeFolderStatus = z.output<typeof RuntimeFolderStatusSchema>;
+
+export const RuntimeFolderSetRequestSchema = z.strictObject({
+  path: z.string().min(1).max(200),
+});
+export type RuntimeFolderSetRequest = z.output<typeof RuntimeFolderSetRequestSchema>;
+
+export const RuntimeFolderSetResultSchema = z.strictObject({
+  /** False when the picked folder is canonically the configured one: nothing was written. */
+  changed: z.boolean(),
+  status: RuntimeFolderStatusSchema,
+});
+export type RuntimeFolderSetResult = z.output<typeof RuntimeFolderSetResultSchema>;
+
+/** Binds a check or restart to the pending folder the person was shown. */
+export const RuntimeRestartRequestSchema = z.strictObject({
+  runtimeDir: RuntimeFolderPathSchema.min(1),
+});
+export type RuntimeRestartRequest = z.output<typeof RuntimeRestartRequestSchema>;
+
+/**
+ * Why a restart cannot run now. `busy`: sessions are working; `waiting`: the
+ * Supervisor (or a session) waits for input; `unknown`: work could not be
+ * read; `connected-elsewhere`: the bundled runtime is not the connected
+ * server; `not-owned`: the runtime was not started by this app;
+ * `path-changed`/`not-pending`: the prompt no longer matches the state;
+ * `restarting`: a restart is already in flight.
+ */
+export const RuntimeRestartBlockSchema = z.enum([
+  'busy',
+  'waiting',
+  'unknown',
+  'connected-elsewhere',
+  'not-connected',
+  'not-owned',
+  'path-changed',
+  'not-pending',
+  'restarting',
+]);
+export type RuntimeRestartBlock = z.output<typeof RuntimeRestartBlockSchema>;
+
+export const RuntimeRestartCheckSchema = z.discriminatedUnion('eligible', [
+  z.strictObject({ eligible: z.literal(true), runtimeDir: RuntimeFolderPathSchema }),
+  z.strictObject({
+    eligible: z.literal(false),
+    reason: RuntimeRestartBlockSchema,
+    /** Counts behind `busy`/`waiting`, for a specific reason line. */
+    activeSessions: z.number().int().nonnegative().optional(),
+    supervisor: z.enum(['working', 'waiting']).optional(),
+  }),
+]);
+export type RuntimeRestartCheck = z.output<typeof RuntimeRestartCheckSchema>;
+
+export const RuntimeRestartResultSchema = z.discriminatedUnion('status', [
+  /** Reconnected and the connected bundled runtime runs from the requested folder. */
+  z.strictObject({ status: z.literal('applied'), runtimeDir: RuntimeFolderPathSchema }),
+  /** Not started: the activation-time recheck blocked it. */
+  z.strictObject({ status: z.literal('blocked'), check: RuntimeRestartCheckSchema }),
+  /** Restarted, but the connection ended up elsewhere (or not at all). */
+  z.strictObject({
+    status: z.literal('different-destination'),
+    connectedRuntimeDir: RuntimeFolderPathSchema.nullable(),
+  }),
+  /** The restart cycle failed; the connection surface carries the reason. */
+  z.strictObject({ status: z.literal('failed') }),
+]);
+export type RuntimeRestartResult = z.output<typeof RuntimeRestartResultSchema>;
 
 // --- Remove-server flow / stored-token status --------------------------------
 // Removal is main-side orchestrated: the dedicated channel deletes the token
@@ -734,6 +851,15 @@ export const AppEventSchema = z.discriminatedUnion('type', [
     preference: ThemePreferenceSchema,
     resolved: z.enum(['light', 'dark']),
   }),
+  /**
+   * The stored native-notification preview preference after any window
+   * changed it, so every window shows the value the notification producer
+   * now reads. Carries the flag only, never notification content.
+   */
+  z.strictObject({
+    type: z.literal('notifications'),
+    previewEnabled: z.boolean(),
+  }),
 ]);
 
 export type AppEvent = z.output<typeof AppEventSchema>;
@@ -901,6 +1027,11 @@ export const AppRouteEventSchema = z
     settingsSection: SettingsSectionSchema.optional(),
     /** Within-pane focus intent (e.g. the Servers pane's add-server form). */
     settingsFocus: SettingsFocusSchema.optional(),
+    /**
+     * Main's number for a Settings request, so the Settings window applies
+     * each request once whether it arrives as a route or a cold-open take.
+     */
+    settingsRequest: z.number().int().positive().optional(),
     /** The `feature.*` command id a 'feature-command' route asks the renderer to run. */
     command: z.string().min(1).max(64).optional(),
     /** The effect the invoking menu item displayed, checked again before dispatch. */
@@ -1075,6 +1206,11 @@ const DiagnosticEntrySchema = z.strictObject({
   level: DiagnosticLevelSchema,
   message: z.string().min(1).max(700),
   detail: z.string().max(1200).optional(),
+  /**
+   * `local` records are kept on this desktop and removed by Clear; `live`
+   * entries are read from the running server's current output and survive it.
+   */
+  origin: z.enum(['local', 'live']).optional(),
 });
 export type DiagnosticEntry = z.output<typeof DiagnosticEntrySchema>;
 
@@ -1098,6 +1234,10 @@ const DiagnosticsRetentionSchema = z.strictObject({
   currentBytes: z.number().int().nonnegative(),
   entryCount: z.number().int().nonnegative(),
   crashCount: z.number().int().nonnegative(),
+  /** Records kept on this desktop (Clear removes them). */
+  localEntryCount: z.number().int().nonnegative().optional(),
+  /** Entries read live from the running server's output (Clear leaves them). */
+  liveEntryCount: z.number().int().nonnegative().optional(),
 });
 export type DiagnosticsRetention = z.output<typeof DiagnosticsRetentionSchema>;
 
@@ -1107,6 +1247,17 @@ const DiagnosticsSnapshotSchema = z.strictObject({
   crashes: z.array(CrashMetadataSchema).max(10),
 });
 export type DiagnosticsSnapshot = z.output<typeof DiagnosticsSnapshotSchema>;
+
+/**
+ * Reveal Folder's outcome. The OS can refuse without throwing (an empty
+ * `openPath` result is success), so a failure is typed rather than thrown and
+ * never carries the folder path or the OS message.
+ */
+const DiagnosticsRevealResultSchema = z.strictObject({
+  ok: z.boolean(),
+  failure: z.enum(['open-failed', 'unavailable']).optional(),
+});
+export type DiagnosticsRevealResult = z.output<typeof DiagnosticsRevealResultSchema>;
 
 // --- Workspace/setup operations ----------------------------------------------
 
@@ -4805,6 +4956,18 @@ const SettingsOpenResultSchema = z.strictObject({ opened: z.boolean() });
 
 type SettingsOpenResult = z.output<typeof SettingsOpenResultSchema>;
 
+/**
+ * The newest Settings request (pane and one-shot focus intent) main holds
+ * for a Settings renderer that has not taken one yet. Numbered so the window
+ * applies each request once, whether it arrives here or as a route.
+ */
+const SettingsWindowRequestSchema = z.strictObject({
+  seq: z.number().int().positive(),
+  pane: SettingsSectionSchema.nullable(),
+  focus: SettingsFocusSchema.optional(),
+});
+export type SettingsWindowRequest = z.output<typeof SettingsWindowRequestSchema>;
+
 export const SettingsSchema = z.strictObject({
   schemaVersion: z.literal(SETTINGS_SCHEMA_VERSION),
   runtime: z.strictObject({
@@ -5078,8 +5241,14 @@ const FeatureConfigSnapshotSchema = z.strictObject({
   featureId: z.string().min(1).max(200),
   current: FeatureConfigSchema,
   defaults: FeatureConfigSchema,
-  /** Whether the Manual Publish gate applies to this feature. */
+  /**
+   * Whether every repository can be published from here, so Manual publish
+   * is a real choice. Derived from repository publishability, never from the
+   * gate's checked value; when false the server keeps Manual publish on.
+   */
   manualPublishAvailable: z.boolean(),
+  /** Repositories that cannot be published, when any (why Manual publish is forced). */
+  unpublishableRepos: z.array(z.string().max(500)).max(200).optional(),
 });
 export type FeatureConfigSnapshot = z.output<typeof FeatureConfigSnapshotSchema>;
 
@@ -5102,6 +5271,118 @@ const WorkspaceDefaultsSchema = z.strictObject({
   dangerouslySkipPermissions: z.boolean().optional(),
 });
 export type WorkspaceDefaults = z.output<typeof WorkspaceDefaultsSchema>;
+
+// --- Verified configuration saves -------------------------------------------
+// The server cannot compare-and-set configuration, so main binds every
+// verified read and save to the connected server and connection generation it
+// read from: a save first rechecks that nothing changed since the editor's
+// baseline, then writes, then reads back and accepts only a matching result.
+
+/** The connected server and main-process connection generation a read came from. */
+const ConfigBindingSchema = z.strictObject({
+  serverKey: z.string().max(500).nullable(),
+  generation: z.number().int().nonnegative(),
+});
+export type ConfigBinding = z.output<typeof ConfigBindingSchema>;
+
+/** The other record of a parent and active child that share configuration. */
+const FeatureConfigPairSchema = z.strictObject({
+  parentId: FeatureIdSchema,
+  parentName: z.string().max(500),
+  childId: FeatureIdSchema,
+  childName: z.string().max(500),
+  /** The record the editor did not open from, with its own pipeline. */
+  other: FeatureConfigSnapshotSchema,
+});
+export type FeatureConfigPair = z.output<typeof FeatureConfigPairSchema>;
+
+const FeatureConfigTargetSchema = z.strictObject({
+  binding: ConfigBindingSchema,
+  featureId: FeatureIdSchema,
+  featureName: z.string().max(500),
+  /** The run the live record is on; a draft for another run never resumes here. */
+  activeRun: z.number().int().nonnegative(),
+  snapshot: FeatureConfigSnapshotSchema,
+  /** Current workspace values, for inherited alerts and Auto mode. */
+  workspace: WorkspaceDefaultsSchema,
+  pair: FeatureConfigPairSchema.optional(),
+  /** The record has an active child whose discard is pending: no save until it settles. */
+  pairBlocked: z.enum(['discard-pending']).optional(),
+  readAt: z.number().int().nonnegative(),
+});
+export type FeatureConfigTarget = z.output<typeof FeatureConfigTargetSchema>;
+
+const WorkspaceDefaultsTargetSchema = z.strictObject({
+  binding: ConfigBindingSchema,
+  defaults: WorkspaceDefaultsSchema,
+  readAt: z.number().int().nonnegative(),
+});
+export type WorkspaceDefaultsTarget = z.output<typeof WorkspaceDefaultsTargetSchema>;
+
+export const FeatureConfigTargetRequestSchema = z.strictObject({ featureId: FeatureIdSchema });
+export type FeatureConfigTargetRequest = z.output<typeof FeatureConfigTargetRequestSchema>;
+
+export const FeatureConfigSaveRequestSchema = z.strictObject({
+  featureId: FeatureIdSchema,
+  binding: ConfigBindingSchema,
+  /** The verified values the draft was edited against. */
+  expected: FeatureConfigSchema,
+  config: FeatureConfigSchema,
+  /**
+   * Optional groups left out of the write. A paired save never sends both:
+   * the server can fail when one request carries checkpoints and Auto mode.
+   */
+  omit: z.strictObject({ checkpoints: z.boolean(), automaticReviewMode: z.boolean() }).optional(),
+  /** For a paired editor: the pair it was opened on and the other record's verified values. */
+  pair: z
+    .strictObject({
+      parentId: FeatureIdSchema,
+      childId: FeatureIdSchema,
+      otherExpected: FeatureConfigSchema,
+    })
+    .optional(),
+});
+export type FeatureConfigSaveRequest = z.output<typeof FeatureConfigSaveRequestSchema>;
+
+export const WorkspaceDefaultsSaveRequestSchema = z.strictObject({
+  binding: ConfigBindingSchema,
+  expected: WorkspaceDefaultsSchema,
+  defaults: WorkspaceDefaultsSchema,
+});
+export type WorkspaceDefaultsSaveRequest = z.output<typeof WorkspaceDefaultsSaveRequestSchema>;
+
+/**
+ * What a verified save established. Nothing was sent for `target-changed`,
+ * `changed`, `pair-changed` and `rejected`; `saved` and `mismatch` carry the
+ * values read back; `uncertain` means the write may have landed and must be
+ * verified before any further write.
+ */
+function configSaveOutcomeSchema<T extends z.ZodTypeAny>(target: T) {
+  return z.discriminatedUnion('outcome', [
+    z.strictObject({ outcome: z.literal('saved'), target }),
+    z.strictObject({ outcome: z.literal('changed'), target }),
+    z.strictObject({ outcome: z.literal('pair-changed'), target: target.nullable() }),
+    z.strictObject({ outcome: z.literal('mismatch'), target }),
+    z.strictObject({ outcome: z.literal('target-changed') }),
+    z.strictObject({ outcome: z.literal('rejected'), error: CanonicalErrorSchema }),
+    z.strictObject({
+      outcome: z.literal('uncertain'),
+      stage: z.enum(['write', 'readback']),
+      error: CanonicalErrorSchema,
+    }),
+  ]);
+}
+const FeatureConfigSaveOutcomeSchema = configSaveOutcomeSchema(FeatureConfigTargetSchema);
+export type FeatureConfigSaveOutcome = z.output<typeof FeatureConfigSaveOutcomeSchema>;
+const WorkspaceDefaultsSaveOutcomeSchema = configSaveOutcomeSchema(WorkspaceDefaultsTargetSchema);
+export type WorkspaceDefaultsSaveOutcome = z.output<typeof WorkspaceDefaultsSaveOutcomeSchema>;
+
+/**
+ * Main asks the Settings window to account for unsaved drafts after its
+ * `beforeunload` held a close that was not part of quitting.
+ */
+export const SettingsCloseRequestSchema = z.strictObject({ reason: z.literal('close') });
+export type SettingsCloseRequest = z.output<typeof SettingsCloseRequestSchema>;
 
 const CatalogueModelSchema = z.strictObject({
   id: z.string().min(1).max(200),
@@ -5180,6 +5461,23 @@ export const ipcContracts = {
     response: RemoteServerAddResultSchema,
   },
   removeServer: { request: z.tuple([ServerRemoveRequestSchema]), response: ConnectionStateSchema },
+  renewRemoteServer: {
+    request: z.tuple([RemoteServerRenewRequestSchema]),
+    response: RemoteServerRenewResultSchema,
+  },
+  getRuntimeFolderStatus: { request: z.tuple([]), response: RuntimeFolderStatusSchema },
+  setRuntimeFolder: {
+    request: z.tuple([RuntimeFolderSetRequestSchema]),
+    response: RuntimeFolderSetResultSchema,
+  },
+  checkRuntimeRestart: {
+    request: z.tuple([RuntimeRestartRequestSchema]),
+    response: RuntimeRestartCheckSchema,
+  },
+  applyRuntimeRestart: {
+    request: z.tuple([RuntimeRestartRequestSchema]),
+    response: RuntimeRestartResultSchema,
+  },
   getServerTokenStatus: {
     request: z.tuple([ServerTokenStatusRequestSchema]),
     response: ServerTokenStatusResultSchema,
@@ -5388,6 +5686,19 @@ export const ipcContracts = {
     response: WorkspaceDefaultsSchema,
   },
   getModelCatalogue: { request: z.tuple([]), response: ModelCatalogueSchema },
+  readFeatureConfigTarget: {
+    request: z.tuple([FeatureConfigTargetRequestSchema]),
+    response: FeatureConfigTargetSchema,
+  },
+  saveFeatureConfigTarget: {
+    request: z.tuple([FeatureConfigSaveRequestSchema]),
+    response: FeatureConfigSaveOutcomeSchema,
+  },
+  readWorkspaceDefaultsTarget: { request: z.tuple([]), response: WorkspaceDefaultsTargetSchema },
+  saveWorkspaceDefaultsTarget: {
+    request: z.tuple([WorkspaceDefaultsSaveRequestSchema]),
+    response: WorkspaceDefaultsSaveOutcomeSchema,
+  },
   refreshProviderModels: {
     request: z.tuple([ProviderNameSchema]),
     response: ProviderModelRefreshResultSchema,
@@ -5472,6 +5783,10 @@ export const ipcContracts = {
     request: z.tuple([SettingsBlockingSchema]),
     response: z.strictObject({ accepted: z.boolean() }),
   },
+  takeSettingsWindowRequest: {
+    request: z.tuple([]),
+    response: z.strictObject({ request: SettingsWindowRequestSchema.nullable() }),
+  },
   launchRebaseChild: {
     request: z.tuple([LaunchRebaseChildRequestSchema]),
     response: LaunchRebaseChildResultSchema,
@@ -5526,7 +5841,7 @@ export const ipcContracts = {
   },
   cancelServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
   getDiagnostics: { request: z.tuple([]), response: DiagnosticsSnapshotSchema },
-  revealDiagnostics: { request: z.tuple([]), response: z.strictObject({ ok: z.boolean() }) },
+  revealDiagnostics: { request: z.tuple([]), response: DiagnosticsRevealResultSchema },
   clearDiagnostics: { request: z.tuple([]), response: DiagnosticsSnapshotSchema },
 } satisfies Record<IpcMethod, IpcContract>;
 
@@ -5588,6 +5903,16 @@ export interface AgenticoApi {
   removeServer(request: ServerRemoveRequest): Promise<ConnectionState>;
   /** Stored-credential status for the Servers pane's details affordance. */
   getServerTokenStatus(request: ServerTokenStatusRequest): Promise<ServerTokenStatusResult>;
+  /** Replaces one saved remote's credential; never switches the connection. */
+  renewRemoteServer(request: RemoteServerRenewRequest): Promise<RemoteServerRenewResult>;
+  /** Configured, running and connected runtime folders, compared canonically in main. */
+  getRuntimeFolderStatus(): Promise<RuntimeFolderStatus>;
+  /** Persists the bundled runtime folder unless it is canonically unchanged. */
+  setRuntimeFolder(request: RuntimeFolderSetRequest): Promise<RuntimeFolderSetResult>;
+  /** Whether the bundled runtime may restart into `runtimeDir` right now. */
+  checkRuntimeRestart(request: RuntimeRestartRequest): Promise<RuntimeRestartCheck>;
+  /** Rechecks, then runs one restart cycle and verifies the connected folder. */
+  applyRuntimeRestart(request: RuntimeRestartRequest): Promise<RuntimeRestartResult>;
   onServersChanged(listener: (snapshot: ServerListSnapshot) => void): () => void;
   onConnectionChanged(listener: (state: ConnectionState) => void): () => void;
   onRouteRequest(listener: (event: AppRouteEvent) => void): () => void;
@@ -5749,6 +6074,14 @@ export interface AgenticoApi {
   getWorkspaceDefaults(): Promise<WorkspaceDefaults>;
   updateWorkspaceDefaults(defaults: WorkspaceDefaults): Promise<WorkspaceDefaults>;
   getModelCatalogue(): Promise<ModelCatalogue>;
+  /** A verified read of one feature's configuration (and its pair), bound to the server. */
+  readFeatureConfigTarget(request: FeatureConfigTargetRequest): Promise<FeatureConfigTarget>;
+  /** Recheck, write and read back one feature's configuration on the read's server. */
+  saveFeatureConfigTarget(request: FeatureConfigSaveRequest): Promise<FeatureConfigSaveOutcome>;
+  readWorkspaceDefaultsTarget(): Promise<WorkspaceDefaultsTarget>;
+  saveWorkspaceDefaultsTarget(
+    request: WorkspaceDefaultsSaveRequest,
+  ): Promise<WorkspaceDefaultsSaveOutcome>;
   refreshProviderModels(provider: string): Promise<ProviderModelRefreshResult>;
   listRuns(request: RunListRequest): Promise<RunListResult>;
   getRun(request: RunGetRequest): Promise<RunDetailView>;
@@ -5792,8 +6125,12 @@ export interface AgenticoApi {
   checkAttentionClick(request: { clickId: string }): Promise<AttentionClickCheck>;
   /** Settings window only: a confirmation is (or is no longer) in front. */
   publishSettingsBlocking(request: { blocking: boolean }): Promise<{ accepted: boolean }>;
+  /** Settings window only: takes main's pending Settings request once (cold open). */
+  takeSettingsWindowRequest(): Promise<{ request: SettingsWindowRequest | null }>;
   /** A request notification's click, its cancellation, or (Settings) a held-back click. */
   onAttentionClick(listener: (event: AttentionClickEvent) => void): () => void;
+  /** Settings window only: a close was held because drafts are unsaved. */
+  onSettingsCloseRequested(listener: (event: SettingsCloseRequest) => void): () => void;
   launchRebaseChild(request: LaunchRebaseChildRequest): Promise<LaunchRebaseChildResult>;
   launchRefactorChild(request: LaunchRefactorChildRequest): Promise<LaunchRefactorChildResult>;
   discardRefactorChild(request: DiscardRefactorChildRequest): Promise<DiscardRefactorChildResult>;
@@ -5819,7 +6156,7 @@ export interface AgenticoApi {
   installServerUpdate(request: ServerUpdateInstallRequest): Promise<ServerUpdateState>;
   cancelServerUpdate(): Promise<ServerUpdateState>;
   getDiagnostics(): Promise<DiagnosticsSnapshot>;
-  revealDiagnostics(): Promise<{ ok: boolean }>;
+  revealDiagnostics(): Promise<DiagnosticsRevealResult>;
   clearDiagnostics(): Promise<DiagnosticsSnapshot>;
   onAppEvent(listener: (event: AppEvent) => void): () => void;
 }

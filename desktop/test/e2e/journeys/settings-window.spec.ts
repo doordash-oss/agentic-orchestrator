@@ -108,7 +108,7 @@ test(
       ).toHaveCount(0);
       await selectSettingsPane(settings, 'Appearance');
       await expectPane(handle, settings, 'Appearance');
-      await expect(settings.getByRole('radiogroup', { name: 'Appearance theme' })).toBeVisible();
+      await expect(settings.getByRole('radiogroup', { name: 'Theme' })).toBeVisible();
       transcript.step('pane switches carried the window title and the rendered pane with them');
 
       transcript.section('Deep links land on their pane while the window is open');

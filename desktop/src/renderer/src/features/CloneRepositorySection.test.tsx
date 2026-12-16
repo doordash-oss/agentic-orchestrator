@@ -336,6 +336,58 @@ describe('CloneRepositorySection operations list', () => {
   });
 });
 
+describe('CloneRepositorySection in a Settings pane', () => {
+  const lost = {
+    status: 'crashed',
+    stage: 'connect',
+    detail: 'The server stopped.',
+    ownership: 'none',
+  } as unknown as ConnectionState;
+
+  it('keeps the owner’s last list through a drop, pauses actions and re-reads when ready', async () => {
+    mock.api.listCloneOperations.mockResolvedValue({
+      operations: [cloneOperation({ state: 'running', destination: 'widget' })],
+    });
+    const readiness = readinessWithRoots(eligibleRoots);
+    const { rerender } = render(
+      <CloneRepositorySection
+        readiness={readiness}
+        connection={readyConnection('local-1')}
+        ownerKey="local-1"
+        readGeneration={1}
+      />,
+    );
+    expect(await screen.findByText('widget')).toBeInTheDocument();
+    expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CloneRepositorySection
+        readiness={readiness}
+        connection={lost}
+        ownerKey="local-1"
+        readGeneration={null}
+        writable={false}
+      />,
+    );
+    // Last-known work stays listed for its owner; nothing can be changed.
+    expect(screen.getByText('widget')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel clone' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Clone repository' })).toBeDisabled();
+    expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CloneRepositorySection
+        readiness={readiness}
+        connection={readyConnection('local-1')}
+        ownerKey="local-1"
+        readGeneration={3}
+      />,
+    );
+    await waitFor(() => expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: 'Cancel clone' })).toBeEnabled();
+  });
+});
+
 describe('CloneRepositorySection local root selection', () => {
   function rootEntry(
     path: string,

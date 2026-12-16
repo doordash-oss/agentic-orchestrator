@@ -15,14 +15,19 @@ limitations under the License.
 */
 
 /**
- * The "Add Server" flow: paste a connection string, probe the server,
- * guard against adding a known LOCAL runtime by its remote address, verify
- * the pasted token, and persist the remote known-server entry plus its
- * encrypted token.
+ * The "Add Server" and "Renew credential" flows: paste a connection string,
+ * probe the server, guard against adding a known LOCAL runtime by its remote
+ * address, verify the pasted token, and persist the remote known-server entry
+ * plus its encrypted token.
  *
  * Invariants enforced here:
  *  - NOTHING is persisted on any failure — no settings entry, no token blob.
- *    Persistence happens exactly once, after probe + auth succeed.
+ *    Persistence happens exactly once, after probe + auth succeed. An
+ *    unavailable OS keychain is a failure too: nothing is saved and the
+ *    caller never switches, so no server exists only "for this session".
+ *  - Renewal is bound to one saved remote: a string naming a different
+ *    server address is rejected before anything is probed or stored, and
+ *    the entry keeps its nickname.
  *  - The pasted string and the token never cross into results, log lines, or
  *    events. Every failure is a CanonicalErrorException with a distinct,
  *    actionable catalog code; messages never echo the raw input.
@@ -34,11 +39,13 @@ limitations under the License.
 import path from 'node:path';
 
 import { buildCanonicalError, CanonicalErrorException, stripSecrets } from '../../shared/errors';
-import type { CanonicalError } from '../../shared/api/parse';
+import type { CanonicalError, ProbeHealth } from '../../shared/api/parse';
 import type {
   KnownServer,
   RemoteServerAddRequest,
   RemoteServerAddResult,
+  RemoteServerRenewRequest,
+  RemoteServerRenewResult,
   ServersPrefs,
 } from '../../shared/ipc';
 import { parseConnectionString, serverKeyForBaseUrl } from '../connectionString';
@@ -51,6 +58,8 @@ import type { HttpResult } from './runtimeGateway';
 export const E_REMOTE_UNREACHABLE = 'E_REMOTE_UNREACHABLE';
 export const E_REMOTE_INCOMPATIBLE = 'E_REMOTE_INCOMPATIBLE';
 export const E_REMOTE_AUTH_REJECTED = 'E_REMOTE_AUTH_REJECTED';
+export const E_REMOTE_KEYCHAIN_UNAVAILABLE = 'E_REMOTE_KEYCHAIN_UNAVAILABLE';
+export const E_REMOTE_RENEW_MISMATCH = 'E_REMOTE_RENEW_MISMATCH';
 
 /** State-dir basename under a runtime dir (mirrors gateway/wiring.ts). */
 const STATE_BASENAME = 'features';
@@ -80,7 +89,13 @@ export interface AddRemoteServerDeps {
   timeouts?: { healthProbeMs?: number };
 }
 
-function fail(code: 'E_REMOTE_UNREACHABLE' | 'E_REMOTE_AUTH_REJECTED'): never {
+function fail(
+  code:
+    | 'E_REMOTE_UNREACHABLE'
+    | 'E_REMOTE_AUTH_REJECTED'
+    | 'E_REMOTE_KEYCHAIN_UNAVAILABLE'
+    | 'E_REMOTE_RENEW_MISMATCH',
+): never {
   throw new CanonicalErrorException(buildCanonicalError(code));
 }
 
@@ -123,6 +138,89 @@ function fallbackName(baseUrl: string): string {
   }
 }
 
+type ParsedConnection = ReturnType<typeof parseConnectionString>;
+
+/**
+ * Compatibility (auth-exempt health) first, then one authenticated readiness
+ * call with the pasted token. Throws a distinct catalog error per failure;
+ * nothing is persisted here. `beforeAuth` runs between the two, so the
+ * duplicate-local guard can steer before any credential is presented.
+ */
+async function verifyRemote(
+  flow: 'add-remote-server' | 'renew-remote-server',
+  parsed: ParsedConnection,
+  deps: AddRemoteServerDeps,
+  probeMs: number,
+  beforeAuth?: (probe: ProbeHealth) => RemoteServerAddResult | null,
+): Promise<{ probe: ProbeHealth } | { steered: RemoteServerAddResult }> {
+  const baseUrl = parsed.baseUrl;
+  const health = await probeAuthExemptHealth(deps.fetchJson, baseUrl, probeMs);
+  if (health.kind === 'unreachable') {
+    deps.log(`${flow} failed: ${E_REMOTE_UNREACHABLE} (health probe)`);
+    fail(E_REMOTE_UNREACHABLE);
+  }
+  if (health.kind === 'bad-status') {
+    deps.log(`${flow} failed: ${E_REMOTE_UNREACHABLE} (health status)`);
+    fail(E_REMOTE_UNREACHABLE);
+  }
+  if (health.kind === 'bad-payload') {
+    deps.log(`${flow} failed: ${E_REMOTE_INCOMPATIBLE} (unusable health payload)`);
+    failIncompatible(
+      buildCanonicalError('E_REMOTE_INCOMPATIBLE', {
+        params: { compatible: false, code: 'unrecognized_contract' },
+      }),
+    );
+  }
+  const probe = health.probe;
+  const verdict = evaluateCompatibility(probe.compatibility);
+  if (!verdict.compatible) {
+    const error = buildCanonicalError('E_REMOTE_INCOMPATIBLE', { params: verdict });
+    deps.log(`${flow} failed: ${E_REMOTE_INCOMPATIBLE} (${error.summary})`);
+    failIncompatible(error);
+  }
+
+  const steered = beforeAuth?.(probe) ?? null;
+  if (steered !== null) return { steered };
+
+  deps.registerSecret(parsed.token);
+  const readiness: HttpResult = await deps
+    .fetchJson(`${baseUrl}/api/v1/readiness/runtime`, {
+      token: parsed.token,
+      timeoutMs: probeMs,
+    })
+    .catch(() => {
+      deps.log(`${flow} failed: ${E_REMOTE_UNREACHABLE} (readiness probe)`);
+      fail(E_REMOTE_UNREACHABLE);
+    });
+  if (readiness.status === 401 || readiness.status === 403) {
+    deps.log(`${flow} failed: ${E_REMOTE_AUTH_REJECTED}`);
+    fail(E_REMOTE_AUTH_REJECTED);
+  }
+  if (readiness.status !== 200) {
+    deps.log(`${flow} failed: ${E_REMOTE_UNREACHABLE} (readiness status)`);
+    fail(E_REMOTE_UNREACHABLE);
+  }
+  return { probe };
+}
+
+/**
+ * Writes the verified token to the OS keychain. The blob goes first: when
+ * the keychain is unavailable no entry is created or touched, and the
+ * caller must not switch.
+ */
+function storeToken(
+  flow: 'add-remote-server' | 'renew-remote-server',
+  serverKey: string,
+  token: string,
+  deps: AddRemoteServerDeps,
+): void {
+  const saved = deps.remoteTokens.save(serverKey, token);
+  if (saved.status === 'unavailable') {
+    deps.log(`${flow} failed: ${E_REMOTE_KEYCHAIN_UNAVAILABLE}; nothing was saved`);
+    fail(E_REMOTE_KEYCHAIN_UNAVAILABLE);
+  }
+}
+
 export async function addRemoteServer(
   request: RemoteServerAddRequest,
   deps: AddRemoteServerDeps,
@@ -134,85 +232,71 @@ export async function addRemoteServer(
   const parsed = parseConnectionString(request.connectionString);
   const baseUrl = parsed.baseUrl;
 
-  // (b) Auth-exempt health probe: compatibility is decided before any
-  // credential is presented.
-  const health = await probeAuthExemptHealth(deps.fetchJson, baseUrl, probeMs);
-  if (health.kind === 'unreachable') {
-    deps.log(`add-remote-server failed: ${E_REMOTE_UNREACHABLE} (health probe)`);
-    fail(E_REMOTE_UNREACHABLE);
-  }
-  if (health.kind === 'bad-status') {
-    deps.log(`add-remote-server failed: ${E_REMOTE_UNREACHABLE} (health status)`);
-    fail(E_REMOTE_UNREACHABLE);
-  }
-  if (health.kind === 'bad-payload') {
-    deps.log(`add-remote-server failed: ${E_REMOTE_INCOMPATIBLE} (unusable health payload)`);
-    failIncompatible(
-      buildCanonicalError('E_REMOTE_INCOMPATIBLE', {
-        params: { compatible: false, code: 'unrecognized_contract' },
-      }),
-    );
-  }
-  const probe = health.probe;
-  const verdict = evaluateCompatibility(probe.compatibility);
-  if (!verdict.compatible) {
-    const error = buildCanonicalError('E_REMOTE_INCOMPATIBLE', { params: verdict });
-    deps.log(`add-remote-server failed: ${E_REMOTE_INCOMPATIBLE} (${error.summary})`);
-    failIncompatible(error);
-  }
-
-  // (c) Paste-duplication guard: a remote alias for a known LOCAL server is
-  // not an error — steer the user to the existing entry. Nothing persisted.
-  const stateDir = probe.runtime?.state_dir;
-  if (stateDir !== undefined && stateDir !== '') {
+  // Paste-duplication guard: a remote alias for a known LOCAL server is not
+  // an error — steer the user to the existing entry. Nothing persisted, and
+  // the token is never presented to that server.
+  const verified = await verifyRemote('add-remote-server', parsed, deps, probeMs, (probe) => {
+    const stateDir = probe.runtime?.state_dir;
+    if (stateDir === undefined || stateDir === '') return null;
     const duplicate = findLocalDuplicate(stateDir, deps);
-    if (duplicate !== null) {
-      deps.log('add-remote-server: probed server matches a known local server; steering');
-      return { status: 'duplicate-local', serverKey: duplicate.serverKey };
-    }
-  }
+    if (duplicate === null) return null;
+    deps.log('add-remote-server: probed server matches a known local server; steering');
+    return { status: 'duplicate-local', serverKey: duplicate.serverKey };
+  });
+  if ('steered' in verified) return verified.steered;
+  const probe = verified.probe;
 
-  // (d) One authenticated readiness call with the pasted token.
-  deps.registerSecret(parsed.token);
-  const readiness: HttpResult = await deps
-    .fetchJson(`${baseUrl}/api/v1/readiness/runtime`, {
-      token: parsed.token,
-      timeoutMs: probeMs,
-    })
-    .catch(() => {
-      deps.log(`add-remote-server failed: ${E_REMOTE_UNREACHABLE} (readiness probe)`);
-      fail(E_REMOTE_UNREACHABLE);
-    });
-  if (readiness.status === 401 || readiness.status === 403) {
-    deps.log(`add-remote-server failed: ${E_REMOTE_AUTH_REJECTED}`);
-    fail(E_REMOTE_AUTH_REJECTED);
-  }
-  if (readiness.status !== 200) {
-    deps.log(`add-remote-server failed: ${E_REMOTE_UNREACHABLE} (readiness status)`);
-    fail(E_REMOTE_UNREACHABLE);
-  }
-
-  // (e) Persist. The token blob is written first: when the OS keystore is
-  // unavailable the entry would be unrecoverable on next launch, so nothing
-  // is persisted at all and the outcome says so. The persisted display name
-  // is scrubbed: a ?name= crafted to echo the token, or a hostile server
-  // reporting it as its name, must never land in settings.json.
+  // The persisted display name is scrubbed: a ?name= crafted to echo the
+  // token, or a hostile server reporting it as its name, must never land in
+  // settings.json.
   const serverKey = serverKeyForBaseUrl(baseUrl);
   const name = stripSecrets(
     parsed.name !== undefined ? parsed.name : (probe.name ?? fallbackName(baseUrl)),
     [parsed.token],
   ).slice(0, 64);
-  const saved = deps.remoteTokens.save(serverKey, parsed.token);
-  if (saved.status === 'unavailable') {
-    deps.log('add-remote-server: OS keychain unavailable; server kept for this session only');
-    return { status: 'session-only', serverKey };
-  }
+  storeToken('add-remote-server', serverKey, parsed.token, deps);
+  // A re-add of a saved remote keeps the nickname the person gave it.
+  const existing = deps
+    .knownServers()
+    .known.find((entry) => entry.serverKey === serverKey && entry.kind === 'remote');
   deps.upsertRemoteEntry({
     serverKey,
     kind: 'remote',
     name,
+    ...(existing?.nickname === undefined ? {} : { nickname: existing.nickname }),
     baseUrl,
     lastSeenAt: new Date(now()).toISOString(),
   });
   return { status: 'added', serverKey };
+}
+
+/**
+ * Replaces the saved credential of one known remote. The pasted string must
+ * address the same server (its key derives from the canonical address);
+ * anything else is rejected before a probe or a write. On success the
+ * entry keeps its nickname and name, and the connection is left alone: the
+ * active workspace does not change.
+ */
+export async function renewRemoteServer(
+  request: RemoteServerRenewRequest,
+  deps: AddRemoteServerDeps,
+): Promise<RemoteServerRenewResult> {
+  const now = deps.now ?? (() => Date.now());
+  const probeMs = deps.timeouts?.healthProbeMs ?? REMOTE_HEALTH_PROBE_MS;
+
+  const entry = deps
+    .knownServers()
+    .known.find((item) => item.serverKey === request.serverKey && item.kind === 'remote');
+  if (entry === undefined) {
+    throw new CanonicalErrorException(buildCanonicalError('E_SERVER_UNKNOWN'));
+  }
+  const parsed = parseConnectionString(request.connectionString);
+  if (serverKeyForBaseUrl(parsed.baseUrl) !== entry.serverKey) {
+    deps.log(`renew-remote-server failed: ${E_REMOTE_RENEW_MISMATCH}`);
+    fail(E_REMOTE_RENEW_MISMATCH);
+  }
+  await verifyRemote('renew-remote-server', parsed, deps, probeMs);
+  storeToken('renew-remote-server', entry.serverKey, parsed.token, deps);
+  deps.upsertRemoteEntry({ ...entry, lastSeenAt: new Date(now()).toISOString() });
+  return { status: 'renewed', serverKey: entry.serverKey };
 }

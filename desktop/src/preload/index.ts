@@ -40,12 +40,14 @@ import {
   CREATION_IMAGE_FORMATS,
   CREATION_IMAGE_LIMIT,
   IpcEnvelopeSchema,
+  SettingsCloseRequestSchema,
   windowPurposeFromArgv,
   type AgenticoApi,
   type AppEvent,
   type AppRouteEvent,
   type ConnectionState,
   type ServerListSnapshot,
+  type SettingsCloseRequest,
   type CreationFileKind,
   type SessionOutputEvent,
   type SupervisorEvent,
@@ -145,6 +147,8 @@ const api = {
   // Strict: a click that smuggles a route, command or draft is dropped whole.
   onAttentionClick: (listener: (event: AttentionClickEvent) => void) =>
     subscribe(IPC_EVENTS.attentionClick, AttentionClickEventSchema, listener),
+  onSettingsCloseRequested: (listener: (event: SettingsCloseRequest) => void) =>
+    subscribe(IPC_EVENTS.settingsCloseRequested, SettingsCloseRequestSchema, listener),
 } satisfies AgenticoApi;
 
 contextBridge.exposeInMainWorld('agentico', api);

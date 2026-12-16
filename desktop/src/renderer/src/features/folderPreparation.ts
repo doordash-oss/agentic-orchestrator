@@ -21,7 +21,13 @@ limitations under the License.
  * authoritative catalog, discovery classification and initialization
  * planning. Nothing here talks to the server.
  */
-import type { ConnectionState, RepositoryState, WorkspaceRootState } from '../../../shared/ipc';
+import {
+  sameRepositoryIdentity,
+  type ConnectionState,
+  type RepositoryIdentity,
+  type RepositoryState,
+  type WorkspaceRootState,
+} from '../../../shared/ipc';
 
 /** The most repositories one feature may select. */
 export const REPOSITORY_SELECTION_LIMIT = 32;
@@ -183,6 +189,67 @@ export function computerLabel(connection: ConnectionState): string {
 /** The server key a sequence is bound to, or null when no server is ready. */
 export function readyServerKey(connection: ConnectionState): string | null {
   return connection.status === 'ready' ? (connection.serverKey ?? null) : null;
+}
+
+/**
+ * The root order after moving `path` one place up or down, or null when the
+ * move would cross a boundary or the path is not configured.
+ */
+export function moveWorkspaceRoot(
+  paths: readonly string[],
+  path: string,
+  direction: 'up' | 'down',
+): string[] | null {
+  const index = paths.indexOf(path);
+  const swap = direction === 'up' ? index - 1 : index + 1;
+  if (index === -1 || swap < 0 || swap >= paths.length) return null;
+  const next = [...paths];
+  next[index] = paths[swap] as string;
+  next[swap] = path;
+  return next;
+}
+
+/** True when both lists name the same roots in the same order. */
+export function samePathOrder(a: readonly string[], b: readonly string[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((path, i) => withoutTrailingSeparators(path) === withoutTrailingSeparators(b[i] ?? ''))
+  );
+}
+
+/**
+ * Whether a fresh catalogue shows the repository an operation reported:
+ * `confirmed` only for the same server-resolved identity at that path;
+ * `different` when another repository now sits there; `unverified` when an
+ * identity is missing on either side, so key or path alone never confirm.
+ */
+export function catalogueConfirmation(
+  repositories: readonly RepositoryState[],
+  path: string,
+  identity: RepositoryIdentity | undefined,
+): 'confirmed' | 'missing' | 'different' | 'unverified' {
+  const wanted = withoutTrailingSeparators(path);
+  const entry = repositories.find((repo) => withoutTrailingSeparators(repo.path) === wanted);
+  if (entry === undefined) return 'missing';
+  if (identity === undefined || entry.identity === undefined) return 'unverified';
+  return sameRepositoryIdentity(entry.identity, identity) ? 'confirmed' : 'different';
+}
+
+/** What the refreshed catalogue proved about a repository an operation reported. */
+export function catalogueNote(
+  confirmation: ReturnType<typeof catalogueConfirmation>,
+  path: string,
+): string {
+  switch (confirmation) {
+    case 'confirmed':
+      return 'The workspace list now shows it.';
+    case 'missing':
+      return 'The workspace list doesn’t show it yet; it appears after the next refresh.';
+    case 'different':
+      return `The workspace list shows a different repository is now at ${path}; check it before using it.`;
+    case 'unverified':
+      return 'Agentico couldn’t confirm it is the same repository in the workspace list.';
+  }
 }
 
 /** Usable destination roots in the server's configured order. */

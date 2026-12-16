@@ -49,7 +49,8 @@ type SenderScopedMethod =
   | 'setAttentionClickReadiness'
   | 'acknowledgeAttentionClick'
   | 'checkAttentionClick'
-  | 'publishSettingsBlocking';
+  | 'publishSettingsBlocking'
+  | 'takeSettingsWindowRequest';
 const SENDER_SCOPED_METHODS: ReadonlySet<IpcMethod> = new Set<SenderScopedMethod>([
   'getSessionHandoff',
   'replaceSessionHandoff',
@@ -59,6 +60,7 @@ const SENDER_SCOPED_METHODS: ReadonlySet<IpcMethod> = new Set<SenderScopedMethod
   'acknowledgeAttentionClick',
   'checkAttentionClick',
   'publishSettingsBlocking',
+  'takeSettingsWindowRequest',
 ]);
 
 /** Service signatures derive from the validated request and response schemas. */

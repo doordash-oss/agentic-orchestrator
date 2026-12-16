@@ -16,12 +16,13 @@ limitations under the License.
 
 /**
  * Settings › Workspace defaults: the connected workspace's defaults for new
- * work. The editor owns its own reads and saves; the pane supplies the scope.
+ * work. The editor owns its reads, draft and verified saves; the pane
+ * supplies the owner and pins Reset and Save in its footer.
  */
 import type { ModelCatalogue } from '../../../../shared/ipc';
-import { WorkspaceDefaultsPanel } from '../ConfigEditor';
-import { SettingsPaneFrame } from './SettingsPaneFrame';
-import { useSettingsTarget } from './settingsTarget';
+import { WorkspaceDefaultsEditor } from '../config/WorkspaceDefaultsEditor';
+import { SettingsPaneFrame, SettingsPaneNote } from './SettingsPaneFrame';
+import { settingsScopeLabel, useSettingsTarget } from './settingsTarget';
 
 export interface WorkspaceDefaultsPaneProps {
   /** A catalogue fresher than the editor's own read (from a provider recheck). */
@@ -30,13 +31,36 @@ export interface WorkspaceDefaultsPaneProps {
 
 export function WorkspaceDefaultsPane({ catalogue = null }: WorkspaceDefaultsPaneProps) {
   const target = useSettingsTarget();
+  const owner = {
+    serverKey: target.serverKey,
+    name: settingsScopeLabel(target),
+    status: target.status,
+    generation: target.generation,
+  };
   return (
-    <SettingsPaneFrame
-      pane="workspace-defaults"
-      target={target}
-      description="Default models per phase, inquireness, and gates for new work. Features can override each setting in their own configuration."
-    >
-      <WorkspaceDefaultsPanel catalogue={catalogue} />
-    </SettingsPaneFrame>
+    // One editor per server: a switch parks this server's draft and opens the other's.
+    <WorkspaceDefaultsEditor
+      key={target.serverKey ?? 'none'}
+      catalogue={catalogue}
+      owner={owner}
+      frame={({ body, footer, state }) => (
+        <SettingsPaneFrame
+          pane="workspace-defaults"
+          target={target}
+          state={state}
+          description="Defaults for new work on this server: models and effort per phase, Inquireness, input alerts, Auto mode and gates. Features can override each setting in their own configuration."
+          notes={
+            <SettingsPaneNote>
+              Saved to the server when you choose Save changes. Input alerts and Auto mode apply
+              live to features set to Workspace default; everything else is copied into new features
+              when they are created.
+            </SettingsPaneNote>
+          }
+          footer={footer ?? undefined}
+        >
+          {body}
+        </SettingsPaneFrame>
+      )}
+    />
   );
 }

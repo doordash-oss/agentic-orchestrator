@@ -136,6 +136,20 @@ limitations under the License.
   white-space: nowrap;
 }
 
+/* Unsaved Workspace defaults: a quiet dot after the label. */
+.settings-window__pane-unsaved {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--attention);
+}
+
+.settings-window__pane-row[data-selected='true'] .settings-window__pane-unsaved {
+  background: currentcolor;
+}
+
 .settings-window__pane {
   min-width: 0;
   min-height: 0;
@@ -326,10 +340,8 @@ limitations under the License.
     grid-template-columns: max-content minmax(0, 1fr);
   }
 
-  .settings-panel__runtime-path {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-1);
+  .runtime-folder {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .restart-pending__banner {
@@ -337,13 +349,14 @@ limitations under the License.
     align-items: flex-start;
   }
 
-  .settings-panel__root,
+  .settings-panel__root-row,
   .settings-panel__server-header {
     flex-wrap: wrap;
   }
 
-  .settings-panel__root code {
+  .settings-panel__root-actions {
     flex-basis: 100%;
+    padding-left: calc(var(--space-5) + var(--space-2));
   }
 }
 
@@ -557,7 +570,8 @@ limitations under the License.
  * the diagnostic is a card in a grouped list, so it keeps the list's edge. */
 .settings-panel__diagnostic {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+  /* Wide enough for the origin tag ("This desktop", "Live server"). */
+  grid-template-columns: 88px minmax(0, 1fr);
   gap: 2px var(--space-2);
   padding: var(--space-2) var(--space-3);
   border: var(--bench-hairline-width) solid var(--hairline);
@@ -608,9 +622,11 @@ limitations under the License.
   gap: var(--space-1);
 }
 
+/* One folder: a row (position, path and facts, actions) and, when open, its
+ * inline removal review directly below it. */
 .settings-panel__root {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--hairline);
@@ -621,18 +637,56 @@ limitations under the License.
   border-color: var(--bad);
 }
 
+.settings-panel__root[data-state='reviewing'],
+.settings-panel__root[data-state='busy'] {
+  border-color: color-mix(in srgb, var(--text) 40%, var(--hairline));
+}
+
+.settings-panel__root-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The order is the point of this list, so the position is shown. */
+.settings-panel__root-position {
+  flex: 0 0 var(--space-5);
+  color: var(--muted);
+  font: var(--type-meta-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.settings-panel__root-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .settings-panel__root code {
   font: 400 0.8125rem/1.3 var(--bench-font-mono);
-  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.settings-panel__root-count {
-  flex-shrink: 0;
+.settings-panel__root-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
   color: var(--muted);
-  font: 400 0.6875rem/1.2 var(--bench-font-mono);
+  font: var(--type-meta);
+}
+
+.settings-panel__root-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-panel__root-role {
+  color: var(--text);
 }
 
 .settings-panel__root-actions {
@@ -648,7 +702,135 @@ limitations under the License.
   font: 400 0.8125rem/1.4 var(--bench-font-text);
 }
 
-.settings-panel__providers {
+/* Inline removal review: in place under its folder, never a modal. */
+.settings-panel__root-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-left: calc(var(--space-5) + var(--space-2));
+  padding: var(--space-3);
+  border-left: 2px solid var(--bad);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--bad) 6%, transparent);
+}
+
+.settings-panel__root-review-title {
+  margin: 0;
+  font: 600 0.875rem/1.35 var(--bench-font-text);
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__root-review-title:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-panel__root-review-body {
+  margin: 0;
+  color: var(--text);
+  font: 400 0.8125rem/1.45 var(--bench-font-text);
+}
+
+.settings-panel__root-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-panel__root-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--attention) 10%, transparent);
+  font: var(--type-meta);
+}
+
+.settings-panel__root-problem[data-kind='refused'] {
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
+
+.settings-panel__root-problem p {
+  flex: 1 1 16rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__root-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.settings-panel__root-add .settings-field__hint {
+  margin: 0;
+  flex: 1 1 14rem;
+}
+
+/* Remote folder lookup: read-only, so it sits apart from the folder list. */
+.settings-panel__root-lookup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.settings-panel__root-lookup-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-panel__root-lookup-row input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-family: var(--bench-font-mono);
+}
+
+.settings-panel__root-lookup-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font: var(--type-meta);
+}
+
+.settings-panel__root-lookup-result > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__root-lookup-result .settings-panel__repositories {
+  align-self: stretch;
+}
+
+@media (forced-colors: active) {
+  .settings-panel__root-review {
+    border-left-color: CanvasText;
+  }
+}
+
+/* Providers: one card per provider in setup's vocabulary — name, state and
+ * Recheck on one line, the facts beneath, then the blocking issue with its
+ * command, any advisory, and a failed recheck, each in its own block. */
+.settings-providers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-providers__empty {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-providers__list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -657,49 +839,88 @@ limitations under the License.
   gap: var(--space-2);
 }
 
-.settings-panel__provider {
+.settings-provider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+}
+
+.settings-provider[data-ready='false'] {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--hairline));
+}
+
+.settings-provider__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-provider__name {
+  font: 500 var(--type-control-size) / var(--type-control-line) var(--bench-font-mono);
+}
+
+.settings-provider__state {
+  color: var(--bad);
+  font: var(--type-meta);
+}
+
+.settings-provider__state[data-ready='true'] {
+  color: var(--ok);
+}
+
+.settings-provider__recheck {
+  margin-left: auto;
+}
+
+.settings-provider__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.settings-provider__facts dt {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-provider__facts dd {
+  margin: 0;
+  font: var(--type-meta-mono);
+}
+
+.settings-provider__issue,
+.settings-provider__advisory,
+.settings-provider__failure {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
 }
 
-.settings-panel__provider.is-degraded {
-  border-color: var(--bad);
-  background: color-mix(in srgb, var(--bad) 5%, transparent);
-}
-
-.settings-panel__provider-header {
+.settings-provider__command {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--space-2);
 }
 
-.settings-panel__provider-name {
-  font: 600 0.875rem/1.3 var(--bench-font-text);
-}
-
-.settings-panel__provider-status {
-  font: 500 0.6875rem/1.2 var(--bench-font-text);
+.settings-provider__command code {
   padding: 2px var(--space-2);
-  border-radius: var(--radius);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
-.settings-panel__provider-status.is-ready {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.settings-panel__provider-status.is-degraded {
-  color: var(--bad);
-  background: color-mix(in srgb, var(--bad) 12%, transparent);
-}
-
-.settings-panel__provider-version {
+.settings-provider__hint {
+  margin: 0;
   color: var(--muted);
-  font: 400 0.6875rem/1.2 var(--bench-font-mono);
+  font: var(--type-meta);
 }
 
 .settings-panel__provider-empty {
@@ -766,7 +987,16 @@ limitations under the License.
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-.settings-panel__server-kind[data-kind='update'] {
+/* The update marker shares the badge shape but is not a kind. */
+.settings-panel__server-update {
+  flex-shrink: 0;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius);
+  font: 500 0.6875rem/1.2 var(--bench-font-text);
+}
+
+.settings-panel__server-kind[data-kind='update'],
+.settings-panel__server-update {
   color: var(--attention);
   border-color: transparent;
   background: color-mix(in srgb, var(--attention) 12%, transparent);
@@ -826,22 +1056,274 @@ limitations under the License.
   color: var(--muted);
   font: 400 0.8125rem/1.4 var(--bench-font-text);
 }
-.settings-panel__theme {
+
+/* Renewing one saved credential happens inside its row, so the target is
+ * never in doubt. */
+.settings-panel__server-renew {
   display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.settings-panel__server-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.settings-panel__remove-target {
+  margin: 0 0 var(--space-2);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__remove-target code {
+  display: inline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__remove-effects {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.settings-panel__remove-effects li + li {
+  margin-top: var(--space-1);
+}
+/* Appearance: three choices, each a miniature window drawn from its own
+ * token set (`data-theme-preview` answers to the tokens.css appearance
+ * blocks), so the preview is the appearance rather than a picture of it. */
+.appearance-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.appearance-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: var(--space-3);
+  max-width: 34rem;
+}
+
+.appearance-choice {
+  display: grid;
+  gap: var(--space-1);
+  min-height: 24px;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.appearance-choice:hover {
+  border-color: var(--boundary);
+}
+
+.appearance-choice[data-checked='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.appearance-choice__name {
+  font: var(--type-control);
+}
+
+.appearance-choice__desc {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.appearance-preview {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--bench-radius-control);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+.appearance-swatch {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: var(--content);
+}
+
+/* System: paper and ink meet on a diagonal, as the OS decides between them. */
+.appearance-preview[data-choice='system'] .appearance-swatch + .appearance-swatch {
+  clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%);
+}
+
+.appearance-swatch__rail {
+  flex: 0 0 28%;
+  background: var(--material);
+  border-right: 1px solid var(--material-edge);
+}
+
+.appearance-swatch__canvas {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12% 10%;
+}
+
+.appearance-swatch__line {
+  width: 72%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.appearance-swatch__line--muted {
+  width: 52%;
+  background: var(--muted);
+}
+
+.appearance-swatch__action {
+  width: 38%;
+  height: 8px;
+  margin-top: auto;
+  border-radius: 3px;
+  background: var(--brand);
+}
+
+.appearance-pane__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.appearance-pane__error .settings-pane__note {
+  flex: 1 1 18rem;
+}
+
+@media (forced-colors: active) {
+  .appearance-preview {
+    forced-color-adjust: none;
+  }
+
+  .appearance-choice[data-checked='true'] {
+    border: 2px solid Highlight;
+  }
+}
+
+/* Notifications: what each choice puts in a native notification, as two
+ * columns of made-up examples; the column in effect carries the accent. */
+.notifications-pane__problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.notifications-pane__problem .settings-pane__note {
+  flex: 1 1 18rem;
+}
+
+.notification-examples {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.notification-examples__intro {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.notification-examples__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
   gap: var(--space-3);
 }
 
-.settings-panel__theme-option {
+.notification-examples__column {
   display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  cursor: pointer;
-  font: 400 0.8125rem/1.3 var(--bench-font-text);
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
 }
 
-.settings-panel__theme-option input:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
+.notification-examples__column[data-active='true'] {
+  border-color: var(--accent);
+}
+
+.notification-examples__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  font: var(--type-control);
+}
+
+.notification-examples__current {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.notification-examples__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notification-example {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.notification-example__kind {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+/* A system banner in miniature: app name over the body, on a raised card. */
+.notification-example__card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--bench-radius-control);
+  background: var(--raised);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.notification-example__app {
+  font: 600 var(--type-meta-size) / var(--type-meta-line) var(--bench-font-text);
+}
+
+.notification-example__body {
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  .notification-examples__column[data-active='true'] {
+    border: 2px solid Highlight;
+  }
 }
 
 .settings-panel__toggle {
@@ -875,16 +1357,27 @@ limitations under the License.
   font: 400 0.8125rem/1.4 var(--bench-font-text);
 }
 
-.settings-panel__runtime-path {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
+/* Advanced: connected server, bundled runtime and configured folder as one
+ * aligned list, so the three are never read as the same thing. */
+.runtime-folder {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-3);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
 }
 
-.settings-panel__runtime-path-label {
-  font: 400 0.8125rem/1.4 var(--bench-font-text);
+.runtime-folder dt {
   color: var(--muted);
+}
+
+.runtime-folder dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.runtime-folder__path {
+  overflow-wrap: anywhere;
 }
 
 /* --- Restart-pending banner --- */
@@ -900,6 +1393,40 @@ limitations under the License.
   background: color-mix(in srgb, var(--attention) 10%, transparent);
   color: var(--text);
   font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+.restart-pending__banner {
+  margin-top: var(--space-3);
+}
+
+.restart-pending__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.restart-pending__summary,
+.restart-pending__state {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.restart-pending__state {
+  color: var(--muted);
+}
+
+/* Idle is known: the reminder settles to a quiet neutral edge. */
+.restart-pending__banner[data-ready='true'] {
+  border-color: var(--hairline);
+  background: var(--raised);
+}
+
+.restart-pending__actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: var(--space-2);
 }
 
 /* --- Confirmation sheets (restart, install, clear, remove) --- */
@@ -1234,4 +1761,65 @@ limitations under the License.
   .settings-panel__clone-choose {
     transition: none;
   }
+}
+
+/* --- Held-back pane link ----------------------------------------------------
+ * A link that arrived during a confirmation is offered here once, quietly,
+ * above the pane — never followed on its own.
+ */
+.settings-window__link-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-5) 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+  font: var(--type-meta);
+}
+
+.settings-window__link-offer > span {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+/* --- Diagnostics: local records beside live server entries ------------------ */
+.settings-diagnostics__sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-3);
+}
+
+.settings-diagnostics__source {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+}
+
+.settings-diagnostics__source-title {
+  margin: 0;
+  font: 700 0.8125rem/1.3 var(--bench-font-text);
+}
+
+.settings-diagnostics__source-note {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-diagnostics__outcome {
+  margin: 0;
+  font: var(--type-meta);
+}
+
+.settings-panel__root-btn[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
 }

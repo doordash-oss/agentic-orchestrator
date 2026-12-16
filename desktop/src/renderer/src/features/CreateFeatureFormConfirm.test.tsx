@@ -14,11 +14,16 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FeatureSummaryView } from '../../../shared/ipc';
-import { creationDefaults, installAgenticoMock, ipcError } from '../test/agenticoMock';
+import {
+  creationDefaults,
+  installAgenticoMock,
+  ipcError,
+  readySnapshot,
+} from '../test/agenticoMock';
 import { CreateFeatureForm } from './CreateFeatureForm';
 
 afterEach(cleanup);
@@ -147,6 +152,41 @@ describe('the defaults recheck before sending', () => {
     expect(mock.api.createFeature).not.toHaveBeenCalled();
     expect(onCreated).not.toHaveBeenCalled();
 
+    await user.click(screen.getByRole('button', { name: 'Create and start' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(mock.api.createFeature).toHaveBeenCalledWith(
+      expect.objectContaining({ pipeline: 'large' }),
+    );
+  });
+
+  it('shows defaults saved elsewhere while Confirm is open, before any activation', async () => {
+    const mock = installAgenticoMock();
+    const { onCreated, user } = await renderForm(mock);
+    await reachConfirm(user);
+    mock.api.getCreationDefaults.mockResolvedValue(
+      creationDefaults({
+        defaults: {
+          pipeline: 'large',
+          inquireness: 'medium',
+          models: [{ phase: 'Planning', model: 'model-plan' }],
+          effort: [],
+          useCurrentBranch: false,
+        },
+      }),
+    );
+    // Discovery re-reads on config events too; keep the catalog unchanged.
+    mock.api.getReadiness.mockResolvedValue(
+      readySnapshot({ repositories: creationDefaults().repositories }),
+    );
+    // A save for one feature leaves the inherited defaults alone.
+    act(() =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'config.updated', featureId: 'feat-9' }),
+    );
+    act(() => mock.emitAppEvent({ type: 'invalidated', kind: 'config.updated' }));
+
+    const changes = await screen.findByRole('group', { name: 'Workspace defaults changed' });
+    expect(within(changes).getByText('Depth:')).toBeVisible();
+    expect(mock.api.createFeature).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
     expect(mock.api.createFeature).toHaveBeenCalledWith(

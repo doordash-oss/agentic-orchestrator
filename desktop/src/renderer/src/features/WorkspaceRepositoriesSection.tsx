@@ -27,16 +27,20 @@ import { ErrorSurface } from '../components/ErrorSurface';
 import { parseIpcError } from '../wizard/ipcError';
 import type { ConnectionState, ReadinessSnapshot, RepositoryState } from '../../../shared/ipc';
 import { InitializeOffer, serverDescriptor } from './cloneViews';
+import { catalogueConfirmation, catalogueNote } from './folderPreparation';
 
 export function WorkspaceRepositoriesSection({
   readiness,
   connection,
   onReadinessChanged,
+  writable = true,
 }: {
   readiness: ReadinessSnapshot | null;
   connection: ConnectionState;
   /** Applies an authoritative readiness snapshot (e.g. after initialization). */
   onReadinessChanged?(snapshot: ReadinessSnapshot): void;
+  /** False while the owner's data is stale: initialization pauses. */
+  writable?: boolean;
 }) {
   const repositories = readiness?.repositories ?? [];
   const [announcement, setAnnouncement] = useState<string | null>(null);
@@ -66,7 +70,7 @@ export function WorkspaceRepositoriesSection({
   }, [serverKey]);
 
   const handleInitialize = (repo: RepositoryState): void => {
-    if (pendingKey !== null || repo.identity === undefined) return;
+    if (pendingKey !== null || !writable || repo.identity === undefined) return;
     setPendingKey(repo.name);
     setInitializeError(null);
     void window.agentico
@@ -79,14 +83,19 @@ export function WorkspaceRepositoriesSection({
       .then((result) => {
         setPendingKey(null);
         setExpandedKey(null);
-        setAnnouncement(
+        const done =
           result.result === 'initialized'
             ? `Initialized ${result.repoKey} at ${result.path} on ${serverDescriptor(connection)}. It has one empty initial commit; nothing was pushed.`
-            : `${result.repoKey} already had an initial commit on ${serverDescriptor(connection)}; it is ready for feature work.`,
-        );
+            : `${result.repoKey} already had an initial commit on ${serverDescriptor(connection)}; it is ready for feature work.`;
+        setAnnouncement(done);
         void window.agentico
           .getReadiness()
-          .then(onReadinessChanged)
+          .then((snapshot) => {
+            onReadinessChanged?.(snapshot);
+            setAnnouncement(
+              `${done} ${catalogueNote(catalogueConfirmation(snapshot.repositories, result.path, result.identity), result.path)}`,
+            );
+          })
           .catch(() => undefined);
       })
       .catch((e: unknown) => {
@@ -149,7 +158,7 @@ export function WorkspaceRepositoriesSection({
                     className="settings-panel__clone-action"
                     aria-expanded={expandedKey === repo.name}
                     aria-controls={`repository-${encodeURIComponent(repo.name)}-initialize`}
-                    disabled={pendingKey !== null}
+                    disabled={pendingKey !== null || !writable}
                     onClick={() => {
                       setExpandedKey((current) => (current === repo.name ? null : repo.name));
                       if (initializeError?.repoKey !== repo.name) setInitializeError(null);
@@ -169,6 +178,7 @@ export function WorkspaceRepositoriesSection({
                       idPrefix={`repository-${encodeURIComponent(repo.name)}`}
                       controller={{
                         pending: pendingKey === repo.name,
+                        paused: !writable,
                         error:
                           initializeError?.repoKey === repo.name ? initializeError.error : null,
                         onInitialize: () => handleInitialize(repo),

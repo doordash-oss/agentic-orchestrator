@@ -26,6 +26,17 @@ export interface NativeThemeLike {
   readonly shouldUseDarkColors: boolean;
 }
 
+/**
+ * The `--content` canvas token of each appearance
+ * (src/renderer/src/styles/tokens.css), mirrored here so a window's native
+ * background matches its first paint before the renderer's CSS loads.
+ */
+const THEME_BACKGROUND = { dark: '#111722', light: '#f9fafc' } as const;
+
+export function themeBackground(resolved: ThemeInfo['resolved']): string {
+  return THEME_BACKGROUND[resolved];
+}
+
 export class ThemeController {
   constructor(
     private readonly nativeTheme: NativeThemeLike,
@@ -45,9 +56,20 @@ export class ThemeController {
     };
   }
 
+  /** The native window background for the appearance in effect now. */
+  background(): string {
+    return themeBackground(this.getInfo().resolved);
+  }
+
+  /**
+   * Persists first and applies only what was stored: a failed write throws
+   * with nothing changed, so every window reconciles to the stored choice.
+   * Calls are synchronous, so rapid changes from either window apply in
+   * arrival order and the last accepted one is what remains.
+   */
   setPreference(preference: ThemePreference): ThemeInfo {
-    this.nativeTheme.themeSource = preference;
     this.persistPreference(preference);
+    this.nativeTheme.themeSource = preference;
     return this.getInfo();
   }
 }

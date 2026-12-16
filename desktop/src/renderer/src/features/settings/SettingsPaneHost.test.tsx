@@ -129,7 +129,11 @@ describe('Settings provider refresh', () => {
     await userEvent.click(within(claudeRow).getByRole('button', { name: 'Recheck' }));
 
     expect(mock.api.refreshProviderModels).toHaveBeenCalledWith('claude');
-    expect(within(claudeRow).getByRole('button', { name: 'Rechecking…' })).toBeDisabled();
+    // aria-disabled rather than disabled, so focus stays on the button.
+    expect(within(claudeRow).getByRole('button', { name: 'Rechecking…' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     expect(within(codexRow).getByRole('button', { name: 'Recheck' })).toBeEnabled();
 
     await act(async () => {
@@ -171,7 +175,7 @@ describe('Settings provider refresh', () => {
     expect(screen.getByText('claude')).toBeVisible();
   });
 
-  it('renders a degraded provider as a compact ErrorSurface whose Recheck posts the readiness refresh', async () => {
+  it('renders a degraded provider as a compact ErrorSurface beside a Recheck that posts the readiness refresh', async () => {
     const degraded = readySnapshot({
       providers: [
         {
@@ -196,8 +200,8 @@ describe('Settings provider refresh', () => {
     const row = (await screen.findByText('claude')).closest('li')!;
     const surface = within(row).getByRole('alert');
     expect(within(surface).getByText('unauthenticated')).toBeVisible();
-    // A degraded row carries Recheck on the surface itself.
-    await userEvent.click(within(surface).getByRole('button', { name: 'Recheck' }));
+    // Every row carries its Recheck beside the provider, degraded or not.
+    await userEvent.click(within(row).getByRole('button', { name: 'Recheck' }));
     expect(mock.api.refreshProviderModels).toHaveBeenCalledWith('claude');
   });
 
@@ -563,14 +567,19 @@ describe('Settings workspace roots on a remote server', () => {
     // list the same path, so assert on at least one match).
     expect((await screen.findAllByText('/srv/work')).length).toBeGreaterThan(0);
 
-    // No add, remove or reorder controls and no typed-path or native
-    // chooser entry: root mutation stays with the administrator.
+    // No add, remove or reorder controls and no native chooser: root
+    // mutation stays with the administrator. The only typed path is the
+    // read-only lookup, which filters the catalogue and never saves a root.
     expect(screen.queryByRole('button', { name: 'Add workspace root' })).toBeNull();
-    expect(screen.queryByLabelText('Folder path on the server')).toBeNull();
+    expect(
+      within(
+        screen.getByRole('search', { name: 'Find repositories by server folder' }),
+      ).getByLabelText('Folder path on the server'),
+    ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Add root' })).toBeNull();
     expect(screen.queryByRole('button', { name: /choose folder/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Move /srv/work up' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Move /srv/work down' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Move up /srv/work' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Move down /srv/work' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove /srv/work' })).toBeNull();
 
     // The managed-by-administrator message is shown.

@@ -22,6 +22,7 @@ import {
   createRepositoryResult,
   installAgenticoMock,
   ipcError,
+  mockRepoIdentity,
   readySnapshot,
   type AgenticoMock,
 } from '../test/agenticoMock';
@@ -213,5 +214,82 @@ describe('CreateRepositorySection', () => {
     expect(
       await screen.findByText(/Created widget at \/srv\/work\/widget on the remote server\./),
     ).toBeInTheDocument();
+  });
+
+  it('confirms the created repository by identity in the refreshed catalogue', async () => {
+    const user = userEvent.setup();
+    mock.api.createRepository.mockResolvedValue(
+      createRepositoryResult({
+        repoKey: 'widget',
+        path: '/work/space/widget',
+        identity: mockRepoIdentity('/work/space/widget'),
+      }),
+    );
+    mock.api.getReadiness.mockResolvedValue(
+      readySnapshot({
+        workspaceRoots: eligibleRoots,
+        repositories: [
+          {
+            name: 'widget',
+            path: '/work/space/widget',
+            valid: true,
+            featureReady: true,
+            identity: mockRepoIdentity('/work/space/widget'),
+          },
+        ],
+      }),
+    );
+    renderSection();
+    await user.type(screen.getByLabelText('Repository folder name'), 'widget');
+    await user.click(screen.getByRole('checkbox', { name: /initial empty commit/i }));
+    await user.click(screen.getByRole('button', { name: 'Create repository' }));
+    expect(await screen.findByText(/The workspace list now shows it\./)).toBeInTheDocument();
+  });
+
+  it('flags a different repository at the created path instead of claiming it', async () => {
+    const user = userEvent.setup();
+    mock.api.createRepository.mockResolvedValue(
+      createRepositoryResult({
+        repoKey: 'widget',
+        path: '/work/space/widget',
+        identity: mockRepoIdentity('/work/space/widget'),
+      }),
+    );
+    mock.api.getReadiness.mockResolvedValue(
+      readySnapshot({
+        workspaceRoots: eligibleRoots,
+        repositories: [
+          {
+            name: 'widget',
+            path: '/work/space/widget',
+            valid: true,
+            featureReady: true,
+            identity: mockRepoIdentity('/work/space/widget', { inode: '1' }),
+          },
+        ],
+      }),
+    );
+    renderSection();
+    await user.type(screen.getByLabelText('Repository folder name'), 'widget');
+    await user.click(screen.getByRole('checkbox', { name: /initial empty commit/i }));
+    await user.click(screen.getByRole('button', { name: 'Create repository' }));
+    expect(
+      await screen.findByText(/a different repository is now at \/work\/space\/widget/),
+    ).toBeInTheDocument();
+  });
+
+  it('pauses creation while the owner’s data is stale', async () => {
+    const user = userEvent.setup();
+    render(
+      <CreateRepositorySection
+        readiness={readySnapshot({ workspaceRoots: eligibleRoots })}
+        connection={readyConnection('local-1')}
+        writable={false}
+      />,
+    );
+    expect(screen.getByLabelText('Repository folder name')).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /initial empty commit/i })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Create repository' }));
+    expect(mock.api.createRepository).not.toHaveBeenCalled();
   });
 });

@@ -18,6 +18,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import SettingsWindow from './SettingsWindow';
+import { applyBootTheme } from './hooks';
 
 import './styles/tokens.css';
 import './styles/app.css';
@@ -45,10 +46,13 @@ import './styles/delivery-publish.css';
 import './styles/delivery-sheets.css';
 import './styles/passes.css';
 import './styles/recovery.css';
+import './styles/config-editor.css';
 
 // Set before first paint so platform-conditional CSS (Bench material,
 // traffic-light drag region) never flashes the wrong variant.
 document.documentElement.dataset['platform'] = window.agentico.platform;
+// Likewise the appearance, so the document agrees with the native background.
+applyBootTheme();
 
 const container = document.getElementById('root');
 if (container === null) {

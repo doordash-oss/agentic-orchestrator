@@ -24,30 +24,39 @@ import { useState } from 'react';
 import type { ConnectionState, ReadinessSnapshot } from '../../../shared/ipc';
 import { serverDescriptor } from './cloneViews';
 import { CreateRepositoryForm, type CreateRepositoryStartInput } from './createViews';
+import { catalogueConfirmation, catalogueNote } from './folderPreparation';
 
 export function CreateRepositorySection({
   readiness,
   connection,
   onReadinessChanged,
+  writable = true,
 }: {
   readiness: ReadinessSnapshot | null;
   connection: ConnectionState;
   /** Applies an authoritative readiness snapshot (e.g. after a root addition). */
   onReadinessChanged?(snapshot: ReadinessSnapshot): void;
+  /** False while the owner's data is stale: creation pauses. */
+  writable?: boolean;
 }) {
   const workspaceRoots = readiness?.workspaceRoots ?? [];
   const [announcement, setAnnouncement] = useState<string | null>(null);
 
   const handleCreate = (input: CreateRepositoryStartInput) =>
     window.agentico.createRepository(input).then((result) => {
-      setAnnouncement(
-        `Created ${result.repoKey} at ${result.path} on ${serverDescriptor(connection)}. It has one empty initial commit and no remote.`,
-      );
+      const created = `Created ${result.repoKey} at ${result.path} on ${serverDescriptor(connection)}. It has one empty initial commit and no remote.`;
+      setAnnouncement(created);
       // The authoritative catalog re-read reflects the new repository on
-      // every surface; a failed refresh never erases the announcement.
+      // every surface and confirms it by identity, never by key or path; a
+      // failed refresh never erases the announcement.
       void window.agentico
         .getReadiness()
-        .then((snapshot) => onReadinessChanged?.(snapshot))
+        .then((snapshot) => {
+          onReadinessChanged?.(snapshot);
+          setAnnouncement(
+            `${created} ${catalogueNote(catalogueConfirmation(snapshot.repositories, result.path, result.identity), result.path)}`,
+          );
+        })
         .catch(() => undefined);
       return result;
     });
@@ -67,6 +76,7 @@ export function CreateRepositorySection({
         onCreate={handleCreate}
         onReadinessChanged={onReadinessChanged}
         repositories={readiness?.repositories ?? []}
+        disabled={!writable}
       />
 
       {announcement !== null ? (

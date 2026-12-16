@@ -63,6 +63,8 @@ import type {
   ServerUpdateState,
   WindowPurpose,
   OperationCheckRecordRequest,
+  FeatureConfigTarget,
+  WorkspaceDefaults,
 } from '../../../shared/ipc';
 import { defaultSettings, SupervisorMessageRequestSchema } from '../../../shared/ipc';
 import { defined } from '../../../shared/defined';
@@ -296,6 +298,49 @@ export function featureConfigSnapshot(
   };
 }
 
+/** Workspace defaults as the verified config reads return them. */
+export function mockWorkspaceDefaults(
+  overrides: Partial<WorkspaceDefaults> = {},
+): WorkspaceDefaults {
+  return {
+    models: {},
+    effort: {},
+    inquireness: 'medium',
+    checkpoints: {
+      inquiryReview: false,
+      researchReview: false,
+      designReview: false,
+      roadmapReview: true,
+      phasePlanReview: true,
+      manualPublish: false,
+      draftPublish: false,
+    },
+    pipeline: 'large',
+    muteFeatureInput: false,
+    automaticReviewEnabled: false,
+    dangerouslySkipPermissions: false,
+    ...overrides,
+  };
+}
+
+/** A verified feature configuration read on the mock's local server. */
+export function mockFeatureConfigTarget(
+  snapshot: FeatureConfigSnapshot,
+  workspace: WorkspaceDefaults = mockWorkspaceDefaults(),
+  extra: Partial<FeatureConfigTarget> = {},
+): FeatureConfigTarget {
+  return {
+    binding: { serverKey: 'local', generation: 1 },
+    featureId: snapshot.featureId,
+    featureName: 'Feature',
+    activeRun: 1,
+    snapshot,
+    workspace,
+    readAt: 1,
+    ...extra,
+  };
+}
+
 /** A canonical warning-class error as the renderer receives it over IPC. */
 export function canonicalWarning(overrides: Partial<CanonicalError> = {}): CanonicalError {
   return {
@@ -403,6 +448,11 @@ export interface AgenticoMock {
     addRemoteServer: ReturnType<typeof vi.fn>;
     removeServer: ReturnType<typeof vi.fn>;
     getServerTokenStatus: ReturnType<typeof vi.fn>;
+    renewRemoteServer: ReturnType<typeof vi.fn>;
+    getRuntimeFolderStatus: ReturnType<typeof vi.fn>;
+    setRuntimeFolder: ReturnType<typeof vi.fn>;
+    checkRuntimeRestart: ReturnType<typeof vi.fn>;
+    applyRuntimeRestart: ReturnType<typeof vi.fn>;
     onRouteRequest: ReturnType<typeof vi.fn>;
     getSettings: ReturnType<typeof vi.fn>;
     updateSettings: ReturnType<typeof vi.fn>;
@@ -471,6 +521,10 @@ export interface AgenticoMock {
     updateFeatureConfig: ReturnType<typeof vi.fn>;
     getWorkspaceDefaults: ReturnType<typeof vi.fn>;
     updateWorkspaceDefaults: ReturnType<typeof vi.fn>;
+    readFeatureConfigTarget: ReturnType<typeof vi.fn>;
+    saveFeatureConfigTarget: ReturnType<typeof vi.fn>;
+    readWorkspaceDefaultsTarget: ReturnType<typeof vi.fn>;
+    saveWorkspaceDefaultsTarget: ReturnType<typeof vi.fn>;
     getModelCatalogue: ReturnType<typeof vi.fn>;
     refreshProviderModels: ReturnType<typeof vi.fn>;
     listRuns: ReturnType<typeof vi.fn>;
@@ -491,7 +545,9 @@ export interface AgenticoMock {
     acknowledgeAttentionClick: ReturnType<typeof vi.fn>;
     checkAttentionClick: ReturnType<typeof vi.fn>;
     publishSettingsBlocking: ReturnType<typeof vi.fn>;
+    takeSettingsWindowRequest: ReturnType<typeof vi.fn>;
     onAttentionClick: ReturnType<typeof vi.fn>;
+    onSettingsCloseRequested: ReturnType<typeof vi.fn>;
     getRepositoryDiff: ReturnType<typeof vi.fn>;
     generatePublishDescription: ReturnType<typeof vi.fn>;
     openExternal: ReturnType<typeof vi.fn>;
@@ -531,6 +587,8 @@ export interface AgenticoMock {
   /** Push one notification-click event to every `onAttentionClick` listener. */
   emitAttentionClick(event: AttentionClickEvent): void;
   attentionClickListenerCount(): number;
+  /** Main held a Settings close for unsaved drafts. */
+  emitSettingsCloseRequested(): void;
   emitSessionOutput(event: SessionOutputEvent): void;
   sessionOutputListenerCount(): number;
   /** Push one supervisor stream event to every `onSupervisorEvent` listener. */
@@ -758,6 +816,7 @@ export function installAgenticoMock(
   const listeners = new Set<(state: ConnectionState) => void>();
   const routeListeners = new Set<(event: AppRouteEvent) => void>();
   const attentionClickListeners = new Set<(event: AttentionClickEvent) => void>();
+  const settingsCloseListeners = new Set<(event: { reason: 'close' }) => void>();
   const appEventListeners = new Set<(event: AppEvent) => void>();
   const sessionOutputListeners = new Set<(event: SessionOutputEvent) => void>();
   const supervisorEventListeners = new Set<(event: SupervisorEvent) => void>();
@@ -786,6 +845,13 @@ export function installAgenticoMock(
     addRemoteServer: vi.fn(() => Promise.reject(new Error('addRemoteServer not mocked'))),
     removeServer: vi.fn(() => Promise.resolve(connection)),
     getServerTokenStatus: vi.fn(() => Promise.resolve({ status: 'local' as const })),
+    renewRemoteServer: vi.fn(() => Promise.reject(new Error('renewRemoteServer not mocked'))),
+    getRuntimeFolderStatus: vi.fn(() =>
+      Promise.reject(new Error('getRuntimeFolderStatus not mocked')),
+    ),
+    setRuntimeFolder: vi.fn(() => Promise.reject(new Error('setRuntimeFolder not mocked'))),
+    checkRuntimeRestart: vi.fn(() => Promise.reject(new Error('checkRuntimeRestart not mocked'))),
+    applyRuntimeRestart: vi.fn(() => Promise.reject(new Error('applyRuntimeRestart not mocked'))),
     onServersChanged: vi.fn((listener: (snapshot: ServerListSnapshot) => void) => {
       serversChangedListeners.add(listener);
       return () => serversChangedListeners.delete(listener);
@@ -1096,6 +1162,48 @@ export function installAgenticoMock(
     updateFeatureConfig: vi.fn(() => Promise.reject(new Error('unused'))),
     getWorkspaceDefaults: vi.fn(() => Promise.reject(new Error('unused'))),
     updateWorkspaceDefaults: vi.fn(() => Promise.reject(new Error('unused'))),
+    // The verified config surface defaults to the plain reads and writes
+    // above, so a test that stubs getFeatureConfig/updateFeatureConfig also
+    // drives the editors; a test that needs interleavings stubs these.
+    readFeatureConfigTarget: vi.fn(async ({ featureId }: { featureId: string }) =>
+      mockFeatureConfigTarget(
+        await (api.getFeatureConfig as (id: string) => Promise<FeatureConfigSnapshot>)(featureId),
+        await (api.getWorkspaceDefaults as () => Promise<WorkspaceDefaults>)().catch(() =>
+          mockWorkspaceDefaults(),
+        ),
+      ),
+    ),
+    saveFeatureConfigTarget: vi.fn(
+      async (request: { featureId: string; config: FeatureConfig }) => ({
+        outcome: 'saved' as const,
+        target: mockFeatureConfigTarget(
+          await (
+            api.updateFeatureConfig as (request: {
+              featureId: string;
+              config: FeatureConfig;
+            }) => Promise<FeatureConfigSnapshot>
+          )({ featureId: request.featureId, config: request.config }),
+          await (api.getWorkspaceDefaults as () => Promise<WorkspaceDefaults>)().catch(() =>
+            mockWorkspaceDefaults(),
+          ),
+        ),
+      }),
+    ),
+    readWorkspaceDefaultsTarget: vi.fn(async () => ({
+      binding: { serverKey: 'local', generation: 1 },
+      defaults: await (api.getWorkspaceDefaults as () => Promise<WorkspaceDefaults>)(),
+      readAt: 1,
+    })),
+    saveWorkspaceDefaultsTarget: vi.fn(async (request: { defaults: WorkspaceDefaults }) => ({
+      outcome: 'saved' as const,
+      target: {
+        binding: { serverKey: 'local', generation: 1 },
+        defaults: await (
+          api.updateWorkspaceDefaults as (d: WorkspaceDefaults) => Promise<WorkspaceDefaults>
+        )(request.defaults),
+        readAt: 2,
+      },
+    })),
     getModelCatalogue: vi.fn(() =>
       Promise.resolve({
         providerOrder: [],
@@ -1144,9 +1252,14 @@ export function installAgenticoMock(
     acknowledgeAttentionClick: vi.fn(() => Promise.resolve({ accepted: true })),
     checkAttentionClick: vi.fn(() => Promise.resolve({ status: 'live' })),
     publishSettingsBlocking: vi.fn(() => Promise.resolve({ accepted: true })),
+    takeSettingsWindowRequest: vi.fn(() => Promise.resolve({ request: null })),
     onAttentionClick: vi.fn((listener: (event: AttentionClickEvent) => void) => {
       attentionClickListeners.add(listener);
       return () => attentionClickListeners.delete(listener);
+    }),
+    onSettingsCloseRequested: vi.fn((listener: (event: { reason: 'close' }) => void) => {
+      settingsCloseListeners.add(listener);
+      return () => settingsCloseListeners.delete(listener);
     }),
     getRepositoryDiff: vi.fn(() => Promise.reject(new Error('unused'))),
     generatePublishDescription: vi.fn(() => Promise.reject(new Error('unused'))),
@@ -1233,6 +1346,9 @@ export function installAgenticoMock(
       for (const listener of attentionClickListeners) listener(event);
     },
     attentionClickListenerCount: () => attentionClickListeners.size,
+    emitSettingsCloseRequested: () => {
+      for (const listener of settingsCloseListeners) listener({ reason: 'close' });
+    },
     emitSessionOutput: (event) => {
       for (const listener of sessionOutputListeners) listener(event);
     },

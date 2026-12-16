@@ -25,6 +25,7 @@ import {
   featureConfigSnapshot,
   installAgenticoMock,
   ipcError,
+  mockFeatureConfigTarget,
 } from '../test/agenticoMock';
 import { dispatchMediaChange, matchMediaState } from '../test/setup';
 import { ExplainChatProvider } from '../explainChat';
@@ -764,11 +765,24 @@ describe('FeatureCockpit snapshot rendering', () => {
     await waitFor(() => expect(mock.api.discardRefactorChild).toHaveBeenCalledWith({ childId }));
 
     // The one config entry announces the pairing the server applies.
+    mock.api.readFeatureConfigTarget.mockResolvedValue(
+      mockFeatureConfigTarget(featureConfigSnapshot({ featureId: FEATURE_ID }), undefined, {
+        featureId: FEATURE_ID,
+        featureName: parent.name,
+        pair: {
+          parentId: FEATURE_ID,
+          parentName: parent.name,
+          childId,
+          childName: 'Slop removal pass',
+          other: featureConfigSnapshot({ featureId: childId, current: { pipeline: 'large' } }),
+        },
+      }),
+    );
     await user.click(within(bar).getByLabelText('More actions'));
     await user.click(screen.getByRole('menuitem', { name: 'Edit configuration…' }));
     const config = await screen.findByRole('dialog', { name: 'Feature configuration' });
     expect(within(config).getByRole('heading', { name: 'Paired configuration' })).toBeVisible();
-    expect(within(config).getByText(/Pipeline is preserved per record/)).toBeVisible();
+    expect(await within(config).findByText(/Each keeps its own pipeline/)).toBeVisible();
   });
 
   it('makes the attention chip a button that focuses the pass attention card, which owns the condition', async () => {
@@ -4284,6 +4298,42 @@ describe('FeatureCockpit feature-command funnel', () => {
     expect(
       await screen.findByRole('dialog', { name: 'Feature configuration' }),
     ).toBeInTheDocument();
+  });
+
+  it('protects unsaved configuration edits on Close and offers them again after leaving', async () => {
+    const withConfig = () => {
+      const mock = withFeature(featureSnapshot({ actions: [] }));
+      mock.api.readFeatureConfigTarget.mockResolvedValue(
+        mockFeatureConfigTarget(featureConfigSnapshot({ featureId: FEATURE_ID }), undefined, {
+          featureId: FEATURE_ID,
+        }),
+      );
+      return mock;
+    };
+    await mounted(withConfig());
+    const user = userEvent.setup();
+    await act(async () => {
+      runFeatureCommand('feature.configuration', { featureId: FEATURE_ID });
+    });
+    const config = await screen.findByRole('dialog', { name: 'Feature configuration' });
+    const inquireness = await within(config).findByRole('radiogroup', { name: 'Inquireness' });
+    await user.click(within(inquireness).getByRole('radio', { name: /^High/ }));
+    await user.click(within(config).getByRole('button', { name: 'Close' }));
+    const ask = screen.getByRole('dialog', { name: 'Discard unsaved configuration changes?' });
+    await user.click(within(ask).getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByRole('dialog', { name: 'Feature configuration' })).toBeInTheDocument();
+
+    // A forced departure keeps the draft; the cockpit offers it on return.
+    cleanup();
+    await mounted(withConfig());
+    const notice = await screen.findByRole('group', { name: 'Unsaved configuration changes' });
+    await user.click(within(notice).getByRole('button', { name: 'Resume editing' }));
+    const reopened = await screen.findByRole('dialog', { name: 'Feature configuration' });
+    expect(await within(reopened).findByText(/were restored/)).toBeVisible();
+    await user.click(within(reopened).getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('dialog', { name: 'Feature configuration' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Unsaved configuration changes' })).toBeNull();
   });
 
   it('dispatches Start immediately, exactly as the cockpit button does', async () => {

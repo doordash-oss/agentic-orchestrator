@@ -183,6 +183,11 @@ function makeServices(): IpcServices {
       ownership: 'none' as const,
     })),
     getServerTokenStatus: vi.fn(() => ({ status: 'local' as const })),
+    renewRemoteServer: vi.fn(() => Promise.reject(new Error('unused'))),
+    getRuntimeFolderStatus: vi.fn(() => Promise.reject(new Error('unused'))),
+    setRuntimeFolder: vi.fn(() => Promise.reject(new Error('unused'))),
+    checkRuntimeRestart: vi.fn(() => Promise.reject(new Error('unused'))),
+    applyRuntimeRestart: vi.fn(() => Promise.reject(new Error('unused'))),
     getSettings: vi.fn(() => defaultSettings()),
     updateSettings: vi.fn((patch) => ({ ...defaultSettings(), ...patch })),
     openSettingsWindow: vi.fn(() => ({ opened: true })),
@@ -373,6 +378,10 @@ function makeServices(): IpcServices {
     getWorkspaceDefaults: vi.fn(() => Promise.reject(new Error('unused'))),
     updateWorkspaceDefaults: vi.fn(() => Promise.reject(new Error('unused'))),
     getModelCatalogue: vi.fn(() => Promise.reject(new Error('unused'))),
+    readFeatureConfigTarget: vi.fn(() => Promise.reject(new Error('unused'))),
+    saveFeatureConfigTarget: vi.fn(() => Promise.reject(new Error('unused'))),
+    readWorkspaceDefaultsTarget: vi.fn(() => Promise.reject(new Error('unused'))),
+    saveWorkspaceDefaultsTarget: vi.fn(() => Promise.reject(new Error('unused'))),
     refreshProviderModels: vi.fn(() => Promise.reject(new Error('unused'))),
     listRuns: vi.fn(() => Promise.reject(new Error('unused'))),
     getRun: vi.fn(() => Promise.reject(new Error('unused'))),
@@ -424,6 +433,7 @@ function makeServices(): IpcServices {
     acknowledgeAttentionClick: vi.fn(() => ({ accepted: true })),
     checkAttentionClick: vi.fn(() => ({ status: 'live' as const })),
     publishSettingsBlocking: vi.fn(() => ({ accepted: true })),
+    takeSettingsWindowRequest: vi.fn(() => ({ request: null })),
   };
 }
 

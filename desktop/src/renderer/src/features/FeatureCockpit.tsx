@@ -64,7 +64,8 @@ import { PhaseRail } from './PhaseRailRow';
 import { ReviewSurface } from './ReviewSurface';
 import { ReviewSpaceClaim } from './sidebar/reviewSpace';
 import { ReviewClosedMarker } from './reviewDraft/ReviewDraftNotices';
-import { FeatureConfigPanel } from './ConfigEditor';
+import { FeatureConfigPanel, type FeatureConfigDismissGuard } from './ConfigEditor';
+import { ParkedConfigNotice } from './config/ParkedConfigNotice';
 import { ArchiveMode, type ArchivePlace } from './ArchiveMode';
 import { RunSwitcher } from './RunSwitcher';
 import { RewindJourney } from './RewindJourney';
@@ -596,6 +597,38 @@ function CockpitModal({
         </div>
       </div>
     </div>
+  );
+}
+
+/** The configuration editor in a modal whose dismissal protects unsaved edits. */
+function ConfigurationModal({
+  title,
+  featureId,
+  serverKey,
+  runNumber,
+  onClose,
+}: {
+  title: string;
+  featureId: string;
+  serverKey: string;
+  runNumber: number;
+  onClose(): void;
+}) {
+  const guard = useRef<FeatureConfigDismissGuard>(null);
+  return (
+    <CockpitModal
+      title={title}
+      ariaLabel="Feature configuration"
+      onClose={() => (guard.current === null ? onClose() : guard.current.requestDismiss())}
+    >
+      <FeatureConfigPanel
+        featureId={featureId}
+        serverKey={serverKey}
+        runNumber={runNumber}
+        guardRef={guard}
+        onDismissed={onClose}
+      />
+    </CockpitModal>
   );
 }
 
@@ -3323,20 +3356,22 @@ export function FeatureCockpit({
           {announcement}
         </p>
 
+        {!configOpen && !showingSealedRun ? (
+          <ParkedConfigNotice
+            serverKey={serverKey}
+            featureId={featureId}
+            activeRun={snapshot.activeRun}
+            onResume={() => setConfigOpen(true)}
+          />
+        ) : null}
         {configOpen ? (
-          <CockpitModal
+          <ConfigurationModal
             title={snapshot.activeChild !== undefined ? 'Paired configuration' : 'Configuration'}
-            ariaLabel="Feature configuration"
+            featureId={featureId}
+            serverKey={serverKey}
+            runNumber={snapshot.activeRun}
             onClose={() => setConfigOpen(false)}
-          >
-            {snapshot.activeChild !== undefined ? (
-              <p className="config-editor__paired-note">
-                Review changes apply to both <b>{snapshot.name}</b> and{' '}
-                <b>{snapshot.activeChild.name}</b>. Pipeline is preserved per record.
-              </p>
-            ) : null}
-            <FeatureConfigPanel featureId={featureId} />
-          </CockpitModal>
+          />
         ) : null}
         {runRecordOpen ? (
           <CockpitModal
@@ -3863,14 +3898,22 @@ export function FeatureCockpit({
             </div>
           </SourceDetailHost>
 
+          {!configOpen && !showingSealedRun ? (
+            <ParkedConfigNotice
+              serverKey={serverKey}
+              featureId={featureId}
+              activeRun={snapshot.activeRun}
+              onResume={() => setConfigOpen(true)}
+            />
+          ) : null}
           {configOpen ? (
-            <CockpitModal
+            <ConfigurationModal
               title="Configuration"
-              ariaLabel="Feature configuration"
+              featureId={featureId}
+              serverKey={serverKey}
+              runNumber={snapshot.activeRun}
               onClose={() => setConfigOpen(false)}
-            >
-              <FeatureConfigPanel featureId={featureId} />
-            </CockpitModal>
+            />
           ) : null}
 
           {operationSheets}

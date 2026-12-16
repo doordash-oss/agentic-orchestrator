@@ -14,8 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ThemeController, type NativeThemeLike } from '../theme';
+import { ThemeController, themeBackground, type NativeThemeLike } from '../theme';
 import { AppEventSchema, type ThemePreference } from '../../shared/ipc';
 
 function makeNativeTheme(dark: boolean): NativeThemeLike & { themeSource: string } {
@@ -78,5 +80,79 @@ describe('ThemeController', () => {
         resolved: info.resolved,
       });
     }
+  });
+});
+
+describe('ThemeController write failures', () => {
+  it('leaves the stored preference and the native appearance untouched when persisting fails', () => {
+    const nativeTheme = makeNativeTheme(false);
+    const stored: ThemePreference = 'light';
+    const controller = new ThemeController(
+      nativeTheme,
+      () => stored,
+      () => {
+        throw new Error('EACCES: settings.json');
+      },
+    );
+    controller.applyStored();
+
+    expect(() => controller.setPreference('dark')).toThrow('EACCES');
+    // Both windows reconcile to this: the write never took effect anywhere.
+    expect(nativeTheme.themeSource).toBe('light');
+    expect(controller.getInfo()).toEqual({ preference: 'light', resolved: 'light' });
+  });
+
+  it('settles rapid changes on the last accepted choice, in order', () => {
+    const nativeTheme = makeNativeTheme(true);
+    let stored: ThemePreference = 'system';
+    const writes: ThemePreference[] = [];
+    const controller = new ThemeController(
+      nativeTheme,
+      () => stored,
+      (p) => {
+        writes.push(p);
+        stored = p;
+      },
+    );
+    const acks = (['light', 'dark', 'system', 'light'] as const).map((p) =>
+      controller.setPreference(p),
+    );
+    expect(writes).toEqual(['light', 'dark', 'system', 'light']);
+    expect(acks.at(-1)).toEqual({ preference: 'light', resolved: 'light' });
+    expect(nativeTheme.themeSource).toBe('light');
+  });
+});
+
+describe('first-paint background', () => {
+  it('matches the --content canvas token for each appearance', () => {
+    const css = readFileSync(
+      path.join(import.meta.dirname, '../../renderer/src/styles/tokens.css'),
+      'utf8',
+    );
+    // The first rule whose selector list names the appearance on <html>.
+    const content = (selector: string): string | undefined => {
+      const rule = new RegExp(`(^|,)\\s*${selector.replace(/[[\]]/g, '\\$&')}\\s*[,{]`, 'm');
+      const start = css.search(rule);
+      const block = css.slice(start, css.indexOf('}', start));
+      return /--content:\s*(#[0-9a-f]{6})/i.exec(block)?.[1];
+    };
+    expect(themeBackground('dark')).toBe(content(":root[data-theme='dark']"));
+    expect(themeBackground('light')).toBe(content(":root[data-theme='light']"));
+  });
+
+  it('paints the resolved appearance, so a forced preference wins over the OS', () => {
+    const nativeTheme = makeNativeTheme(true);
+    let stored: ThemePreference = 'light';
+    const controller = new ThemeController(
+      nativeTheme,
+      () => stored,
+      (p) => {
+        stored = p;
+      },
+    );
+    controller.applyStored();
+    expect(controller.background()).toBe(themeBackground('light'));
+    controller.setPreference('system');
+    expect(controller.background()).toBe(themeBackground('dark'));
   });
 });

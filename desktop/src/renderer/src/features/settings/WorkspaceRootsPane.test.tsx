@@ -127,10 +127,10 @@ describe('Settings: a failed refresh', () => {
     await screen.findAllByText('/work/a');
     mock.api.getReadiness.mockRejectedValueOnce(ipcError('E_NOT_CONNECTED', 'Not connected.'));
     mock.emitAppEvent({ type: 'invalidated', kind: 'config.changed' });
-    expect(await screen.findByText(/Showing the last list Agentico read/)).toBeVisible();
+    expect(await screen.findByText(/Showing what Laptop returned/)).toBeVisible();
     expect(screen.getAllByText('/work/a').length).toBeGreaterThan(0);
     await user.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(screen.queryByText(/Showing the last list/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Showing what Laptop returned/)).toBeNull());
   });
 });
 

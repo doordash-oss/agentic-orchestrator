@@ -20,9 +20,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { installAgenticoMock, ipcError } from '../test/agenticoMock';
 import { openModelPicker, pickModel } from '../test/modelPicker';
 import { FeatureConfigPanel, WorkspaceDefaultsPanel } from './ConfigEditor';
+import { resetSettingsDraftsForTests } from './settings/settingsDrafts';
 import type { FeatureConfigSnapshot, ModelCatalogue, WorkspaceDefaults } from '../../../shared/ipc';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetSettingsDraftsForTests();
+});
+
+/** Pickers lock until fresh capabilities arrive; wait for the catalogue. */
+async function catalogueLoaded(label = 'Implementation model') {
+  await waitFor(() => expect(screen.getByRole('button', { name: label })).toBeEnabled());
+}
 
 const CATALOGUE: ModelCatalogue = {
   providerOrder: ['claude', 'codex'],
@@ -104,17 +113,12 @@ describe('FeatureConfigPanel', () => {
     expect(within(panel).getByRole('group', { name: 'codex' })).toBeInTheDocument();
   });
 
-  it('marks a workspace default as unavailable when it is absent from live discovery', async () => {
+  it('marks a catalogue fallback as unavailable when it is absent from live discovery', async () => {
     const mock = installAgenticoMock();
-    mock.api.getFeatureConfig.mockResolvedValue({
-      ...SNAPSHOT,
-      defaults: {
-        ...SNAPSHOT.defaults,
-        models: { implementation: 'sonnet[200K]' },
-      },
-    });
+    mock.api.getFeatureConfig.mockResolvedValue(SNAPSHOT);
     mock.api.getModelCatalogue.mockResolvedValue({
       ...CATALOGUE,
+      phaseDefaults: { implementation: 'sonnet[200K]' },
       providerOrder: ['claude'],
       providerModels: { claude: [{ id: 'sonnet[1M]', displayName: 'Sonnet 1M' }] },
       phaseProviderModels: { implementation: { claude: ['sonnet[1M]'] } },
@@ -123,6 +127,7 @@ describe('FeatureConfigPanel', () => {
     render(<FeatureConfigPanel featureId="feat-1" />);
 
     await screen.findByRole('button', { name: 'Implementation model' });
+    await catalogueLoaded();
     const panel = await openModelPicker(user, 'Implementation model');
     expect(within(panel).getAllByRole('option')[0]).toHaveTextContent(
       'Default — sonnet[200K] (unavailable)',
@@ -286,6 +291,7 @@ describe('FeatureConfigPanel', () => {
     render(<FeatureConfigPanel featureId="feat-1" />);
 
     const model = await screen.findByLabelText('Implementation model');
+    await catalogueLoaded();
     // Long labels clamp visually; the full label rides on the select's title.
     expect(model).toHaveAttribute('title', longName);
   });
@@ -304,6 +310,7 @@ describe('FeatureConfigPanel', () => {
 
     const user = userEvent.setup();
     await screen.findByRole('button', { name: 'Implementation model' });
+    await catalogueLoaded();
     const panel = await openModelPicker(user, 'Implementation model');
     expect(
       within(panel).getByRole('option', { name: 'Opus — claude:opus-latest (alias)' }),
@@ -337,6 +344,7 @@ describe('FeatureConfigPanel', () => {
     render(<FeatureConfigPanel featureId="feat-1" />);
     const user = userEvent.setup();
     await screen.findByRole('button', { name: 'Implementation model' });
+    await catalogueLoaded();
     const effort = screen.getByLabelText('Implementation effort');
     expect(within(effort).queryByRole('option', { name: 'Ultra' })).toBeNull();
     await pickModel(user, 'Implementation model', 'codex:gpt-6-astra[872K]');
@@ -384,14 +392,25 @@ describe('FeatureConfigPanel', () => {
     expect(phasePlan).toBeChecked();
   });
 
-  it('hides the manual publish gate when publishing does not apply', async () => {
+  it('forces Manual publish on, and says why, when a repository cannot be published', async () => {
     const mock = installAgenticoMock();
-    mock.api.getFeatureConfig.mockResolvedValue({ ...SNAPSHOT, manualPublishAvailable: false });
+    // Eligibility comes from repository publishability, independent of the checked value.
+    mock.api.getFeatureConfig.mockResolvedValue({
+      ...SNAPSHOT,
+      current: {
+        ...SNAPSHOT.current,
+        checkpoints: { ...SNAPSHOT.current.checkpoints, manualPublish: false },
+      },
+      manualPublishAvailable: false,
+      unpublishableRepos: ['docs-site'],
+    });
     mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
     render(<FeatureConfigPanel featureId="feat-1" />);
 
-    await screen.findByRole('checkbox', { name: /Roadmap review/ });
-    expect(screen.queryByRole('checkbox', { name: /Manual publish/ })).toBeNull();
+    const manual = await screen.findByRole('checkbox', { name: /Manual publish/ });
+    expect(manual).toBeChecked();
+    expect(manual).toBeDisabled();
+    expect(screen.getByText(/docs-site can’t be published from here/)).toBeVisible();
   });
 
   it('keeps an unavailable persisted model selectable and flagged', async () => {
@@ -405,6 +424,7 @@ describe('FeatureConfigPanel', () => {
 
     const user = userEvent.setup();
     const trigger = await screen.findByRole('button', { name: 'Implementation model' });
+    await catalogueLoaded();
     expect(trigger).toHaveTextContent('gone:model (unavailable)');
     const panel = await openModelPicker(user, 'Implementation model');
     expect(
@@ -436,17 +456,22 @@ describe('FeatureConfigPanel', () => {
     const mock = installAgenticoMock();
     mock.api.getFeatureConfig.mockResolvedValue(SNAPSHOT);
     mock.api.getModelCatalogue.mockResolvedValue(CATALOGUE);
-    mock.api.updateFeatureConfig
-      .mockRejectedValueOnce(
-        ipcError('invalid_configuration', 'The configuration did not match the schema.', {
-          title: 'Invalid configuration',
-        }),
-      )
-      .mockResolvedValueOnce(SNAPSHOT);
+    mock.api.updateFeatureConfig.mockResolvedValue(SNAPSHOT);
+    // The server refused the write: nothing changed, so Save stays the retry.
+    mock.api.saveFeatureConfigTarget.mockResolvedValueOnce({
+      outcome: 'rejected',
+      error: {
+        code: 'invalid_configuration',
+        class: 'blocking',
+        title: 'Invalid configuration',
+        summary: 'The configuration did not match the schema.',
+      },
+    });
     render(<FeatureConfigPanel featureId="feat-1" />);
     const user = userEvent.setup();
 
     await screen.findByRole('button', { name: 'Implementation model' });
+    await catalogueLoaded();
     await pickModel(user, 'Implementation model', 'claude:sonnet');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
 

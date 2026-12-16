@@ -148,11 +148,37 @@ async function boxOf(target: Locator, label: string): Promise<Box> {
   return box!;
 }
 
+/**
+ * The Delivery trigger shows its whole label and its caret inside the button:
+ * separate boxes are not enough if the label is clipped to a sliver.
+ */
+async function deliveryLegible(page: Page): Promise<void> {
+  const summary = page.locator('.delivery-menu__summary');
+  const label = summary.locator('.delivery-menu__label-text');
+  await expect(label).toHaveText(/^Delivery/);
+  const clipped = await label.evaluate((node) => node.scrollWidth > node.clientWidth + 1);
+  expect(clipped, 'Delivery label is not truncated').toBe(false);
+  const outer = await boxOf(summary, 'Delivery');
+  const text = await boxOf(label, 'Delivery label');
+  const caret = await boxOf(summary.locator('span[aria-hidden="true"]').last(), 'Delivery caret');
+  for (const [box, name] of [
+    [text, 'label'],
+    [caret, 'caret'],
+  ] as const) {
+    expect(box.x, `Delivery ${name} starts inside the button`).toBeGreaterThanOrEqual(outer.x);
+    expect(box.x + box.width, `Delivery ${name} ends inside the button`).toBeLessThanOrEqual(
+      outer.x + outer.width + 0.5,
+    );
+  }
+  expect(apart(text, caret), 'Delivery label clears its caret').toBe(true);
+}
+
 /** Commands, tabs and the review's heading stay whole and never overlap. */
 async function controlsApart(page: Page): Promise<void> {
   const delivery = await boxOf(page.locator('.delivery-menu__summary'), 'Delivery');
   const inspector = await boxOf(page.getByRole('button', { name: 'Inspector' }), 'Inspector');
   expect(apart(delivery, inspector), 'Delivery clears Inspector').toBe(true);
+  await deliveryLegible(page);
   const heading = await boxOf(page.locator('.review-doc__identity h3'), 'artifact name');
   expect(heading.width, 'artifact name stays visible').toBeGreaterThan(16);
   const views = await boxOf(page.getByRole('group', { name: 'Review view' }), 'view buttons');

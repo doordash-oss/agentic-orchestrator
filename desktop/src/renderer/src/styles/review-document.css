@@ -891,6 +891,18 @@ limitations under the License.
     .cockpit:has(.cockpit__surface--document) .delivery-menu__attention {
       display: none;
     }
+
+    /* Here the delivery label no longer fits beside the view controls, so
+     * the row wraps and Delivery keeps its whole name on its own line; the
+     * content column scrolls to make room for that extra row. */
+    .cockpit:has(.cockpit__surface--document) .cockpit__status-row {
+      flex-wrap: wrap;
+    }
+
+    .cockpit:has(.cockpit__surface--document)
+      :is(.cockpit__status-commands, .delivery-menu, .delivery-menu__summary) {
+      min-width: auto;
+    }
   }
 
   @container workspace-content (max-width: 320px) {

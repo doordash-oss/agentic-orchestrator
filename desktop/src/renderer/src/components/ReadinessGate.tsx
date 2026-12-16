@@ -15,16 +15,19 @@ limitations under the License.
 */
 
 /**
- * Decides what a ready connection shows: nothing but a loading state until
- * the first authoritative readiness snapshot arrives (so an already-ready
- * runtime never flashes the wizard), then one of three modes. With no ready
- * provider the full-page setup wizard opens first and can be deferred. With
- * at least one ready provider, or after deferring setup, the main view mounts in
- * partial-readiness mode, carrying the snapshot so its banner and on-demand
- * wizard sheet read the same truth the gate does. Once everything passes the
- * main view mounts as-is. Partial and complete render the same shell element,
- * so a "Check again" that completes setup never remounts it. Mounted fresh on
- * every reconnect, so resume always starts from the server truth.
+ * Decides what a ready connection shows: nothing but a checking state until
+ * the current server's first authoritative readiness snapshot arrives (so an
+ * already-ready runtime never flashes the wizard), then one of three modes.
+ * With no ready provider the full-page setup wizard opens first and can be
+ * deferred. With at least one ready provider, or after deferring setup, the
+ * main view mounts in partial-readiness mode, carrying the snapshot so its
+ * banner and on-demand wizard sheet read the same truth the gate does. Once
+ * everything passes the main view mounts as-is. Partial and complete render
+ * the same shell element, so a "Check again" that completes setup never
+ * remounts it, and once the workspace is showing a recheck that loses every
+ * provider keeps it (and an open sheet) in place rather than swapping in the
+ * full page. Mounted fresh on every reconnect, so resume always starts from
+ * the server truth; the deferral itself lives above it, per server.
  */
 import {
   useCallback,
@@ -34,18 +37,33 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import type { AttentionItem, RoutedRequest, UpdateState } from '../../../shared/ipc';
+import {
+  DEFAULT_RUNTIME_ID,
+  type AttentionItem,
+  type RoutedRequest,
+  type RuntimeReadinessSnapshot,
+  type UpdateState,
+} from '../../../shared/ipc';
 import { WorkspaceShell } from '../features/WorkspaceShell';
 import type { AttentionDrafts } from '../features/AttentionInbox';
 import { readinessGateMode } from '../wizard/deriveWizardState';
+import { SetupDeferrals } from '../wizard/setupDeferrals';
+import { useReadinessCheck } from '../wizard/useReadinessCheck';
 import { retryAction, useIpcLoad } from '../hooks';
-import { SetupWizard } from './wizard/SetupWizard';
+import { SetupWizard, type SetupServerPlace } from './wizard/SetupWizard';
 import { ErrorSurface } from './ErrorSurface';
+import { ServerSwitcher } from './ServerSwitcher';
 import { currentRefresh, type RefreshAttention } from '../features/attention/attentionRead';
 import { useNotificationLanding } from '../features/attention/notificationLanding';
 import { SetupRequestNote } from '../features/attention/NotificationLandingNotice';
 
 const EMPTY_REFRESH = currentRefresh();
+
+interface CheckedSnapshot {
+  snapshot: RuntimeReadinessSnapshot;
+  /** When this snapshot arrived, for the wizard's "Last checked" line. */
+  checkedAt: number;
+}
 
 export function ReadinessGate({
   attentionDrafts,
@@ -64,6 +82,9 @@ export function ReadinessGate({
   onInstallUpdateWhenIdle = async () => {},
   onOpenPalette = () => {},
   onSetupIncompleteChange = () => {},
+  serverKey = null,
+  server = null,
+  setupDeferrals,
 }: {
   attentionDrafts?: AttentionDrafts;
   setAttentionDrafts?: Dispatch<SetStateAction<AttentionDrafts>>;
@@ -92,13 +113,59 @@ export function ReadinessGate({
    * so the palette can offer Setup…; false otherwise and on unmount.
    */
   onSetupIncompleteChange?(incomplete: boolean): void;
+  /** The connected server's identity; deferral is remembered under it. */
+  serverKey?: string | null;
+  /** Where the connected server runs, so setup can say where commands go. */
+  server?: SetupServerPlace | null;
+  /** Owned by App: this session's "Set up later" choices, per server. */
+  setupDeferrals?: SetupDeferrals;
 }) {
-  const load = useCallback(() => window.agentico.getRuntimeReadiness(), []);
+  const load = useCallback(
+    () =>
+      window.agentico
+        .getRuntimeReadiness()
+        .then((snapshot): CheckedSnapshot => ({ snapshot, checkedAt: Date.now() })),
+    [],
+  );
   const { state, reload, replace } = useIpcLoad(load, []);
-  const mode = state.phase === 'loaded' ? readinessGateMode(state.data) : null;
-  const [setupDeferred, setSetupDeferred] = useState(false);
-  const showWizard = mode === 'wizard' && !setupDeferred;
+  const onSnapshot = useCallback(
+    (snapshot: RuntimeReadinessSnapshot) => replace({ snapshot, checkedAt: Date.now() }),
+    [replace],
+  );
+  // One check shared by the page, the sheet and the banner.
+  const check = useReadinessCheck(onSnapshot);
+  const mode = state.phase === 'loaded' ? readinessGateMode(state.data.snapshot) : null;
+
+  // Deferral is per server and outlives this gate; a standalone gate (tests,
+  // previews) keeps its own.
+  const [ownDeferrals] = useState(() => new SetupDeferrals());
+  const deferrals = setupDeferrals ?? ownDeferrals;
+  const deferralKey = serverKey ?? DEFAULT_RUNTIME_ID;
+  const [setupDeferred, setSetupDeferred] = useState(() => deferrals.has(deferralKey));
+  const deferSetup = useCallback(() => {
+    deferrals.defer(deferralKey);
+    setSetupDeferred(true);
+  }, [deferrals, deferralKey]);
+
+  // Once the workspace has shown, a later loss of every provider never swaps
+  // it for the full page: it stays partial, with any open sheet intact.
+  const [workspaceShown, setWorkspaceShown] = useState(false);
+  const showWizard = mode === 'wizard' && !setupDeferred && !workspaceShown;
+  if (mode !== null && !showWizard && !workspaceShown) setWorkspaceShown(true);
   const setupIncomplete = mode !== null && mode !== 'complete' && !showWizard;
+
+  // The on-demand sheet, owned here so a pending check, a loss of providers
+  // and a close all read the same state.
+  const [setupSheetOpen, setSetupSheetOpen] = useState(false);
+  if (setupSheetOpen && !setupIncomplete) setSetupSheetOpen(false);
+  const openSetupSheet = useCallback(() => setSetupSheetOpen(true), []);
+  const closeSetupSheet = useCallback(() => setSetupSheetOpen(false), []);
+  // No ready provider while the workspace shows and the sheet is closed —
+  // closed by the user, or dismissed before the loss arrived — counts as
+  // deferring setup for this server.
+  useEffect(() => {
+    if (mode === 'wizard' && workspaceShown && !setupSheetOpen && !setupDeferred) deferSetup();
+  }, [mode, workspaceShown, setupSheetOpen, setupDeferred, deferSetup]);
 
   // The full-page wizard keeps focus: a notification click is acknowledged
   // with a note and never replayed once setup finishes or is deferred.
@@ -127,6 +194,9 @@ export function ReadinessGate({
     return (
       <section className="shell-card setup-gate" aria-label="Runtime readiness">
         <p className="setup-gate__loading" role="status" aria-live="polite">
+          <span className="setup-gate__mark" aria-hidden="true">
+            ↻
+          </span>{' '}
           Checking runtime readiness…
         </p>
       </section>
@@ -138,13 +208,15 @@ export function ReadinessGate({
       <section className="shell-card setup-gate" aria-label="Runtime readiness">
         {/* The parsed canonical error owns the presentation — code, title,
          * summary, remediation — so no hand-written remediation sentence
-         * rides along; Retry simply re-runs the fetch. */}
+         * rides along. The server stays connected: Retry re-reads readiness
+         * alone, and choosing another server keeps this one marked current. */}
         <ErrorSurface error={state.error} variant="compact" localAction={retryAction(reload)} />
+        <ServerSwitcher currentLabel="" tone="error" enabled variant="readiness" />
       </section>
     );
   }
 
-  const snapshot = state.data;
+  const { snapshot, checkedAt } = state.data;
   if (!showWizard) {
     return (
       <WorkspaceShell
@@ -163,7 +235,20 @@ export function ReadinessGate({
         onOpenUpdatesSettings={onOpenUpdatesSettings}
         onInstallUpdateWhenIdle={onInstallUpdateWhenIdle}
         onOpenPalette={onOpenPalette}
-        setupReadiness={setupIncomplete ? { snapshot, onSnapshot: replace } : null}
+        setupReadiness={
+          setupIncomplete
+            ? {
+                snapshot,
+                onSnapshot,
+                check,
+                checkedAt,
+                server,
+                sheetOpen: setupSheetOpen,
+                openSheet: openSetupSheet,
+                closeSheet: closeSetupSheet,
+              }
+            : null
+        }
       />
     );
   }
@@ -173,8 +258,11 @@ export function ReadinessGate({
       <SetupRequestNote />
       <SetupWizard
         snapshot={snapshot}
-        onSnapshot={replace}
-        onDefer={() => setSetupDeferred(true)}
+        onSnapshot={onSnapshot}
+        check={check}
+        checkedAt={checkedAt}
+        server={server}
+        onDefer={deferSetup}
       />
     </>
   );

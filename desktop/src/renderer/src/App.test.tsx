@@ -363,6 +363,63 @@ describe('App readiness gating', () => {
     expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
     expect(screen.queryByLabelText(/first-launch setup/i)).not.toBeInTheDocument();
   });
+
+  it('holds the chooser through a reconnection; Escape reveals the recovered workspace', async () => {
+    const user = userEvent.setup();
+    const serverKey = 'a'.repeat(64);
+    const mock = installAgenticoMock({
+      readiness: readySnapshot(),
+      connection: connection({
+        status: 'crashed',
+        stage: 'connect',
+        detail: 'The app-managed runtime exited unexpectedly.',
+        error: { code: 'E_SERVER_CRASHED', class: 'blocking', title: 'Crashed', summary: 'x' },
+        recovery: { owner: 'app-managed', state: 'scheduled', attempt: 1, limit: 3 },
+      }),
+    });
+    const snapshot = {
+      rows: [
+        {
+          serverKey,
+          kind: 'local' as const,
+          name: 'alpha',
+          runtimeDir: '/rt/a',
+          current: false,
+          health: 'healthy' as const,
+        },
+        {
+          serverKey: 'b'.repeat(64),
+          kind: 'local' as const,
+          name: 'beta',
+          runtimeDir: '/rt/b',
+          current: false,
+          health: 'healthy' as const,
+        },
+      ],
+    };
+    mock.api.listServers.mockResolvedValue(snapshot);
+    mock.api.probeServers.mockResolvedValue(snapshot);
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Choose another server' }));
+    const beta = await screen.findByRole('option', { name: 'beta at /rt/b — Available' });
+    act(() => beta.focus());
+
+    act(() => {
+      mock.emitConnection(
+        connection({ status: 'ready', stage: 'ready', ownership: 'app-owned', serverKey }),
+      );
+    });
+    // The view stays; nothing else mounts or takes focus.
+    expect(screen.getByLabelText(/agentico connection/i)).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'alpha at /rt/a — Connected' })).toBeVisible();
+    expect(beta).toHaveFocus();
+    expect(mock.api.getRuntimeReadiness).not.toHaveBeenCalled();
+    expect(mock.api.switchConnectionServer).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
+    expect(screen.queryByLabelText(/agentico connection/i)).not.toBeInTheDocument();
+  });
 });
 
 describe('App settings-window routing', () => {

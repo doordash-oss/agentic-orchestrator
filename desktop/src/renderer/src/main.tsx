@@ -23,6 +23,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import './styles/sidebar.css';
 import './styles/controls.css';
+import './styles/connection.css';
 import './styles/supervisor-welcome.css';
 import './styles/supervisor-margin.css';
 import './styles/conversation-reading.css';

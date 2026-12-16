@@ -42,6 +42,8 @@ limitations under the License.
 :is(
   .attention-button,
   .setup-wizard__action,
+  .setup-wizard__help-toggle,
+  .provider-row__copy,
   .creation-sheet__button,
   .update-popover__action,
   .config-editor__btn,

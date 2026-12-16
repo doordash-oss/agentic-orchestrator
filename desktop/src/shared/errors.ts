@@ -260,6 +260,15 @@ export const ERROR_CATALOG = {
       'Check that the remote server is running and reachable. The app keeps probing in the ' +
       'background for a few minutes and reconnects automatically; you can also use Retry.',
   }),
+  /** A lost remote once the bounded re-probe has stopped or could not run. */
+  E_REMOTE_SERVER_LOST: entry({
+    class: 'blocking',
+    title: 'The remote server is not responding',
+    summary: () => 'The remote Agentico server stopped responding and did not come back.',
+    remediationHint: () =>
+      'Automatic reconnect has stopped. Check that the remote server is running and reachable, ' +
+      'then use Retry, or choose another server.',
+  }),
   E_RESOURCES_MISSING: entry({
     class: 'blocking',
     title: 'Bundled runtime missing',

@@ -226,6 +226,14 @@ describe('setupBannerIssue', () => {
     expect(setupBannerIssue(snapshot)).toEqual(modelsIssue);
   });
 
+  it('names the first reported issue once providers and models pass', () => {
+    const pending = canonicalIssue('not_ready', 'Runtime not ready', 'scheduler starting');
+    const later = canonicalIssue('not_ready', 'Runtime not ready', 'second');
+    expect(setupBannerIssue(readySnapshot({ ready: false, issues: [pending, later] }))).toEqual(
+      pending,
+    );
+  });
+
   it('mirrors the catalog not_ready entry when nothing more specific is known', () => {
     expect(setupBannerIssue(readySnapshot({ ready: false }))).toEqual({
       code: 'not_ready',

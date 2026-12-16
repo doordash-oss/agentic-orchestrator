@@ -1,0 +1,636 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * The connection view and the server choosers. The view is quiet paper with
+ * one memorable element: the six stages drawn as a single path whose stroke
+ * says what happened at each step — solid where Agentico passed, dashed
+ * where a step did not apply, dotted where nothing was reported. Every
+ * state also carries a word and a symbol, so the path survives forced
+ * colors and never relies on color alone.
+ */
+
+/* --- Card -------------------------------------------------------------------- */
+
+.connection {
+  width: min(600px, 100%);
+  max-height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  gap: var(--space-5);
+  /* The actions bar pins to the card's bottom edge while content scrolls. */
+  padding-bottom: 0;
+}
+
+.connection__header {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-4);
+}
+
+.connection__emblem {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--content);
+  border: 1px solid var(--hairline);
+}
+
+.connection__emblem .agentico-activity-mark {
+  width: 30px;
+  height: 30px;
+  flex-basis: 30px;
+}
+
+.connection__emblem[data-tone='error'] .agentico-activity-mark path + path {
+  stroke: var(--bad);
+}
+
+.connection__emblem[data-tone='paused'] .agentico-activity-mark path + path {
+  stroke: var(--attention);
+}
+
+.connection__heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.connection__title {
+  margin: 0;
+  font: var(--type-meta);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.connection__headline {
+  margin: 0;
+  font-family: var(--font-greeting);
+  font-weight: var(--font-greeting-weight);
+  font-size: 22px;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* --- Status line ------------------------------------------------------------- */
+
+.connection__status {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font: var(--type-control);
+}
+
+.connection__status-label {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.connection[data-tone='error'] .connection__status-icon,
+.connection[data-tone='error'] .connection__status-label {
+  color: var(--bad);
+}
+
+.connection[data-tone='paused'] .connection__status-icon,
+.connection[data-tone='paused'] .connection__status-label {
+  color: var(--attention);
+}
+
+.connection__status-detail {
+  color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* --- Identity ---------------------------------------------------------------- */
+
+.connection__identity {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--space-4);
+  row-gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: 10px;
+  background: var(--content);
+  font: var(--type-control);
+}
+
+.connection__identity > div {
+  display: contents;
+}
+
+.connection__identity dt {
+  color: var(--muted);
+}
+
+.connection__identity dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+}
+
+.connection__mono {
+  font: var(--type-meta-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.connection__ownership {
+  font-weight: 600;
+}
+
+.connection__explanation {
+  color: var(--muted);
+}
+
+/* --- Failure ------------------------------------------------------------------- */
+
+.connection__failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.connection__note {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--boundary);
+  font: var(--type-control);
+  color: var(--text);
+}
+
+.connection__note[data-kind='recovery'] {
+  border-left-color: var(--accent);
+}
+
+/* The bar stays reachable above scrolling content on short windows. */
+.connection__actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-inline: calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-5);
+  background: var(--raised);
+  border-top: 1px solid var(--hairline);
+}
+
+.connection__actions .shell-card__server-switcher {
+  display: contents;
+}
+
+/* An open chooser takes the full row beneath the actions. */
+.connection__actions .server-switcher {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+.connection-action[aria-disabled='true'] {
+  cursor: progress;
+}
+
+/* --- Steps ----------------------------------------------------------------------- */
+
+.connection__steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-2);
+  padding-bottom: var(--space-5);
+}
+
+.connection__actions + .connection__steps {
+  padding-top: 0;
+}
+
+.connection__steps-toggle {
+  min-height: var(--hit-target);
+  padding: 0 var(--space-2);
+  margin-left: calc(-1 * var(--space-2));
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: transparent;
+  color: var(--text);
+  font: var(--type-control);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.connection__steps-toggle:hover {
+  background: var(--control-hover-fill);
+}
+
+.connection__step-count {
+  font: var(--type-meta);
+  color: var(--muted);
+}
+
+.connection__stage-list {
+  flex: 1 0 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each stage is a segment of one path: the symbol sits on the stroke. */
+.connection__stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'symbol name state'
+    'rail note note';
+  column-gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  font: var(--type-control);
+}
+
+.connection__stage::before {
+  content: '';
+  position: absolute;
+  top: 22px;
+  bottom: 2px;
+  left: 11px;
+  border-left: 2px solid var(--hairline);
+}
+
+.connection__stage:last-child::before {
+  display: none;
+}
+
+.connection__stage[data-state='done']::before {
+  border-left-color: var(--accent);
+}
+
+.connection__stage[data-state='skipped']::before {
+  border-left-style: dashed;
+  border-left-color: var(--boundary);
+}
+
+.connection__stage[data-state='unobserved']::before {
+  border-left-style: dotted;
+  border-left-color: var(--boundary);
+}
+
+.connection__stage-symbol {
+  grid-area: symbol;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 20px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.connection__stage[data-state='done'] .connection__stage-symbol,
+.connection__stage[data-state='current'] .connection__stage-symbol {
+  color: var(--accent);
+}
+
+.connection__stage[data-state='failed'] .connection__stage-symbol,
+.connection__stage[data-state='failed'] .connection__stage-state {
+  color: var(--bad);
+}
+
+.connection__stage[data-state='paused'] .connection__stage-symbol,
+.connection__stage[data-state='paused'] .connection__stage-state {
+  color: var(--attention);
+}
+
+.connection__stage-name {
+  grid-area: name;
+  font-weight: 600;
+}
+
+.connection__stage[data-state='pending'] .connection__stage-name {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.connection__stage-state {
+  grid-area: state;
+  font: var(--type-meta);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.connection__stage-note {
+  grid-area: note;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* --- Startup picker ---------------------------------------------------------------- */
+
+.connection__picker {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--boundary);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.connection__picker-row,
+.server-switcher__row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'check primary status'
+    'check runtime status';
+  align-items: center;
+  column-gap: var(--space-2);
+  min-height: var(--hit-target-roomy);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: var(--type-control);
+  text-align: left;
+  cursor: pointer;
+}
+
+.connection__picker-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'primary status'
+    'runtime status';
+  border-bottom: 1px solid var(--hairline);
+}
+
+.connection__picker-row:last-child {
+  border-bottom: 0;
+}
+
+.connection__picker-row[data-selected='true'],
+.server-switcher__row[data-selected='true'] {
+  background: var(--selected);
+}
+
+.connection__picker-row:focus-visible,
+.server-switcher__row:focus-visible,
+.connection__steps-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.connection__picker-row:focus-visible,
+.server-switcher__row:focus-visible {
+  outline-offset: -2px;
+}
+
+.connection__picker-primary,
+.server-switcher__primary {
+  grid-area: primary;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 600;
+}
+
+.connection__picker-name,
+.server-switcher__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The key-derived ID that tells same-named remotes apart. */
+.server-switcher__short-id {
+  flex: none;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--boundary);
+  border-radius: 4px;
+  font: var(--type-meta-mono);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.connection__picker-primary .settings-panel__server-kind,
+.server-switcher__primary .settings-panel__server-kind {
+  flex: none;
+}
+
+.connection__picker-runtime,
+.server-switcher__runtime {
+  grid-area: runtime;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-meta-mono);
+  color: var(--muted);
+}
+
+.connection__picker-state,
+.server-switcher__status {
+  grid-area: status;
+  font: var(--type-meta);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.connection__picker-state[data-health='healthy'] {
+  color: var(--ok);
+}
+
+.connection__picker-state[data-health='unreachable'],
+.server-switcher__status[data-health='unreachable'] {
+  color: var(--bad);
+}
+
+.server-switcher__status[data-health='current'] {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.server-switcher__status[data-health='stopped'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* --- Live switcher popover ------------------------------------------------------------ */
+
+/* The footer popover opens upward, flush left. */
+.server-switcher {
+  top: auto;
+  bottom: calc(100% + var(--space-2));
+  right: auto;
+  left: 0;
+  width: 340px;
+  max-width: 80vw;
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+
+/* On the connection view and the readiness failure the chooser expands in
+ * the card's flow instead of floating. */
+.shell-card__server-switcher {
+  display: block;
+}
+
+.shell-card__server-switcher .server-switcher {
+  position: relative;
+  top: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: none;
+  margin-top: var(--space-2);
+}
+
+.server-switcher__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.server-switcher__list:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.server-switcher__row {
+  border-radius: var(--bench-radius-control);
+}
+
+/* Unavailable rows keep full-contrast text; the status word explains why. */
+.server-switcher__row[aria-disabled='true'] {
+  cursor: default;
+}
+
+.server-switcher__row[aria-disabled='true'] .server-switcher__name {
+  font-weight: 400;
+}
+
+.server-switcher__check {
+  grid-area: check;
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.server-switcher__announcement:empty {
+  display: none;
+}
+
+.server-switcher__announcement,
+.server-switcher__state,
+.server-switcher__note {
+  margin: 0;
+  padding: var(--space-2);
+  font: var(--type-meta);
+  color: var(--muted);
+}
+
+.server-switcher__announcement {
+  color: var(--text);
+}
+
+.server-switcher__state p {
+  margin: 0 0 var(--space-2);
+}
+
+.server-switcher__state[data-state='failed'] p {
+  color: var(--bad);
+}
+
+/* Fixed "Add Server…" footer row, separated by a hairline. */
+.server-switcher__footer {
+  margin-top: 1px;
+  padding-top: 1px;
+  border-top: 1px solid var(--hairline);
+}
+
+.server-switcher__add {
+  grid-template-areas: 'check primary status';
+}
+
+.server-switcher__add[aria-disabled='true'] {
+  cursor: not-allowed;
+  color: var(--muted);
+}
+
+/* --- Narrow ----------------------------------------------------------------------------- */
+
+@media (max-width: 480px) {
+  .connection {
+    gap: var(--space-4);
+  }
+
+  .connection__header {
+    grid-template-columns: 40px minmax(0, 1fr);
+    column-gap: var(--space-3);
+  }
+
+  .connection__emblem {
+    width: 40px;
+    height: 40px;
+  }
+
+  .connection__headline {
+    font-size: 18px;
+    line-height: 24px;
+  }
+
+  .connection__identity {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .connection__identity dd {
+    margin-bottom: var(--space-2);
+  }
+
+  .connection__actions {
+    margin-inline: calc(-1 * var(--space-3));
+    padding-inline: var(--space-3);
+  }
+}
+
+@media (forced-colors: active) {
+  .connection__stage::before,
+  .connection__stage[data-state='done']::before {
+    border-left-color: CanvasText;
+  }
+
+  .connection__picker-row[data-selected='true'],
+  .server-switcher__row[data-selected='true'] {
+    outline: 1px solid Highlight;
+  }
+
+  .server-switcher__short-id,
+  .connection__emblem {
+    border-color: CanvasText;
+  }
+}

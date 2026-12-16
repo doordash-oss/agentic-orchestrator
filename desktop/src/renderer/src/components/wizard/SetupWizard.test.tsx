@@ -17,7 +17,7 @@ limitations under the License.
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeReadinessSnapshot } from '../../../../shared/ipc';
 import {
   installAgenticoMock,
@@ -264,5 +264,220 @@ describe('SetupWizard cross-cutting a11y and presentation', () => {
     expect(banner).toHaveTextContent('Invalid configuration');
     expect(banner).toHaveTextContent(/config\.yaml is unreadable/i);
     expect(banner).toHaveTextContent(/fix config\.yaml/i);
+  });
+});
+
+describe('SetupWizard repair guidance', () => {
+  it('says commands run on this computer for a local server', () => {
+    installAgenticoMock();
+    render(
+      <SetupWizard
+        snapshot={unreadySnapshot()}
+        onSnapshot={() => {}}
+        server={{ kind: 'local', name: 'studio' }}
+      />,
+    );
+    expect(
+      screen.getByText(/in a terminal on this computer, as the same account and environment/i),
+    ).toHaveTextContent('“studio”');
+  });
+
+  it('names the remote host, not this computer, for a remote server', () => {
+    installAgenticoMock();
+    render(
+      <SetupWizard
+        snapshot={unreadySnapshot()}
+        onSnapshot={() => {}}
+        server={{ kind: 'remote', name: 'build-box' }}
+      />,
+    );
+    expect(
+      screen.getByText(/on the remote host that runs “build-box”, not on this computer/i),
+    ).toBeVisible();
+  });
+
+  it('reveals the exact remedy as selected text when the clipboard refuses, never running it', async () => {
+    const mock = installAgenticoMock();
+    const user = userEvent.setup();
+    render(<Harness initial={unreadySnapshot()} />);
+    vi.spyOn(window.navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+
+    await user.click(screen.getByRole('button', { name: /copy the claude command/i }));
+
+    const manual = await screen.findByRole('textbox', { name: /the claude command/i });
+    expect(manual).toHaveValue('claude login');
+    expect(manual).toHaveAttribute('readonly');
+    expect(manual).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent(/copy failed/i);
+    expect(mock.api.refreshRuntimeReadiness).not.toHaveBeenCalled();
+  });
+
+  it('explains model availability when none are reported, with the reason', () => {
+    installAgenticoMock();
+    render(
+      <Harness
+        initial={unreadySnapshot({
+          providers: [{ name: 'claude', installed: true, ready: true }],
+          models: { available: false },
+          issues: [],
+        })}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Model availability' })).toBeVisible();
+    expect(screen.getByText(/has not discovered any from your ready providers/i)).toBeVisible();
+  });
+
+  it('explains what remains on Finish when the runtime is still unready', () => {
+    installAgenticoMock();
+    render(
+      <Harness
+        initial={readySnapshot({
+          ready: false,
+          issues: [
+            {
+              code: 'not_ready',
+              class: 'needs_action',
+              title: 'Runtime not ready',
+              summary: 'The scheduler is still starting.',
+            },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Almost there' })).toBeVisible();
+    expect(screen.getByText(/still reports the issues below/i)).toBeVisible();
+    expect(screen.getByText('The scheduler is still starting.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+  });
+
+  it('shows the configuration remedy beside the step it blocks', () => {
+    installAgenticoMock();
+    render(
+      <Harness
+        initial={readySnapshot({
+          ready: false,
+          configuration: {
+            valid: false,
+            issue: {
+              code: 'invalid_configuration',
+              class: 'blocking',
+              title: 'Invalid configuration',
+              summary: 'config.yaml is unreadable.',
+              remediation: { hint: 'Fix config.yaml in the runtime directory.' },
+            },
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText(/configuration issue above still keeps the server/i)).toBeVisible();
+    expect(screen.getByText(/fix config\.yaml/i)).toBeVisible();
+  });
+});
+
+describe('SetupWizard Check again', () => {
+  it('sends one request however often it is pressed, keeping the last result identified', async () => {
+    const mock = installAgenticoMock();
+    let resolve!: (snapshot: RuntimeReadinessSnapshot) => void;
+    mock.api.refreshRuntimeReadiness.mockReturnValue(
+      new Promise<RuntimeReadinessSnapshot>((res) => {
+        resolve = res;
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <SetupWizard snapshot={unreadySnapshot()} onSnapshot={() => {}} checkedAt={Date.now()} />,
+    );
+    expect(screen.getByText(/last checked/i)).toBeVisible();
+
+    const button = screen.getByRole('button', { name: 'Check again' });
+    await user.click(button);
+    await user.click(button);
+    await user.keyboard('{Enter}');
+
+    expect(mock.api.refreshRuntimeReadiness).toHaveBeenCalledTimes(1);
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    // The label stays steady; progress is spoken and the old result is marked.
+    expect(button).toHaveTextContent('Check again');
+    expect(screen.getByRole('status')).toHaveTextContent(/checking runtime readiness/i);
+    expect(screen.getByText(/showing the previous result/i)).toBeVisible();
+    // The provider rows from the last result stay until replaced.
+    expect(providerRow('claude')).toBeVisible();
+
+    resolve(modelsStep());
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'));
+    expect(screen.queryByText(/showing the previous result/i)).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(/readiness rechecked/i),
+    );
+  });
+
+  it('focuses the new step heading when the result arrives while focus is in setup', async () => {
+    const mock = installAgenticoMock();
+    mock.api.refreshRuntimeReadiness.mockResolvedValue(modelsStep());
+    const user = userEvent.setup();
+    render(<Harness initial={unreadySnapshot()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+
+    const heading = await screen.findByRole('heading', { name: 'Model availability' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(screen.getByRole('status')).toHaveTextContent(/readiness rechecked/i);
+  });
+
+  it('leaves focus alone when the user moved out of setup before the result', async () => {
+    const mock = installAgenticoMock();
+    let resolve!: (snapshot: RuntimeReadinessSnapshot) => void;
+    mock.api.refreshRuntimeReadiness.mockReturnValue(
+      new Promise<RuntimeReadinessSnapshot>((res) => {
+        resolve = res;
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <Harness initial={unreadySnapshot()} />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    elsewhere.focus();
+
+    resolve(modelsStep());
+    await screen.findByRole('heading', { name: 'Model availability' });
+    expect(elsewhere).toHaveFocus();
+  });
+});
+
+describe('SetupWizard help preference', () => {
+  it('keeps a toggle made before the saved preference loads', async () => {
+    const mock = installAgenticoMock();
+    let resolveSettings!: (value: unknown) => void;
+    const settings = (await window.agentico.getSettings()) as Awaited<
+      ReturnType<typeof window.agentico.getSettings>
+    >;
+    mock.api.getSettings.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveSettings = res;
+        }),
+    );
+    const user = userEvent.setup();
+    render(<Harness initial={unreadySnapshot()} />);
+    await user.click(screen.getByRole('button', { name: 'Hide help' }));
+    resolveSettings({ ...settings, wizard: { ...settings.wizard, collapsedHelp: false } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Show help' })).toBeVisible());
+  });
+
+  it('never blocks setup when the preference cannot be saved', async () => {
+    const mock = installAgenticoMock();
+    mock.api.updateSettings.mockRejectedValue(ipcError('E_INTERNAL', 'disk full'));
+    const user = userEvent.setup();
+    render(<SetupWizard host="sheet" snapshot={unreadySnapshot()} onSnapshot={() => {}} />);
+    const sheet = screen.getByRole('dialog', { name: 'Set up Agentico' });
+    await user.click(within(sheet).getByRole('button', { name: 'Hide help' }));
+    expect(within(sheet).getByRole('button', { name: 'Show help' })).toBeVisible();
+    expect(within(sheet).getByRole('button', { name: 'Check again' })).toBeEnabled();
   });
 });

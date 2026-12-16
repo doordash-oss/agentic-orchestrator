@@ -71,6 +71,7 @@ import {
 } from './features/sidebar/sidebarDisclosure';
 import { exportSessionDrafts, importSessionDrafts } from './sessionDrafts';
 import { subscribeReviewEditsHandoff } from './features/reviewDraft/reviewEditSession';
+import { SetupDeferrals } from './wizard/setupDeferrals';
 
 export default function App() {
   // Called purely for its side effect (mirroring the resolved theme onto
@@ -150,6 +151,12 @@ export default function App() {
   // Reported by the readiness gate: the shell is mounted over a runtime whose
   // setup is incomplete, so the palette offers Setup….
   const [setupIncomplete, setSetupIncomplete] = useState(false);
+  /**
+   * The connection view's recovery chooser is open. A connection restored
+   * beneath it keeps the view (and the chooser's list and focus) until the
+   * user closes it, so reconnection never takes focus from the chooser.
+   */
+  const [chooserHold, setChooserHold] = useState(false);
   const routeSequence = useRef(0);
   /**
    * Creation drafts are scoped per server exactly like attention drafts, but
@@ -208,6 +215,14 @@ export default function App() {
   const sidebarDisclosure = useRef<SidebarDisclosureStore | null>(null);
   if (sidebarDisclosure.current === null) {
     sidebarDisclosure.current = new SidebarDisclosureStore();
+  }
+  /**
+   * Each server's "Set up later", above the readiness gate so a reconnect or
+   * a switch away and back keeps it until quit. In-memory only.
+   */
+  const setupDeferrals = useRef<SetupDeferrals | null>(null);
+  if (setupDeferrals.current === null) {
+    setupDeferrals.current = new SetupDeferrals();
   }
   /**
    * Follows request notification clicks into the mounted workspace, above
@@ -460,9 +475,16 @@ export default function App() {
                       uploadServerKey={runtimeReady ? serverKey : null}
                     >
                       <div className="app-frame">
-                        {runtimeReady && sessionRestored ? (
+                        {runtimeReady && sessionRestored && !chooserHold ? (
                           <ReadinessGate
                             key={serverKey}
+                            serverKey={serverKey}
+                            setupDeferrals={setupDeferrals.current}
+                            server={
+                              connection.status === 'ready'
+                                ? { kind: connection.kind, name: connection.serverName ?? null }
+                                : null
+                            }
                             attentionItems={attentionItems}
                             refreshAttention={refreshAttention}
                             attentionDrafts={attentionDrafts}
@@ -498,7 +520,7 @@ export default function App() {
                             }}
                           />
                         ) : (
-                          <ConnectionShell />
+                          <ConnectionShell onChooserOpenChange={setChooserHold} />
                         )}
                         <CommandPalette
                           ready={runtimeReady}

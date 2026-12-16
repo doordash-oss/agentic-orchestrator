@@ -132,7 +132,8 @@ import {
 } from './sidebar/reviewSpace';
 import { useModalDismiss } from '../components/useModalDismiss';
 import { RecoverySheet } from './RecoverySheet';
-import { SetupWizard } from '../components/wizard/SetupWizard';
+import { SetupWizard, type SetupServerPlace } from '../components/wizard/SetupWizard';
+import type { ReadinessCheck } from '../wizard/useReadinessCheck';
 import { setupBannerIssue } from '../wizard/deriveWizardState';
 import { useConnectionState, useMediaQuery, type LoadState } from '../hooks';
 import { defined } from '../../../shared/defined';
@@ -319,14 +320,22 @@ export function WorkspaceShell({
   /** Owned by App: dispatches the same 'palette' routeRequest ⌘K resolves to. */
   onOpenPalette?(): void;
   /**
-   * Owned by ReadinessGate: non-null while the runtime has a ready provider
-   * but setup is incomplete. The latest snapshot drives the banner and the
-   * wizard sheet; `onSnapshot` replaces the gate's own copy, so a recheck
-   * inside the sheet updates the banner, the sheet and the gate together.
+   * Owned by ReadinessGate: non-null while the workspace shows over an
+   * incomplete setup. The latest snapshot drives the banner and the wizard
+   * sheet; `onSnapshot` replaces the gate's own copy and `check` is the
+   * gate's one shared recheck, so a check started in the sheet keeps
+   * running when it closes and updates the banner, the sheet and the gate
+   * together. The gate also owns whether the sheet is open.
    */
   setupReadiness?: {
     snapshot: RuntimeReadinessSnapshot;
     onSnapshot(next: RuntimeReadinessSnapshot): void;
+    check?: ReadinessCheck;
+    checkedAt?: number | null;
+    server?: SetupServerPlace | null;
+    sheetOpen?: boolean;
+    openSheet?(): void;
+    closeSheet?(): void;
   } | null;
 }) {
   // The shared request read's freshness, when App mounts one (tests may not).
@@ -572,16 +581,46 @@ export function WorkspaceShell({
   }, []);
   const closeRecoverySheet = useCallback(() => setRecoverySheet(null), []);
   // The setup wizard sheet: opened only by an explicit ask, and only while
-  // setup is incomplete. A complete snapshot unmounts it (which hands focus
-  // back to the opener) and resets the flag, so a later regression to
-  // partial readiness never reopens it on its own.
+  // setup is incomplete. The gate owns the flag (falling back to local state
+  // for a standalone shell); a complete snapshot unmounts the sheet and
+  // resets it, so a later regression to partial readiness never reopens it
+  // on its own.
   const setupIncomplete = setupReadiness !== null;
-  const [setupSheetOpen, setSetupSheetOpen] = useState(false);
-  const openSetupSheet = useCallback(() => setSetupSheetOpen(true), []);
-  const closeSetupSheet = useCallback(() => setSetupSheetOpen(false), []);
+  const [localSetupSheetOpen, setLocalSetupSheetOpen] = useState(false);
+  if (localSetupSheetOpen && !setupIncomplete) setLocalSetupSheetOpen(false);
+  const setupSheetOpen = setupIncomplete && (setupReadiness.sheetOpen ?? localSetupSheetOpen);
+  const gateOpenSheet = setupReadiness?.openSheet;
+  const gateCloseSheet = setupReadiness?.closeSheet;
+  const openSetupSheet = useCallback(
+    () => (gateOpenSheet ?? (() => setLocalSetupSheetOpen(true)))(),
+    [gateOpenSheet],
+  );
+  const closeSetupSheet = useCallback(
+    () => (gateCloseSheet ?? (() => setLocalSetupSheetOpen(false)))(),
+    [gateCloseSheet],
+  );
+  // Completion while the sheet is open: the sheet hands focus back to its
+  // opener when that control still exists; when it went with the banner,
+  // focus resumes at the page's normal entry — the Supervisor composer or
+  // the feature's heading. Focus the user already moved elsewhere stays put.
+  const setupSheetWasOpen = useRef(false);
   useEffect(() => {
-    if (!setupIncomplete) setSetupSheetOpen(false);
-  }, [setupIncomplete]);
+    const wasOpen = setupSheetWasOpen.current;
+    setupSheetWasOpen.current = setupSheetOpen;
+    if (!wasOpen || setupIncomplete) return;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active !== null && active !== document.body) return;
+      const pane = contentPaneRef.current;
+      const entry =
+        pane?.querySelector<HTMLElement>('.supervisor-page textarea') ??
+        pane?.querySelector<HTMLElement>('h1, h2, h3');
+      if (entry === null || entry === undefined) return;
+      if (!entry.matches('textarea, [tabindex]')) entry.tabIndex = -1;
+      entry.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [setupSheetOpen, setupIncomplete]);
   // Keyed by server and feature; the cockpit also remembers the choice in the
   // session navigation store, which survives this shell remounting.
   const [selectedRuns, setSelectedRuns] = useState<Record<string, number | null>>({});
@@ -1430,8 +1469,10 @@ export function WorkspaceShell({
       if (blockingModalOutsideRecovery()) return;
       openRecoverySheet(routeRequest.id);
     } else if (routeRequest.event.target === 'setup') {
-      // A complete runtime has nothing to set up: the route is a no-op.
-      if (setupIncomplete) openSetupSheet();
+      // A complete runtime has nothing to set up: the route is a no-op. An
+      // open sheet or form keeps the one modal focus boundary (an open setup
+      // sheet already is the destination).
+      if (setupIncomplete && !blockingModalOpen()) openSetupSheet();
     } else if (routeRequest.event.target === 'new-feature') {
       openCreation();
     } else if (routeRequest.event.target === 'toggle-sidebar') {
@@ -1985,6 +2026,15 @@ export function WorkspaceShell({
               variant="compact"
               localAction={{ label: 'Open setup', onAction: openSetupSheet }}
             />
+            {/* A check that failed after the sheet closed stays retryable
+             * here, beside the issue it could not update. */}
+            {!setupSheetOpen && setupReadiness.check?.error != null ? (
+              <ErrorSurface
+                error={setupReadiness.check.error}
+                variant="compact"
+                localAction={{ label: 'Check again', onAction: setupReadiness.check.run }}
+              />
+            ) : null}
           </section>
         ) : null}
         <div
@@ -2086,6 +2136,9 @@ export function WorkspaceShell({
           host="sheet"
           snapshot={setupReadiness.snapshot}
           onSnapshot={setupReadiness.onSnapshot}
+          {...defined('check', setupReadiness.check)}
+          checkedAt={setupReadiness.checkedAt ?? null}
+          server={setupReadiness.server ?? null}
           onClose={closeSetupSheet}
         />
       ) : null}

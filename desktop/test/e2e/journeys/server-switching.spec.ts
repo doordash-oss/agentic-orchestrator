@@ -555,17 +555,29 @@ test('a killed target fails with retry and back-to-previous; back restores the s
     const backButton = handle.page.getByRole('button', { name: 'Back to alpha' });
     await expect(retryButton).toBeVisible();
     await expect(backButton).toBeVisible();
+    // A transient failure leads with retrying the named target; Back names
+    // the previous server without claiming it is still connected.
+    const shell = handle.page.getByRole('region', { name: 'Agentico connection' });
+    await expect(shell).toContainText('Could not switch to beta');
+    expect((await shell.getByRole('button').allTextContents()).slice(0, 3)).toEqual([
+      'Retry',
+      'Back to alpha',
+      'Choose another server',
+    ]);
     const failedState = await connectionState(handle);
     expect(failedState.status).toBe('error');
     expect(JSON.stringify(failedState)).not.toContain('auth_token');
     await evidenceShot(handle, 'server-switching-failed');
 
     transcript.section('Retry re-attempts the (still dead) target and fails the same way');
-    await retryButton.click();
+    await retryButton.focus();
+    await handle.page.keyboard.press('Enter');
     await expect(errorCode).toHaveText('E_SWITCH_UNAVAILABLE', { timeout: 60_000 });
+    await expect(backButton).toBeVisible();
 
     transcript.section('Back to alpha re-attaches and restores the session');
-    await backButton.click();
+    await backButton.focus();
+    await handle.page.keyboard.press('Enter');
     await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
       timeout: 60_000,
     });

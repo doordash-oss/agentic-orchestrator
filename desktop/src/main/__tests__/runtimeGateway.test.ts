@@ -768,11 +768,80 @@ describe('RuntimeGateway supervision', () => {
         error: {
           code: 'E_SERVER_CRASHED',
           remediation: {
-            hint: 'Agentico retries the restart automatically within a bounded crash budget; use Retry to start a fresh supervised cycle.',
+            hint: 'Automatic restart could not be scheduled. Use Retry to start a fresh supervised cycle.',
           },
         },
+        recovery: { owner: 'app-managed', state: 'unavailable', attempt: 0, limit: 3 },
       });
     });
+  });
+
+  it('shows the scheduled automatic restart and its budget on the crash surface', async () => {
+    const env = makeEnv();
+    await env.gateway.start();
+    env.deps.sleep = vi.fn(() => new Promise<void>(() => undefined));
+
+    env.spawned[0]!.emitExit(1, null);
+
+    expect(env.gateway.getState()).toMatchObject({
+      status: 'crashed',
+      retryScope: 'discovery',
+      recovery: { owner: 'app-managed', state: 'scheduled', attempt: 1, limit: 3 },
+    });
+    // Exactly one crash emission carries the schedule: no churn per attempt.
+    expect(env.states.filter((state) => state.status === 'crashed')).toHaveLength(1);
+  });
+
+  it('marks an exhausted crash budget so no automatic restart is promised', async () => {
+    let launches = 0;
+    const env = makeEnv({
+      health: { [LAUNCH_BASE]: healthBody() },
+      onSpawn: (innerEnv, child) => {
+        launches += 1;
+        innerEnv.alive.add(child.pid ?? -1);
+        if (launches === 1) {
+          innerEnv.setDiscovery(
+            JSON.stringify(
+              discoveryRecord({ base_url: LAUNCH_BASE, auth_token: LAUNCH_TOKEN, pid: child.pid }),
+            ),
+          );
+        } else {
+          innerEnv.setDiscovery(null);
+          child.emitExit(1, null);
+        }
+      },
+    });
+    await env.gateway.start();
+    env.setDiscovery(null);
+    env.spawned[0]!.emitExit(1, null);
+
+    await vi.waitFor(() => {
+      expect(env.gateway.getState()).toMatchObject({
+        status: 'crashed',
+        error: { code: 'E_SERVER_CRASH_LOOP' },
+        recovery: { owner: 'app-managed', state: 'exhausted', attempt: 3, limit: 3 },
+      });
+    });
+  });
+
+  it('names the attempt target while launching and on a local failure', async () => {
+    const env = makeEnv();
+    await env.gateway.start();
+    const launching = env.states.find((state) => state.status === 'launching');
+    expect(launching?.target).toMatchObject({ kind: 'local', runtimeDir: SELECTED.runtimeDir });
+    const ready = env.gateway.getState();
+    expect(ready.status).toBe('ready');
+    expect(ready.target).toBeUndefined();
+  });
+
+  it('scopes a plain Retry of a lost external local runtime to discovery', async () => {
+    const health = { [EXTERNAL_BASE]: healthBody() as Record<string, unknown> | Error };
+    const env = makeEnv({ discovery: JSON.stringify(discoveryRecord()), health });
+    await env.gateway.start();
+    health[EXTERNAL_BASE] = new Error('connection refused');
+    await env.gateway.handleGlobalStreamStale();
+    expect(env.gateway.getState()).toMatchObject({ status: 'error', retryScope: 'discovery' });
+    expect(env.gateway.getState()).not.toHaveProperty('recovery');
   });
 
   it('does not stomp or charge a manual retry when automatic recovery finds it busy', async () => {
@@ -1736,6 +1805,19 @@ describe('RuntimeGateway switchServer', () => {
     ).toHaveLength(0);
   });
 
+  it('a dead target keeps the name it was last seen with, so the failure names what the user picked', async () => {
+    const env = await startAtAlpha();
+    const beta = betaCandidate();
+    env.deps.lastSeenServerName = (key) => (key === beta.serverKey ? 'beta' : null);
+    env.setRegistryScans([{ candidates: [alphaCandidate()], pruned: 0, rejected: [] }]);
+
+    const failed = await env.gateway.switchServer({ serverKey: beta.serverKey });
+    if (failed.status !== 'error' || failed.switchContext === undefined) {
+      throw new Error('expected a switch failure context');
+    }
+    expect(failed.switchContext.attempted.name).toBe('beta');
+  });
+
   it('a dead target lands on the error surface with both switch identities; back re-attaches, retry re-attempts', async () => {
     const env = await startAtAlpha();
     const beta = betaCandidate();
@@ -2313,6 +2395,47 @@ describe('runtime-only readiness handoff', () => {
     expect(env.fetchCalls.some((call) => call.url === `${EXTERNAL_BASE}/api/v1/readiness`)).toBe(
       false,
     );
+  });
+
+  it('falls back to the combined readiness endpoint when an older server lacks the runtime one', async () => {
+    const env = makeEnv({ discovery: JSON.stringify(discoveryRecord()) });
+    const fetch = env.deps.fetchJson;
+    const paths: string[] = [];
+    env.deps.fetchJson = async (url, options) => {
+      paths.push(url);
+      if (url.includes('/readiness/runtime')) return { status: 404, body: {} };
+      if (url.endsWith('/api/v1/readiness/refresh')) return { status: 200, body: {} };
+      return fetch(url, options);
+    };
+    await env.gateway.start();
+    expect(env.gateway.getState().status).toBe('ready');
+    expect(paths.filter((p) => p.endsWith('/api/v1/readiness'))).toHaveLength(1);
+    // The attach snapshot is handed over once, then later reads and refreshes
+    // go straight to the combined endpoints without probing the missing one.
+    await expect(env.gateway.apiRequest('/api/v1/readiness/runtime')).resolves.toMatchObject({
+      status: 200,
+    });
+    const before = paths.length;
+    await env.gateway.apiRequest('/api/v1/readiness/runtime');
+    await env.gateway.apiRequest('/api/v1/readiness/runtime/refresh', { method: 'POST' });
+    expect(paths.slice(before)).toEqual([
+      `${EXTERNAL_BASE}/api/v1/readiness`,
+      `${EXTERNAL_BASE}/api/v1/readiness/refresh`,
+    ]);
+  });
+
+  it('does not fall back when a network failure interrupts the runtime readiness read', async () => {
+    const env = makeEnv({ discovery: JSON.stringify(discoveryRecord()) });
+    const fetch = env.deps.fetchJson;
+    const paths: string[] = [];
+    env.deps.fetchJson = async (url, options) => {
+      paths.push(url);
+      if (url.endsWith('/runtime')) throw new Error('ECONNRESET');
+      return fetch(url, options);
+    };
+    await env.gateway.start();
+    expect(env.gateway.getState().status).toBe('error');
+    expect(paths.some((p) => p.endsWith('/api/v1/readiness'))).toBe(false);
   });
 
   it.each([401, 403, 500])('does not fall back on runtime readiness status %i', async (status) => {

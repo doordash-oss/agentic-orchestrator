@@ -132,8 +132,46 @@ const ServerBuildInfoSchema = z.strictObject({
   revision: z.string().optional(),
 });
 
+/**
+ * Whether a server is a locally spawned or registry-discovered runtime
+ * (`local`, identified by its runtime dir) or a remotely reachable plain-http
+ * endpoint (`remote`, identified by URL). Persisted local entries must carry
+ * `runtimeDir`; remote entries must not.
+ */
+const ServerKindSchema = z.enum(['local', 'remote']);
+
+const SERVER_ROW_HEALTH = ['healthy', 'unreachable', 'probing'] as const;
+const ServerRowHealthSchema = z.enum(SERVER_ROW_HEALTH);
+
+/**
+ * A registry candidate offered in the picker. Strictly renderer-safe: the
+ * opaque identity key, the display name, and the runtime dir that
+ * disambiguates duplicate names — never a token. Remote candidates resolve
+ * from the persisted known-servers list instead of the registry: they have
+ * no runtime dir, and they carry the health verdict of the bounded
+ * auth-exempt probe run while the picker snapshot was assembled.
+ */
+const ServerChoiceCandidateSchema = z.strictObject({
+  serverKey: z.string().min(1).max(64),
+  kind: ServerKindSchema,
+  name: z.string().max(64).nullable(),
+  /** Absent on remote candidates (no co-located runtime exists). */
+  runtimeDir: z.string().max(4096).optional(),
+  /** Present on remote candidates: the one-shot verdict of the picker's probe. */
+  health: ServerRowHealthSchema.optional(),
+});
+export type ServerChoiceCandidate = z.output<typeof ServerChoiceCandidateSchema>;
+
 /** Fields every connection-state variant shares apart from its lifecycle stage. */
 const connectionStateBase = {
+  /**
+   * The server the current attempt is reaching, as soon as main knows it:
+   * the registry candidate, discovery record, remote entry or bundled
+   * runtime being attached or launched. Renderer-safe identity only.
+   * Absent before discovery decides and on ready states, which carry the
+   * connected identity instead.
+   */
+  target: ServerChoiceCandidateSchema.optional(),
   detail: z.string(),
   serverBuild: ServerBuildInfoSchema.optional(),
   /**
@@ -210,14 +248,6 @@ const ConnectionAuthenticatingStateSchema = z.strictObject({
 });
 
 /**
- * Whether a server is a locally spawned or registry-discovered runtime
- * (`local`, identified by its runtime dir) or a remotely reachable plain-http
- * endpoint (`remote`, identified by URL). Persisted local entries must carry
- * `runtimeDir`; remote entries must not.
- */
-const ServerKindSchema = z.enum(['local', 'remote']);
-
-/**
  * Connected: always names who owns the server, never carries an error, and
  * always stamps the connection's locality (`kind`) — the single authoritative
  * signal for whether the app talks to a co-located runtime or a remote
@@ -231,28 +261,6 @@ const ConnectionReadyStateSchema = z.strictObject({
   ownership: z.enum(['external', 'app-owned']),
   kind: ServerKindSchema,
 });
-
-const SERVER_ROW_HEALTH = ['healthy', 'unreachable', 'probing'] as const;
-const ServerRowHealthSchema = z.enum(SERVER_ROW_HEALTH);
-
-/**
- * A registry candidate offered in the picker. Strictly renderer-safe: the
- * opaque identity key, the display name, and the runtime dir that
- * disambiguates duplicate names — never a token. Remote candidates resolve
- * from the persisted known-servers list instead of the registry: they have
- * no runtime dir, and they carry the health verdict of the bounded
- * auth-exempt probe run while the picker snapshot was assembled.
- */
-const ServerChoiceCandidateSchema = z.strictObject({
-  serverKey: z.string().min(1).max(64),
-  kind: ServerKindSchema,
-  name: z.string().max(64).nullable(),
-  /** Absent on remote candidates (no co-located runtime exists). */
-  runtimeDir: z.string().max(4096).optional(),
-  /** Present on remote candidates: the one-shot verdict of the picker's probe. */
-  health: ServerRowHealthSchema.optional(),
-});
-export type ServerChoiceCandidate = z.output<typeof ServerChoiceCandidateSchema>;
 
 /** Hard bound on the picker snapshot; the registry scanner already sorts. */
 export const MAX_SERVER_CHOICE_CANDIDATES = 32;
@@ -290,6 +298,41 @@ const ConnectionAwaitingServerChoiceStateSchema = z.strictObject({
 });
 
 /**
+ * What a plain Retry of a failure without a switch or link context does:
+ * `remote` re-attaches the remembered remote server directly, `discovery`
+ * reruns ordinary local discovery, which may attach to another running
+ * server or start the bundled runtime. Stamped by main, which alone knows
+ * the last-used pointer.
+ */
+const ConnectionRetryScopeSchema = z.enum(['remote', 'discovery']);
+export type ConnectionRetryScope = z.output<typeof ConnectionRetryScopeSchema>;
+
+/**
+ * Main's actual automatic recovery for a lost connection: the app-managed
+ * child's bounded crash restarts or the bounded background re-probe of a
+ * lost remote. `scheduled` means another attempt will run on its own;
+ * `exhausted` means the budget ran out; `unavailable` means the attempt
+ * could not be scheduled. Only manual recovery remains in the last two.
+ */
+const ConnectionRecoverySchema = z.strictObject({
+  owner: z.enum(['app-managed', 'remote']),
+  state: z.enum(['scheduled', 'exhausted', 'unavailable']),
+  /** Automatic attempts started so far, including a scheduled one. */
+  attempt: z.number().int().min(0).max(1000),
+  /** The attempt budget when it is counted in attempts. */
+  limit: z.number().int().min(1).max(1000).optional(),
+});
+export type ConnectionRecovery = z.output<typeof ConnectionRecoverySchema>;
+
+/** Fields every terminal failure shares beside its canonical error. */
+const connectionFailureBase = {
+  ownership: ServerOwnershipSchema,
+  error: CanonicalErrorSchema,
+  retryScope: ConnectionRetryScopeSchema.optional(),
+  recovery: ConnectionRecoverySchema.optional(),
+} as const;
+
+/**
  * Terminal failures always carry a canonical error. For failures of the
  * app-owned child, the canonical error's `diagnostics` string folds the
  * bounded, redacted launch command context and log tail (last 20 lines,
@@ -299,36 +342,31 @@ const ConnectionIncompatibleStateSchema = z.strictObject({
   status: z.literal('incompatible'),
   stage: connectionStage('connect'),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
 });
 const ConnectionResourcesMissingStateSchema = z.strictObject({
   status: z.literal('resources-missing'),
   stage: connectionStage('connect'),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
 });
 const ConnectionLaunchFailedStateSchema = z.strictObject({
   status: z.literal('launch-failed'),
   stage: z.enum(['connect', 'wait-health', 'authenticate']),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
 });
 const ConnectionCrashedStateSchema = z.strictObject({
   status: z.literal('crashed'),
   stage: connectionStage('connect'),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
 });
 const ConnectionUnexpectedErrorStateSchema = z.strictObject({
   status: z.literal('error'),
   stage: z.enum(['resolve-runtime', 'discover', 'connect', 'wait-health', 'authenticate']),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
   /** Present when this failure interrupted a server switch. */
   switchContext: SwitchContextSchema.optional(),
   /**

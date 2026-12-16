@@ -106,12 +106,17 @@ test('app-owned transient recovery, crash-loop exhaustion, and manual retry', as
     await expect(shell.getByRole('status')).toContainText(/Crashed/i, { timeout: 60_000 });
     await expect(shell).toContainText(/E_SERVER_CRASH|crash/i);
     await expect(shell).not.toContainText(/External runtime/i);
-    await expect(shell.getByRole('button', { name: 'Retry' })).toBeVisible();
+    // Main's real budget is shown, and nothing still promises a restart.
+    await expect(shell).toContainText('Automatic restart stopped after 3 attempts.');
+    await expect(shell).not.toContainText('Restarting automatically');
+    // Retry reruns ordinary discovery, and says so before it is used.
+    await expect(shell.getByRole('button', { name: 'Retry discovery', exact: true })).toBeVisible();
+    await expect(shell).toContainText('Retry discovery looks for running servers again.');
     await evidenceShot(handle, 'supervision-crash-loop-exhausted-shell');
     transcript.step('rolling restart budget exhausted; automation stopped on the connection shell');
 
     transcript.section('Manual retry begins a fresh validated supervision cycle');
-    await shell.getByRole('button', { name: 'Retry' }).click();
+    await shell.getByRole('button', { name: 'Retry discovery', exact: true }).click();
     const manual = await waitForNewServer(world, currentPid);
     await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible({
       timeout: 60_000,

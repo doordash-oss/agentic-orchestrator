@@ -53,6 +53,7 @@ import {
   type AddServerLinkOutcome,
   type ExternalRoute,
 } from './externalRoutes';
+import { StartupLinkCoordinator } from './startupLink';
 import { AccentController, type AccentColorSource } from './accent';
 import { WindowFocusSignal } from './windowFocus';
 import {
@@ -719,46 +720,17 @@ if (!hasSingleInstanceLock) {
     // the link cannot be used, startup fails visibly with the pipeline's
     // error — the bundled runtime is never substituted for the server the
     // user asked for — and Retry re-attempts the same link.
-    let coldStartConnectionString: string | null = null;
-    const connectAtColdStart = async (link: string): Promise<ConnectionState> => {
-      const outcome = await connectFromLink(link);
-      if (outcome.added) {
-        coldStartConnectionString = null;
-        return gateway.getState();
-      }
-      return gateway.failStartup(
-        {
-          ...outcome.error,
-          remediation: {
-            hint:
-              'Agentico was launched from a server link, so its bundled runtime was not started. ' +
-              'Make the linked server reachable and retry, or quit and launch Agentico normally.',
-          },
-        },
-        'The server this launch was linked to could not be added.',
-      );
-    };
-    const startConnection = (): void => {
-      if (coldStartConnectionString === null) {
-        void gateway.start();
-        return;
-      }
-      void connectAtColdStart(coldStartConnectionString);
-    };
-    const retryConnection = (): Promise<ConnectionState> =>
-      coldStartConnectionString === null
-        ? gateway.retry()
-        : connectAtColdStart(coldStartConnectionString);
+    // Retry re-attempts the same link until an explicit choice of another
+    // target retires it (see StartupLinkCoordinator).
+    const startupLink = new StartupLinkCoordinator({
+      gateway,
+      connectFromLink: (link) => connectFromLink(link),
+    });
+    const startConnection = (): void => startupLink.start();
+    const retryConnection = (): Promise<ConnectionState> => startupLink.retry();
     // The explicit escape hatch from a remote connection or a failed link
-    // launch back to the bundled runtime. Reaching the local runtime abandons
-    // the pending link: later retries run the standard cycle, not the link.
-    const startLocalRuntime = async (): Promise<ConnectionState> => {
-      const state = await gateway.startLocal();
-      if (state.status === 'ready') {
-        coldStartConnectionString = null;
-      }
-      return state;
-    };
+    // launch back to the bundled runtime.
+    const startLocalRuntime = (): Promise<ConnectionState> => startupLink.startLocal();
 
     /**
      * The registry is the only thing that creates a window: every entry path
@@ -1620,8 +1592,8 @@ if (!hasSingleInstanceLock) {
       getConnectionStatus: () => gateway.getState(),
       retryConnection,
       restartConnection: () => gateway.restart(),
-      chooseConnectionServer: (request) => gateway.chooseServer(request),
-      switchConnectionServer: (request) => gateway.switchServer(request),
+      chooseConnectionServer: (request) => startupLink.chooseServer(request),
+      switchConnectionServer: (request) => startupLink.switchServer(request),
       startLocalRuntime,
       listServers: () => serverList.list(),
       probeServers: (request) => serverList.setOpen(request.open),
@@ -1858,7 +1830,7 @@ if (!hasSingleInstanceLock) {
     // the standard selection.
     const initialRoute = initialExternalRoute(process.argv, bufferedOpenUrls.splice(0));
     if (initialRoute?.kind === 'add-server') {
-      coldStartConnectionString = initialRoute.connectionString;
+      startupLink.setColdStartLink(initialRoute.connectionString);
     }
     showMainWindow();
     if (initialRoute !== null && initialRoute.kind !== 'add-server') {

@@ -49,6 +49,8 @@ import type { CanonicalError } from '../../shared/api/parse';
 import {
   isConnectionErrorState,
   MAX_SERVER_CHOICE_CANDIDATES,
+  type ConnectionRecovery,
+  type ConnectionRetryScope,
   type ConnectionState,
   type ChooseServerRequest,
   type KnownServer,
@@ -182,6 +184,12 @@ export interface GatewayDeps {
    * keeps today's behavior byte-identical.
    */
   scanRegistry(): RegistryScan;
+  /**
+   * The display name a server reported in its most recent registry scan, so
+   * a target that stopped between the scan and the switch is still named
+   * as the user saw it. Null when the key was never seen with a name.
+   */
+  lastSeenServerName?(serverKey: string): string | null;
   /** Reads the persisted known-servers view (bounded list + last-used pointer). */
   knownServers(): ServersPrefs;
   /**
@@ -215,6 +223,15 @@ const REMOTE_REPROBE_INITIAL_MS = 1000;
 const REMOTE_REPROBE_MAX_MS = 15000;
 const REMOTE_REPROBE_BUDGET_MS = 180000;
 
+/** The renderer-safe identity of a persisted remote entry; never its URL. */
+function remoteTarget(entry: KnownServer): ServerChoiceCandidate {
+  return {
+    serverKey: entry.serverKey,
+    kind: 'remote',
+    name: (entry.nickname ?? entry.name).slice(0, 64) || null,
+  };
+}
+
 export class RuntimeGateway {
   private state: ConnectionState = {
     status: 'idle',
@@ -242,6 +259,8 @@ export class RuntimeGateway {
   private generation = 0;
   private connectionReads = new AbortController();
   private initialReadiness: { generation: number; result: HttpResult } | null = null;
+  /** This connection's server predates runtime-only readiness (answered 404). */
+  private legacyReadiness = false;
   private launchCommandContext: string | null = null;
   /**
    * The runtime directory the gateway actually resolved and connected with.
@@ -284,6 +303,13 @@ export class RuntimeGateway {
    * even while an older, already-fenced iteration is still unwinding.
    */
   private remoteReprobeGeneration: number | null = null;
+  /**
+   * The server the current attempt is reaching (registry candidate,
+   * discovery record, remote entry or bundled runtime), stamped on every
+   * non-ready state so the connection view can name it. Renderer-safe
+   * identity only; cleared by every connection reset.
+   */
+  private attemptTarget: ServerChoiceCandidate | null = null;
 
   constructor(private readonly deps: GatewayDeps) {
     this.timeouts = { ...DEFAULT_TIMEOUTS, ...deps.timeouts };
@@ -675,6 +701,10 @@ export class RuntimeGateway {
    * (Retry) and the previous server's identity (Back to <name>) — never an
    * automatic rollback. settings.runtime.selection stays untouched.
    */
+  private lastSeenName(serverKey: string): string | null {
+    return this.deps.lastSeenServerName?.(serverKey) ?? null;
+  }
+
   async switchServer(request: SwitchServerRequest): Promise<ConnectionState> {
     if (this.shuttingDown || this.busy) {
       return this.state;
@@ -711,7 +741,7 @@ export class RuntimeGateway {
       const attempted: ServerChoiceCandidate = {
         serverKey: request.serverKey,
         kind: 'local',
-        name: candidate?.record.name ?? known?.name ?? null,
+        name: candidate?.record.name ?? known?.name ?? this.lastSeenName(request.serverKey),
         runtimeDir: candidate?.runtimeDir ?? known?.runtimeDir ?? '',
       };
       const switchContext: SwitchContext = { attempted, previous };
@@ -741,7 +771,7 @@ export class RuntimeGateway {
       const attempted: ServerChoiceCandidate = {
         serverKey: request.serverKey,
         kind: known?.kind ?? 'local',
-        name: known?.name ?? null,
+        name: known?.name ?? this.lastSeenName(request.serverKey),
         runtimeDir: known?.runtimeDir ?? '',
       };
       this.setState({
@@ -1052,6 +1082,7 @@ export class RuntimeGateway {
         detail: 'The remote Agentico server is no longer reachable.',
         ownership: 'external',
         error: buildCanonicalError('E_REMOTE_SERVER_LOST_REPROBING'),
+        recovery: { owner: 'remote', state: 'scheduled', attempt: 1 },
       });
       this.scheduleRemoteReprobe(this.generation, entry);
       return;
@@ -1343,6 +1374,12 @@ export class RuntimeGateway {
     serverKey?: string,
     switchContext?: SwitchContext,
   ): Promise<AttachOutcome> {
+    this.attemptTarget = {
+      serverKey: serverKey ?? registryEntryKey(selected.runtimeDir),
+      kind: 'local',
+      name: record.name ?? null,
+      runtimeDir: selected.runtimeDir,
+    };
     return runLocalAttach(
       this.attachHost(),
       generation,
@@ -1371,6 +1408,7 @@ export class RuntimeGateway {
     switchContext?: SwitchContext,
     options?: { unreachableToChoice?: boolean },
   ): Promise<void> {
+    this.attemptTarget = remoteTarget(entry);
     await runRemoteAttach(this.attachHost(), generation, entry, switchContext, options);
   }
 
@@ -1389,6 +1427,7 @@ export class RuntimeGateway {
     }
     this.remoteReprobeGeneration = generation;
     const startedAt = this.now();
+    let probes = 0;
     const step = async (attempt: number): Promise<void> => {
       const delay = Math.min(REMOTE_REPROBE_INITIAL_MS * 2 ** attempt, REMOTE_REPROBE_MAX_MS);
       await this.deps.sleep(delay);
@@ -1398,8 +1437,10 @@ export class RuntimeGateway {
       if (this.now() - startedAt >= REMOTE_REPROBE_BUDGET_MS) {
         this.deps.log('remote re-probe budget exhausted; leaving the manual retry surface');
         this.remoteReprobeGeneration = null;
+        this.endRemoteRecovery(generation, 'exhausted', probes);
         return;
       }
+      probes += 1;
       const health = await probeAuthExemptHealth(
         this.deps.fetchJson,
         entry.baseUrl,
@@ -1423,12 +1464,44 @@ export class RuntimeGateway {
       }
       const safe = toCanonicalError(err, 'E_RECOVERY_DELAY');
       this.deps.log(`remote re-probe failed: ${safe.summary}`);
+      this.endRemoteRecovery(generation, 'unavailable', probes);
+    });
+  }
+
+  /**
+   * Replaces the lost-remote surface once automatic reconnect has stopped,
+   * so nothing still promises it: only manual Retry or another server
+   * remain. A fenced generation or any later state is left alone.
+   */
+  private endRemoteRecovery(
+    generation: number,
+    state: Exclude<ConnectionRecovery['state'], 'scheduled'>,
+    attempts: number,
+  ): void {
+    if (this.cancelled(generation) || this.state.status !== 'error') {
+      return;
+    }
+    this.setState({
+      status: 'error',
+      stage: 'connect',
+      detail: 'The remote Agentico server is no longer reachable.',
+      ownership: 'external',
+      error: buildCanonicalError('E_REMOTE_SERVER_LOST'),
+      recovery: { owner: 'remote', state, attempt: attempts },
     });
   }
 
   // --- launch path -----------------------------------------------------------
 
   private async launch(generation: number, selected: SelectedRuntime): Promise<void> {
+    const targetKey = registryEntryKey(selected.runtimeDir);
+    const known = this.deps.knownServers().known.find((entry) => entry.serverKey === targetKey);
+    this.attemptTarget = {
+      serverKey: targetKey,
+      kind: 'local',
+      name: known?.name.slice(0, 64) || null,
+      runtimeDir: selected.runtimeDir,
+    };
     if (this.supervision.hasLiveChild()) {
       // Never run two app-owned children: a live one the cycle could not
       // re-attach to is stopped before spawning its replacement.
@@ -1662,6 +1735,7 @@ export class RuntimeGateway {
     this.serverKey = null;
     this.connectedKind = null;
     this.remoteEntry = null;
+    this.attemptTarget = null;
     if (options.resetCrashAttempts === true) {
       this.supervision.resetCrashAttempts();
     }
@@ -1711,6 +1785,9 @@ export class RuntimeGateway {
     }
   }
 
+  /** A 404 is the only compatibility fallback (an older server without the
+   * runtime-only route): auth, network and schema failures never trigger a
+   * second request to a different endpoint. */
   private async requestRuntimeReadiness(
     baseUrl: string,
     token: string,
@@ -1719,9 +1796,9 @@ export class RuntimeGateway {
   ): Promise<HttpResult> {
     const generation = this.generation;
     const signal = this.connectionReads.signal;
-    try {
-      const result = await this.deps.fetchJson(
-        `${trimBase(baseUrl)}/api/v1/readiness/runtime${refresh ? '/refresh' : ''}`,
+    const request = (legacy: boolean): Promise<HttpResult> =>
+      this.deps.fetchJson(
+        `${trimBase(baseUrl)}/api/v1/readiness${legacy ? '' : '/runtime'}${refresh ? '/refresh' : ''}`,
         {
           token,
           timeoutMs,
@@ -1729,7 +1806,15 @@ export class RuntimeGateway {
           ...(refresh ? { method: 'POST' as const, body: {} } : {}),
         },
       );
+    try {
+      const legacy = this.legacyReadiness;
+      let result = await request(legacy);
       this.assertCurrentGeneration(generation);
+      if (!legacy && result.status === 404) {
+        this.legacyReadiness = true;
+        result = await request(true);
+        this.assertCurrentGeneration(generation);
+      }
       return result;
     } catch (error) {
       this.assertCurrentGeneration(generation);
@@ -1747,6 +1832,7 @@ export class RuntimeGateway {
     this.connectionReads.abort();
     this.connectionReads = new AbortController();
     this.initialReadiness = null;
+    this.legacyReadiness = false;
     return ++this.generation;
   }
 
@@ -1761,6 +1847,12 @@ export class RuntimeGateway {
   private setState(next: ConnectionState): void {
     const withIdentity = {
       ...next,
+      ...(next.status !== 'ready' && next.target === undefined && this.attemptTarget !== null
+        ? { target: this.attemptTarget }
+        : {}),
+      ...(isConnectionErrorState(next) && next.retryScope === undefined && this.plainRetry(next)
+        ? { retryScope: this.retryScope() }
+        : {}),
       ...(this.connectedRuntimeDir !== null
         ? { connectedRuntimeDir: this.connectedRuntimeDir }
         : {}),
@@ -1777,6 +1869,27 @@ export class RuntimeGateway {
     for (const listener of [...this.listeners]) {
       listener(sanitized);
     }
+  }
+
+  /** A failure whose Retry is neither a switch's targeted retry nor a link's. */
+  private plainRetry(state: ConnectionState): boolean {
+    return !(
+      state.status === 'error' &&
+      (state.switchContext !== undefined || state.startupLink === true)
+    );
+  }
+
+  /**
+   * What a plain Retry runs: the startup cycle re-attaches a remembered
+   * remote directly and otherwise reruns ordinary local discovery.
+   */
+  private retryScope(): ConnectionRetryScope {
+    const servers = this.deps.knownServers();
+    return servers.known.some(
+      (entry) => entry.serverKey === servers.lastUsed && entry.kind === 'remote',
+    )
+      ? 'remote'
+      : 'discovery';
   }
 
   /** Defense in depth: no emitted text ever carries bearer material. */

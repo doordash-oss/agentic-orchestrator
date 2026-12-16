@@ -735,7 +735,18 @@ test('remote cold start: an unusable link fails startup visibly instead of spawn
     const buttons = await shell.getByRole('button').allTextContents();
     // Retry re-attempts the link; the bundled runtime is only ever an
     // explicit choice, never an automatic fallback.
-    expect(buttons).toEqual(['Retry', 'Choose another server', 'Start bundled runtime']);
+    expect(buttons).toEqual([
+      'Retry link',
+      'Choose another server',
+      'Start bundled runtime',
+      '▸ Connection steps',
+    ]);
+    // The link names its server: discovery never ran, so it is not shown as
+    // having succeeded.
+    await shell.getByRole('button', { name: 'Connection steps' }).click();
+    await expect(shell.getByRole('listitem').filter({ hasText: 'Discover' })).toContainText(
+      'Skipped',
+    );
     await evidenceShot(handle, 'remote-servers-cold-start-unusable');
     transcript.step(
       'startup failed on the connection surface with the pipeline error, Retry, and the escape hatch',
@@ -752,7 +763,7 @@ test('remote cold start: an unusable link fails startup visibly instead of spawn
     transcript.step('no app-owned server, nothing persisted');
 
     transcript.section('Retry re-attempts the link, not the standard startup');
-    await shell.getByRole('button', { name: 'Retry' }).click();
+    await shell.getByRole('button', { name: 'Retry link' }).click();
     await expect(shell).toContainText('E_REMOTE_UNREACHABLE', { timeout: 60_000 });
     expect(readAppRegistry(world)).toEqual([]);
     transcript.step('still failed, still nothing spawned');

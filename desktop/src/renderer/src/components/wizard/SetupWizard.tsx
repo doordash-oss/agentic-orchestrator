@@ -22,16 +22,22 @@ limitations under the License.
  * classes, and the shared modal-dismiss hook — and never opens on its own.
  * Every step derives entirely from the latest authoritative readiness
  * snapshot (deriveWizardState); the only local state is transient
- * presentation (a refresh flag, announcements). Provider remediation is an
- * external flow: the server-supplied CLI command is shown for copying — the
- * app never runs provider auth itself and never sees provider credentials.
+ * presentation (announcements, a revealed command). "Check again" is the
+ * gate's one shared check (useReadinessCheck), so the page, the sheet and the
+ * banner agree on what is pending and which result is shown. Provider
+ * remediation is an external flow: the server-supplied CLI command is shown
+ * for copying — the app never runs provider auth itself and never sees
+ * provider credentials — and the wizard says where that command must run.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { ProviderReadiness, RuntimeReadinessSnapshot } from '../../../../shared/ipc';
+import type {
+  ProviderReadiness,
+  ReadinessIssue,
+  RuntimeReadinessSnapshot,
+} from '../../../../shared/ipc';
 import { useNarrowViewport } from '../../hooks';
 import { deriveWizardState, type WizardStepId } from '../../wizard/deriveWizardState';
-import { parseIpcError } from '../../wizard/ipcError';
-import type { CanonicalError } from '../../../../shared/ipc';
+import { useReadinessCheck, type ReadinessCheck } from '../../wizard/useReadinessCheck';
 import { PhaseRailTrack } from '../../features/PhaseRailRow';
 import { stepSegments } from '../../features/phaseRail';
 import { ErrorSurface } from '../../components/ErrorSurface';
@@ -43,10 +49,43 @@ const STEP_LABELS: Record<WizardStepId, string> = {
   ready: 'Ready',
 };
 
+/** The connected server, as far as setup commands are concerned. */
+export interface SetupServerPlace {
+  kind: 'local' | 'remote';
+  name: string | null;
+}
+
+/** Where provider commands must run: always the connected server's own account. */
+export function commandPlaceText(server: SetupServerPlace | null): string {
+  const named = server?.name != null && server.name !== '' ? `“${server.name}”` : null;
+  if (server?.kind === 'remote') {
+    return `Run setup commands on the remote host that runs ${named ?? 'the connected server'}, not on this computer, as the account and environment that server runs under.`;
+  }
+  if (server?.kind === 'local') {
+    return `Run setup commands in a terminal on this computer, as the same account and environment that runs ${named ?? 'the connected Agentico server'}.`;
+  }
+  return 'Run setup commands where the connected server runs, as the same account and environment it uses.';
+}
+
+const timeFormat = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
 interface SetupWizardProps {
   snapshot: RuntimeReadinessSnapshot;
   /** Receives every fresh authoritative snapshot produced by an action. */
   onSnapshot(next: RuntimeReadinessSnapshot): void;
+  /**
+   * The gate's shared check. Without one (a standalone wizard) the wizard
+   * runs its own, which ends with it.
+   */
+  check?: ReadinessCheck;
+  /** When the shown snapshot was received, for the "Last checked" line. */
+  checkedAt?: number | null;
+  /** The connected server, so the wizard can say where commands must run. */
+  server?: SetupServerPlace | null;
   /** `page` (default) fills the window; `sheet` descends over the shell. */
   host?: 'page' | 'sheet';
   /** Leave the first-launch page without changing runtime readiness. */
@@ -63,26 +102,35 @@ export function SetupWizard({
   host = 'page',
   onDefer,
   onClose = noop,
+  check: sharedCheck,
+  checkedAt = null,
+  server = null,
 }: SetupWizardProps) {
   const derived = deriveWizardState(snapshot);
   const narrow = useNarrowViewport();
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const pageRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   useModalDismiss(sheetRef, onClose, host === 'sheet');
 
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<CanonicalError | null>(null);
+  const ownCheck = useReadinessCheck(onSnapshot);
+  const check = sharedCheck ?? ownCheck;
+  const { pending: refreshing, error } = check;
   const [announcement, setAnnouncement] = useState('');
   const [helpCollapsed, setHelpCollapsed] = useState(false);
+  const helpTouched = useRef(false);
+  const [manualCopy, setManualCopy] = useState<{ command: string; label: string } | null>(null);
   const errorRef = useRef<HTMLDivElement | null>(null);
+  const manualCopyRef = useRef<HTMLInputElement | null>(null);
 
-  // Presentation prefs only; corrupt or missing settings fall back to defaults.
+  // Presentation prefs only; corrupt or missing settings fall back to defaults,
+  // and a toggle made before they load is never overwritten by them.
   useEffect(() => {
     let alive = true;
     void window.agentico
       .getSettings()
       .then((settings) => {
-        if (alive) setHelpCollapsed(settings.wizard.collapsedHelp);
+        if (alive && !helpTouched.current) setHelpCollapsed(settings.wizard.collapsedHelp);
       })
       .catch(() => {
         // Defaults stand — the wizard never depends on local preferences.
@@ -92,25 +140,40 @@ export function SetupWizard({
     };
   }, []);
 
-  // Failed actions move focus to the error region for keyboard/AT users.
-  useEffect(() => {
-    if (error !== null) {
-      errorRef.current?.focus();
-    }
-  }, [error]);
+  /** Focus moves only while the user is still in setup (or focus was lost). */
+  const focusStillInSetup = useCallback((): boolean => {
+    const root = host === 'sheet' ? sheetRef.current : pageRef.current;
+    const active = document.activeElement;
+    return active === null || active === document.body || root?.contains(active) === true;
+  }, [host]);
 
-  const checkAgain = useCallback(() => {
-    setRefreshing(true);
-    setError(null);
-    void window.agentico
-      .refreshRuntimeReadiness()
-      .then((snapshot) => {
-        onSnapshot(snapshot);
-        setAnnouncement('Readiness rechecked against the runtime.');
-      })
-      .catch((err: unknown) => setError(parseIpcError(err)))
-      .finally(() => setRefreshing(false));
-  }, [onSnapshot]);
+  // A failed check moves focus to its actionable error region.
+  useEffect(() => {
+    if (error !== null && focusStillInSetup()) errorRef.current?.focus();
+  }, [error, focusStillInSetup]);
+
+  // Each fresh result is announced once and lands focus on the (possibly new)
+  // step heading; a check still running when this view mounts announces it.
+  const seenResults = useRef(check.resultCount);
+  useEffect(() => {
+    if (check.resultCount === seenResults.current) return;
+    seenResults.current = check.resultCount;
+    setAnnouncement('Readiness rechecked against the runtime.');
+    if (!focusStillInSetup()) return;
+    const root = host === 'sheet' ? sheetRef.current : pageRef.current;
+    root?.querySelector<HTMLElement>('.setup-step__title')?.focus();
+  }, [check.resultCount, focusStillInSetup, host]);
+  useEffect(() => {
+    if (refreshing) setAnnouncement('Checking runtime readiness…');
+  }, [refreshing]);
+
+  useEffect(() => {
+    if (manualCopy === null) return;
+    manualCopyRef.current?.focus();
+    manualCopyRef.current?.select();
+  }, [manualCopy]);
+
+  const checkAgain = check.run;
 
   const persistCollapsedHelp = useCallback((collapsedHelp: boolean) => {
     void window.agentico
@@ -123,24 +186,37 @@ export function SetupWizard({
       });
   }, []);
 
+  // Copies exactly the supplied remedy and never runs it. When the clipboard
+  // refuses, the command is revealed as selected text to copy by hand.
   const copyCommand = useCallback((command: string, providerName: string) => {
+    const reveal = (): void => {
+      setManualCopy({ command, label: providerName });
+      setAnnouncement(`Copy failed — the ${providerName} command is selected below to copy.`);
+    };
     const clipboard: Clipboard | undefined = navigator.clipboard;
     if (clipboard === undefined) {
-      setAnnouncement('Copy is unavailable — select the command text manually.');
+      reveal();
       return;
     }
-    clipboard.writeText(command).then(
-      () => setAnnouncement(`Copied the ${providerName} command.`),
-      () => setAnnouncement('Copy failed — select the command text manually.'),
-    );
+    clipboard.writeText(command).then(() => {
+      setManualCopy(null);
+      setAnnouncement(`Copied the ${providerName} command.`);
+    }, reveal);
   }, []);
 
   const toggleHelp = useCallback(() => {
+    helpTouched.current = true;
     setHelpCollapsed((current) => {
       persistCollapsedHelp(!current);
       return !current;
     });
   }, [persistCollapsedHelp]);
+
+  const freshness = refreshing
+    ? 'Checking again — showing the previous result until it arrives.'
+    : error !== null
+      ? 'The check failed — showing the previous result.'
+      : null;
 
   const helpToggle = (
     <button
@@ -164,6 +240,8 @@ export function SetupWizard({
         label="Setup progress"
       />
 
+      <p className="setup-wizard__where">{commandPlaceText(server)}</p>
+
       {derived.configurationIssue !== null ? (
         // The invalid-configuration gate is the canonical readiness issue:
         // code, catalog title, summary, and the configuration remedy as the
@@ -175,47 +253,62 @@ export function SetupWizard({
         {announcement}
       </p>
 
+      {manualCopy !== null ? (
+        <label className="setup-wizard__manual-copy">
+          <span className="setup-wizard__manual-copy-label">{`The ${manualCopy.label} command`}</span>
+          <input
+            ref={manualCopyRef}
+            className="form-field__input setup-wizard__manual-copy-input"
+            readOnly
+            spellCheck={false}
+            value={manualCopy.command}
+          />
+        </label>
+      ) : null}
+
       {error !== null ? (
         <ErrorSurface error={error} variant="compact" rootRef={errorRef} rootTabIndex={-1} />
+      ) : null}
+
+      {checkedAt !== null || freshness !== null ? (
+        <p className="setup-wizard__freshness" data-stale={freshness !== null ? 'true' : undefined}>
+          {freshness !== null ? (
+            <>
+              <span aria-hidden="true">↻ </span>
+              {freshness}{' '}
+            </>
+          ) : null}
+          {checkedAt !== null ? (
+            <>
+              Last checked{' '}
+              <time dateTime={new Date(checkedAt).toISOString()}>
+                {timeFormat.format(checkedAt)}
+              </time>
+              .
+            </>
+          ) : null}
+        </p>
       ) : null}
 
       {derived.activeStep === 'providers' ? (
         <ProvidersStep
           providers={snapshot.providers}
           helpCollapsed={helpCollapsed}
-          refreshing={refreshing}
-          onCheckAgain={checkAgain}
           onCopy={copyCommand}
         />
       ) : null}
 
       {derived.activeStep === 'models' ? (
-        <ModelsStep
-          snapshot={snapshot}
-          helpCollapsed={helpCollapsed}
-          refreshing={refreshing}
-          onCheckAgain={checkAgain}
-          onCopy={copyCommand}
-        />
+        <ModelsStep snapshot={snapshot} helpCollapsed={helpCollapsed} onCopy={copyCommand} />
       ) : null}
 
       {derived.activeStep === 'ready' ? (
-        <div className="setup-step">
-          <h2 className="setup-step__title">Almost there</h2>
-          <p className="setup-step__help">
-            Every setup gate is satisfied, but the runtime still reports itself unready. Fix the
-            issue above, then check again.
-          </p>
-          <button
-            type="button"
-            className="setup-wizard__action"
-            onClick={checkAgain}
-            disabled={refreshing}
-          >
-            {refreshing ? 'Checking…' : 'Check again'}
-          </button>
-        </div>
+        <FinishStep snapshot={snapshot} configurationIssue={derived.configurationIssue} />
       ) : null}
+
+      {/* One recheck for every step, at body level so it can stay pinned
+       * above the scrolling content however far the step starts below. */}
+      <CheckAgainButton refreshing={refreshing} onCheckAgain={checkAgain} />
     </>
   );
 
@@ -227,6 +320,7 @@ export function SetupWizard({
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}
+          aria-busy={refreshing || undefined}
           className="sheet setup-sheet"
           tabIndex={-1}
           onMouseDown={(event) => event.stopPropagation()}
@@ -251,8 +345,10 @@ export function SetupWizard({
 
   return (
     <section
+      ref={pageRef}
       className="shell-card setup-wizard"
       aria-label="First-launch setup"
+      aria-busy={refreshing || undefined}
       {...(narrow ? { 'data-narrow': 'true' } : {})}
     >
       <header className="shell-card__identity">
@@ -276,21 +372,13 @@ export function SetupWizard({
 interface ProvidersStepProps {
   providers: readonly ProviderReadiness[];
   helpCollapsed: boolean;
-  refreshing: boolean;
-  onCheckAgain(): void;
   onCopy(command: string, providerName: string): void;
 }
 
-function ProvidersStep({
-  providers,
-  helpCollapsed,
-  refreshing,
-  onCheckAgain,
-  onCopy,
-}: ProvidersStepProps) {
+function ProvidersStep({ providers, helpCollapsed, onCopy }: ProvidersStepProps) {
   return (
     <div className="setup-step" aria-labelledby="setup-step-providers">
-      <h2 id="setup-step-providers" className="setup-step__title">
+      <h2 id="setup-step-providers" className="setup-step__title" tabIndex={-1}>
         Connect a provider
       </h2>
       {!helpCollapsed ? (
@@ -301,7 +389,8 @@ function ProvidersStep({
       ) : null}
       {providers.length === 0 ? (
         <p className="setup-step__empty">
-          The runtime reported no providers. Check the runtime configuration, then check again.
+          The server reported no providers, so there is nothing to sign in to yet. Check the
+          server&rsquo;s provider configuration, then check again.
         </p>
       ) : (
         <ul className="provider-list">
@@ -310,14 +399,6 @@ function ProvidersStep({
           ))}
         </ul>
       )}
-      <button
-        type="button"
-        className="setup-wizard__action"
-        onClick={onCheckAgain}
-        disabled={refreshing}
-      >
-        {refreshing ? 'Checking…' : 'Check again'}
-      </button>
     </div>
   );
 }
@@ -398,24 +479,16 @@ function ProviderRow({ provider, onCopy }: ProviderRowProps) {
 interface StepWithSnapshotProps {
   snapshot: RuntimeReadinessSnapshot;
   helpCollapsed: boolean;
-  refreshing: boolean;
-  onCheckAgain(): void;
   onCopy(command: string, providerName: string): void;
 }
 
-function ModelsStep({
-  snapshot,
-  helpCollapsed,
-  refreshing,
-  onCheckAgain,
-  onCopy,
-}: StepWithSnapshotProps) {
+function ModelsStep({ snapshot, helpCollapsed, onCopy }: StepWithSnapshotProps) {
   const models = snapshot.models;
   const issue = models.issue;
   const remedy = issue?.remediation?.hint;
   return (
     <div className="setup-step" aria-labelledby="setup-step-models">
-      <h2 id="setup-step-models" className="setup-step__title">
+      <h2 id="setup-step-models" className="setup-step__title" tabIndex={-1}>
         Model availability
       </h2>
       {!helpCollapsed ? (
@@ -449,17 +522,97 @@ function ModelsStep({
             </button>
           ) : null}
         </>
+      ) : models.available ? (
+        <p className="setup-step__empty">
+          Models are available, but the server did not list them by name.
+        </p>
       ) : (
-        <p className="setup-step__empty">No models are available yet.</p>
+        <p className="setup-step__empty">
+          No models are available yet: the server has not discovered any from your ready providers.
+        </p>
       )}
+    </div>
+  );
+}
+
+// --- Shared pieces ---------------------------------------------------------------
+
+/**
+ * One request at a time: while a check runs the button stays focusable with
+ * its steady label, marked busy and unavailable, and a repeat press is a
+ * no-op (the shared check ignores it too).
+ */
+function CheckAgainButton({
+  refreshing,
+  onCheckAgain,
+}: {
+  refreshing: boolean;
+  onCheckAgain(): void;
+}) {
+  // Pinned to the bottom of whichever surface scrolls (page or sheet), so a
+  // long provider list never pushes the recheck out of reach.
+  return (
+    <div className="setup-wizard__recheck">
       <button
         type="button"
         className="setup-wizard__action"
-        onClick={onCheckAgain}
-        disabled={refreshing}
+        aria-busy={refreshing || undefined}
+        aria-disabled={refreshing || undefined}
+        onClick={() => {
+          if (!refreshing) onCheckAgain();
+        }}
       >
-        {refreshing ? 'Checking…' : 'Check again'}
+        Check again
       </button>
+    </div>
+  );
+}
+
+// --- Finish -----------------------------------------------------------------------
+
+const SETTLED_STEP_CODES: ReadonlySet<string> = new Set([
+  'missing_executable',
+  'unsupported_version',
+  'unauthenticated',
+  'models_unavailable',
+  'invalid_configuration',
+]);
+
+/**
+ * Providers and models pass, yet the server is not ready: say what remains —
+ * the configuration issue shown above, or the server's own outstanding
+ * issues — and offer one more check. A complete snapshot never reaches this
+ * step: the gate proceeds at once.
+ */
+function FinishStep({
+  snapshot,
+  configurationIssue,
+}: {
+  snapshot: RuntimeReadinessSnapshot;
+  configurationIssue: ReadinessIssue | null;
+}) {
+  // Other providers' gaps no longer block (one ready provider suffices), and
+  // advisories never do: only what still keeps the server unready remains.
+  const remaining = snapshot.issues.filter(
+    (issue) => !SETTLED_STEP_CODES.has(issue.code) && issue.class !== 'warning',
+  );
+  return (
+    <div className="setup-step" aria-labelledby="setup-step-ready">
+      <h2 id="setup-step-ready" className="setup-step__title" tabIndex={-1}>
+        Almost there
+      </h2>
+      <p className="setup-step__help">
+        {configurationIssue !== null
+          ? 'A provider and models are ready. The configuration issue above still keeps the server from creating features: apply its remedy, then check again.'
+          : remaining.length > 0
+            ? 'A provider and models are ready. The server still reports the issues below; resolve them, then check again.'
+            : 'A provider and models are ready, but the server does not report itself ready to create features yet. Check again in a moment.'}
+      </p>
+      {configurationIssue === null
+        ? remaining.map((issue, index) => (
+            <ErrorSurface key={`${issue.code}-${index}`} error={issue} variant="compact" />
+          ))
+        : null}
     </div>
   );
 }

@@ -44,6 +44,8 @@ import { defined } from '../../shared/defined';
 const DEFAULT_RUNTIME_PARENT = '~/.agentic-orchestrator';
 const STATE_BASENAME = 'features';
 const CONFIG_BASENAME = 'config.yaml';
+/** Bounded name memory: the registry itself holds at most a few dozen servers. */
+const SEEN_NAMES_LIMIT = 64;
 
 /**
  * Upper bound a caller may opt into for health/readiness probes, which are
@@ -140,6 +142,25 @@ export function createRuntimeGateway(options: RuntimeGatewayWiringOptions): Wire
     },
   };
 
+  // Every scan, the gateway's own and the switcher list's, remembers the
+  // names servers reported, so a server that stops between the list and
+  // the switch is still named as the user saw it. Bounded; names only.
+  const seenNames = new Map<string, string>();
+  const recordingScan = (): RegistryScan => {
+    const scan = scanRegistry(registry);
+    for (const candidate of scan.candidates) {
+      const name = candidate.record.name;
+      if (name === undefined || name === null || name === '') continue;
+      seenNames.delete(candidate.serverKey);
+      seenNames.set(candidate.serverKey, name);
+      if (seenNames.size > SEEN_NAMES_LIMIT) {
+        const oldest = seenNames.keys().next().value;
+        if (oldest !== undefined) seenNames.delete(oldest);
+      }
+    }
+    return scan;
+  };
+
   const deps: GatewayDeps = {
     selectRuntime: () => selectRuntime(options.getRuntimeSelection()),
     discovery,
@@ -171,7 +192,8 @@ export function createRuntimeGateway(options: RuntimeGatewayWiringOptions): Wire
       warn(`[agentico-gateway] ${redacted}`);
     },
     readDiagnosticLines: () => logBuffer.snapshot(),
-    scanRegistry: () => scanRegistry(registry),
+    scanRegistry: recordingScan,
+    lastSeenServerName: (serverKey) => seenNames.get(serverKey) ?? null,
     knownServers: () => options.getServersPrefs(),
     recordAttachedServer: (entry) => options.recordAttachedServer(entry),
     remoteTokens,
@@ -180,7 +202,7 @@ export function createRuntimeGateway(options: RuntimeGatewayWiringOptions): Wire
   return {
     gateway: new RuntimeGateway(deps),
     logBuffer,
-    scanRegistry: () => scanRegistry(registry),
+    scanRegistry: recordingScan,
     remoteTokens,
   };
 }

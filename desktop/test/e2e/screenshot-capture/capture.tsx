@@ -21,6 +21,7 @@ import '../../../src/renderer/src/styles/tokens.css';
 import '../../../src/renderer/src/styles/app.css';
 import '../../../src/renderer/src/styles/sidebar.css';
 import '../../../src/renderer/src/styles/controls.css';
+import '../../../src/renderer/src/styles/connection.css';
 import '../../../src/renderer/src/styles/supervisor-welcome.css';
 import '../../../src/renderer/src/styles/supervisor-margin.css';
 import '../../../src/renderer/src/styles/conversation-reading.css';
@@ -70,6 +71,8 @@ import { installOperationsFixture, OperationsScene } from './operations-scenes';
 import { DeliveryScene, installDeliveryFixture } from './delivery-scenes';
 import { installPassesFixture, PassesScene } from './passes-scenes';
 import { installRecoveryFixture, RecoveryScene } from './recovery-scenes';
+import { ConnectionScene, installConnectionFixture } from './connection-scenes';
+import { installSetupFixture, SetupScene } from './setup-scenes';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -764,6 +767,12 @@ function CaptureApp() {
   if (scene === 'passes') {
     return <PassesScene />;
   }
+  if (scene === 'connection') {
+    return <ConnectionScene />;
+  }
+  if (scene === 'setup') {
+    return <SetupScene />;
+  }
   return <div>Unknown scene: {scene}</div>;
 }
 
@@ -782,6 +791,8 @@ if (getScene() === 'operations') installOperationsFixture();
 if (getScene() === 'delivery') installDeliveryFixture();
 if (getScene() === 'passes') installPassesFixture();
 if (getScene() === 'recovery') installRecoveryFixture();
+if (getScene() === 'connection') installConnectionFixture();
+if (getScene() === 'setup') installSetupFixture();
 
 createRoot(container).render(
   <React.StrictMode>

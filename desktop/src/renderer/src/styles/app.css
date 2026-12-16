@@ -4214,143 +4214,6 @@ body {
   letter-spacing: 0.03em;
 }
 
-.shell-card__version {
-  font-family: var(--bench-font-mono);
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.shell-card__version--server {
-  margin-left: auto;
-}
-
-/* --- Status line ------------------------------------------------------------ */
-
-.shell-card__status {
-  margin: 0;
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.shell-card__status-icon {
-  font-family: var(--bench-font-text);
-}
-
-.shell-card__status-label {
-  font-family: var(--bench-font-text);
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  font-size: 12px;
-}
-
-.shell-card__status-label[data-status='ready'] {
-  color: var(--ok);
-}
-
-.shell-card__status-label[data-status='error'],
-.shell-card__status-label[data-status='incompatible'],
-.shell-card__status-label[data-status='resources-missing'],
-.shell-card__status-label[data-status='launch-failed'],
-.shell-card__status-label[data-status='crashed'] {
-  color: var(--bad);
-}
-
-/* Ownership badge: text label with a hairline chip — never color alone. */
-.shell-card__ownership {
-  font-family: var(--bench-font-text);
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--muted);
-  border: 1px solid var(--hairline);
-  border-radius: 3px;
-  padding: 1px var(--space-2);
-  white-space: nowrap;
-}
-
-.shell-card__status-detail {
-  color: var(--muted);
-  font-size: 13px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-/* --- Error panel -------------------------------------------------------------- */
-
-/* --- Server picker (awaiting-server-choice) ------------------------------------
-   One quiet registry list: hairline rows, the selected row lifts with the
-   accent edge — never color alone, the row carries the "Running" word too. */
-
-.shell-card__picker {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.shell-card__picker-row {
-  display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: var(--space-2);
-  width: 100%;
-  text-align: left;
-  font-family: var(--bench-font-text);
-  color: var(--text);
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--hairline);
-  padding: var(--space-2) var(--space-3);
-  cursor: pointer;
-}
-
-.shell-card__picker-row:last-child {
-  border-bottom: none;
-}
-
-.shell-card__picker-row[data-selected='true'] {
-  background: var(--content);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-.shell-card__picker-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.shell-card__picker-primary {
-  font-weight: 700;
-  font-size: 13px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.shell-card__picker-runtime {
-  font-family: var(--bench-font-mono);
-  font-size: 11px;
-  color: var(--muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.shell-card__picker-state {
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--ok);
-  white-space: nowrap;
-}
-
-.shell-card__picker-state::before {
-  content: '● ';
-  font-size: 9px;
-}
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -4368,11 +4231,6 @@ body {
 @media (max-width: 480px) {
   .shell-card {
     padding: var(--space-4) var(--space-3);
-  }
-
-  .shell-card__status {
-    flex-direction: column;
-    gap: var(--space-1);
   }
 }
 
@@ -4410,23 +4268,50 @@ body {
   flex-shrink: 0;
 }
 
-.setup-wizard__help-toggle {
-  font-family: var(--bench-font-text);
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--muted);
-  background: transparent;
-  border: 1px solid var(--hairline);
-  border-radius: 3px;
-  padding: 1px var(--space-2);
-  cursor: pointer;
-}
-
 .setup-wizard__announcement {
   margin: 0;
   min-height: 1.2em;
   color: var(--muted);
   font-size: 13px;
+}
+
+/* Silent, the live region stays mounted (so the next message is announced)
+ * but gives back its line and the gap after it. */
+.setup-wizard__announcement:empty {
+  min-height: 0;
+  margin-block-end: calc(-1 * var(--space-5));
+}
+
+/* Where provider commands must run: always shown, whatever the help state. */
+.setup-wizard__where {
+  margin: 0;
+  color: var(--text);
+  font: var(--type-control);
+}
+
+/* Which result is showing: "Last checked …", marked while a newer check runs
+ * or after one failed. Words carry the state; the glyph only echoes it. */
+.setup-wizard__freshness {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A refused clipboard reveals the exact command as selectable text. */
+.setup-wizard__manual-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.setup-wizard__manual-copy-label {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.setup-wizard__manual-copy-input.form-field__input {
+  font: var(--type-code);
 }
 
 /* .setup-wizard__action is a control family in controls.css. */
@@ -4437,6 +4322,25 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+/* Check again stays reachable above a long provider or model list. */
+.setup-wizard__recheck {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  padding-block: var(--space-2);
+  border-top: 1px solid var(--hairline);
+  background: var(--recheck-surface, var(--raised));
+  /* Covers the scroll container's own bottom padding, so no content shows
+   * through beneath the pinned bar. */
+  box-shadow: 0 var(--space-3) 0 var(--recheck-surface, var(--raised));
+}
+
+/* The sheet host sits on the sheet's own surface, not the page card's. */
+.setup-sheet {
+  --recheck-surface: var(--content);
 }
 
 .setup-step__title {
@@ -4524,19 +4428,7 @@ body {
 }
 
 .provider-row__copy {
-  font-family: var(--bench-font-text);
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--text);
-  background: transparent;
-  border: 1px solid var(--hairline);
-  border-radius: 3px;
-  padding: 1px var(--space-2);
-  cursor: pointer;
-}
-
-.provider-row__copy:hover {
-  border-color: var(--accent);
+  align-self: flex-start;
 }
 
 /* --- Model list --------------------------------------------------------------------- */
@@ -4624,6 +4516,11 @@ body {
   color: var(--muted);
   font-family: var(--bench-font-text);
   font-size: 13px;
+}
+
+/* A failed readiness read keeps its Retry and the server chooser together. */
+.setup-gate {
+  gap: var(--space-3);
 }
 
 /* --- Narrow adaptation ----------------------------------------------------------------------------- */
@@ -4883,123 +4780,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* The switcher popover hangs off the footer, so it opens upward, flush left. */
-.server-switcher {
-  top: auto;
-  bottom: calc(100% + var(--space-2));
-  right: auto;
-  left: 0;
-  width: 320px;
-  max-width: 80vw;
-  gap: var(--space-1);
-  padding: var(--space-2);
-}
-
-/* Recovery expands within the centered card so the list stays in its flow. */
-.shell-card__server-switcher {
-  display: block;
-}
-
-.shell-card__server-switcher .server-switcher {
-  position: relative;
-  bottom: auto;
-  width: 100%;
-  max-width: none;
-  margin-top: var(--space-2);
-}
-
-.server-switcher__empty {
-  margin: 0;
-  padding: var(--space-2);
-  color: var(--muted);
-  font: 12px var(--bench-font-text);
-}
-
-.server-switcher__list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-.server-switcher__row {
-  display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) auto;
-  grid-template-areas:
-    'check primary status'
-    'check runtime status';
-  align-items: center;
-  column-gap: 6px;
-  padding: 6px 8px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font: 12px var(--bench-font-text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.server-switcher__row[data-selected='true'] {
-  background: var(--hover, var(--material-edge));
-}
-
-.server-switcher__row[aria-disabled='true'] {
-  cursor: default;
-  opacity: 0.55;
-}
-
-.server-switcher__check {
-  grid-area: check;
-  color: var(--accent);
-}
-
-.server-switcher__primary {
-  grid-area: primary;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.server-switcher__runtime {
-  grid-area: runtime;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.server-switcher__status {
-  grid-area: status;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.server-switcher__row[data-health='unreachable'] .server-switcher__status {
-  color: var(--bad);
-}
-
-/* Fixed "Add Server…" footer row: same row styling, separated by a hairline. */
-.server-switcher__footer {
-  margin-top: 1px;
-  padding-top: 1px;
-  border-top: 1px solid var(--hairline);
-}
-
-/* The picker/popover reuse the Servers pane's kind badge verbatim; it only
-   needs a breath of space after the server name. */
-.server-switcher__primary .settings-panel__server-kind,
-.shell-card__picker-primary .settings-panel__server-kind {
-  margin-left: var(--space-2);
-  vertical-align: 1px;
-}
-
-.shell-card__picker-state[data-health='unreachable'] {
-  color: var(--bad);
 }
 
 /* Row-scale progress pip strip: a compact stand-in for the cockpit's fuller

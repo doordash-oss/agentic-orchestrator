@@ -759,7 +759,7 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 		// absorbed by the next round, mirroring the crash-recovery policy.
 		// An accepted handoff ends the round whatever the session's outcome,
 		// so its edits commit and reach the review the gate may still owe.
-		if asked := gatePending(gate); asked != nil && classifyHandoffAnswer(asked.Answer) == handoffAccept {
+		if asked := gatePending(gate); asked != nil && asked.choice() == handoffAccept {
 			agentStatus, waitResult.Err = agentStatusSuccess, nil
 		}
 		if agentStatus == agentStatusSuccess {
@@ -807,7 +807,7 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 		// A pending handoff is settled by the user's answer, whatever the
 		// asking session's outcome; without one it stays pending.
 		if asked := gatePending(gate); asked != nil {
-			switch choice := classifyHandoffAnswer(asked.Answer); {
+			switch choice := asked.choice(); {
 			case choice == handoffAccept && !gate.changedSinceReview():
 				gate.resolveHandoff(handoffAccept)
 				meta.Handoff = reviewHandoffAccepted
@@ -1831,11 +1831,14 @@ const finishOrViolateNudgeFragment = "do not re-investigate"
 // session ended its turn without a committable root outcome.
 func formatFinishOrViolateNudge(missing []string) string {
 	if len(missing) == 0 {
-		return `You ended your turn without a valid completion outcome. Finish any required artifacts, run the artifact preflight if your instructions include one, then emit the agentico-outcome tag specified in your instructions. Do not start new work, ` + finishOrViolateNudgeFragment + ", and use AskUserQuestion only if the task is genuinely blocked on the user."
+		return `You ended your turn without a valid completion outcome. Finish any required artifacts, run the artifact preflight if your instructions include one, then emit the agentico-outcome tag specified in your instructions. Do not start new work, ` + finishOrViolateNudgeFragment + "."
 	}
-	return fmt.Sprintf(`You ended your turn without a committable completion outcome. Still invalid or missing: %s. Fix only those artifacts, rerun the artifact preflight if your instructions include one, then emit the agentico-outcome tag specified in your instructions. Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
+	return fmt.Sprintf(`You ended your turn without a committable completion outcome. Still invalid or missing: %s. Fix only those artifacts, rerun the artifact preflight if your instructions include one, then emit the agentico-outcome tag specified in your instructions. Do not start new work, %s.`,
 		strings.Join(missing, ", "), finishOrViolateNudgeFragment)
 }
+
+// Only sessions wired to the user may ask questions during a correction.
+const completionQuestionReminder = " Use AskUserQuestion only if the task is genuinely blocked on the user."
 
 // decideFinishOrViolate sends one bounded completion-protocol nudge to the
 // same live session after a clean provider turn that carried no committable
@@ -1844,7 +1847,7 @@ func decideFinishOrViolate(sess ports.SessionView, disposition llm.TurnDispositi
 	if disposition != llm.TurnProtocolViolation || phaseCompletionRequests(sess) != nil {
 		return false
 	}
-	return sendCompletionNudge(sess, nudges, formatFinishOrViolateNudge(missing))
+	return sendCompletionNudge(sess, nudges, formatFinishOrViolateNudge(missing)+completionQuestionReminder)
 }
 
 // sendCompletionNudge delivers one completion-protocol correction to the live
@@ -1879,7 +1882,7 @@ func formatCommitViolationNudge(violations []ProtocolViolation, retryAllowed boo
 	}
 	return fmt.Sprintf(`Your completion outcome was rejected:
 %s
-Fix only what is listed, rerun the artifact preflight if your instructions include one, then emit %s.%s Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
+Fix only what is listed, rerun the artifact preflight if your instructions include one, then emit %s.%s Do not start new work, %s.`,
 		strings.TrimRight(reasons.String(), "\n"), outcome, roleNote, finishOrViolateNudgeFragment)
 }
 
@@ -2165,7 +2168,7 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 		}
 		if !sessionDone &&
 			sendCompletionNudge(sess, &finishOrViolateNudges,
-				formatCommitViolationNudge(violations, opts.RetryOutcomeAllowed)) {
+				formatCommitViolationNudge(violations, opts.RetryOutcomeAllowed)+completionQuestionReminder) {
 			// The rejected outcome must not be re-offered by the correction
 			// turn's bookkeeping; only a freshly emitted one may commit.
 			clearRootCompletionIntent(sess)

@@ -16,4 +16,4 @@ This round narrows the scope above. You requested changes in iteration 2; review
 - Fixer notes:
   - /state/feat-x/run-1/phase-02/implement/iteration-03/fix-notes.md
 
-Report each open finding as resolved or still open. Raise a new finding only for a problem the fix delta introduced on your axis, and leave code outside the delta alone. Rerun the checks behind your open findings on the current commit.
+Keep only unresolved blockers in Findings. Repeat each still-open issue’s original descriptive opening sentence and update the supporting evidence. Note resolutions in Suggestions. Raise a new finding only for a problem the fix delta introduced on your axis, and leave code outside the delta alone. Rerun the checks behind your open findings on the current commit.

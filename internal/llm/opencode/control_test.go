@@ -1171,3 +1171,15 @@ func mustMarshal(t *testing.T, v any) []byte {
 	}
 	return b
 }
+
+func TestNonInteractiveReviewDisablesQuestions(t *testing.T) {
+	t.Parallel()
+	perm := permissionConfig(true, "", nil, nil, []string{"AskUserQuestion"})
+	if perm[permKeyQuestion] != "deny" {
+		t.Fatalf("question permission = %v", perm[permKeyQuestion])
+	}
+	p := NewProtocol(llm.ProtocolOpts{DisableUserQuestions: true})
+	if _, emit, done := p.maybeSynthesizeQuestion("Which option?\n1. A\n2. B\n3. C"); emit || done {
+		t.Fatal("review synthesized a question")
+	}
+}

@@ -61,6 +61,7 @@ type OutputRootView struct {
 // RoleSpec field of the same name. Leave false for roles that legitimately
 // modify source code (e.g. Implement).
 type RoleSystemInput struct {
+	NoUserQuestions      bool
 	OutputRoots          []OutputRootView
 	SkillPath            string
 	RequiredSkills       []SkillView

@@ -58,8 +58,7 @@ type reviewHelperConfig struct {
 	AdditionalDirs         []string
 	LogPath                string
 	SystemPromptPrefix     string
-	CompletionAskingClause string
-	CompletionTool         string
+	ProviderCompletionTool string
 	Timeout                time.Duration
 	EffortLevel            llm.EffortLevel
 	// EffectiveEffort, when non-empty, overrides EffortLevel in the
@@ -118,18 +117,17 @@ func setReviewHelperEffortOnOpts(sessOpts *ports.SessionOpts, cfg reviewHelperCo
 // Review helpers may use a different provider from their parent planner or
 // implementer. Resolve the protocol for the model actually being launched.
 func (pr *PhaseRunner) reviewHelperSystemPrompt(spec roleSpec, cfg reviewHelperConfig) string {
-	askingClause, completionTool := cfg.CompletionAskingClause, cfg.CompletionTool
+	completionTool := cfg.ProviderCompletionTool
 	if pr.Registry != nil {
-		askingClause = pr.askingQuestionsClauseForModel(cfg.Model)
 		completionTool = pr.completionToolForModel(cfg.Model)
 	}
 	return buildRoleSystemPrompt(roleSystemPromptInput{
-		Spec:           spec,
-		IterationDir:   cfg.HelperIterDir,
-		SkillsDir:      pr.SkillsDir,
-		GuidelinesDir:  pr.GuidelinesDir,
-		AskingClause:   askingClause,
-		CompletionTool: completionTool,
+		Spec:            spec,
+		IterationDir:    cfg.HelperIterDir,
+		SkillsDir:       pr.SkillsDir,
+		GuidelinesDir:   pr.GuidelinesDir,
+		NoUserQuestions: true,
+		CompletionTool:  completionTool,
 	})
 }
 
@@ -236,7 +234,7 @@ func (pr *PhaseRunner) runReviewHelper(ctx context.Context, cfg reviewHelperConf
 		Model:              cfg.Model,
 		Prompt:             prompt,
 		SystemPrompt:       systemPrompt,
-		DisallowedTools:    boundedHelperDisallowedTools,
+		DisallowedTools:    append(slices.Clone(boundedHelperDisallowedTools), "AskUserQuestion"),
 		AdditionalDirs:     cfg.AdditionalDirs,
 		WritableRoots:      writableRoots,
 		PIDDir:             pidDir,

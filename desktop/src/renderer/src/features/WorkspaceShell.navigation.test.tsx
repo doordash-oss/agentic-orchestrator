@@ -91,6 +91,49 @@ const alphaFeature = featureSnapshot({
 });
 
 describe('WorkspaceShell session navigation', () => {
+  it('shows slow remote lists during event bursts and performs only one trailing read', async () => {
+    const first = deferred<{ features: FeatureSummaryView[]; warnings: [] }>();
+    const next = deferred<{ features: FeatureSummaryView[]; warnings: [] }>();
+    const mock = installAgenticoMock({ connection: readyAt('key-alpha') });
+    mock.api.listFeatures.mockReturnValueOnce(first.promise).mockReturnValue(next.promise);
+    render(<WorkspaceShell />);
+    await screen.findByRole('region', { name: 'Supervisor' });
+    act(() => {
+      for (let i = 0; i < 20; i++)
+        mock.emitAppEvent({ type: 'invalidated', kind: 'feature.updated', featureId: SHARED_ID });
+    });
+    expect(mock.api.listFeatures).toHaveBeenCalledTimes(1);
+    const running = { ...summaryOf(alphaFeature), status: 'Implementing' };
+    await act(async () => first.resolve({ features: [running], warnings: [] }));
+    expect(await screen.findByRole('option', { name: /Alpha search/ })).toBeVisible();
+    expect(mock.api.listFeatures).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      next.resolve({ features: [{ ...running, name: 'Latest result' }], warnings: [] }),
+    );
+    expect(await screen.findByRole('option', { name: /Latest result/ })).toBeVisible();
+    expect(mock.api.getFeature).not.toHaveBeenCalled();
+    expect(mock.api.listFeatures).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the remote summary while waiting for live commands and detail', async () => {
+    const detail = deferred<typeof alphaFeature>();
+    const mock = installAgenticoMock({
+      connection: readyAt('key-alpha'),
+      settings: settingsFor({ 'key-alpha': SHARED_ID }),
+      features: [{ ...summaryOf(alphaFeature), repos: ['remote-repo'] }],
+    });
+    mock.api.getFeature.mockReturnValue(detail.promise);
+    render(<WorkspaceShell />);
+    expect(await screen.findByRole('group', { name: 'Repository and branch' })).toHaveTextContent(
+      'remote-repo',
+    );
+    expect(screen.getByText('Loading Alpha search from the runtime…')).toBeVisible();
+    expect(lastPush(mock).featureCommands['feature.start']).toBe(false);
+    expect(mock.api.getFeature).toHaveBeenCalledTimes(1);
+    await act(async () => detail.resolve(alphaFeature));
+    await waitFor(() => expect(lastPush(mock).featureCommands['feature.start']).toBe(true));
+  });
+
   it('opens a cold launch on Supervisor while the feature list is still loading', async () => {
     const list = deferred<{ features: FeatureSummaryView[]; warnings: [] }>();
     const mock = installAgenticoMock({

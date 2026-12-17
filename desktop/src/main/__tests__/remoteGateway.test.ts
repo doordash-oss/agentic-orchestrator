@@ -401,6 +401,27 @@ describe('RuntimeGateway remote attach profile', () => {
     expect(env.servers().lastUsed).toBe(remoteKey());
   });
 
+  it('opts remote readiness and screen reads into transient recovery only for GET', async () => {
+    const env = makeEnv();
+    env.updateServers({ upsertKnown: remoteEntry(), lastUsed: remoteKey() });
+    env.tokens.save(remoteKey(), REMOTE_TOKEN);
+    const fetch = vi.spyOn(env.deps, 'fetchJson');
+    await env.gateway.start();
+    expect(fetch).toHaveBeenCalledWith(
+      `${REMOTE_BASE}/api/v1/health`,
+      expect.objectContaining({ retryTransient: true }),
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      `${REMOTE_BASE}/api/v1/readiness/runtime`,
+      expect.objectContaining({ retryTransient: true }),
+    );
+    fetch.mockResolvedValue({ status: 200, body: {} });
+    await env.gateway.apiRequest('/api/v1/features');
+    expect(fetch.mock.lastCall?.[1].retryTransient).toBe(true);
+    await env.gateway.apiRequest('/api/v1/features', { method: 'POST' });
+    expect(fetch.mock.lastCall?.[1].retryTransient).toBeUndefined();
+  });
+
   it('probes remote health with the remote bound, not the local one', async () => {
     const env = makeEnv({ timeouts: { healthProbeMs: 11, remoteHealthProbeMs: 44 } });
     env.updateServers({ upsertKnown: remoteEntry(), lastUsed: remoteKey() });

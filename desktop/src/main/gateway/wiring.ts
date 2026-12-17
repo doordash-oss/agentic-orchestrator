@@ -23,6 +23,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { CanonicalErrorException, redactText, requestTimeoutError } from '../../shared/errors';
 import type { KnownServer, ServersPrefs } from '../../shared/ipc';
 import {
@@ -260,6 +261,8 @@ export async function fetchJson(
     body?: unknown;
     /** Tighter response bound for probe endpoints; defaults to the boundary cap. */
     maxResponseBytes?: number;
+    /** Remote reads can recover from a dropped connection within the same deadline. */
+    retryTransient?: boolean;
   },
 ): Promise<{ status: number; body: unknown }> {
   const controller = new AbortController();
@@ -283,24 +286,30 @@ export async function fetchJson(
         ? (requestOptions.body as Uint8Array)
         : JSON.stringify(requestOptions.body ?? {});
     }
-    const response = await fetch(url, {
-      method,
-      signal:
-        requestOptions.signal === undefined
-          ? controller.signal
-          : AbortSignal.any([controller.signal, requestOptions.signal]),
-      headers,
-      redirect: 'error',
-      ...defined('body', payload as string),
-    });
-    const text = await response.text();
+    const signal =
+      requestOptions.signal === undefined
+        ? controller.signal
+        : AbortSignal.any([controller.signal, requestOptions.signal]);
+    const request = () =>
+      fetch(url, {
+        method,
+        signal,
+        headers,
+        redirect: 'error',
+        ...defined('body', payload as string),
+      });
+    const { status, text } = await readResponse(
+      request,
+      signal,
+      method === 'GET' && requestOptions.retryTransient === true,
+    );
     assertWithinByteSize(text, requestOptions.maxResponseBytes ?? MAX_PAYLOAD_BYTES);
     let body: unknown;
     if (text !== '') {
       body = JSON.parse(text);
       assertNoPrototypePollution(body);
     }
-    return { status: response.status, body };
+    return { status, body };
   } catch (err) {
     if (timedOut) {
       throw new CanonicalErrorException(requestTimeoutError());
@@ -309,6 +318,46 @@ export async function fetchJson(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** One retry shares the original deadline and server-switch signal. Keep
+ * decoding and payload validation outside this transport-only retry loop. */
+async function readResponse(
+  request: () => Promise<Response>,
+  signal: AbortSignal,
+  retry: boolean,
+): Promise<{ status: number; text: string }> {
+  for (;;) {
+    try {
+      const response = await request();
+      if (
+        !retry ||
+        (response.status !== 502 && response.status !== 504) ||
+        response.headers.has('retry-after')
+      ) {
+        return { status: response.status, text: await response.text() };
+      }
+      await response.body?.cancel();
+    } catch (error) {
+      if (!retry || signal.aborted || !isTransientNetworkError(error)) throw error;
+    }
+    retry = false;
+    await delay(150, undefined, { signal });
+  }
+}
+
+/** Node fetch wraps socket failures (including interrupted body reads) in a TypeError. */
+function isTransientNetworkError(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (typeof cause !== 'object' || cause === null || !('code' in cause)) return false;
+  return [
+    'ECONNRESET',
+    'EPIPE',
+    'ETIMEDOUT',
+    'EAI_AGAIN',
+    'UND_ERR_SOCKET',
+    'UND_ERR_CONNECT_TIMEOUT',
+  ].includes(String(cause.code));
 }
 
 /** Upper bound for one buffered SSE line (invalidation events are tiny). */

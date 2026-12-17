@@ -206,8 +206,12 @@ func TestStructuredCompletionPromptAndHandoffUseTools(t *testing.T) {
 		t.Fatalf("wrong continuation transport: %s", continuation)
 	}
 	handoff := contextHandoffMessageForSession(newCompletionToolSession(), contextSnapshot{Pct: 80, ThresholdPct: 75})
-	if strings.Contains(handoff, "<agentico-outcome>") || !strings.Contains(handoff, "Call `complete_phase`") {
+	if !strings.Contains(handoff, `"status":"retry"`) || strings.Contains(handoff, "<agentico-outcome>") || !strings.Contains(handoff, "Call `complete_phase`") {
 		t.Fatalf("wrong handoff transport: %s", handoff)
+	}
+	tag := contextHandoffMessageForSession(newOutcomeSignalSession(), contextSnapshot{Pct: 60, ThresholdPct: 60})
+	if !strings.Contains(tag, `<agentico-outcome>{"status":"retry","summary":"context handoff"}</agentico-outcome>`) {
+		t.Fatalf("context handoff missing retry tag: %s", tag)
 	}
 }
 

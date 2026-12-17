@@ -36,7 +36,7 @@ func TestImplementPromptBranchBehavior(t *testing.T) {
 				Iteration:    1,
 			},
 			wantContains: []string{"**Plan**: /plan.md"},
-			wantOmit:     []string{"Reviewer feedback from previous iteration"},
+			wantOmit:     []string{"Reviewer feedback"},
 		},
 		{
 			name: "optional_feedback_sections_emitted_when_inputs_populated",
@@ -47,8 +47,9 @@ func TestImplementPromptBranchBehavior(t *testing.T) {
 				HelpAnswers:  "Q: Which library?\nA: oauth2.",
 				Iteration:    3,
 			},
+			wantOmit: []string{"This is iteration", "handoff rules"},
 			wantContains: []string{
-				"This is iteration 3.",
+				"Reviewer feedback",
 				"Fix the PKCE branch.",
 				"Answers to NEED_HELP questions",
 				"Q: Which library?",
@@ -146,7 +147,7 @@ func TestValidateSpecializedPromptBranches(t *testing.T) {
 				PlanPath:      "/roadmap.md",
 				IsRoadmapKind: true,
 			},
-			wantContains: []string{"/roadmap.md"},
+			wantContains: []string{"/roadmap.md", "Sign in with Google."},
 			wantOmit:     []string{"## Feature Under Review", "## Prior Phase Context", "## Research Findings"},
 		},
 	}

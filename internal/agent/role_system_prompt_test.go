@@ -140,8 +140,8 @@ func TestRoleSystemPromptAdvertisesOnlyValidOutcomeVerbs(t *testing.T) {
 		IterationDir: "/state/feat-x/run-001/phase-01/implement/iteration-02",
 		SkillsDir:    "/skills",
 	})
-	if !strings.Contains(implementPrompt, `"status":"retry"`) {
-		t.Fatalf("implement prompt lost the retry outcome:\n%s", implementPrompt)
+	if !strings.Contains(implementPrompt, `"status":"success"`) || strings.Contains(implementPrompt, `"status":"retry"`) {
+		t.Fatalf("implement prompt should advertise only success:\n%s", implementPrompt)
 	}
 
 	qaSpec, ok := lookupRoleSpec(feature.PhaseReview, roleImplementationReviewQA)

@@ -415,12 +415,9 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 		return result, err, retryable
 	}
 
-	// awaitingBackgroundTasks is set when the helper ended its turn while its
-	// background subagents were still running. The waiter then defers: the CLI
-	// re-invokes the agent when the tasks complete, so no nudge is sent and no
-	// budget is consumed. The bgTicker below provides the fallback paths.
-	awaitingBackgroundTasks := false
-	var awaitingSince time.Time
+	// A provider can wake the root on task completion without a harness nudge.
+	var taskWait backgroundTaskWait
+	var checkIns backgroundTaskCheckIns
 	silence := novelActivitySilence(sess)
 	autoResumeAttempts := 0
 	bgTicker := time.NewTicker(backgroundTaskPollInterval)
@@ -458,31 +455,40 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 			return finish(result, fmt.Errorf("running %s: %w", label, ctx.Err()))
 
 		case <-bgTicker.C:
-			if !awaitingBackgroundTasks {
+			if taskWait.first.IsZero() || taskWait.superseded(sess) {
+				continue
+			}
+			intent := rootCompletionIntent(sess)
+			if !intent.Found && taskWait.resumed(sess) {
 				continue
 			}
 			if liveBackgroundTasks(sess) > 0 {
-				// Same stall grace and ceiling as the implementation waiter: a
-				// never-true poll loop must not hold a finished helper open.
-				ceilingExpired := !awaitingSince.IsZero() &&
-					time.Since(awaitingSince) >= backgroundTaskDeferralCeiling.get()
-				if rootCompletionIntent(sess).Found && !hasPendingRootQuestion(sess) &&
-					(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
-					// Stop kills the process group, taking the tasks with it.
-					stopped := tasksStoppedSession{SessionHandle: sess, result: sess.Cost()}
-					_ = sess.Stop()
-					result, err := finalizeBoundedHelperResult(cfg.responsePath, stopped, label, cfg.requireOutput, cfg.completionDir, cfg.contractPhase, cfg.contractRole)
-					return finish(result, err)
+				// Same rules as the implementation waiter: with an outcome, a
+				// never-true poll loop must not hold a finished helper open;
+				// without one, the parked root gets bounded check-ins instead
+				// of a timer that kills working tasks.
+				if intent.Found {
+					ceilingExpired := taskWait.expired(time.Now(), true)
+					if !hasPendingRootQuestion(sess) &&
+						(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
+						// Stop kills the process group, taking the tasks with it.
+						stopped := tasksStoppedSession{SessionHandle: sess, result: sess.Cost()}
+						_ = sess.Stop()
+						result, err := finalizeBoundedHelperResult(cfg.responsePath, stopped, label, cfg.requireOutput, cfg.completionDir, cfg.contractPhase, cfg.contractRole)
+						return finish(result, err)
+					}
+					if !ceilingExpired {
+						continue
+					}
+				} else if !checkIns.checkIn(sess, taskWait, time.Now(), silence()) {
+					continue
 				}
-				if ceilingExpired {
-					_ = sess.Stop()
-					result := boundedHelperSnapshot(cfg.responsePath, sess, BoundedHelperStatusProtocolViolation)
-					return finish(result, newProtocolViolationError(cfg.contractRole, cfg.completionDir, []ProtocolViolation{{
-						Artifact: "agentico-outcome",
-						Reason:   "delegated tasks exceeded the deferral ceiling without a completion outcome",
-					}}))
-				}
-				continue
+				_ = sess.Stop()
+				result := boundedHelperSnapshot(cfg.responsePath, sess, BoundedHelperStatusProtocolViolation)
+				return finish(result, newProtocolViolationError(cfg.contractRole, cfg.completionDir, []ProtocolViolation{{
+					Artifact: "agentico-outcome",
+					Reason:   "delegated tasks exceeded the deferral ceiling without a completion outcome",
+				}}))
 			}
 			quiet := time.Since(sess.LastStdoutAt())
 			// All tasks finished but no new result arrived: the CLI did not
@@ -491,7 +497,7 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 			if quiet < backgroundTaskQuietGrace {
 				continue
 			}
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
 				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {
@@ -518,14 +524,12 @@ func (pr *PhaseRunner) runBoundedHelperSessionOnce(ctx context.Context, cfg boun
 
 		case <-statusCh:
 			disposition := boundedHelperTurnDisposition(sess, cfg.completionDir != "")
-			if disposition == llm.TurnAwaitingTasks {
-				if !awaitingBackgroundTasks {
-					awaitingSince = time.Now()
-				}
-				awaitingBackgroundTasks = true
+			if disposition == llm.TurnAwaitingTasks ||
+				(disposition == llm.TurnProtocolViolation && resumedAfterEndTurn(sess, sess.Cost())) {
+				taskWait.yield(sess, time.Now())
 				continue
 			}
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if cfg.completionDir != "" && disposition == llm.TurnTruncated && autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
 				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {

@@ -93,7 +93,8 @@ func (p *Protocol) Handshake(ctx context.Context) error {
 // ParseLine unmarshals a JSON line from stdout into SDKMessages.
 func (p *Protocol) ParseLine(line []byte) ([]llm.SDKMessage, error) {
 	var msg llm.SDKMessage
-	if err := json.Unmarshal(line, &msg); err != nil {
+	err := json.Unmarshal(line, &msg)
+	if err != nil {
 		// Wrap raw text in synthetic assistant message
 		msg = llm.SDKMessage{
 			Type: "assistant",
@@ -138,6 +139,12 @@ func (p *Protocol) ParseLine(line []byte) ([]llm.SDKMessage, error) {
 	msg.OccurredAt = time.Now().UTC()
 	msg.Origin = llm.EventOrigin{Kind: llm.EventOriginRoot}
 	switch {
+	case err != nil:
+		msg.Origin = llm.EventOrigin{Kind: llm.EventOriginDiagnostic}
+	case msg.Assistant != nil && msg.Assistant.ParentToolUseID != "":
+		// Claude streams nested assistant messages under their parent
+		// tool call. Their session_id alone does not distinguish them.
+		msg.Origin = llm.EventOrigin{Kind: llm.EventOriginTask}
 	case msg.TaskStarted != nil:
 		msg.Origin = llm.EventOrigin{
 			Kind:           llm.EventOriginTask,

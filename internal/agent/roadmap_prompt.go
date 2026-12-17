@@ -153,14 +153,8 @@ func buildRoadmapRevisionPrompt(skillsDir, previousRoadmapPath, criticFeedback s
 //
 // The prose lives in internal/agent/prompts/templates/phase_plan.user.tmpl.
 //
-// qaFilePaths are paths to upstream Q&A files
-// (inquire/research/design/roadmap qa-answers.md) collected by
-// the orchestrator. Phase-Plan re-injects them under a "User Decisions"
-// section so the planner reads the user's prior answers verbatim and
-// does not re-litigate them. Visual references are intentionally
-// omitted — the approved roadmap already incorporates them. Phase-Plan's
-// own qa-answers.md is NOT propagated to Implement (Implement reads
-// the phase-plan markdown artifact, which already encodes all decisions).
+// The roadmap assigns scope. The design supplies constraints, research
+// supplies facts, and prior Q&A carries earlier decisions.
 func buildPhasePlanPromptWithResearch(f *feature.Feature, roadmapPath, researchArtifactPath string, phase RoadmapPhase, qaFilePaths []string) string {
 	return prompts.MustRender(prompts.TemplatePhasePlanUser, phasePlanUserInput{
 		Phase: phasePlanView{
@@ -171,6 +165,7 @@ func buildPhasePlanPromptWithResearch(f *feature.Feature, roadmapPath, researchA
 			StubsToRetire: append([]string(nil), phase.StubsToRetire...),
 		},
 		RoadmapPath:          roadmapPath,
+		DesignArtifactPath:   f.DesignArtifactPath(),
 		ResearchArtifactPath: researchArtifactPath,
 		QAFiles: prompts.QAFilesInput{
 			Paths:         append([]string(nil), qaFilePaths...),
@@ -206,6 +201,7 @@ func buildPhasePlanRevisionPrompt(f *feature.Feature, skillsDir, phasePlanPath, 
 			Approvals:    axisApprovalViews(approvals),
 		},
 		PhasePlanPath:       phasePlanPath,
+		DesignArtifactPath:  f.DesignArtifactPath(),
 		PhasePlanFormatPath: phasePlanFormatPath(skillsDir),
 		Inquireness:         prompts.AutonomousInquirenessInput{},
 	})

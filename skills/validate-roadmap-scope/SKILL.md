@@ -37,13 +37,13 @@ Do NOT report medium- or low-severity concerns. If a concern can be resolved dur
 
 ## Human Decisions Are Authoritative
 
-The roadmap may contain a **"Human Decisions"** section. These decisions are **binding** and supersede the original ticket description. Do NOT flag items covered by a human decision.
+Explicit human decisions are **binding** within the question answered. Apply them over earlier conflicting requirements. Check that a proposed implementation does not extend the answer beyond its scope.
 
 ## Evaluation Criteria
 
 ### 1. First Slice Quality (multi-phase roadmaps only)
 - Does Phase 1 define a thin end-to-end vertical slice?
-- Does it settle the riskiest integration, migration, or product questions early?
+- Does it test the biggest risk to the owner's outcome as early as dependencies allow, whether technical, functional, visual or otherwise?
 - Does it include roadmap-level verification intent that exercises the full path it claims to prove?
 - If Phase 1 intentionally leaves stubs, is the stub inventory clear enough for later phases to retire them? Do not require stubs when the roadmap deliberately implements the first slice with real behavior.
 
@@ -55,7 +55,8 @@ The roadmap may contain a **"Human Decisions"** section. These decisions are **b
 - Is any phase so large or compound that it is unlikely to converge?
 
 ### 3. Requirement Coverage
-- Are all requirements from the feature description addressed?
+- Would delivering the roadmap meet the original request's primary objective and qualitative priorities, subject to explicit decisions? Judge results and evidence, never phase counts or keyword frequency.
+- Where are cross-cutting requirements established, maintained and verified across affected phases? Report gaps only at the high-severity threshold above.
 - Is the mapping from requirements to phases clear enough for later phase planning?
 - Are any requirements completely missing, other than those excluded by human decisions?
 

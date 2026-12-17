@@ -16,8 +16,11 @@ Iteration artifacts directory: {{ .IterDir }}
 
 {{ if .DesignArtifactPath }}Approved design: {{ .DesignArtifactPath }}
 
-{{ end }}{{ if .FeatureDescription }}Approved intent:
-{{ .FeatureDescription }}
+{{ end }}{{ if .FeatureDescription }}Original request:
+> {{ blockquote .FeatureDescription }}
+{{ if .FinalGate }}
+Check the assembled result against the owner's priorities. Flag material gaps within your axis and round, respecting approved scope and explicit later decisions.
+{{ end }}
 
 {{ end }}{{ end -}}
 {{ if .LiveRunAxis }}## Live-Run Posture

@@ -419,6 +419,13 @@ type ResultSequencer interface {
 	ResultSeq() uint64
 }
 
+// RootOutputSequencer reports the terminal Result sequence immediately
+// preceding the last distinct root assistant text or tool call. Zero means no
+// such output has arrived after a terminal Result.
+type RootOutputSequencer interface {
+	RootOutputResultSeq() uint64
+}
+
 // SessionView is the read-oriented interface external packages (desktop app, agent)
 // use to observe a session.
 type SessionView interface {

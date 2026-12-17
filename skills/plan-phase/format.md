@@ -63,7 +63,7 @@ Or "None - can start immediately" if no blockers.
 Run in `api`:
 
 ```bash
-go test ./...
+go test ./internal/orders
 ```
 
 Then start the app and check that [the screen, output, or behavior to look at, and what it should show].

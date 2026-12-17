@@ -35,10 +35,11 @@ var implementRoleSpec = roleSpec{
 
 // implementUserInput is the data passed to implement.user.tmpl.
 type implementUserInput struct {
-	PlanPath     string
-	Repos        []prompts.RepoView
-	ExitCriteria string
-	Feedback     string
-	HelpAnswers  string
-	Iteration    int
+	DesignArtifactPath string
+	PlanPath           string
+	Repos              []prompts.RepoView
+	ExitCriteria       string
+	Feedback           string
+	HelpAnswers        string
+	Iteration          int
 }

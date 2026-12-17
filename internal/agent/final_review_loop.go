@@ -260,10 +260,7 @@ func (s *featureFinalReviewLoopState) run() (*FeatureFinalReviewResult, error) {
 	s.axes = s.finalReviewAxes()
 	s.history = loadReviewRoundHistory(am, s.artifactDir, startIter)
 
-	maxConsecFails := cfg.MaxConsecFails
-	if maxConsecFails == 0 {
-		maxConsecFails = 3
-	}
+	maxConsecFails := s.maxConsecFails()
 
 	if startIter > 0 {
 		iterDir := filepath.Join(s.artifactDir, fmt.Sprintf("iteration-%02d", startIter))
@@ -303,7 +300,7 @@ func (s *featureFinalReviewLoopState) run() (*FeatureFinalReviewResult, error) {
 		// Inverted iteration order: review FIRST, fix SECOND.
 		s.setReviewFixing(false)
 		round := finalReviewRound{state: now}
-		reviewStatus, feedback, verdicts, reviewErr := s.runReview(i, iterDir, plan)
+		reviewStatus, feedback, verdicts, reviewErr := s.runReview(i, iterDir, plan, now, &consecutiveFailures)
 
 		if reviewErr != nil {
 			// A stop cancels the round: report the interrupt, never count it
@@ -338,7 +335,7 @@ func (s *featureFinalReviewLoopState) run() (*FeatureFinalReviewResult, error) {
 				continue
 			}
 			consecutiveFailures++
-			s.writeIterationMeta(iterDir, i, "", "review_failed", finalReviewRound{})
+			s.writeIterationMeta(iterDir, i, "FAILED", "review_failed", finalReviewRound{})
 			if consecutiveFailures >= maxConsecFails {
 				return &FeatureFinalReviewResult{FinalStatus: "safety_rail", Iterations: i, LastError: reviewErr.Error()}, nil
 			}
@@ -365,7 +362,7 @@ func (s *featureFinalReviewLoopState) run() (*FeatureFinalReviewResult, error) {
 			roundCommits.changesRequested++
 			var done *FeatureFinalReviewResult
 			if axis, stalled := s.history.stalledAxis(s.axes); stalled {
-				reason := fmt.Sprintf("The %s axis requested changes in %d consecutive rounds.", axis.Name, axisStallLimit)
+				reason := fmt.Sprintf("The %s axis reported the same unresolved finding in %d consecutive rounds.", axis.Name, axisStallLimit)
 				done = s.raiseHandoff(i, iterDir, feedback, reviewHandoff{Reason: reason, Findings: feedback, FixerNote: s.latestFixerNote(i)}, round, roundCommits.changesRequested)
 			} else {
 				done = s.fixStage(i, iterDir, feedback, round, roundCommits.changesRequested, &consecutiveFailures)
@@ -534,7 +531,7 @@ func (s *featureFinalReviewLoopState) handOff(iteration int, iterDir, feedback s
 	round.pending = ""
 
 	detail := ""
-	if prompt.Answer == "" || classifyHandoffAnswer(prompt.Answer) == handoffContinue {
+	if prompt.Answer == "" || prompt.choice() == handoffContinue {
 		s.setReviewFixing(true)
 		fix := s.runFix(finalFixRun{
 			Iteration:    iteration,
@@ -564,13 +561,13 @@ func (s *featureFinalReviewLoopState) handOff(iteration int, iterDir, feedback s
 			} else {
 				detail = fmt.Sprintf(" (the handoff session ended %s)", fix.Status)
 			}
-			if prompt.Answer != "" && classifyHandoffAnswer(prompt.Answer) == handoffContinue {
+			if prompt.Answer != "" && prompt.choice() == handoffContinue {
 				return s.parkHandoff(iteration, prompt, detail)
 			}
 		}
 	}
 
-	switch classifyHandoffAnswer(prompt.Answer) {
+	switch prompt.choice() {
 	case handoffStop:
 		round.handoff = reviewHandoffStopped
 		s.writeIterationMeta(iterDir, iteration, "", finalStatusStopped, round)
@@ -662,7 +659,7 @@ func (s *featureFinalReviewLoopState) finalReviewAxes() []implementationReviewAx
 // runReview launches the round's review axes for iteration i. Cwd at the
 // active run dir, --add-dir for every Feature.Repos worktree. Each axis
 // writes its own review-feedback.md; the aggregate lands at iterDir.
-func (s *featureFinalReviewLoopState) runReview(iteration int, iterDir string, plan []reviewAxisRun) (reviewStatus, string, map[string]string, error) {
+func (s *featureFinalReviewLoopState) runReview(iteration int, iterDir string, plan []reviewAxisRun, state repoState, failures *int) (reviewStatus, string, map[string]string, error) {
 	sessionConfig, err := resolveOrchestratorSessionConfig(s.cfg, llm.PhaseReview)
 	if err != nil {
 		return reviewFailed, "", nil, fmt.Errorf("resolving final review session configuration for iteration %d: %w", iteration, err)
@@ -678,7 +675,7 @@ func (s *featureFinalReviewLoopState) runReview(iteration int, iterDir string, p
 	_ = os.Remove(feedbackPath)
 	removeCompletionReceipt(iterDir)
 
-	status, feedback, verdicts, err := s.runFinalReviewAxes(iteration, iterDir, cfg, plan)
+	status, feedback, verdicts, err := s.runFinalReviewAxes(iteration, iterDir, cfg, plan, state, failures)
 	if err != nil {
 		return status, feedback, nil, err
 	}
@@ -688,7 +685,7 @@ func (s *featureFinalReviewLoopState) runReview(iteration int, iterDir string, p
 	return status, feedback, verdicts, nil
 }
 
-func (s *featureFinalReviewLoopState) runFinalReviewAxes(iteration int, iterDir string, cfg OrchestratorConfig, plan []reviewAxisRun) (reviewStatus, string, map[string]string, error) {
+func (s *featureFinalReviewLoopState) runFinalReviewAxes(iteration int, iterDir string, cfg OrchestratorConfig, plan []reviewAxisRun, state repoState, failures *int) (reviewStatus, string, map[string]string, error) {
 	if err := RecordReadOnlyRepoBaseline(context.Background(), cfg.CommandRunner, cfg.Feature, iterDir); err != nil {
 		return reviewFailed, "", nil, fmt.Errorf("record final review axes read-only repo baseline: %w", err)
 	}
@@ -718,57 +715,96 @@ func (s *featureFinalReviewLoopState) runFinalReviewAxes(iteration int, iterDir 
 	validationCtx := observe.SpanContextForFeature(cfg.Feature.ID, cfg.Feature.TraceID, cfg.Feature.Name, cfg.Feature.FeatureSpanID).WithRun(cfg.Feature.ActiveRun).Child()
 	validationStart := time.Now()
 	cfg.Observer.ValidationStarted(validationCtx, "final_review", len(plan))
+	// A rejected retry or mutation guard must also close the validation event.
+	roundVerdict := "error"
+	defer func() {
+		cfg.Observer.ValidationCompleted(validationCtx, "final_review", roundVerdict, time.Since(validationStart), len(plan))
+	}()
 
+	// Retry only the incomplete validators in this live round. Keep reports
+	// in their original directories, under the same mutation guard. A stop,
+	// provider error, changed input or lost receipt invalidates the shortcut.
+	inputs := s.reviewRetryInputs(iteration, plan)
 	results := make([]reviewAxisResult, len(plan))
-	runMultiAxisReviews(len(plan), func(i int) {
-		run := plan[i]
-		axisCtx := validationCtx.Child()
-		axisStart := time.Now()
-		cfg.Observer.ValidatorStarted(axisCtx, run.Axis.Name)
+	for attempt := 1; ; attempt++ {
+		runMultiAxisReviews(len(plan), func(i int) {
+			run := plan[i]
+			if attempt > 1 {
+				if results[i].Error == nil {
+					return
+				}
+				markMultiAxisValidatorRetrying(cfg.FeatureStore, cfg.Feature.ID, run.Axis.Name, results[i].Error)
+			}
+			axisCtx := validationCtx.Child()
+			axisStart := time.Now()
+			cfg.Observer.ValidatorStarted(axisCtx, run.Axis.Name)
 
-		status, feedback, err := s.runFinalReviewAxis(roundCtx, iteration, iterDir, run, axisCtx, cfg)
-		results[i] = reviewAxisResult{Axis: run.Axis.Name, Status: status, Feedback: feedback, Error: err}
-		if isProviderUnavailableError(err) || isProviderUsageLimitError(err) {
-			cancelRound()
+			status, feedback, err := s.runFinalReviewAxis(roundCtx, iteration, attempt, iterDir, run, axisCtx, cfg)
+			results[i] = reviewAxisResult{Axis: run.Axis.Name, Status: status, Feedback: feedback, Error: err}
+			if isProviderUnavailableError(err) || isProviderUsageLimitError(err) {
+				cancelRound()
+			}
+
+			verdict := status.String()
+			switch {
+			case isHelperInterruptedError(err):
+				verdict = validatorStateInterrupted
+			case err != nil:
+				verdict = "error"
+			}
+			cfg.Observer.ValidatorCompleted(axisCtx, run.Axis.Name, verdict, time.Since(axisStart))
+			updateMultiAxisValidatorStatus(cfg.FeatureStore, cfg.Feature.ID, run.Axis.Name, status, err)
+		})
+		if roundErr := finalReviewRoundAbort(cfg, results); roundErr != nil {
+			if isHelperInterruptedError(roundErr) {
+				roundVerdict = validatorStateInterrupted
+			}
+			return reviewFailed, "", nil, roundErr
+		}
+		if !isFeatureInterrupted(cfg.FeatureStore, cfg.Feature.ID) {
+			violations, guardErr := EnforceReadOnlyRepoMutations(context.Background(), cfg.CommandRunner, cfg.Feature, feature.PhaseFinalReview, iterDir)
+			if guardErr != nil {
+				return reviewFailed, "", nil, fmt.Errorf("enforce final review axes read-only repo guard: %w", guardErr)
+			}
+			if len(violations) > 0 {
+				return reviewFailed, "", nil, newProtocolViolationError(roleImplementationReviewCleanliness, iterDir, violations)
+			}
 		}
 
-		verdict := status.String()
-		switch {
-		case isHelperInterruptedError(err):
-			verdict = validatorStateInterrupted
-		case err != nil:
-			verdict = "error"
+		failed := firstMultiAxisReviewError(results) != nil
+		if !failed && attempt == 1 {
+			break
 		}
-		cfg.Observer.ValidatorCompleted(axisCtx, run.Axis.Name, verdict, time.Since(axisStart))
-		updateMultiAxisValidatorStatus(cfg.FeatureStore, cfg.Feature.ID, run.Axis.Name, status, err)
-	})
-	if roundErr := finalReviewRoundAbort(cfg, results); roundErr != nil {
-		verdict := "error"
-		if isHelperInterruptedError(roundErr) {
-			verdict = validatorStateInterrupted
+		if failed && (*failures+1 >= s.maxConsecFails() || inputs == "") {
+			break
 		}
-		cfg.Observer.ValidationCompleted(validationCtx, "final_review", verdict, time.Since(validationStart), len(plan))
-		return reviewFailed, "", nil, roundErr
-	}
-	if !isFeatureInterrupted(cfg.FeatureStore, cfg.Feature.ID) {
-		violations, guardErr := EnforceReadOnlyRepoMutations(context.Background(), cfg.CommandRunner, cfg.Feature, feature.PhaseFinalReview, iterDir)
-		if guardErr != nil {
-			return reviewFailed, "", nil, fmt.Errorf("enforce final review axes read-only repo guard: %w", guardErr)
+		if inputs != s.reviewRetryInputs(iteration, plan) || reposChangedSince(s.workspace.RepoPaths, state) {
+			return reviewFailed, "", nil, errors.New("final review inputs changed during review")
 		}
-		if len(violations) > 0 {
-			return reviewFailed, "", nil, newProtocolViolationError(roleImplementationReviewCleanliness, iterDir, violations)
+		retained := 0
+		for i, result := range results {
+			if result.Error != nil {
+				continue
+			}
+			axis := plan[i].Axis
+			if !validReviewSibling(filepath.Join(iterDir, axis.Slug), axis.Role, result.Feedback) {
+				results[i].Error = fmt.Errorf("%s review artifacts changed during retry", axis.Name)
+				failed = true
+				continue
+			}
+			retained++
 		}
+		if !failed || retained == 0 || *failures+1 >= s.maxConsecFails() {
+			break
+		}
+		*failures++
 	}
 
 	status, feedback, err := composeMultiAxisReviewFeedback("Multi-Axis Final Review", results, len(plan))
-	verdict := status.String()
-	if err != nil {
-		verdict = "error"
-	}
-	cfg.Observer.ValidationCompleted(validationCtx, "final_review", verdict, time.Since(validationStart), len(plan))
 	if err != nil {
 		return status, feedback, nil, err
 	}
+	roundVerdict = status.String()
 	verdicts := make(map[string]string, len(plan))
 	for i, run := range plan {
 		verdicts[run.Axis.Slug] = results[i].Status.String()
@@ -802,7 +838,7 @@ func finalReviewRoundAbort(cfg OrchestratorConfig, results []reviewAxisResult) e
 	return nil
 }
 
-func (s *featureFinalReviewLoopState) runFinalReviewAxis(ctx context.Context, iteration int, iterDir string, run reviewAxisRun, parentCtx observe.SpanContext, cfg OrchestratorConfig) (reviewStatus, string, error) {
+func (s *featureFinalReviewLoopState) runFinalReviewAxis(ctx context.Context, iteration, attempt int, iterDir string, run reviewAxisRun, parentCtx observe.SpanContext, cfg OrchestratorConfig) (reviewStatus, string, error) {
 	axis := run.Axis
 	axisSlug := axis.Slug
 	axisDir := filepath.Join(iterDir, axisSlug)
@@ -820,7 +856,7 @@ func (s *featureFinalReviewLoopState) runFinalReviewAxis(ctx context.Context, it
 		Gate:                  implementationReviewGateFinal,
 		AxisLabel:             axis.Name,
 		Repos:                 featureRepoViews(cfg.Feature),
-		FeatureDescription:    intent.Description,
+		FeatureDescription:    cfg.Feature.Description,
 		DesignArtifactPath:    cfg.Feature.DesignArtifactPath(),
 		LiveRunAxis:           axis.ExecutionPosture == reviewPostureLiveRun,
 		ExitCriteria:          intent.ExitCriteria,
@@ -828,8 +864,8 @@ func (s *featureFinalReviewLoopState) runFinalReviewAxis(ctx context.Context, it
 		DiffBase:              diffBase,
 		RefactorPassForkPoint: refactorPassForkPoint(cfg.Feature),
 		Iteration:             iteration,
-		RoadmapPath:           finalReviewArtifactPath(s.stateDir, cfg.Feature, "roadmap"),
-		PlanPath:              finalReviewArtifactPath(s.stateDir, cfg.Feature, "plan"),
+		RoadmapPath:           finalReviewArtifactPath(cfg.StateDir, cfg.Feature, "roadmap"),
+		PlanPath:              finalReviewArtifactPath(cfg.StateDir, cfg.Feature, "plan"),
 		PhaseType:             cfg.Feature.RoadmapPhaseType,
 		IterDir:               iterDir,
 		FeedbackPath:          feedbackPath,
@@ -858,8 +894,12 @@ func (s *featureFinalReviewLoopState) runFinalReviewAxis(ctx context.Context, it
 		Observer:       cfg.Observer,
 		BuildSessionFn: cfg.BuildSession,
 	}
+	sessionID := s.featureFinalReviewSessionID(axisSlug, iteration)
+	if attempt > 1 {
+		sessionID += fmt.Sprintf("-attempt-%d", attempt)
+	}
 	helperCfg := reviewHelperConfig{
-		SessionID:              s.featureFinalReviewSessionID(axisSlug, iteration),
+		SessionID:              sessionID,
 		FeatureID:              cfg.Feature.ID,
 		Phase:                  feature.PhaseFinalReview,
 		ContractPhase:          feature.PhaseReview,
@@ -919,7 +959,7 @@ func (s *featureFinalReviewLoopState) reviewRoundInput(iteration int, run review
 		AcceptanceSource: "the design's acceptance criteria",
 		Mode:             run.Mode,
 		LiveRun:          run.Axis.ExecutionPosture == reviewPostureLiveRun,
-		RoadmapPath:      finalReviewArtifactPath(s.stateDir, s.cfg.Feature, "roadmap"),
+		RoadmapPath:      finalReviewArtifactPath(s.cfg.StateDir, s.cfg.Feature, "roadmap"),
 		UserAnswerPaths:  userAnswerPaths(filepath.Dir(s.artifactDir)),
 		DecisionsPath:    existingPath(s.decisionsPath()),
 	}
@@ -1014,7 +1054,7 @@ func (s *featureFinalReviewLoopState) runFix(run finalFixRun) finalFixResult {
 		Publishable:           cfg.Feature.IsPublishable(),
 		Images:                cfg.Feature.Images,
 		RefactorPassForkPoint: refactorPassForkPoint(cfg.Feature),
-		RoadmapPath:           finalReviewArtifactPath(s.stateDir, cfg.Feature, "roadmap"),
+		RoadmapPath:           finalReviewArtifactPath(cfg.StateDir, cfg.Feature, "roadmap"),
 		UserAnswerPaths:       userAnswerPaths(filepath.Dir(s.artifactDir)),
 		DecisionsPath:         existingPath(s.decisionsPath()),
 		Handoff:               run.Handoff,

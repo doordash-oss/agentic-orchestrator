@@ -212,10 +212,16 @@ func TestLoadReviewRoundHistoryAcceptedHandoffApproves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := am.writeMeta(iterDir, iterationMeta{Iteration: 1, ReviewStatus: "approved", Handoff: reviewHandoffAccepted, AxisVerdicts: map[string]string{"qa": verdictChanges}}); err != nil {
+	if err := am.writeMeta(iterDir, iterationMeta{Iteration: 1, ReviewStatus: "approved", Handoff: reviewHandoffAccepted, ReviewHeads: stateAt("aaa").Heads, AxisVerdicts: map[string]string{"qa": verdictChanges}}); err != nil {
 		t.Fatal(err)
 	}
-	if plan := loadReviewRoundHistory(am, dir, 1).planRound(finalGateAxesForTest(), stateAt("aaa")); len(plan) != 0 {
+	h := loadReviewRoundHistory(am, dir, 1)
+	for _, state := range []repoState{stateAt("bbb"), {Heads: stateAt("aaa").Heads, Dirt: "changed"}, {}} {
+		if len(h.planRound(finalGateAxesForTest(), state)) == 0 {
+			t.Fatalf("accepted different code: %+v", state)
+		}
+	}
+	if plan := h.planRound(finalGateAxesForTest(), stateAt("aaa")); len(plan) != 0 {
 		t.Fatalf("plan after an accepted handoff = %+v, want none", plannedAxes(plan))
 	}
 }
@@ -253,7 +259,7 @@ func TestClassifyHandoffAnswer(t *testing.T) {
 		{name: "accept", answer: "Accept and proceed to Publish", want: handoffAccept},
 		{name: "phase accept", answer: "Accept and finish the phase", want: handoffAccept},
 		{name: "accept recommended", answer: "Accept and proceed to Publish (Recommended)", want: handoffAccept},
-		{name: "shortened accept", answer: "Accept", want: handoffAccept},
+		{name: "shortened accept", answer: "Accept", want: handoffContinue},
 		{name: "stop", answer: " Stop. ", want: handoffStop},
 		{name: "continue label", answer: "Continue with guidance", want: handoffContinue},
 		{name: "shortened continue", answer: "continue", want: handoffContinue},
@@ -387,10 +393,22 @@ func TestReposChangedSince(t *testing.T) {
 	}
 }
 
+func TestHandoffRejectsOtherGateAndReportsTruncation(t *testing.T) {
+	t.Parallel()
+	prompt := reviewHandoffPromptInput{AcceptLabel: handoffAcceptLabel, Answer: phaseHandoffAcceptLabel}
+	if prompt.choice() == handoffAccept {
+		t.Fatal("phase answer accepted for Final Review")
+	}
+	question := handoffQuestion("Final Review", reviewHandoff{Findings: strings.Repeat("- High — issue\n", handoffMaxFindings+2)}, "handoff.md")
+	if !strings.Contains(question, "Plus 2 more") {
+		t.Fatal(question)
+	}
+}
+
 func TestHandoffQuestionListsBlockingFindings(t *testing.T) {
 	t.Parallel()
 	feedback := formatStructuredReviewFeedback("Multi-Axis Final Review",
-		"### Craft\n- (none)\n\n### QA\n- **High**: `Export` button stays [disabled](https://example.com/x)\n- **Low**: label casing",
+		"### Craft\n- Critical — Stale locks\n\n### QA\n- **High**: `Export` button stays [disabled](https://example.com/x)\n- **Low**: label casing",
 		"", reviewChangesRequested)
 	got := handoffQuestion("Final Review", reviewHandoff{
 		Reason:    "The QA axis requested changes in 3 consecutive rounds.",
@@ -399,6 +417,7 @@ func TestHandoffQuestionListsBlockingFindings(t *testing.T) {
 	}, "/review/iteration-03/handoff/handoff.md")
 	for _, want := range []string{
 		"Final Review needs your decision. The QA axis requested changes in 3 consecutive rounds.",
+		"- Craft: Critical — Stale locks",
 		"- QA: High: Export button stays disabled",
 		"Fixer's note: Made no changes: the export was dropped from scope in the roadmap.",
 		"Details: /review/iteration-03/handoff/handoff.md",
@@ -434,10 +453,13 @@ func TestHandoffAnswerOnlyMatchesTheHandoffQuestion(t *testing.T) {
 func TestClassifyHandoffAnswerWithTrailingText(t *testing.T) {
 	t.Parallel()
 	for answer, want := range map[string]reviewHandoffChoice{
-		"Stop, I'll fix it myself":                    handoffStop,
-		"Accept and finish the phase. Ship it.":       handoffAccept,
-		"Fix the tests first, then stop":              handoffContinue,
-		"Continue with guidance: add the CSV export.": handoffContinue,
+		"Stop, I'll fix it myself":              handoffStop,
+		"Accept and finish the phase. Ship it.": handoffContinue,
+		"Acce":                                  handoffContinue,
+		"Accept, but only after the fixes":      handoffContinue,
+		"Accept and proceed to Publish, but only after tests pass": handoffContinue,
+		"Fix the tests first, then stop":                           handoffContinue,
+		"Continue with guidance: add the CSV export.":              handoffContinue,
 	} {
 		if got := classifyHandoffAnswer(answer); got != want {
 			t.Errorf("classifyHandoffAnswer(%q) = %v, want %v", answer, got, want)
@@ -535,5 +557,79 @@ func TestAppendReviewDecisionsEscapesHeadingsInAnswers(t *testing.T) {
 	}
 	if decidedAfter(path, 2) {
 		t.Fatal("decidedAfter() read a heading inside an answer as a later decision")
+	}
+}
+
+func TestFinalReviewStallRequiresSameUnresolvedFinding(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	am := newArtifactManager(dir)
+	for n, finding := range []string{
+		"- High — Responsive Afterthought. Toolbar overlaps the footer.",
+		"- High — Responsive Afterthought. Header clips focus.",
+		"- High — Responsive Afterthought. Sidebar hides the preview. First observation.",
+		"- **Critical**: Responsive Afterthought. Sidebar hides the preview. More detail.\n- High — Other issue.",
+		"- High — Responsive Afterthought. Sidebar hides the preview.",
+	} {
+		iter, err := am.createIterationDir(n + 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(iter, "qa"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeFinalReviewFeedbackFile(t, filepath.Join(iter, "qa"), formatStructuredReviewFeedback("", finding, "", reviewChangesRequested))
+		if err := am.writeMeta(iter, iterationMeta{Iteration: n + 1, AxisVerdicts: map[string]string{"qa": verdictChanges}}); err != nil {
+			t.Fatal(err)
+		}
+		history := loadReviewRoundHistory(am, dir, n+1)
+		if _, stalled := history.stalledAxis(finalGateAxesForTest()); stalled != (n == 4) {
+			t.Fatalf("stalled=%v after %d reviews", stalled, n+1)
+		}
+	}
+}
+
+func TestFinalReviewRetainedReportRequiresReceiptAndEvidence(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	body := strings.TrimSpace(formatStructuredReviewFeedback("", "- High — [output](evidence/output.log)", "", reviewChangesRequested))
+	writeFinalReviewFeedbackFile(t, dir, body)
+	valid := func() bool { return validReviewSibling(dir, roleImplementationReviewQA, body) }
+	writeTestCompletionReceiptFor(t, dir, feature.PhaseReview, roleImplementationReviewQA)
+	if valid() {
+		t.Fatal("review with missing evidence was reused")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "evidence"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "evidence", "output.log"), []byte("evidence"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !valid() {
+		t.Fatal("valid report rejected")
+	}
+	if err := removeCompletionReceipt(dir); err != nil {
+		t.Fatal(err)
+	}
+	if valid() {
+		t.Fatal("review with missing receipt was reused")
+	}
+}
+
+func TestReviewEvidenceLinksAndHandoff(t *testing.T) {
+	t.Parallel()
+	body := formatStructuredReviewFeedback("", "- High — [output](evidence/output.log)", "- Medium — [probe](./evidence/probe.png) and [web](https://example.com/evidence/file)", reviewChangesRequested)
+	_, aggregate, _ := composeMultiAxisReviewFeedback("Review", []reviewAxisResult{{Axis: "QA", Status: reviewChangesRequested, Feedback: body}}, 1)
+	for _, link := range []string{"(qa/evidence/output.log)", "(qa/evidence/probe.png)", "(https://example.com/evidence/file)"} {
+		if !strings.Contains(aggregate, link) {
+			t.Fatalf("missing %s in %s", link, aggregate)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "handoff.md")
+	if err := writeHandoffNote(path, 1, reviewHandoff{Findings: aggregate}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readFRFile(t, path), "(../qa/evidence/output.log)") {
+		t.Fatal("handoff lost evidence path")
 	}
 }

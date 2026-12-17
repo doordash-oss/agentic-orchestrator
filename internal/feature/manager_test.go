@@ -4807,6 +4807,10 @@ func TestRewindWithRequest_ArtifactMapCarriedForward(t *testing.T) {
 			t.Errorf("new run Artifacts len = %d, want %d: %v", len(got.Artifacts), len(wantRel), got.Artifacts)
 		}
 		for k, wantVal := range wantRel {
+			wantPath := filepath.Join(mgr.Store.RunDir(f.ID, 2), wantVal)
+			if path := got.ArtifactPath(k); path != wantPath {
+				t.Errorf("resolved %s = %q, want %q", k, path, wantPath)
+			}
 			v, ok := got.Artifacts[k]
 			if !ok {
 				t.Errorf("new run Artifacts missing key %q", k)

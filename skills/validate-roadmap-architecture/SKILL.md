@@ -57,6 +57,7 @@ Evaluate the roadmap against these five dimensions:
 
 ### 3. Integration Semantics
 - Are the important feature-wide integration points identified?
+- Are shared constraints established early enough for dependent phases to preserve them?
 - Is the sequencing plausible at a roadmap level, especially when later phases depend on earlier architectural prerequisites?
 - Are there any structural contradictions that would make later phase planning unsafe?
 - Are any missing architectural commitments so fundamental that later phase plans could not safely infer them?

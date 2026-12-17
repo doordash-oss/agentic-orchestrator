@@ -18,9 +18,9 @@ import {
   BrowserWindow,
   Menu,
   Tray,
-  nativeImage,
   type App,
   type MenuItemConstructorOptions,
+  type NativeImage,
 } from 'electron';
 import { commandById } from '../shared/commands';
 import {
@@ -31,6 +31,13 @@ import {
 } from '../shared/ipc';
 import { buildApplicationMenuTemplate } from './menuTemplate';
 import type { SupervisorGrade } from './quitCoordinator';
+import { defaultLocation, trayIconDir } from './appIcon';
+import {
+  loadTrayImage,
+  trayIconDescriptor,
+  type TrayDot,
+  type TrayIconDescriptor,
+} from './trayIcon';
 
 interface NativeCommandControllerDeps {
   app: App;
@@ -39,10 +46,21 @@ interface NativeCommandControllerDeps {
   quit(): void;
   /** Starts (or attaches to) the bundled runtime and switches to it. */
   startLocalRuntime(): void;
+  /** Loads tray artwork; throws when it is unavailable. Defaults to the packaged PNGs. */
+  trayImage?: (descriptor: TrayIconDescriptor) => NativeImage;
+  platform?: NodeJS.Platform;
 }
 
-interface BackgroundStatus {
+/**
+ * How far the tray's attention count can be trusted: 'current' is the latest
+ * successful read, 'stale' the last known count after a failed read, and
+ * 'unknown' means no read for this server has succeeded yet.
+ */
+export type AttentionCountState = 'current' | 'stale' | 'unknown';
+
+export interface BackgroundStatus {
   attentionCount: number;
+  attentionState: AttentionCountState;
   /** The supervisor lifecycle in three grades: working, waiting on the user, or idle. */
   supervisorGrade: SupervisorGrade;
 }
@@ -50,6 +68,8 @@ interface BackgroundStatus {
 export interface NativeCommandSnapshot extends BackgroundStatus {
   trayInstalled: boolean;
   trayFallbackActive: boolean;
+  /** The attention dot the tray artwork shows (none when no tray is installed). */
+  trayDot: TrayDot;
   platform: NodeJS.Platform;
   /** The summary the menu bar is currently built from. */
   uiState: MainWindowUiState;
@@ -60,21 +80,45 @@ export interface NativeCommandSnapshot extends BackgroundStatus {
 export class NativeCommandController {
   private tray: Tray | null = null;
   private trayFallbackActive = false;
-  private status: BackgroundStatus = { attentionCount: 0, supervisorGrade: 'idle' };
+  private status: BackgroundStatus = {
+    attentionCount: 0,
+    attentionState: 'unknown',
+    supervisorGrade: 'idle',
+  };
   /** Everything-disabled until the main window's renderer pushes its first summary. */
   private uiState: MainWindowUiState = disabledMainWindowUiState();
   private menuRevision = 0;
+  /** The artwork the tray currently shows, so arrivals only swap it on change. */
+  private trayArt: TrayIconDescriptor | null = null;
 
   constructor(private readonly deps: NativeCommandControllerDeps) {}
 
+  private get platform(): NodeJS.Platform {
+    return this.deps.platform ?? process.platform;
+  }
+
+  private loadTrayImage(descriptor: TrayIconDescriptor): NativeImage {
+    if (this.deps.trayImage !== undefined) return this.deps.trayImage(descriptor);
+    return loadTrayImage(descriptor, trayIconDir(defaultLocation(this.deps.app.isPackaged)));
+  }
+
+  /**
+   * Installs the application menu first, so its commands and keyboard routes
+   * stay available even when the tray cannot be created (no status area,
+   * missing artwork): that leaves trayFallbackActive set.
+   */
   install(): void {
     this.applyApplicationMenu();
     try {
-      this.tray = new Tray(createTrayIcon(this.status.attentionCount));
+      const art = trayIconDescriptor(this.status, this.platform);
+      this.tray = new Tray(this.loadTrayImage(art));
+      this.trayArt = art;
       this.tray.on('click', () => this.deps.showWindow());
       this.trayFallbackActive = false;
     } catch {
+      this.tray?.destroy();
       this.tray = null;
+      this.trayArt = null;
       this.trayFallbackActive = true;
     }
     this.refreshTray();
@@ -114,6 +158,7 @@ export class NativeCommandController {
       ...this.status,
       trayInstalled: this.tray !== null,
       trayFallbackActive: this.trayFallbackActive,
+      trayDot: this.trayArt?.dot ?? 'none',
       platform: process.platform,
       uiState: this.uiState,
       menuRevision: this.menuRevision,
@@ -149,9 +194,21 @@ export class NativeCommandController {
     );
   }
 
+  /**
+   * Arrivals change the indicators quietly: artwork, tooltip and menu only,
+   * never a window raise or a notification from here.
+   */
   private refreshTray(): void {
     if (this.tray === null) return;
-    this.tray.setImage(createTrayIcon(this.status.attentionCount));
+    const art = trayIconDescriptor(this.status, this.platform);
+    if (this.trayArt === null || art.files[0]!.file !== this.trayArt.files[0]!.file) {
+      try {
+        this.tray.setImage(this.loadTrayImage(art));
+        this.trayArt = art;
+      } catch {
+        // Keep the previous artwork; the tooltip and menu still carry the count.
+      }
+    }
     this.tray.setToolTip(trayToolTip(this.status));
     this.tray.setContextMenu(
       Menu.buildFromTemplate(
@@ -168,9 +225,27 @@ export class NativeCommandController {
 export function trayToolTip(status: BackgroundStatus): string {
   return [
     'Agentico',
-    `${status.attentionCount} attention`,
+    attentionToolTipSegment(status),
     supervisorGradeLabel(status.supervisorGrade),
   ].join(' - ');
+}
+
+/** The tooltip's attention segment: a failed read never reads as a confident count. */
+export function attentionToolTipSegment(
+  status: Pick<BackgroundStatus, 'attentionCount' | 'attentionState'>,
+): string {
+  if (status.attentionState === 'unknown') return 'attention unknown';
+  if (status.attentionState === 'stale') return `${status.attentionCount} attention (out of date)`;
+  return `${status.attentionCount} attention`;
+}
+
+/** The tray's Attention item label for a count and its trust state. */
+export function attentionTrayLabel(
+  status: Pick<BackgroundStatus, 'attentionCount' | 'attentionState'>,
+): string {
+  if (status.attentionState === 'unknown') return 'Attention (unknown)';
+  if (status.attentionState === 'stale') return `Attention (${status.attentionCount}, out of date)`;
+  return `Attention (${status.attentionCount})`;
 }
 
 /** The tooltip segment and tray item label for a supervisor grade. */
@@ -204,7 +279,7 @@ export function buildTrayMenuTemplate(
       click: () => handlers.showWindow(),
     },
     {
-      label: `Attention (${status.attentionCount})`,
+      label: attentionTrayLabel(status),
       click: () => handlers.route({ target: 'attention' }),
     },
     {
@@ -236,15 +311,4 @@ function setFocusedZoom(factor: number): void {
   const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
   if (window === undefined || window.isDestroyed()) return;
   window.webContents.setZoomFactor(factor);
-}
-
-function createTrayIcon(attentionCount: number) {
-  const color = attentionCount > 0 ? '#B45309' : '#2563EB';
-  const badge = attentionCount > 0 ? '<circle cx="22" cy="6" r="5" fill="#DC2626"/>' : '';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="${color}"/><text x="12" y="16" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" font-weight="700" fill="#fff">A</text>${badge}</svg>`;
-  const image = nativeImage.createFromDataURL(
-    `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
-  );
-  image.setTemplateImage(process.platform === 'darwin' && attentionCount === 0);
-  return image;
 }

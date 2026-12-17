@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import { Notification } from 'electron';
+import { attentionClickOccurrence, type ActionableAttentionKind } from '../shared/attentionClick';
 import { redactText } from '../shared/errors';
 import type { AttentionItem, AttentionSnapshot } from '../shared/ipc';
 import {
@@ -26,6 +27,10 @@ import {
 } from '../shared/ipc';
 
 type ActionableAttentionItem = Exclude<AttentionItem, { kind: 'recovery' }>;
+
+/** The longest notification body any platform is handed. */
+export const NOTIFICATION_BODY_LIMIT = 180;
+export const GENERIC_ATTENTION_BODY = 'Agentico needs attention.';
 
 export interface NotificationHandle {
   show(): void;
@@ -42,38 +47,74 @@ export const electronNotificationSink: NotificationSink = {
   create: (options) => new Notification(options),
 };
 
+/**
+ * What one delivered notification remembers about its request: the server
+ * and connection generation it was read on, and the request's kind, id and
+ * occurrence fingerprint. Nothing a click carries can be read back into a
+ * prompt, answer or argument.
+ */
+export interface AttentionNotice {
+  readonly noticeId: string;
+  readonly serverKey: string;
+  readonly generation: number;
+  readonly kind: ActionableAttentionKind;
+  readonly id: string;
+  readonly occurrence: string;
+}
+
+interface DeliveredNotice extends AttentionNotice {
+  /** A review's own feature (the child for a child review); never sent anywhere. */
+  readonly reviewFeatureId?: string;
+}
+
 interface AttentionNotificationCoordinatorDeps {
   sink: NotificationSink;
   shouldNotify(): boolean;
-  show(): void;
+  /** A notification was clicked; main decides what the click may still do. */
+  activate(notice: AttentionNotice): void;
+  makeNoticeId(): string;
 }
 
-interface AttentionNotificationOptions {
+export interface AttentionNotificationRead {
+  /** The server and connection generation the snapshot was read from. */
+  serverKey: string;
+  generation: number;
   previewEnabled: boolean;
   featureLabel(featureId: string): string;
 }
 
 /**
- * Snapshot-only native notification coordinator. It never consumes raw stream
- * records or prompt payloads: pending IDs come from AttentionSnapshot, and
- * clearing an item from the snapshot makes it eligible for a future notify.
+ * Snapshot-only native notification coordinator. It never consumes raw
+ * stream records or prompt payloads: pending occurrences come from
+ * AttentionSnapshot, scoped to the server they were read on.
+ *
+ * - Each pending occurrence alerts once per server for the app session, so
+ *   re-reads, reloads and switching away and back stay quiet.
+ * - An occurrence leaves the history only when a complete read of its own
+ *   server confirms it gone; that also expires every click on it. A review
+ *   whose child detail read failed is inconclusive, not gone.
+ * - A suppressed alert (focused window, unsupported platform) is never
+ *   recorded, so a later qualifying read can still deliver it.
  */
 export class AttentionNotificationCoordinator {
-  private readonly notified = new Set<string>();
+  private readonly delivered = new Map<string, Map<string, DeliveredNotice>>();
 
   constructor(private readonly deps: AttentionNotificationCoordinatorDeps) {}
 
-  update(snapshot: AttentionSnapshot, options: AttentionNotificationOptions): void {
+  update(snapshot: AttentionSnapshot, read: AttentionNotificationRead): void {
     // Synthetic help items are inline status, not a request — never notify.
     const pending = snapshot.items.filter(
       (item): item is ActionableAttentionItem =>
         item.kind !== 'recovery' && !isSyntheticHelpItem(item),
     );
-    const pendingIds = new Set(pending.map(notificationIdentity));
-    for (const id of this.notified) {
-      if (!pendingIds.has(id)) {
-        this.notified.delete(id);
-      }
+    const history = this.historyFor(read.serverKey);
+    const pendingOccurrences = new Set(pending.map(attentionClickOccurrence));
+    const unverified = new Set(snapshot.unverifiedFeatureIds ?? []);
+    for (const [occurrence, notice] of history) {
+      if (pendingOccurrences.has(occurrence)) continue;
+      // A failed child review read cannot prove the review is gone.
+      if (notice.reviewFeatureId !== undefined && unverified.has(notice.reviewFeatureId)) continue;
+      history.delete(occurrence);
     }
 
     if (!this.deps.shouldNotify() || !this.deps.sink.isSupported()) {
@@ -81,25 +122,55 @@ export class AttentionNotificationCoordinator {
     }
 
     for (const item of pending) {
-      const identity = notificationIdentity(item);
-      if (this.notified.has(identity)) continue;
-      this.notified.add(identity);
+      const occurrence = attentionClickOccurrence(item);
+      if (history.has(occurrence)) continue;
+      const notice: AttentionNotice = {
+        noticeId: this.deps.makeNoticeId(),
+        serverKey: read.serverKey,
+        generation: read.generation,
+        kind: item.kind,
+        id: item.id,
+        occurrence,
+      };
+      history.set(
+        occurrence,
+        item.kind === 'review' ? { ...notice, reviewFeatureId: item.featureId } : notice,
+      );
       const notification = this.deps.sink.create({
         title: 'Agentico',
-        body: options.previewEnabled
-          ? previewBody(item, options.featureLabel)
-          : 'Agentico needs attention.',
+        body: read.previewEnabled ? previewBody(item, read.featureLabel) : GENERIC_ATTENTION_BODY,
       });
       notification.on('click', () => {
-        this.deps.show();
+        this.deps.activate(notice);
       });
       notification.show();
     }
   }
-}
 
-function notificationIdentity(item: AttentionItem): string {
-  return `${item.kind}:${item.id}`;
+  /**
+   * True while `notice` is still the delivered alert for a pending
+   * occurrence: a confirmed disappearance or a recurrence after one makes
+   * every earlier click on it stale.
+   */
+  isCurrent(notice: Pick<AttentionNotice, 'noticeId' | 'serverKey' | 'occurrence'>): boolean {
+    return (
+      this.delivered.get(notice.serverKey)?.get(notice.occurrence)?.noticeId === notice.noticeId
+    );
+  }
+
+  /** Forgets every delivery; test hooks only. */
+  reset(): void {
+    this.delivered.clear();
+  }
+
+  private historyFor(serverKey: string): Map<string, DeliveredNotice> {
+    let history = this.delivered.get(serverKey);
+    if (history === undefined) {
+      history = new Map();
+      this.delivered.set(serverKey, history);
+    }
+    return history;
+  }
 }
 
 function previewBody(
@@ -114,7 +185,12 @@ function previewBody(
       ? 'Runtime'
       : featureLabel(owner);
   const summary = previewSummary(item);
-  return redactText(`${attentionTypeLabel(item)} · ${location}${summary}`).slice(0, 180);
+  // The whole body is redacted before the cap, so a secret split by the
+  // cap can never leave a recognisable prefix behind.
+  return redactText(`${attentionTypeLabel(item)} · ${location}${summary}`).slice(
+    0,
+    NOTIFICATION_BODY_LIMIT,
+  );
 }
 
 function previewSummary(item: ActionableAttentionItem): string {

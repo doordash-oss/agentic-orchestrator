@@ -14,7 +14,26 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+
+const FOCUSABLE =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Keeps Tab inside the modal drawer: one focus boundary, wrapping at both ends. */
+function trapTab(event: KeyboardEvent, container: HTMLElement | null): void {
+  if (event.key !== 'Tab' || container === null) return;
+  const focusables = [...container.querySelectorAll<HTMLElement>(FOCUSABLE)];
+  const first = focusables[0];
+  const last = focusables.at(-1);
+  if (first === undefined || last === undefined) return;
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 /**
  * The narrow-width inspector presentation, shared by every surface that has an
@@ -39,10 +58,11 @@ export function InspectorDrawer({
       )
       ?.focus();
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
+      // An inner surface that handled Escape (a detail drawer, a menu) has
+      // already claimed it: dismiss the innermost surface first.
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -58,6 +78,7 @@ export function InspectorDrawer({
         aria-modal="true"
         aria-label={title}
         onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => trapTab(event, drawerRef.current)}
       >
         <header>
           <h3>{title}</h3>
@@ -65,7 +86,10 @@ export function InspectorDrawer({
             Close inspector
           </button>
         </header>
-        {children}
+        {/* Layout-neutral; lets focus carry from the dock line up control for control. */}
+        <div className="cockpit__drawer-body" data-inspector-body="true">
+          {children}
+        </div>
       </aside>
     </div>
   );

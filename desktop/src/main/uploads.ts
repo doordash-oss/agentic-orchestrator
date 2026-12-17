@@ -64,7 +64,14 @@ const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(
 );
 
 export class UploadService {
+  private sending = 0;
+
   constructor(private readonly deps: UploadServiceDeps) {}
+
+  /** Batches this process is still sending; quitting would interrupt them. */
+  get inFlight(): number {
+    return this.sending;
+  }
 
   /**
    * Stages every file in request order. Individual failures are reported in
@@ -75,6 +82,20 @@ export class UploadService {
     paths: readonly string[],
   ): Promise<UploadCreationFilesResult> {
     const results: CreationFileUploadResult[] = [];
+    this.sending += 1;
+    try {
+      await this.stageEach(kind, paths, results);
+    } finally {
+      this.sending -= 1;
+    }
+    return { results };
+  }
+
+  private async stageEach(
+    kind: CreationFileKind,
+    paths: readonly string[],
+    results: CreationFileUploadResult[],
+  ): Promise<void> {
     for (const filePath of paths) {
       const name = path.basename(filePath);
       try {
@@ -88,7 +109,6 @@ export class UploadService {
         });
       }
     }
-    return { results };
   }
 
   /** Stages one local file: preflight size/kind checks, then one POST. */

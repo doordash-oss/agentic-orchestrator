@@ -28,9 +28,9 @@ limitations under the License.
  * [agentico capability: macOS Keychain availability; probe: `security list-keychains`]
  * The add flow persists the bearer token through Electron's safeStorage
  * (the real backend). When the host has no OS keychain the app deliberately
- * persists NOTHING and reports the session-only outcome; every journey
- * below detects that through the main process's own
- * `safeStorage.isEncryptionAvailable()` and either asserts the session-only
+ * persists NOTHING, does not switch and reports E_REMOTE_KEYCHAIN_UNAVAILABLE;
+ * every journey below detects that through the main process's own
+ * `safeStorage.isEncryptionAvailable()` and either asserts that failure
  * surface (journeys a/b) or ends with a clearly-logged skip.
  *
  *   (a) add       — paste string in Settings → Servers, probe, save,
@@ -285,14 +285,17 @@ test('remote add: paste the connection string, probe, save, auto-switch, remount
     await pasteAndProbe(settings, remote.connectionString);
 
     if (!keychain) {
-      // Documented skip-alternate: session-only semantics, nothing persists.
+      // Documented skip-alternate: an unavailable keychain is a failure —
+      // nothing persists, nothing switches and the paste is cleared.
       await expect(settings.getByText(/OS keychain on this machine is unavailable/)).toBeVisible({
         timeout: 60_000,
       });
+      await expect(addPaneAlert(settings)).toContainText('E_REMOTE_KEYCHAIN_UNAVAILABLE');
+      await expect(settings.getByRole('textbox', { name: /add a remote server/i })).toHaveValue('');
       const prefs = await handle.page.evaluate(() => window.agentico.getSettings());
       expect(prefs.servers.known.filter((entry) => entry.kind === 'remote')).toEqual([]);
       expect((await connectionState(handle)).serverName).toBe(localName);
-      transcript.step('session-only outcome asserted; nothing persisted, no switch');
+      transcript.step('keychain-unavailable outcome asserted; nothing persisted, no switch');
       noteCapabilitySkip(testInfo, transcript, 'add');
       persistAppLogs(handle, 'remote-servers-add-app');
       transcript.write(testInfo);
@@ -431,7 +434,7 @@ test('remote persistence: relaunch silently reconnects; no token file bytes leak
       const prefs = await handle.page.evaluate(() => window.agentico.getSettings());
       expect(prefs.servers.known.filter((entry) => entry.kind === 'remote')).toEqual([]);
       expect((await connectionState(handle)).ownership).toBe('app-owned');
-      transcript.step('relaunch after session-only add: no remote entry, no reconnect');
+      transcript.step('relaunch after a keychain-unavailable add: no remote entry, no reconnect');
       persistAppLogs(handle, 'remote-servers-persistence-second-app');
       transcript.write(testInfo);
       return;
@@ -634,8 +637,8 @@ test('remote cold start: a connection-string deep link attaches without spawning
     transcript.step(`OS keychain available (safeStorage): ${String(keychain)}`);
 
     if (!keychain) {
-      // Documented skip-alternate: without an OS keychain the add resolves
-      // session-only — nothing persists and the app does not switch — and
+      // Documented skip-alternate: without an OS keychain the add fails —
+      // nothing persists and the app does not switch — and
       // the cold-start path must still never fall back to spawning the child.
       await waitFor(
         async () => {
@@ -651,7 +654,9 @@ test('remote cold start: a connection-string deep link attaches without spawning
       expect(readAppRegistry(world)).toEqual([]);
       const prefs = await handle.page.evaluate(() => window.agentico.getSettings());
       expect(prefs.servers.known.filter((entry) => entry.kind === 'remote')).toEqual([]);
-      transcript.step('session-only outcome: no switch, nothing persisted, no local child spawned');
+      transcript.step(
+        'keychain-unavailable outcome: no switch, nothing persisted, no local child spawned',
+      );
       noteCapabilitySkip(testInfo, transcript, 'cold-start');
       persistAppLogs(handle, 'remote-servers-cold-start-app');
       transcript.write(testInfo);
@@ -735,7 +740,18 @@ test('remote cold start: an unusable link fails startup visibly instead of spawn
     const buttons = await shell.getByRole('button').allTextContents();
     // Retry re-attempts the link; the bundled runtime is only ever an
     // explicit choice, never an automatic fallback.
-    expect(buttons).toEqual(['Retry', 'Choose another server', 'Start bundled runtime']);
+    expect(buttons).toEqual([
+      'Retry link',
+      'Choose another server',
+      'Start bundled runtime',
+      '▸ Connection steps',
+    ]);
+    // The link names its server: discovery never ran, so it is not shown as
+    // having succeeded.
+    await shell.getByRole('button', { name: 'Connection steps' }).click();
+    await expect(shell.getByRole('listitem').filter({ hasText: 'Discover' })).toContainText(
+      'Skipped',
+    );
     await evidenceShot(handle, 'remote-servers-cold-start-unusable');
     transcript.step(
       'startup failed on the connection surface with the pipeline error, Retry, and the escape hatch',
@@ -752,7 +768,7 @@ test('remote cold start: an unusable link fails startup visibly instead of spawn
     transcript.step('no app-owned server, nothing persisted');
 
     transcript.section('Retry re-attempts the link, not the standard startup');
-    await shell.getByRole('button', { name: 'Retry' }).click();
+    await shell.getByRole('button', { name: 'Retry link' }).click();
     await expect(shell).toContainText('E_REMOTE_UNREACHABLE', { timeout: 60_000 });
     expect(readAppRegistry(world)).toEqual([]);
     transcript.step('still failed, still nothing spawned');
@@ -1089,11 +1105,17 @@ exec /usr/bin/git "$@"
         ).toBeVisible();
         expect(catalogSettled).toBe(false);
         await selectSettingsPane(settings, 'Workspace roots');
-        await expect(settings.getByText('Loading repositories…', { exact: true })).toBeVisible();
+        // A previously opened roots pane keeps the last snapshot for this
+        // server while refreshing. Both states must identify the pending read.
+        const pendingRoots = settings
+          .getByText(`Reading workspace roots from ${local.serverName!}…`, { exact: true })
+          .or(settings.getByText(`Refreshing from ${local.serverName!}…`, { exact: true }));
+        await expect(pendingRoots).toBeVisible();
         expect(catalogSettled).toBe(false);
 
         fs.unlinkSync(blocked);
         await catalog;
+        await expect(pendingRoots).toBeHidden();
         await expect(
           settings
             .getByRole('region', { name: 'Repositories', exact: true })

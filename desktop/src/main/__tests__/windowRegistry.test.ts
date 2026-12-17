@@ -19,6 +19,8 @@ import {
   RendererCrashRecovery,
   WindowRegistry,
   routeSettingsPane,
+  routeAllowedWithFocus,
+  routeHeldByNativeModal,
   routeWindowPurpose,
 } from '../windowRegistry';
 import type { AppRouteEvent, WindowPurpose } from '../../shared/ipc';
@@ -119,6 +121,19 @@ describe('WindowRegistry', () => {
     expect(registry.peek('settings')).toBeNull();
     expect(registry.all()).toEqual([main]);
     expect(registry.purposeOf(settings)).toBeNull();
+  });
+
+  it('finds the registered window that owns a webContents, and nothing once it is evicted', () => {
+    const { registry } = makeHarness();
+
+    const main = registry.openOrFocus('main');
+    const settings = registry.openOrFocus('settings');
+
+    expect(registry.windowFor(main.id)).toBe(main);
+    expect(registry.windowFor(settings.id)).toBe(settings);
+    expect(registry.windowFor(999)).toBeNull();
+    registry.evict(settings);
+    expect(registry.windowFor(settings.id)).toBeNull();
   });
 
   it('creates a fresh window and re-adds its trust when re-opened after eviction', () => {
@@ -287,6 +302,34 @@ describe('RendererCrashRecovery', () => {
 });
 
 // --- route dispatch ---------------------------------------------------------
+
+describe('routeAllowedWithFocus', () => {
+  it('delivers Back and Forward only while the main window owns focus', () => {
+    for (const target of ['back', 'forward'] as const) {
+      expect(routeAllowedWithFocus({ target }, 'main')).toBe(true);
+      expect(routeAllowedWithFocus({ target }, 'settings')).toBe(false);
+      expect(routeAllowedWithFocus({ target }, null)).toBe(false);
+    }
+  });
+
+  it('leaves every other route to the window-aware dispatcher', () => {
+    expect(routeAllowedWithFocus({ target: 'home' }, null)).toBe(true);
+    expect(routeAllowedWithFocus({ target: 'settings' }, 'settings')).toBe(true);
+  });
+});
+
+describe('routeHeldByNativeModal', () => {
+  it('delivers nothing while a native dialog is open, so no route moves a window beneath it', () => {
+    const targets = ['home', 'attention', 'supervisor', 'settings', 'back', 'palette'] as const;
+    for (const target of targets) {
+      expect(routeHeldByNativeModal({ target }, true), target).toBe(true);
+      expect(routeHeldByNativeModal({ target }, false), target).toBe(false);
+    }
+    expect(routeHeldByNativeModal({ target: 'settings', settingsSection: 'servers' }, true)).toBe(
+      true,
+    );
+  });
+});
 
 describe('routeWindowPurpose', () => {
   it('sends settings routes to the Settings window, with and without a section', () => {

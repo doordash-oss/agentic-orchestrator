@@ -32,22 +32,49 @@ function handlers() {
 
 describe('tray', () => {
   it('names the supervisor lifecycle grade in the tooltip', () => {
-    expect(trayToolTip({ attentionCount: 2, supervisorGrade: 'working' })).toBe(
-      'Agentico - 2 attention - Supervisor working',
-    );
-    expect(trayToolTip({ attentionCount: 1, supervisorGrade: 'waiting' })).toBe(
-      'Agentico - 1 attention - Supervisor waiting for you',
-    );
-    expect(trayToolTip({ attentionCount: 0, supervisorGrade: 'idle' })).toBe(
-      'Agentico - 0 attention - Supervisor idle',
-    );
+    expect(
+      trayToolTip({ attentionCount: 2, attentionState: 'current', supervisorGrade: 'working' }),
+    ).toBe('Agentico - 2 attention - Supervisor working');
+    expect(
+      trayToolTip({ attentionCount: 1, attentionState: 'current', supervisorGrade: 'waiting' }),
+    ).toBe('Agentico - 1 attention - Supervisor waiting for you');
+    expect(
+      trayToolTip({ attentionCount: 0, attentionState: 'current', supervisorGrade: 'idle' }),
+    ).toBe('Agentico - 0 attention - Supervisor idle');
   });
 
   it('offers a Supervisor item that reads the grade and routes home', () => {
     const deps = handlers();
-    const waiting = buildTrayMenuTemplate({ attentionCount: 0, supervisorGrade: 'waiting' }, deps);
+    const waiting = buildTrayMenuTemplate(
+      { attentionCount: 0, attentionState: 'current', supervisorGrade: 'waiting' },
+      deps,
+    );
     const item = waiting.find((entry) => entry.label === 'Supervisor waiting for you');
     item?.click?.({} as never, undefined, {} as never);
     expect(deps.route).toHaveBeenCalledWith({ target: 'home' });
+  });
+
+  it('labels the attention count by how far it can be trusted', () => {
+    const cases = [
+      { attentionCount: 3, attentionState: 'current', label: 'Attention (3)', tip: '3 attention' },
+      {
+        attentionCount: 3,
+        attentionState: 'stale',
+        label: 'Attention (3, out of date)',
+        tip: '3 attention (out of date)',
+      },
+      {
+        attentionCount: 0,
+        attentionState: 'unknown',
+        label: 'Attention (unknown)',
+        tip: 'attention unknown',
+      },
+    ] as const;
+    for (const { label, tip, ...counts } of cases) {
+      const status = { ...counts, supervisorGrade: 'idle' as const };
+      const template = buildTrayMenuTemplate(status, handlers());
+      expect(template.map((entry) => entry.label)).toContain(label);
+      expect(trayToolTip(status)).toBe(`Agentico - ${tip} - Supervisor idle`);
+    }
   });
 });

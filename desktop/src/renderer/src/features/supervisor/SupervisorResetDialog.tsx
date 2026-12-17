@@ -21,14 +21,33 @@ limitations under the License.
 import { useState } from 'react';
 import { SettingsConfirmationDialog } from '../SettingsConfirmationDialog';
 
+/** What starting over would end or discard, as the dialog names it. */
+export interface SupervisorResetImpact {
+  /** A turn is starting, running or waiting for an answer. */
+  turnActive: boolean;
+  /** Queued messages, held ones included. */
+  queued: number;
+  /** A delivery whose outcome is unknown or still in flight. */
+  unresolved: boolean;
+  /** Running or watching background work, by name. */
+  background: readonly string[];
+  /** A pending model, effort or harness change that applies when the process exits. */
+  pendingSettings: string | null;
+}
+
+/** True when starting over would lose or end something the person should confirm. */
+export function resetNeedsConfirmation(impact: SupervisorResetImpact): boolean {
+  return (
+    impact.turnActive || impact.queued > 0 || impact.unresolved || impact.background.length > 0
+  );
+}
+
 export function SupervisorResetDialog({
-  turnActive,
-  queued,
+  impact,
   onCancel,
   onConfirm,
 }: {
-  turnActive: boolean;
-  queued: number;
+  impact: SupervisorResetImpact;
   onCancel(): void;
   onConfirm(): Promise<void>;
 }) {
@@ -45,11 +64,19 @@ export function SupervisorResetDialog({
       setBusy(false);
     }
   };
+  const { turnActive, queued, unresolved, background, pendingSettings } = impact;
   return (
     <SettingsConfirmationDialog ariaLabel="Start a new conversation" onCancel={close}>
       <div className="supervisor-switch-dialog">
         <h2>Start a new conversation?</h2>
         {turnActive ? <p>The current turn will be stopped.</p> : null}
+        {background.length > 0 ? (
+          <p>
+            {background.length === 1
+              ? `Background work will end: ${background[0]!}.`
+              : `${String(background.length)} background tasks will end: ${background.join(', ')}.`}
+          </p>
+        ) : null}
         {queued > 0 ? (
           <p>
             {queued === 1
@@ -57,9 +84,21 @@ export function SupervisorResetDialog({
               : `${String(queued)} queued messages will be discarded.`}
           </p>
         ) : null}
-        <p>The harness and model stay the same, and this conversation stays on disk.</p>
+        {unresolved ? (
+          <p>
+            A message whose delivery isn't confirmed will be dropped from this window. It may
+            already be in this conversation.
+          </p>
+        ) : null}
+        {pendingSettings !== null ? (
+          <p>The pending change to {pendingSettings} may apply as the supervisor stops.</p>
+        ) : null}
+        <p>
+          Your unsent draft and its attachments stay. The harness and model stay the same, and this
+          conversation stays on disk.
+        </p>
         <div className="supervisor-switch-dialog__actions">
-          <button type="button" onClick={close} disabled={busy}>
+          <button type="button" onClick={close} disabled={busy} data-autofocus>
             Cancel
           </button>
           <button type="button" onClick={() => void confirm()} disabled={busy}>

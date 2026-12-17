@@ -24,6 +24,8 @@ type GlobalCommandId =
   | 'global.help'
   | 'global.show'
   | 'global.home'
+  | 'global.back'
+  | 'global.forward'
   | 'global.settings'
   | 'global.attention'
   | 'global.message-supervisor'
@@ -50,8 +52,7 @@ export type FeatureCommandId =
   | 'feature.pause-stop'
   | 'feature.resume'
   | 'feature.retry'
-  | 'feature.restart'
-  | 'feature.rewind'
+  | 'feature.setup'
   | 'feature.publish'
   | 'feature.merge'
   | 'feature.mark-done'
@@ -60,6 +61,8 @@ export type FeatureCommandId =
   | 'feature.refactor'
   | 'feature.review-feedback'
   | 'feature.configuration'
+  | 'feature.restart'
+  | 'feature.rewind'
   | 'feature.delete';
 
 export type CommandId = GlobalCommandId | FeatureCommandId;
@@ -69,6 +72,11 @@ export interface CommandDescriptor {
   label: string;
   group: CommandGroup;
   accelerator?: string;
+  /**
+   * A binding that differs by platform, used instead of `accelerator`: read
+   * it through `commandAccelerator`, never directly.
+   */
+  platformAccelerator?: { mac: string; other: string };
   target?: AppRouteEvent['target'];
   /**
    * Whether the ⌘K palette lists this command. Feature commands are always
@@ -139,6 +147,28 @@ export const COMMAND_CATALOGUE: readonly CommandDescriptor[] = [
     paletteVisible: true,
   },
   {
+    // Session history, one stop per distinct Supervisor or feature move. The
+    // renderer owns the keys (so a text field, Monaco's ⌘[ outdent and the
+    // macOS aliases ⌘{ / ⌘} resolve in one place) and the menu shows the
+    // binding without registering it, so one press moves exactly once.
+    id: 'global.back',
+    label: 'Back',
+    group: 'navigation',
+    platformAccelerator: { mac: 'Command+[', other: 'Alt+Left' },
+    target: 'back',
+    paletteVisible: true,
+    rendererAccelerator: true,
+  },
+  {
+    id: 'global.forward',
+    label: 'Forward',
+    group: 'navigation',
+    platformAccelerator: { mac: 'Command+]', other: 'Alt+Right' },
+    target: 'forward',
+    paletteVisible: true,
+    rendererAccelerator: true,
+  },
+  {
     id: 'global.settings',
     label: 'Settings',
     group: 'navigation',
@@ -159,7 +189,8 @@ export const COMMAND_CATALOGUE: readonly CommandDescriptor[] = [
     id: 'global.toggle-sidebar',
     label: 'Show/Hide Sidebar',
     group: 'view',
-    accelerator: 'Command+Control+S',
+    // ⌘⌃S is the macOS convention; Linux and Windows have no Command key.
+    platformAccelerator: { mac: 'Command+Control+S', other: 'CommandOrControl+Shift+S' },
     target: 'toggle-sidebar',
     paletteVisible: true,
     rendererAccelerator: true,
@@ -233,15 +264,16 @@ export const COMMAND_CATALOGUE: readonly CommandDescriptor[] = [
     group: 'window',
     accelerator: 'CommandOrControl+Q',
   },
-  // The fifteen per-feature verbs, in Feature-menu order. Labels are the
+  // The sixteen per-feature verbs, in Feature-menu order. Labels are the
   // canonical ones every surface uses: the menu, the palette, and the
-  // cockpit's own controls all say the same word for the same action.
+  // cockpit's own controls all say the same word for the same action. The
+  // consequential verbs (Restart, Rewind, Delete) close the list as their
+  // own group, set apart from the everyday ones.
   { id: 'feature.start', label: 'Start', group: 'feature' },
   { id: 'feature.pause-stop', label: 'Stop', group: 'feature' },
   { id: 'feature.resume', label: 'Resume', group: 'feature' },
   { id: 'feature.retry', label: 'Retry', group: 'feature' },
-  { id: 'feature.restart', label: 'Restart', group: 'feature' },
-  { id: 'feature.rewind', label: 'Rewind', group: 'feature' },
+  { id: 'feature.setup', label: 'Retry setup', group: 'feature' },
   { id: 'feature.publish', label: 'Publish', group: 'feature' },
   { id: 'feature.merge', label: 'Merge', group: 'feature' },
   { id: 'feature.mark-done', label: 'Mark done', group: 'feature' },
@@ -250,8 +282,20 @@ export const COMMAND_CATALOGUE: readonly CommandDescriptor[] = [
   { id: 'feature.refactor', label: 'Refactor', group: 'feature' },
   { id: 'feature.review-feedback', label: 'Address review feedback', group: 'feature' },
   { id: 'feature.configuration', label: 'Configuration', group: 'feature' },
+  { id: 'feature.restart', label: 'Restart', group: 'feature' },
+  { id: 'feature.rewind', label: 'Rewind', group: 'feature' },
   { id: 'feature.delete', label: 'Delete', group: 'feature' },
 ];
+
+/**
+ * Verbs whose effect is hard to undo: they close every menu as their own
+ * group, after a separator, so they are never the item next to an everyday one.
+ */
+export const CONSEQUENTIAL_FEATURE_COMMANDS: ReadonlySet<FeatureCommandId> = new Set([
+  'feature.restart',
+  'feature.rewind',
+  'feature.delete',
+]);
 
 /** Every feature command, in Feature-menu order. */
 export const FEATURE_COMMANDS: readonly CommandDescriptor[] = COMMAND_CATALOGUE.filter(
@@ -292,7 +336,7 @@ export interface FeatureActionLike {
 
 interface FeatureCommandState {
   enabled: boolean;
-  /** Shown beside a disabled palette entry; absent while a snapshot loads. */
+  /** The first reason, in plain language, shown wherever the verb is disabled. */
   reason?: string;
 }
 
@@ -300,36 +344,198 @@ export const NO_ACTIVE_FEATURE_REASON = 'No feature is selected.';
 export const UNAVAILABLE_ACTION_REASON = 'Action is not available.';
 
 /**
+ * Why every live verb of the visible owner is held, ahead of the catalogue:
+ * the snapshot has not arrived, the data on screen may be out of date, a
+ * command is already running, a sealed run is shown, or an earlier
+ * operation's outcome is still being determined.
+ */
+export type FeatureCommandGate = 'loading' | 'stale' | 'busy' | 'sealed' | 'unresolved';
+
+export const FEATURE_COMMAND_GATE_REASONS: Readonly<Record<FeatureCommandGate, string>> = {
+  loading: 'This feature is still loading.',
+  stale: 'The feature may have changed since it was last read. Refresh before acting.',
+  busy: 'Another action on this feature is still running.',
+  sealed: 'A sealed run is read-only. Return to current to act on the feature.',
+  unresolved:
+    'An earlier change to this feature has an unknown outcome. Check it again before changing it.',
+};
+
+const PREFLIGHTED_COMMANDS: ReadonlySet<FeatureCommandId> = new Set([
+  'feature.publish',
+  'feature.merge',
+  'feature.mark-done',
+  'feature.cleanup',
+]);
+
+/** Friendly copy for catalogue reasons whose server phrasing is machine-shaped. */
+const CATALOGUE_REASON_COPY: Readonly<Record<string, string>> = {
+  worktree_state_unknown:
+    'Could not read the repository worktrees — check that they still exist and are a valid checkout.',
+};
+
+const STATUS_TOKEN_COPY: ReadonlyArray<[string, string]> = [
+  ['CodeReady', 'Code ready'],
+  ['SettingUpWorktrees', 'Setting up worktrees'],
+];
+
+/** One catalogue reason as every surface shows it. */
+export function catalogueReasonCopy(reason: { code: string; message: string }): string {
+  const copy = CATALOGUE_REASON_COPY[reason.code] ?? reason.message;
+  return STATUS_TOKEN_COPY.reduce((text, [token, label]) => text.replaceAll(token, label), copy);
+}
+
+/**
  * The single enablement rule every surface reads, so the ⌘K palette and the
  * Feature menu can never disagree about a verb: no selection disables the
  * whole group with the no-active-feature reason, a selection whose snapshot
- * has not arrived yet disables without a reason (there is nothing true to
- * say yet), and otherwise the server's action catalogue decides and carries
- * its own first disabled reason.
+ * has not arrived yet says it is loading, and otherwise the server's action
+ * catalogue decides and carries its own first disabled reason.
  */
 export function featureCommandState(
   id: FeatureCommandId,
   actions: readonly FeatureActionLike[] | null,
-  options: { hasSelection: boolean },
+  options: { hasSelection: boolean; gate?: FeatureCommandGate },
 ): FeatureCommandState {
   if (!options.hasSelection) {
     return { enabled: false, reason: NO_ACTIVE_FEATURE_REASON };
   }
-  if (actions === null) {
-    return { enabled: false };
-  }
+  const gate = options.gate ?? (actions === null ? 'loading' : undefined);
   const actionId = featureActionId(id);
+  // Configuration is a local editor: only a missing snapshot or a sealed run
+  // holds it; a stale read or a running command does not.
   if (actionId === null) {
-    return { enabled: true };
+    return gate === 'loading' || gate === 'sealed'
+      ? { enabled: false, reason: FEATURE_COMMAND_GATE_REASONS[gate] }
+      : { enabled: true };
   }
-  const entry = actions.find((action) => action.id === actionId);
+  // The wrap-up verbs open their preflight, which reads fresh state before
+  // anything can be dispatched, so a stale read alone does not hold them.
+  const preflighted = gate === 'stale' && PREFLIGHTED_COMMANDS.has(id);
+  if (gate !== undefined && !preflighted) {
+    return { enabled: false, reason: FEATURE_COMMAND_GATE_REASONS[gate] };
+  }
+  const entry = actions?.find((action) => action.id === actionId);
   if (entry?.enabled === true) {
     return { enabled: true };
   }
+  const first = entry?.disabledReasons[0];
   return {
     enabled: false,
-    reason: entry?.disabledReasons[0]?.message ?? UNAVAILABLE_ACTION_REASON,
+    reason: first === undefined ? UNAVAILABLE_ACTION_REASON : catalogueReasonCopy(first),
   };
+}
+
+/**
+ * What the visible owner implies about a verb's effect. Only facts the
+ * server reported belong here: the desktop never guesses a schedule or a
+ * budget.
+ */
+export interface FeatureCommandOwner {
+  /** A usage-limit auto-resume is pending: pause-stop cancels it. */
+  autoResumePending?: boolean;
+  /** The run failed on its iteration budget: Retry (and Restart) extend it. */
+  iterationBudgetExhausted?: boolean;
+  /** The current phase is Plan, so the extension adds planning iterations too. */
+  planPhase?: boolean;
+  /** Durable setup failed: setup reruns it rather than running it first. */
+  setupFailed?: boolean;
+  gate?: FeatureCommandGate;
+}
+
+/** A feature verb as every entry point presents and dispatches it. */
+export interface FeatureCommandView {
+  id: FeatureCommandId;
+  label: string;
+  /**
+   * The effect the label promises. A delayed click carries it, and the funnel
+   * refuses to run a verb whose effect changed in between.
+   */
+  effect: string;
+  enabled: boolean;
+  reason?: string;
+  /** What the effect adds or replaces, beside the label in the palette. */
+  detail?: string;
+}
+
+export const ITERATION_BUDGET_EXTENSION = { iterations: 10, planIterations: 2 } as const;
+
+/** "Adds 10 iterations" (plus "and 2 planning iterations" during Plan). */
+export function iterationBudgetExtensionCopy(planPhase: boolean): string {
+  const { iterations, planIterations } = ITERATION_BUDGET_EXTENSION;
+  return planPhase
+    ? `Adds ${iterations} more iterations and ${planIterations} more planning iterations.`
+    : `Adds ${iterations} more iterations.`;
+}
+
+function presentation(
+  id: FeatureCommandId,
+  owner: FeatureCommandOwner,
+): { label: string; effect: string; detail?: string } {
+  const base = commandById(id).label;
+  switch (id) {
+    case 'feature.pause-stop':
+      return owner.autoResumePending === true
+        ? {
+            label: 'Cancel auto-resume',
+            effect: 'pause-stop:cancel-auto-resume',
+            detail: 'The feature stays Interrupted until you resume it.',
+          }
+        : { label: base, effect: 'pause-stop:stop' };
+    case 'feature.restart':
+      return owner.iterationBudgetExhausted === true
+        ? {
+            label: base,
+            effect: 'restart:extend-budget',
+            detail: iterationBudgetExtensionCopy(owner.planPhase === true),
+          }
+        : { label: base, effect: 'restart:restart' };
+    case 'feature.retry':
+      if (owner.iterationBudgetExhausted === true) {
+        return {
+          label: 'Retry with more iterations',
+          effect: 'retry:extend-budget',
+          detail: iterationBudgetExtensionCopy(owner.planPhase === true),
+        };
+      }
+      return owner.autoResumePending === true
+        ? {
+            label: base,
+            effect: 'retry:now',
+            detail: 'Retries now instead of waiting for the scheduled resume.',
+          }
+        : { label: base, effect: 'retry:retry' };
+    case 'feature.setup':
+      return owner.setupFailed === true
+        ? { label: base, effect: 'setup:retry' }
+        : { label: 'Run setup', effect: 'setup:run' };
+    default:
+      return { label: base, effect: id.slice('feature.'.length) };
+  }
+}
+
+/**
+ * Every feature verb for the visible owner, in Feature-menu order: the page,
+ * the palette and the native menu all render these, so they agree on the
+ * label, the eligibility and the first disabled reason.
+ */
+export function featureCommandViews(
+  actions: readonly FeatureActionLike[] | null,
+  owner: FeatureCommandOwner,
+  options: { hasSelection: boolean },
+): FeatureCommandView[] {
+  return FEATURE_COMMAND_IDS.map((id) => {
+    const state = featureCommandState(id, actions, {
+      hasSelection: options.hasSelection,
+      ...(owner.gate === undefined ? {} : { gate: owner.gate }),
+    });
+    const shown = presentation(id, owner);
+    return {
+      id,
+      ...shown,
+      enabled: state.enabled,
+      ...(state.reason === undefined ? {} : { reason: state.reason }),
+    };
+  });
 }
 
 /** The compact enabled map the renderer pushes to the native menu. */
@@ -361,8 +567,46 @@ const MAC_MODIFIER_SYMBOLS: ReadonlyArray<[string, string]> = [
  */
 const MAC_MODIFIER_ORDER = ['⌃', '⌥', '⇧', '⌘'];
 
+/** The command's binding on this platform, if it has one. */
+export function commandAccelerator(
+  command: Pick<CommandDescriptor, 'accelerator' | 'platformAccelerator'>,
+  isMac: boolean,
+): string | undefined {
+  if (command.platformAccelerator !== undefined) {
+    return isMac ? command.platformAccelerator.mac : command.platformAccelerator.other;
+  }
+  return command.accelerator;
+}
+
+/**
+ * True for the Show/Hide Sidebar keystroke on this platform: ⌘⌃S on macOS,
+ * Ctrl+Shift+S elsewhere. Mirrors the catalogue's `platformAccelerator`.
+ */
+export function isSidebarToggleKey(
+  event: {
+    key: string;
+    metaKey: boolean;
+    ctrlKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    isComposing?: boolean;
+  },
+  isMac: boolean,
+): boolean {
+  if (event.isComposing === true || event.altKey || event.key.toLowerCase() !== 's') return false;
+  return isMac
+    ? event.metaKey && event.ctrlKey && !event.shiftKey
+    : event.ctrlKey && event.shiftKey && !event.metaKey;
+}
+
+/** True when `platform` (a `navigator.platform` or `process.platform` value) is macOS. */
+export function isMacPlatform(platform: string): boolean {
+  const lower = platform.toLowerCase();
+  return lower.includes('mac') || lower === 'darwin';
+}
+
 export function displayAccelerator(accelerator: string, platform = navigator.platform): string {
-  const isMac = platform.toLowerCase().includes('mac');
+  const isMac = isMacPlatform(platform);
   if (!isMac) {
     return accelerator.replace('CommandOrControl', 'Ctrl').replaceAll('+', ' ');
   }

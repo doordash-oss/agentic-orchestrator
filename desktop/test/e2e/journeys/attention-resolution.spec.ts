@@ -167,6 +167,7 @@ test('packaged inbox and cockpit resolve real attention classes from the bundled
     inbox = await openInbox(handle);
     attentionDetail = await expandInboxItem(handle, inbox, /Permission/);
     await expect(attentionDetail.getByText(/npm test/).first()).toBeVisible();
+    await attentionDetail.getByRole('button', { name: 'More options' }).click();
     const rememberButton = attentionDetail.getByRole('button', {
       name: /Allow and remember Bash\(npm test \*\)/,
     });
@@ -305,8 +306,11 @@ async function closeInbox(page: Page): Promise<void> {
     }
     return;
   }
-  await page.keyboard.press('Escape');
-  await expect(inbox).toHaveCount(0);
+  // Escape closes the innermost surface first: an expanded request, then the inbox.
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await expect(inbox).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 10_000 });
 }
 
 async function expandInboxItem(handle: AppHandle, inbox: Locator, name: RegExp): Promise<Locator> {

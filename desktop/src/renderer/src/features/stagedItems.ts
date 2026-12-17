@@ -122,6 +122,24 @@ export function failPendingUploads(
   );
 }
 
+/** A failed chip's text after the window reloaded mid-upload. */
+export const UPLOAD_INTERRUPTED_BY_RELOAD =
+  'Upload was interrupted when the window reloaded. Retry.';
+
+/**
+ * Marks every upload still in flight failed with `message`: the request that
+ * would have settled it is gone, so the chip becomes retryable instead of
+ * blocking its draft forever. Settled chips are returned unchanged.
+ */
+export function interruptUploads(
+  items: readonly ComposerUploadItem[],
+  message: string,
+): ComposerUploadItem[] {
+  return items.map((item) =>
+    item.state === 'uploading' ? { ...item, state: 'failed' as const, message } : item,
+  );
+}
+
 /**
  * True when the item cannot be consumed by the current connection: still
  * uploading, failed (until removed or retried), or staged on another server.

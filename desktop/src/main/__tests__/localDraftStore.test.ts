@@ -78,6 +78,25 @@ describe('LocalDraftStore', () => {
     expect(store.discard(key)).toBe(false);
   });
 
+  it('keeps memory equal to disk when a write fails, so a retried removal still persists', () => {
+    const store = makeStore();
+    store.save({ ...key, text: 'remove me' });
+    const onDisk = fs.readFileSync(draftPath(), 'utf8');
+    // Block the atomic rename: the draft file's path is a non-empty directory.
+    fs.rmSync(draftPath());
+    fs.mkdirSync(draftPath());
+    fs.writeFileSync(path.join(draftPath(), 'blocker'), '');
+
+    expect(() => store.discard(key)).toThrow();
+    expect(() => store.save({ ...key, reviewId: 'review-b', text: 'not written' })).toThrow();
+    expect(store.load({ ...key, reviewId: 'review-b' })).toBeNull();
+
+    fs.rmSync(draftPath(), { recursive: true });
+    fs.writeFileSync(draftPath(), onDisk, { mode: 0o600 });
+    expect(store.discard(key)).toBe(true);
+    expect(makeStore().load(key)).toBeNull();
+  });
+
   it('writes an owner-only file in an owner-only directory', () => {
     makeStore().save({ ...key, text: 'private' });
 

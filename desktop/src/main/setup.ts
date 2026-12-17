@@ -51,8 +51,11 @@ import { defined } from '../shared/defined';
 type SetupTransport = ServerTransport;
 
 interface SetupDialogs {
-  /** Native directory picker; resolves null when the user cancels. */
-  pickDirectory(): Promise<string | null>;
+  /**
+   * Native directory picker, parented to the window whose renderer is
+   * `ownerId` when given; resolves null when the user cancels.
+   */
+  pickDirectory(ownerId?: number): Promise<string | null>;
 }
 
 export interface SetupServiceDeps {
@@ -89,9 +92,10 @@ export class SetupService {
     return toReadinessSnapshot(validateWithSchema(body, ReadinessResponseSchema));
   }
 
-  async pickWorkspaceDirectory(): Promise<PickedDirectory> {
+  /** `ownerId`: the invoking renderer's webContents id, so the dialog belongs to its window. */
+  async pickWorkspaceDirectory(ownerId?: number): Promise<PickedDirectory> {
     assertLocalConnection(this.locality);
-    const picked = await this.deps.dialogs.pickDirectory();
+    const picked = await this.deps.dialogs.pickDirectory(ownerId);
     if (picked === null) {
       return { path: null };
     }
@@ -225,6 +229,21 @@ export class SetupService {
   async listRepositories(): Promise<RepositoryState[]> {
     const snapshot = await this.getReadiness();
     return snapshot.repositories;
+  }
+
+  /**
+   * Runs one provider recheck fenced to the server it was asked of: a result
+   * that returns after a switch or reconnect — even to the same server — is
+   * rejected rather than shown as that provider's current readiness.
+   */
+  async recheckProvider<T>(
+    provider: string,
+    refresh: (provider: string) => Promise<T>,
+  ): Promise<T> {
+    const before = this.captureIdentity();
+    const result = await refresh(provider);
+    this.assertSameServer(before);
+    return result;
   }
 
   // --- transport helpers -----------------------------------------------------

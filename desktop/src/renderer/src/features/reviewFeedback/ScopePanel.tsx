@@ -22,7 +22,7 @@ limitations under the License.
  * parent workspace; this component only renders it.
  */
 import { COMMENT_TYPE_LABEL } from '../refactor/refactorPassModel';
-import type { ReviewFeedbackFilters } from './feedbackFilters';
+import type { FeedbackFileScope, ReviewFeedbackFilters } from './feedbackFilters';
 import type { ReviewFeedbackDraftCommentView } from './reviewFeedbackDraftApi';
 
 export interface ScopeLedgerEntry {
@@ -55,6 +55,9 @@ interface ScopePanelProps {
   launching: boolean;
   /** True while unsaved choices await recovery; bulk mutations stay frozen. */
   mutationsDisabled?: boolean;
+  /** The exact-file constraint, shown and removable beside the filters. */
+  fileScope?: FeedbackFileScope | null;
+  onRemoveFileScope?(): void;
 }
 
 function CoverageMark({ selected, total }: { selected: number; total: number }) {
@@ -118,6 +121,8 @@ export function ScopePanel({
   onClearVisible,
   launching,
   mutationsDisabled = false,
+  fileScope = null,
+  onRemoveFileScope,
 }: ScopePanelProps): React.ReactElement {
   return (
     <div className="review-feedback-rail">
@@ -131,6 +136,21 @@ export function ScopePanel({
           />
         ))}
       </div>
+
+      {fileScope !== null ? (
+        <div className="review-feedback-facet review-feedback-facet--file">
+          <span className="review-feedback-facet__legend">This file</span>
+          <button
+            type="button"
+            className="review-feedback-chip"
+            data-kind="file"
+            aria-label={`Remove file filter: ${fileScope.path}`}
+            onClick={onRemoveFileScope}
+          >
+            <code>{fileScope.path}</code>
+          </button>
+        </div>
+      ) : null}
 
       <fieldset className="review-feedback-facet">
         <legend className="review-feedback-facet__legend">Author</legend>

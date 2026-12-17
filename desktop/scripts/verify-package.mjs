@@ -65,7 +65,7 @@ import {
   validateBuildIdentity,
 } from './lib/identity.mjs';
 import { auditFuseWire } from './lib/fuse-policy.mjs';
-import { findDisallowedFontAssets } from './lib/package-layout.mjs';
+import { findDisallowedFontAssets, findMissingIconResources } from './lib/package-layout.mjs';
 import {
   createPackageVerificationPlan,
   debArchitectureError,
@@ -125,6 +125,14 @@ function verifyResources(resourcesDir, { electronExecutablePath, target }) {
         'use system text faces only:\n  ' +
         fonts.slice(0, 10).join('\n  ') +
         (fonts.length > 10 ? `\n  ...and ${fonts.length - 10} more` : ''),
+    );
+  }
+
+  const missingIcons = findMissingIconResources(resourcesDir);
+  if (missingIcons.length > 0) {
+    fail(
+      `missing or invalid icon resources in ${resourcesDir} (run npm run generate:icons):\n  ` +
+        missingIcons.join('\n  '),
     );
   }
 

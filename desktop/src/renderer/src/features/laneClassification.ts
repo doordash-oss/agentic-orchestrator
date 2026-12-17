@@ -15,37 +15,16 @@ limitations under the License.
 */
 
 /**
- * Pure lane classification for the Bench: every feature maps to exactly one
- * of six lanes so the sidebar can group and count
- * features without re-deriving dashboard rules. Builds strictly on top of
+ * Pure lane classification: every feature maps to exactly one of six lanes,
+ * which the feature list's three status groups build on (sidebar/
+ * sidebarGroups.ts) without re-deriving dashboard rules. Builds strictly on top of
  * featureView.ts's dashboard classification — it never duplicates the
  * intervention/active status logic that already lives there.
  */
 import type { FeatureSnapshot } from '../../../shared/ipc';
-import { ACTIVE_STATUSES, dashboardState, orderDashboardFeatures } from './featureView';
+import { ACTIVE_STATUSES, dashboardState } from './featureView';
 
-/**
- * The six Bench lanes, in the order they should render: blocking failures
- * above active work above archival lanes. This display order is independent
- * of `classifyLane`'s first-match precedence (failed, waiting, running,
- * published, done, at-rest) — don't conflate the two.
- */
-export const LANES = ['failed', 'waiting', 'running', 'at-rest', 'published', 'done'] as const;
-export type Lane = (typeof LANES)[number];
-
-const LANE_LABELS: Readonly<Record<Lane, string>> = {
-  failed: 'Failed',
-  waiting: 'Waiting on you',
-  running: 'Running',
-  'at-rest': 'At rest',
-  published: 'Published',
-  done: 'Done',
-};
-
-/** User-facing copy for a lane. */
-export function laneLabel(lane: Lane): string {
-  return LANE_LABELS[lane];
-}
+export type Lane = 'failed' | 'waiting' | 'running' | 'at-rest' | 'published' | 'done';
 
 /**
  * True when the active child pass is itself running work. Mirrors
@@ -98,66 +77,4 @@ export function classifyLane(snapshot: FeatureSnapshot): Lane {
   if (snapshot.status === 'Published') return 'published';
   if (snapshot.status === 'Done') return 'done';
   return 'at-rest';
-}
-
-/** One lane's worth of features, ordered newest-first within the lane. */
-type LaneGroups = Record<Lane, FeatureSnapshot[]>;
-
-function emptyLaneGroups(): LaneGroups {
-  return { failed: [], waiting: [], running: [], 'at-rest': [], published: [], done: [] };
-}
-
-/**
- * Groups features into their Bench lanes. Each lane's features keep the
- * same stable newest-first ordering `orderDashboardFeatures` already
- * applies within a bucket — this reuses that ordering rather than
- * re-sorting. Every lane key is always present, even when empty, so
- * callers can render a fixed set of sections without existence checks.
- */
-export function classifyFeaturesByLane(snapshots: readonly FeatureSnapshot[]): LaneGroups {
-  const groups = emptyLaneGroups();
-  for (const snapshot of orderDashboardFeatures(snapshots)) {
-    groups[classifyLane(snapshot)].push(snapshot);
-  }
-  return groups;
-}
-
-/**
- * `classifyLane` only sees a feature's own snapshot, which has no top-level
- * "pending attention" field for a standalone feature — the schema only
- * represents attention on an active child relationship
- * (`activeChild.attention`). A feature's own directly-owned attention item
- * (no child pass involved, e.g. a permission prompt or question) is tracked
- * separately in the app-wide attention list, which this function's second
- * argument carries. Any feature with a pending attention count classifies as
- * "Waiting on you" regardless of its status-derived lane, so re-bucket with
- * that list here rather than teach the pure classifier about component-level
- * state it was never given. A feature in the "Failed" lane stays there: a
- * blocking error outranks a pending prompt.
- */
-export function classifyFeaturesByLaneWithAttention(
-  snapshots: readonly FeatureSnapshot[],
-  attentionByFeature: ReadonlyMap<string, number>,
-): LaneGroups {
-  const laneGroups = classifyFeaturesByLane(snapshots);
-  if (attentionByFeature.size === 0) return laneGroups;
-  const next: LaneGroups = {
-    failed: [...laneGroups.failed],
-    waiting: [...laneGroups.waiting],
-    running: [],
-    published: [],
-    done: [],
-    'at-rest': [],
-  };
-  for (const lane of LANES) {
-    if (lane === 'waiting' || lane === 'failed') continue;
-    for (const feature of laneGroups[lane]) {
-      if ((attentionByFeature.get(feature.id) ?? 0) > 0) {
-        next.waiting.push(feature);
-      } else {
-        next[lane].push(feature);
-      }
-    }
-  }
-  return next;
 }

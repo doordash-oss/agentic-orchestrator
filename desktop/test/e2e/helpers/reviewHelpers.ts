@@ -35,8 +35,23 @@ export async function findFeatureId(handle: AppHandle, name: string): Promise<st
   return id;
 }
 
+/**
+ * Documents open in Preview unless local text is waiting; Edit loads the
+ * editor on first use. A no-op when Edit or Split already shows it.
+ */
+export async function showReviewEditor(page: Page): Promise<void> {
+  const editor = page.getByLabel('Review draft');
+  if (await editor.isVisible().catch(() => false)) return;
+  await page
+    .getByRole('group', { name: 'Review view' })
+    .getByRole('button', { name: 'Edit' })
+    .click();
+  await expect(editor).toBeVisible({ timeout: 30_000 });
+}
+
 /** Replaces the Monaco editor content by selecting all and typing. */
 export async function editMonaco(handle: AppHandle, text: string): Promise<void> {
+  await showReviewEditor(handle.page);
   const editor = handle.page.getByLabel('Review draft');
   await expect(editor).toBeVisible();
   await editor.click({ force: true });

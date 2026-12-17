@@ -363,6 +363,19 @@ function migrateSettingsV2ToV3(v2: SettingsV2): SettingsV3 {
   };
 }
 
+/**
+ * The current destination per server (`shell.featureByServer`) is session
+ * state, not a presentation preference: it lives in this store for the life
+ * of the app process — so reconnects, server switches, reloads and a
+ * recreated window all return to it — but is never written to disk, and a
+ * value left in an older file is dropped on load. A fresh app process
+ * therefore opens every server's first ordinary visit on Supervisor.
+ */
+function withoutSessionDestinations(settings: Settings): Settings {
+  if (Object.keys(settings.shell.featureByServer).length === 0) return settings;
+  return { ...settings, shell: { ...settings.shell, featureByServer: {} } };
+}
+
 interface SettingsStoreOptions {
   warn?: (message: string) => void;
 }
@@ -378,7 +391,7 @@ export class SettingsStore {
   ) {
     this.file = path.join(dir, FILE_NAME);
     this.warn = options.warn ?? ((message) => console.warn(message));
-    this.settings = this.load();
+    this.settings = withoutSessionDestinations(this.load());
   }
 
   get(): Settings {
@@ -526,7 +539,7 @@ export class SettingsStore {
 
   /** Atomic replace: temp file in the same directory, 0600, fsync, rename. */
   private persist(settings: Settings): void {
-    const validated = SettingsSchema.parse(settings);
+    const validated = SettingsSchema.parse(withoutSessionDestinations(settings));
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     fs.chmodSync(this.dir, 0o700);
     const temp = `${this.file}.tmp-${process.pid}`;

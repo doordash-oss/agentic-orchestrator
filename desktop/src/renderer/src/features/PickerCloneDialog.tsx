@@ -25,7 +25,7 @@ limitations under the License.
  * association stays with the draft, and background completion still adopts.
  * Escape is handled here, never by the enclosing sheet.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ErrorSurface } from '../components/ErrorSurface';
 import { parseIpcError } from '../wizard/ipcError';
 import { useModalDismiss } from '../components/useModalDismiss';
@@ -39,6 +39,7 @@ import type {
 import {
   CloneOperationView,
   CloneRepositoryForm,
+  CLONE_STATE_LABELS,
   RETRYABLE_STATES,
   serverDescriptor,
   type CloneStartInput,
@@ -88,7 +89,20 @@ export function PickerCloneDialog({
   // containment, Escape, and restoration to the invoking control on close.
   useModalDismiss(dialogRef, onClose);
 
+  // Earlier attempts of this draft stay listed after a new one starts.
+  const history = [
+    ...(association?.history ?? []),
+    ...(association !== null &&
+    association.operationId !== null &&
+    operation !== null &&
+    RETRYABLE_STATES.includes(operation.state)
+      ? [association.operationId]
+      : []),
+  ];
+  const earlier = useEarlierAttempts(association?.history ?? []);
+
   const handleStart = (input: CloneStartInput): Promise<void> => {
+    const kept = history.slice(-16);
     // Record the association before the flight: a lost acceptance is
     // recovered later by idempotency key (the sheet's resolver does that).
     onAssociate({
@@ -96,6 +110,7 @@ export function PickerCloneDialog({
       operationId: null,
       adopted: false,
       startInFlight: true,
+      history: kept,
     });
     setAnnouncement(
       `Clone started into ${input.rootPath}/${input.destination} on ${serverDescriptor(connection)}. It keeps running on the server when this view closes.`,
@@ -107,6 +122,7 @@ export function PickerCloneDialog({
           operationId: started.id,
           adopted: false,
           startInFlight: false,
+          history: kept,
         });
       },
       (err: unknown) => {
@@ -116,6 +132,7 @@ export function PickerCloneDialog({
           operationId: null,
           adopted: false,
           startInFlight: false,
+          history: kept,
         });
         throw err;
       },
@@ -125,6 +142,11 @@ export function PickerCloneDialog({
   const handleAction = (action: 'cancel' | 'cleanup' | 'retry', tracked: CloneOperation): void => {
     if (actionPending !== null || association === null) return;
     setActionPending(tracked.id);
+    if (action === 'cancel') {
+      // Explicit Cancel ends automatic selection at once, before the server
+      // settles: a publication that wins the race is never adopted.
+      onAssociate({ ...association, cancelRequested: true });
+    }
     const call =
       action === 'cancel'
         ? window.agentico.cancelCloneOperation(tracked.id)
@@ -149,6 +171,7 @@ export function PickerCloneDialog({
             operationId: fresh.id,
             adopted: false,
             startInFlight: false,
+            history: [...(association.history ?? []), tracked.id].slice(-16),
           });
         }
         onRefresh();
@@ -201,6 +224,22 @@ export function PickerCloneDialog({
           </div>
         ) : null}
 
+        {earlier.length > 0 ? (
+          <section className="creation-clone__history" aria-label="Earlier attempts in this draft">
+            <h3 className="creation-clone__history-title">Earlier attempts in this draft</h3>
+            <ul>
+              {earlier.map((attempt) => (
+                <li key={attempt.id}>
+                  <code>
+                    {attempt.rootPath.replace(/\/+$/, '')}/{attempt.destination}
+                  </code>{' '}
+                  — {CLONE_STATE_LABELS[attempt.state]}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         {actionError !== null ? (
           <ErrorSurface
             error={actionError}
@@ -228,4 +267,33 @@ export function PickerCloneDialog({
       </div>
     </div>
   );
+}
+
+/** Reads this draft's earlier attempts once per change of the id list. */
+function useEarlierAttempts(ids: readonly string[]): CloneOperation[] {
+  const [attempts, setAttempts] = useState<CloneOperation[]>([]);
+  const key = ids.join(',');
+  useEffect(() => {
+    if (key === '') {
+      setAttempts([]);
+      return;
+    }
+    let live = true;
+    const wanted = key.split(',');
+    void window.agentico.listCloneOperations().then(
+      (list) => {
+        if (!live) return;
+        setAttempts(
+          wanted
+            .map((id) => list.operations.find((candidate) => candidate.id === id))
+            .filter((candidate): candidate is CloneOperation => candidate !== undefined),
+        );
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return attempts;
 }

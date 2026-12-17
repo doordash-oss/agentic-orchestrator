@@ -163,11 +163,6 @@ export async function addServerFromLink(
     // The connection shell owns a switch's failure surface, exactly as the
     // Servers pane treats it.
   }
-  if (result.status === 'session-only') {
-    deps.notify(
-      'Server connected for this session only — the OS keychain is unavailable, so it was not saved.',
-    );
-  }
   deps.route({ target: 'settings', settingsSection: 'servers' });
   return { added: true };
 }

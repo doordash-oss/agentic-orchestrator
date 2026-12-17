@@ -1,0 +1,2113 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/* --- The Settings window -------------------------------------------------
+ * Two columns and nothing else: a 184–208 px source list on the same sidebar
+ * material the main window's feature list uses, and one opaque content pane.
+ * The accent-filled selected row is the only saturated thing in the window —
+ * everything around it stays quiet so the row reads as the current place at
+ * a glance, the way a System Settings source list does.
+ *
+ * On macOS both columns carry a 44 px drag strip that clears the inset
+ * traffic lights; elsewhere the native frame owns the top of the window and
+ * neither strip renders.
+ */
+.settings-window {
+  height: 100%;
+  display: grid;
+  grid-template-columns: clamp(184px, 22vw, 208px) minmax(0, 1fr);
+  background: var(--content);
+  color: var(--text);
+}
+
+.settings-window__restoring {
+  grid-column: 2;
+  place-self: center;
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-control);
+}
+
+.settings-window__nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--material);
+  border-right: var(--bench-hairline-width) solid var(--material-edge);
+}
+
+/* Reduced transparency flattens --material itself to an opaque tone
+ * (tokens.css), so this list stays legible without its own fallback. */
+
+.settings-window__nav-header,
+.settings-window__pane-drag {
+  display: none;
+}
+
+:root[data-platform='darwin'] .settings-window__nav-header,
+:root[data-platform='darwin'] .settings-window__pane-drag {
+  display: block;
+  flex: 0 0 auto;
+  min-height: 44px;
+  -webkit-app-region: drag;
+  -webkit-user-select: none;
+}
+
+.settings-window__nav-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* Room for the 2 px offset focus ring inside the clip. */
+  padding: var(--space-2) 6px var(--space-4);
+  scroll-padding-block: var(--space-2);
+}
+
+:root:not([data-platform='darwin']) .settings-window__nav-list {
+  padding-top: var(--space-3);
+}
+
+.settings-window__pane-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  min-height: var(--hit-target);
+  padding: var(--space-1) 6px;
+  border-radius: var(--bench-radius-control);
+  color: var(--text);
+  font: var(--type-control);
+  font-weight: 400;
+  cursor: pointer;
+  user-select: none;
+}
+
+.settings-window__pane-row:hover:not([data-selected='true']) {
+  background: var(--control-hover-fill);
+}
+
+.settings-window__pane-row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The one saturated surface in the window. The accent ink keeps the label
+ * and glyph legible against every accent the OS can hand us. */
+.settings-window__pane-row[data-selected='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.settings-window__pane-glyph {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.settings-window__pane-row[data-selected='true'] .settings-window__pane-glyph {
+  color: inherit;
+}
+
+.settings-window__pane-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Unsaved Workspace defaults: a quiet dot after the label. */
+.settings-window__pane-unsaved {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--attention);
+}
+
+.settings-window__pane-row[data-selected='true'] .settings-window__pane-unsaved {
+  background: currentcolor;
+}
+
+.settings-window__pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--content);
+}
+
+/* --- Pane frame ------------------------------------------------------------
+ * Header (title and scope, pinned), one scroller, optional footer. The footer
+ * is a grid row of its own below the scroller, so it can never sit over an
+ * error, the focused control or the last row.
+ */
+.settings-pane {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.settings-pane__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3) var(--space-5) var(--space-3);
+  border-bottom: var(--bench-hairline-width) solid var(--hairline);
+}
+
+:root:not([data-platform='darwin']) .settings-pane__header {
+  padding-top: var(--space-4);
+}
+
+.settings-pane__title {
+  margin: 0;
+  min-width: 0;
+  color: var(--text);
+  font: 500 var(--type-heading-size) / var(--type-heading-line) var(--bench-font-text);
+}
+
+/* Whose settings these are, kept beside the heading at every scroll offset.
+ * A quiet tag in meta type: it names the owner without competing with the
+ * pane title. */
+.settings-pane__scope {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 1px var(--space-2);
+  border: var(--bench-hairline-width) solid var(--control-edge);
+  border-radius: 999px;
+  color: var(--muted);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-pane__scope[data-target-status='connecting'] {
+  border-style: dashed;
+}
+
+.settings-pane__scope[data-target-status='lost'] {
+  border-color: color-mix(in srgb, var(--attention) 60%, var(--hairline));
+  color: var(--attention);
+}
+
+.settings-pane__accessory {
+  margin-left: auto;
+}
+
+.settings-pane__body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  scroll-padding-block: var(--space-4);
+  container: settings-pane / inline-size;
+}
+
+.settings-pane__intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 62ch;
+}
+
+.settings-pane__notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.settings-pane__note {
+  margin: 0;
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--hairline);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-pane__note[data-tone='attention'] {
+  border-left-color: var(--attention);
+  color: var(--text);
+}
+
+.settings-pane__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+  background: var(--content);
+}
+
+/* Every control in a pane shows the same ring; component rules that already
+ * set one win on specificity. */
+.settings-pane :where(button, input, select, textarea, summary, a, [tabindex]):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* A labelled row: label column beside the control, stacked when narrow. */
+.settings-field {
+  display: grid;
+  grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+}
+
+.settings-field__label {
+  color: var(--text);
+  font: var(--type-control);
+}
+
+.settings-field__control {
+  min-width: 0;
+}
+
+.settings-field__hint {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+/* Freshness: whose data this is and how to recover it. */
+.settings-freshness {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-freshness[data-tone='attention'] {
+  background: color-mix(in srgb, var(--attention) 10%, transparent);
+  color: var(--text);
+}
+
+.settings-freshness[data-tone='bad'] {
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  color: var(--text);
+}
+
+.settings-freshness__text {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+/* At the window's minimum width the pane is ~430 px wide: labels go over
+ * their controls and multi-column rows fold. */
+@container settings-pane (max-width: 560px) {
+  .settings-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .update-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .update-ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .update-ledger__arrow {
+    display: none;
+  }
+
+  .runtime-folder {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .restart-pending__banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .settings-panel__root-row,
+  .settings-panel__server-header {
+    flex-wrap: wrap;
+  }
+
+  .settings-panel__root-actions {
+    flex-basis: 100%;
+    padding-left: calc(var(--space-5) + var(--space-2));
+  }
+}
+
+@media (forced-colors: active) {
+  .settings-window__nav {
+    border-right-color: CanvasText;
+  }
+
+  .settings-window__pane-row[data-selected='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .settings-pane__scope,
+  .settings-pane__header,
+  .settings-pane__footer {
+    border-color: CanvasText;
+  }
+}
+
+/* Inside the window the pane IS the card, so sections drop the card chrome
+ * they would need when stacked on one scroller; their own controls and copy
+ * are untouched. Sub-section titles sit one step below the pane title. */
+.settings-window .settings-panel__section {
+  padding: 0;
+  border: none;
+  background: transparent;
+  gap: var(--space-3);
+}
+
+.settings-window .settings-panel__section-title {
+  color: var(--text);
+  font: var(--type-section);
+}
+
+.settings-window .settings-panel__section-desc {
+  color: var(--muted);
+  font: 13px/1.45 var(--bench-font-text);
+}
+
+/* --- Settings panel --- */
+
+/* The host is a plain column; the pane frame inside it owns the scroller. */
+.settings-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-panel__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--raised);
+  flex-shrink: 0;
+}
+
+.settings-panel__section-title {
+  margin: 0;
+  font-family: var(--bench-font-text);
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.settings-panel__section-desc {
+  margin: 0;
+  color: var(--muted);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+.settings-panel__section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.settings-panel__status-pill {
+  flex: 0 0 auto;
+  padding: 3px var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font: 700 0.6875rem/1.2 var(--bench-font-text);
+}
+
+.settings-panel__status-pill[data-tone='ready'] {
+  border-color: color-mix(in srgb, var(--ok) 44%, var(--hairline));
+  color: var(--ok);
+}
+
+.settings-panel__status-pill[data-tone='progress'] {
+  border-color: color-mix(in srgb, var(--attention) 44%, var(--hairline));
+  color: var(--attention);
+}
+
+.settings-panel__status-pill[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--bad) 44%, var(--hairline));
+  color: var(--bad);
+}
+
+.settings-panel__diagnostic-summary span {
+  color: var(--muted);
+  font: 500 0.6875rem/1.3 var(--bench-font-mono);
+}
+
+.settings-panel__update-work {
+  margin: 0;
+  color: var(--attention);
+  font: 700 0.8125rem/1.4 var(--bench-font-text);
+}
+
+.settings-panel__guidance {
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--muted);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+.settings-panel__copyable-command {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--bench-font-mono);
+}
+
+.settings-panel__copyable-command span {
+  color: var(--muted);
+  font: 500 0.6875rem/1.4 var(--bench-font-text);
+}
+
+.settings-panel__copyable-command code {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--content);
+  color: var(--text);
+  font: 600 0.75rem/1.4 var(--bench-font-mono);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__copy-command {
+  min-height: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--text);
+  font: 700 0.6875rem/1 var(--bench-font-text);
+  cursor: pointer;
+}
+
+.settings-panel__copy-notice {
+  margin: 0;
+  color: var(--muted);
+  font: 500 0.75rem/1.4 var(--bench-font-text);
+}
+
+.settings-panel__button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-panel__diagnostic-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-panel__diagnostic-summary span {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--content);
+}
+
+.settings-panel__diagnostics {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* Level reads from the label's tone and a tinted wash rather than a left bar:
+ * the diagnostic is a card in a grouped list, so it keeps the list's edge. */
+.settings-panel__diagnostic {
+  display: grid;
+  /* Wide enough for the origin tag ("This desktop", "Live server"). */
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+}
+
+.settings-panel__diagnostic[data-level='warn'] {
+  background: color-mix(in srgb, var(--attention) 10%, var(--raised));
+}
+
+.settings-panel__diagnostic[data-level='warn'] span {
+  color: var(--attention);
+}
+
+.settings-panel__diagnostic[data-level='error'] {
+  background: color-mix(in srgb, var(--bad) 10%, var(--raised));
+}
+
+.settings-panel__diagnostic[data-level='error'] span {
+  color: var(--bad);
+}
+
+.settings-panel__diagnostic span {
+  color: var(--muted);
+  font: 500 0.6875rem/1.2 var(--bench-font-text);
+}
+
+.settings-panel__diagnostic strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 700 0.8125rem/1.3 var(--bench-font-text);
+}
+
+.settings-panel__diagnostic p {
+  grid-column: 2;
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__roots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* One folder: a row (position, path and facts, actions) and, when open, its
+ * inline removal review directly below it. */
+.settings-panel__root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+}
+
+.settings-panel__root.is-invalid {
+  border-color: var(--bad);
+}
+
+.settings-panel__root[data-state='reviewing'],
+.settings-panel__root[data-state='busy'] {
+  border-color: color-mix(in srgb, var(--text) 40%, var(--hairline));
+}
+
+.settings-panel__root-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The order is the point of this list, so the position is shown. */
+.settings-panel__root-position {
+  flex: 0 0 var(--space-5);
+  color: var(--muted);
+  font: var(--type-meta-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.settings-panel__root-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-panel__root code {
+  font: 400 0.8125rem/1.3 var(--bench-font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-panel__root-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-panel__root-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-panel__root-role {
+  color: var(--text);
+}
+
+.settings-panel__root-actions {
+  display: flex;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+/* .settings-panel__root-btn is a control family in controls.css. */
+
+.settings-panel__root-empty {
+  color: var(--muted);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+/* Inline removal review: in place under its folder, never a modal. */
+.settings-panel__root-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-left: calc(var(--space-5) + var(--space-2));
+  padding: var(--space-3);
+  border-left: 2px solid var(--bad);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--bad) 6%, transparent);
+}
+
+.settings-panel__root-review-title {
+  margin: 0;
+  font: 600 0.875rem/1.35 var(--bench-font-text);
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__root-review-title:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-panel__root-review-body {
+  margin: 0;
+  color: var(--text);
+  font: 400 0.8125rem/1.45 var(--bench-font-text);
+}
+
+.settings-panel__root-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-panel__root-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--attention) 10%, transparent);
+  font: var(--type-meta);
+}
+
+.settings-panel__root-problem[data-kind='refused'] {
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
+
+.settings-panel__root-problem p {
+  flex: 1 1 16rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__root-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.settings-panel__root-add .settings-field__hint {
+  margin: 0;
+  flex: 1 1 14rem;
+}
+
+/* Remote folder lookup: read-only, so it sits apart from the folder list. */
+.settings-panel__root-lookup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.settings-panel__root-lookup-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-panel__root-lookup-row input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-family: var(--bench-font-mono);
+}
+
+.settings-panel__root-lookup-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font: var(--type-meta);
+}
+
+.settings-panel__root-lookup-result > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__root-lookup-result .settings-panel__repositories {
+  align-self: stretch;
+}
+
+@media (forced-colors: active) {
+  .settings-panel__root-review {
+    border-left-color: CanvasText;
+  }
+}
+
+/* Providers: one card per provider in setup's vocabulary — name, state and
+ * Recheck on one line, the facts beneath, then the blocking issue with its
+ * command, any advisory, and a failed recheck, each in its own block. */
+.settings-providers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-providers__empty {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-providers__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-provider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+}
+
+.settings-provider[data-ready='false'] {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--hairline));
+}
+
+.settings-provider__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-provider__name {
+  font: 500 var(--type-control-size) / var(--type-control-line) var(--bench-font-mono);
+}
+
+.settings-provider__state {
+  color: var(--bad);
+  font: var(--type-meta);
+}
+
+.settings-provider__state[data-ready='true'] {
+  color: var(--ok);
+}
+
+.settings-provider__recheck {
+  margin-left: auto;
+}
+
+.settings-provider__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.settings-provider__facts dt {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-provider__facts dd {
+  margin: 0;
+  font: var(--type-meta-mono);
+}
+
+.settings-provider__issue,
+.settings-provider__advisory,
+.settings-provider__failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.settings-provider__command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-provider__command code {
+  padding: 2px var(--space-2);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.settings-provider__hint {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-panel__provider-empty {
+  color: var(--muted);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+/* Servers pane: one card per known server, same vocabulary as the provider
+ * rows — hairline card, small text buttons, a tinted kind badge. */
+.settings-panel__server-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+}
+
+.settings-panel__servers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-panel__server {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+}
+
+.settings-panel__server[data-current='true'] {
+  border-color: var(--accent);
+}
+
+.settings-panel__server-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-panel__server-name {
+  font: 600 0.875rem/1.3 var(--bench-font-text);
+}
+
+.settings-panel__server-kind {
+  flex-shrink: 0;
+  font: 500 0.6875rem/1.2 var(--bench-font-text);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  color: var(--muted);
+}
+
+.settings-panel__server-kind[data-kind='remote'] {
+  color: var(--accent);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* The update marker shares the badge shape but is not a kind. */
+.settings-panel__server-update {
+  flex-shrink: 0;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius);
+  font: 500 0.6875rem/1.2 var(--bench-font-text);
+}
+
+.settings-panel__server-kind[data-kind='update'],
+.settings-panel__server-update {
+  color: var(--attention);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--attention) 12%, transparent);
+}
+
+.settings-panel__server-status {
+  flex-shrink: 0;
+  color: var(--muted);
+  font: 400 0.6875rem/1.2 var(--bench-font-text);
+}
+
+.settings-panel__server-endpoint {
+  color: var(--muted);
+  font: 400 0.75rem/1.3 var(--bench-font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-panel__server-last-seen {
+  color: var(--muted);
+  font: 400 0.6875rem/1.2 var(--bench-font-text);
+}
+
+.settings-panel__server-inline-edit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+}
+
+.settings-panel__server-nickname-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-panel__server-details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-1) 0 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+  font: 400 0.75rem/1.4 var(--bench-font-text);
+}
+
+.settings-panel__server-details dt {
+  color: var(--muted);
+}
+
+.settings-panel__server-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__server-empty {
+  color: var(--muted);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+/* Renewing one saved credential happens inside its row, so the target is
+ * never in doubt. */
+.settings-panel__server-renew {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.settings-panel__server-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.settings-panel__remove-target {
+  margin: 0 0 var(--space-2);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__remove-target code {
+  display: inline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.settings-panel__remove-effects {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.settings-panel__remove-effects li + li {
+  margin-top: var(--space-1);
+}
+/* Appearance: three choices, each a miniature window drawn from its own
+ * token set (`data-theme-preview` answers to the tokens.css appearance
+ * blocks), so the preview is the appearance rather than a picture of it. */
+.appearance-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.appearance-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: var(--space-3);
+  max-width: 34rem;
+}
+
+.appearance-choice {
+  display: grid;
+  gap: var(--space-1);
+  min-height: 24px;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--boundary);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.appearance-choice:hover {
+  border-color: var(--accent);
+}
+
+.appearance-choice[data-checked='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.appearance-choice__name {
+  font: var(--type-control);
+}
+
+.appearance-choice__desc {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.appearance-preview {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--bench-radius-control);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+.appearance-swatch {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: var(--content);
+}
+
+/* System: paper and ink meet on a diagonal, as the OS decides between them. */
+.appearance-preview[data-choice='system'] .appearance-swatch + .appearance-swatch {
+  clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%);
+}
+
+.appearance-swatch__rail {
+  flex: 0 0 28%;
+  background: var(--material);
+  border-right: 1px solid var(--material-edge);
+}
+
+.appearance-swatch__canvas {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12% 10%;
+}
+
+.appearance-swatch__line {
+  width: 72%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.appearance-swatch__line--muted {
+  width: 52%;
+  background: var(--muted);
+}
+
+.appearance-swatch__action {
+  width: 38%;
+  height: 8px;
+  margin-top: auto;
+  border-radius: 3px;
+  background: var(--brand);
+}
+
+.appearance-pane__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.appearance-pane__error .settings-pane__note {
+  flex: 1 1 18rem;
+}
+
+@media (forced-colors: active) {
+  .appearance-preview {
+    forced-color-adjust: none;
+  }
+
+  .appearance-choice[data-checked='true'] {
+    border: 2px solid Highlight;
+  }
+}
+
+/* Notifications: what each choice puts in a native notification, as two
+ * columns of made-up examples; the column in effect carries the accent. */
+.notifications-pane__problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.notifications-pane__problem .settings-pane__note {
+  flex: 1 1 18rem;
+}
+
+.notification-examples {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.notification-examples__intro {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.notification-examples__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space-3);
+}
+
+.notification-examples__column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+}
+
+.notification-examples__column[data-active='true'] {
+  border-color: var(--accent);
+}
+
+.notification-examples__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  font: var(--type-control);
+}
+
+.notification-examples__current {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.notification-examples__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notification-example {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.notification-example__kind {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+/* A system banner in miniature: app name over the body, on a raised card. */
+.notification-example__card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--bench-radius-control);
+  background: var(--raised);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.notification-example__app {
+  font: 600 var(--type-meta-size) / var(--type-meta-line) var(--bench-font-text);
+}
+
+.notification-example__body {
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  .notification-examples__column[data-active='true'] {
+    border: 2px solid Highlight;
+  }
+}
+
+.settings-panel__toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.settings-panel__toggle input {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.settings-panel__toggle strong,
+.settings-panel__toggle span span {
+  display: block;
+}
+
+.settings-panel__toggle strong {
+  font: 700 0.875rem/1.3 var(--bench-font-text);
+}
+
+.settings-panel__toggle span span {
+  margin-top: 2px;
+  color: var(--muted);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+/* Advanced: connected server, bundled runtime and configured folder as one
+ * aligned list, so the three are never read as the same thing. */
+.runtime-folder {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-3);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+.runtime-folder dt {
+  color: var(--muted);
+}
+
+.runtime-folder dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.runtime-folder__path {
+  overflow-wrap: anywhere;
+}
+
+/* --- Restart-pending banner --- */
+
+.restart-pending__banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--attention);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--attention) 10%, transparent);
+  color: var(--text);
+  font: 400 0.8125rem/1.4 var(--bench-font-text);
+}
+
+.restart-pending__banner {
+  margin-top: var(--space-3);
+}
+
+.restart-pending__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.restart-pending__summary,
+.restart-pending__state {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.restart-pending__state {
+  color: var(--muted);
+}
+
+/* Idle is known: the reminder settles to a quiet neutral edge. */
+.restart-pending__banner[data-ready='true'] {
+  border-color: var(--hairline);
+  background: var(--raised);
+}
+
+.restart-pending__actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+/* --- Confirmation sheets (restart, install, clear, remove) --- */
+
+.restart-prompt__backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--space-4);
+  background: var(--color-scrim);
+}
+
+.restart-prompt__backdrop > [role='dialog'] {
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.restart-prompt {
+  width: 100%;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+  background: var(--raised);
+  box-shadow: 0 18px 60px color-mix(in srgb, var(--content) 70%, transparent);
+}
+
+.restart-prompt__title {
+  margin: 0 0 var(--space-3);
+  font-family: var(--bench-font-text);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.restart-prompt__summary {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.restart-prompt__summary code {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.restart-prompt__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: flex-end;
+}
+
+/* --- Clone repository section (Settings workspace-roots pane) ------------- */
+.settings-panel__section-subtitle {
+  margin: var(--space-5) 0 var(--space-1);
+  color: var(--text);
+  font: 600 14px var(--bench-font-text);
+}
+
+.settings-panel__clone-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 32rem;
+}
+
+.settings-panel__clone-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.settings-panel__clone-field label {
+  font-weight: 600;
+}
+
+.settings-panel__clone-field input,
+.settings-panel__clone-field select {
+  width: 100%;
+  font-family: var(--bench-font-text);
+  font-size: 14px;
+  color: var(--text);
+  background: var(--content);
+  border: 1px solid var(--boundary);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+}
+
+.settings-panel__clone-field input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
+
+.settings-panel__clone-field input[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+
+.settings-panel__clone-consent input {
+  width: auto;
+  margin: 0;
+}
+
+.settings-panel__clone-no-roots {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* The destination-root row: the ordered root selector beside the native
+   folder chooser (local servers only). */
+.settings-panel__clone-root-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.settings-panel__clone-root-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-panel__clone-no-roots + .settings-panel__clone-choose {
+  flex: 1 1 auto;
+}
+
+.settings-panel__clone-choose {
+  font-family: var(--bench-font-text);
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  flex: 0 0 auto;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.settings-panel__clone-choose:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.settings-panel__clone-consent {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-panel__clone-preview {
+  margin: 0;
+  color: var(--muted);
+}
+
+.settings-panel__clone-empty {
+  margin: var(--space-2) 0;
+  color: var(--muted);
+}
+
+.settings-panel__clone-operations {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-panel__clone-operation {
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-panel__clone-operation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.settings-panel__clone-operation-path code {
+  color: var(--muted);
+}
+
+.settings-panel__clone-operation-state {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+.settings-panel__clone-operation-state.is-succeeded {
+  color: var(--ok);
+}
+
+.settings-panel__clone-operation-state.is-failed,
+.settings-panel__clone-operation-state.is-interrupted,
+.settings-panel__clone-operation-state.is-cleanup_pending {
+  color: var(--bad);
+}
+
+.settings-panel__clone-progress-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 15%, var(--content));
+}
+
+.settings-panel__clone-progress-bar > span {
+  display: block;
+  width: 35%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: clone-progress 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes clone-progress {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(185%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-panel__clone-progress-bar > span {
+    animation: none;
+    margin-inline: auto;
+  }
+}
+
+.settings-panel__clone-operation-progress,
+.settings-panel__clone-operation-issue {
+  margin: 0;
+  color: var(--muted);
+}
+
+.settings-panel__clone-operation-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.settings-panel__clone-help {
+  margin-top: var(--space-4);
+  color: var(--muted);
+}
+
+.settings-panel__clone-help ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+}
+
+.settings-panel__clone-announcement {
+  margin-top: var(--space-3);
+}
+
+.settings-panel__clone-initialize {
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-panel__clone-initialize-copy {
+  margin: 0;
+  color: var(--muted);
+}
+
+.settings-panel__clone-initialize-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.settings-panel__repositories {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-panel__repository {
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-panel__repository-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.settings-panel__repository-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.settings-panel__repository-name {
+  font-weight: 600;
+}
+
+.settings-panel__repository-path {
+  color: var(--muted);
+}
+
+.settings-panel__repository-issue {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-panel__clone-operation,
+  .settings-panel__clone-initialize,
+  .settings-panel__repository,
+  .settings-panel__clone-choose {
+    transition: none;
+  }
+}
+
+/* --- Held-back pane link ----------------------------------------------------
+ * A link that arrived during a confirmation is offered here once, quietly,
+ * above the pane — never followed on its own.
+ */
+.settings-window__link-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-5) 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-control);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+  font: var(--type-meta);
+}
+
+.settings-window__link-offer > span {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+/* --- Diagnostics: local records beside live server entries ------------------ */
+.settings-diagnostics__sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-3);
+}
+
+.settings-diagnostics__source {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+}
+
+.settings-diagnostics__source-title {
+  margin: 0;
+  font: 700 0.8125rem/1.3 var(--bench-font-text);
+}
+
+.settings-diagnostics__source-note {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.settings-diagnostics__outcome {
+  margin: 0;
+  font: var(--type-meta);
+}
+
+.settings-panel__root-btn[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* --- Settings › Updates ----------------------------------------------------
+ * Two independent targets on the shared paper. Each head stays pinned while
+ * its own target scrolls past, so the status word and name are never out of
+ * view beside the actions they govern. The version ledger is the one
+ * emphasized figure: installed and target versions in aligned tabular mono.
+ */
+.settings-pane__body:has(.update-targets) {
+  scroll-padding-top: calc(var(--space-7) + var(--space-4));
+}
+
+.update-targets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.update-target {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-4) var(--space-4);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--raised);
+}
+
+.update-target__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 calc(-1 * var(--space-4));
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card) var(--bench-radius-card) 0 0;
+  background: var(--raised);
+}
+
+.update-target__identity {
+  min-width: 0;
+}
+
+.update-target__name {
+  overflow-wrap: anywhere;
+}
+
+.update-target__kind {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.update-target__status {
+  white-space: nowrap;
+}
+
+.update-target[data-stale='true'] .update-target__status {
+  border-style: dashed;
+}
+
+.update-target__effect,
+.update-target__message {
+  margin: 0;
+  color: var(--text);
+  font: 400 0.8125rem/1.45 var(--bench-font-text);
+}
+
+.update-target__effect {
+  color: var(--muted);
+}
+
+.update-target__note {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--hairline);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.update-target__notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--bench-hairline-width) solid
+    color-mix(in srgb, var(--attention) 44%, var(--hairline));
+  border-radius: var(--bench-radius-control);
+  color: var(--attention);
+  font: 600 0.8125rem/1.4 var(--bench-font-text);
+}
+
+.update-target__actions {
+  padding-top: var(--space-1);
+}
+
+/* The ledger: Installed → target, labels in small mono, figures tabular. */
+.update-ledger {
+  display: grid;
+  grid-template-columns: max-content max-content max-content;
+  align-items: end;
+  justify-content: start;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.update-ledger__cell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.update-ledger dt {
+  color: var(--muted);
+  font: 600 0.6875rem/1.2 var(--bench-font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.update-ledger dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font: 600 1.25rem/1.2 var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-ledger[data-has-target='false'] .update-ledger__cell:last-child dd {
+  color: var(--faint);
+  font-weight: 500;
+}
+
+.update-ledger__arrow {
+  padding-bottom: 2px;
+  color: var(--boundary);
+  font: 500 1.25rem/1.2 var(--bench-font-mono);
+}
+
+.update-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-control);
+  background: var(--content);
+}
+
+.update-facts__row {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.update-facts dt {
+  color: var(--muted);
+  font: 500 0.6875rem/1.3 var(--bench-font-mono);
+}
+
+.update-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 600 0.8125rem/1.3 var(--bench-font-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-progress {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.update-progress__track {
+  height: 6px;
+  overflow: hidden;
+  border: var(--bench-hairline-width) solid var(--boundary);
+  border-radius: 999px;
+  background: var(--content);
+}
+
+.update-progress__fill {
+  display: block;
+  block-size: 100%;
+  background: var(--accent);
+  transition: inline-size 240ms ease-out;
+}
+
+.update-progress__fill[data-indeterminate='true'] {
+  inline-size: 30%;
+}
+
+.update-progress__detail {
+  color: var(--muted);
+  font: 500 0.75rem/1.3 var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-holds {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--bench-hairline-width) solid
+    color-mix(in srgb, var(--attention) 44%, var(--hairline));
+  border-radius: var(--bench-radius-control);
+}
+
+.update-holds__title {
+  margin: 0;
+  color: var(--attention);
+  font: 700 0.8125rem/1.3 var(--bench-font-text);
+}
+
+.update-holds__list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.update-holds__item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font: 600 0.8125rem/1.35 var(--bench-font-text);
+}
+
+.update-holds__name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.update-holds__where,
+.update-holds__hint {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+/* A hold's own verbs: the 24px compact controls, kept together on a wrap. */
+.update-holds__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.update-holds__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.update-holds__question {
+  margin: 0;
+  color: var(--text);
+  font: 600 0.8125rem/1.35 var(--bench-font-text);
+}
+
+.update-holds button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.restart-prompt__impact {
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--text);
+  font: 400 0.8125rem/1.45 var(--bench-font-text);
+}
+
+.restart-prompt__changed {
+  margin: 0;
+  color: var(--attention);
+  font: 600 0.8125rem/1.4 var(--bench-font-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-progress__fill {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .update-progress__fill {
+    background: Highlight;
+  }
+
+  .update-target__head {
+    border-bottom-color: CanvasText;
+  }
+}

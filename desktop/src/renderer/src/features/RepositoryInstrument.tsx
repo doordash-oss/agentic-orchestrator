@@ -46,11 +46,11 @@ interface RepositoryInstrumentProps {
   repos: RepoStatusView[];
   onOpenPullRequest(url: string): void;
   /**
-   * Opens the publish modal, whose repository row owns the full error card.
-   * Absent on surfaces that host no publish modal; the indication then
-   * renders the title without the link.
+   * Opens a fresh Publish review for exactly this repository, beside its
+   * full error card. Absent on surfaces that host no Publish review; the
+   * indication then renders the title without the link.
    */
-  onOpenPublish?(): void;
+  onOpenPublish?(repo: string): void;
 }
 
 export function RepositoryInstrument({
@@ -131,7 +131,7 @@ export function RepositoryInstrument({
                   <button
                     type="button"
                     className="repo-instrument__open-publish"
-                    onClick={onOpenPublish}
+                    onClick={() => onOpenPublish(repo.name)}
                   >
                     Open publish
                   </button>

@@ -26,6 +26,9 @@ import type {
   RepositoryDiffResult,
 } from '../../../../shared/ipc';
 
+/** The local reveal names the platform's file manager. */
+const REVEAL = /Reveal in Finder|Show in file manager/;
+
 const READY_LOCAL: ConnectionState = {
   status: 'ready',
   stage: 'ready',
@@ -90,7 +93,7 @@ describe('ChangesSurface', () => {
     expect(screen.getByRole('heading', { name: 'Change manifest' })).toBeVisible();
     expect(screen.getByRole('tab', { name: /repo-a/ })).toBeInTheDocument();
     const files = await screen.findByRole('complementary', { name: 'Changed files' });
-    expect(within(files).getByText('repo-a/main.go')).toBeVisible();
+    expect(within(files).getByRole('button', { name: /repo-a\/main\.go/ })).toBeVisible();
   });
 
   it('loads a repo diff on selection', async () => {
@@ -108,14 +111,17 @@ describe('ChangesSurface', () => {
       />,
     );
     expect(
-      within(await screen.findByRole('complementary', { name: 'Changed files' })).getByText(
-        'repo-a/main.go',
+      within(await screen.findByRole('complementary', { name: 'Changed files' })).getByRole(
+        'button',
+        { name: /repo-a\/main\.go/ },
       ),
     ).toBeVisible();
     await user.click(screen.getByRole('tab', { name: /repo-b/ }));
     const files = await screen.findByRole('complementary', { name: 'Changed files' });
-    expect(within(files).getByText('repo-b/main.go')).toBeVisible();
-    expect(within(files).queryByText('repo-a/main.go')).not.toBeInTheDocument();
+    expect(within(files).getByRole('button', { name: /repo-b\/main\.go/ })).toBeVisible();
+    expect(
+      within(files).queryByRole('button', { name: /repo-a\/main\.go/ }),
+    ).not.toBeInTheDocument();
   });
 
   it('uses a stable manifest skeleton while repository data is loading', () => {
@@ -173,7 +179,7 @@ describe('ChangesSurface worktree affordance by locality', () => {
     const revealPath = vi.fn(() => Promise.resolve({ ok: true }));
     render(<ChangesSurface {...props({ revealPath })} />);
 
-    const button = await screen.findByRole('button', { name: 'Reveal in Finder' });
+    const button = await screen.findByRole('button', { name: REVEAL });
     fireEvent.click(button);
 
     await waitFor(() => expect(revealPath).toHaveBeenCalledWith('f', 'repo-a'));
@@ -189,7 +195,7 @@ describe('ChangesSurface worktree affordance by locality', () => {
     const revealPath = vi.fn(() => Promise.resolve({ ok: true, path: serverPath }));
     render(<ChangesSurface {...props({ revealPath, copyText })} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy Path' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy path' }));
 
     await waitFor(() => expect(copyText).toHaveBeenCalledWith(serverPath));
     const confirmation = await screen.findByRole('status');
@@ -205,7 +211,7 @@ describe('ChangesSurface worktree affordance by locality', () => {
     );
     render(<ChangesSurface {...props({ revealPath })} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Copy Path' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy path' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/could not copy the worktree path/i);
@@ -219,7 +225,7 @@ describe('ChangesSurface worktree affordance by locality', () => {
     const revealPath = vi.fn(() => Promise.resolve({ ok: true, path: '/srv/wt' }));
     render(<ChangesSurface {...props({ revealPath, copyText })} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Copy Path' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy path' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/could not copy the worktree path/i);
@@ -231,12 +237,12 @@ describe('ChangesSurface worktree affordance by locality', () => {
     const revealPath = vi.fn(() => Promise.resolve({ ok: true, path: '/srv/wt' }));
     render(<ChangesSurface {...props({ revealPath })} />);
 
-    expect(await screen.findByRole('button', { name: 'Reveal in Finder' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: REVEAL })).toBeVisible();
 
     act(() => mock.emitConnection(READY_REMOTE));
-    expect(await screen.findByRole('button', { name: 'Copy Path' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Copy path' })).toBeVisible();
 
     act(() => mock.emitConnection(READY_LOCAL));
-    expect(await screen.findByRole('button', { name: 'Reveal in Finder' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: REVEAL })).toBeVisible();
   });
 });

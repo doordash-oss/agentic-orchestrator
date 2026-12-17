@@ -183,6 +183,11 @@ function makeServices(): IpcServices {
       ownership: 'none' as const,
     })),
     getServerTokenStatus: vi.fn(() => ({ status: 'local' as const })),
+    renewRemoteServer: vi.fn(() => Promise.reject(new Error('unused'))),
+    getRuntimeFolderStatus: vi.fn(() => Promise.reject(new Error('unused'))),
+    setRuntimeFolder: vi.fn(() => Promise.reject(new Error('unused'))),
+    checkRuntimeRestart: vi.fn(() => Promise.reject(new Error('unused'))),
+    applyRuntimeRestart: vi.fn(() => Promise.reject(new Error('unused'))),
     getSettings: vi.fn(() => defaultSettings()),
     updateSettings: vi.fn((patch) => ({ ...defaultSettings(), ...patch })),
     openSettingsWindow: vi.fn(() => ({ opened: true })),
@@ -357,6 +362,12 @@ function makeServices(): IpcServices {
     loadLocalReviewDraft: vi.fn(() => null),
     saveLocalReviewDraft: vi.fn((request) => ({ ...request, savedAt: '2026-07-16T00:00:00.000Z' })),
     discardLocalReviewDraft: vi.fn(() => false),
+    listOperationChecks: vi.fn(() => []),
+    recordOperationCheck: vi.fn(),
+    updateOperationCheck: vi.fn(() => null),
+    clearOperationCheck: vi.fn(() => false),
+    listPublishLocks: vi.fn(() => []),
+    lockPublish: vi.fn(() => true),
     readReview: vi.fn(() => Promise.reject(new Error('unused'))),
     openReview: vi.fn(() => Promise.reject(new Error('unused'))),
     saveReview: vi.fn(() => Promise.reject(new Error('unused'))),
@@ -367,6 +378,10 @@ function makeServices(): IpcServices {
     getWorkspaceDefaults: vi.fn(() => Promise.reject(new Error('unused'))),
     updateWorkspaceDefaults: vi.fn(() => Promise.reject(new Error('unused'))),
     getModelCatalogue: vi.fn(() => Promise.reject(new Error('unused'))),
+    readFeatureConfigTarget: vi.fn(() => Promise.reject(new Error('unused'))),
+    saveFeatureConfigTarget: vi.fn(() => Promise.reject(new Error('unused'))),
+    readWorkspaceDefaultsTarget: vi.fn(() => Promise.reject(new Error('unused'))),
+    saveWorkspaceDefaultsTarget: vi.fn(() => Promise.reject(new Error('unused'))),
     refreshProviderModels: vi.fn(() => Promise.reject(new Error('unused'))),
     listRuns: vi.fn(() => Promise.reject(new Error('unused'))),
     getRun: vi.fn(() => Promise.reject(new Error('unused'))),
@@ -398,6 +413,10 @@ function makeServices(): IpcServices {
       Promise.resolve({ ...updateState(), status: 'installing' as const }),
     ),
     restartToUpdate: vi.fn(() => ({ ...updateState(), status: 'installing' as const })),
+    cancelScheduledUpdate: vi.fn(() => updateState()),
+    reportDraftHolds: vi.fn(() => ({ accepted: true })),
+    resolveUpdateDraftHold: vi.fn(() => ({ outcome: 'gone' as const, state: updateState() })),
+    completeDraftCapture: vi.fn(() => ({ accepted: true })),
     getServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),
     checkServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),
     installServerUpdate: vi.fn(() => Promise.resolve(serverUpdateState())),
@@ -412,6 +431,13 @@ function makeServices(): IpcServices {
     revealPath: vi.fn(() => Promise.reject(new Error('unused'))),
     writeClipboardText: vi.fn(() => Promise.reject(new Error('unused'))),
     publishUiState: vi.fn(() => ({ accepted: true })),
+    getSessionHandoff: vi.fn(() => ({ handoff: null })),
+    replaceSessionHandoff: vi.fn(() => ({ accepted: true })),
+    setAttentionClickReadiness: vi.fn(() => ({ accepted: true })),
+    acknowledgeAttentionClick: vi.fn(() => ({ accepted: true })),
+    checkAttentionClick: vi.fn(() => ({ status: 'live' as const })),
+    publishSettingsBlocking: vi.fn(() => ({ accepted: true })),
+    takeSettingsWindowRequest: vi.fn(() => ({ request: null })),
   };
 }
 
@@ -508,6 +534,8 @@ describe('registerIpcHandlers', () => {
       inspectorOpen: true,
       inspectorAvailable: true,
       setupIncomplete: true,
+      canGoBack: true,
+      canGoForward: false,
       featureCommands: { 'feature.start': true, 'feature.delete': false },
     };
 
@@ -537,6 +565,245 @@ describe('registerIpcHandlers', () => {
     expect(malformed.error?.code).toBe('E_SCHEMA_MISMATCH');
     // Neither rejected payload reached the service.
     expect(vi.mocked(services.publishUiState).mock.calls.length).toBe(acceptedCalls);
+  });
+
+  it('native pickers: pass the sender id so the dialog belongs to the invoking window', async () => {
+    const { handlers, services } = register();
+    const directory = (await handlers.get(IPC_CHANNELS.pickWorkspaceDirectory)!(goodEvent)) as {
+      ok: boolean;
+    };
+    expect(directory.ok).toBe(true);
+    expect(services.pickWorkspaceDirectory).toHaveBeenCalledWith(goodEvent.sender.id);
+
+    const files = (await handlers.get(IPC_CHANNELS.pickCreationFiles)!(
+      goodEvent,
+      'attachment',
+    )) as { ok: boolean };
+    expect(files.ok).toBe(true);
+    expect(services.pickCreationFiles).toHaveBeenCalledWith(goodEvent.sender.id, 'attachment');
+
+    // A foreign sender never reaches either picker.
+    await handlers.get(IPC_CHANNELS.pickWorkspaceDirectory)!(foreignEvent);
+    await handlers.get(IPC_CHANNELS.pickCreationFiles)!(foreignEvent, 'image');
+    expect(services.pickWorkspaceDirectory).toHaveBeenCalledTimes(1);
+    expect(services.pickCreationFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('session handoff: passes the sender id, validates the shape and bounds, never reaches the service otherwise', async () => {
+    const { handlers, services } = register();
+    const handoff = {
+      generation: 2,
+      servers: [
+        {
+          serverKey: 'default-runtime',
+          entries: [{ kind: 'supervisor' }, { kind: 'feature', featureId: 'abcd1234ef567890' }],
+          index: 1,
+          views: [
+            {
+              destination: { kind: 'supervisor' },
+              paneFocus: {
+                key: 'supervisor-composer',
+                selection: { start: 3, end: 15, direction: 'backward' },
+                scrollTop: 40,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const read = (await handlers.get(IPC_CHANNELS.getSessionHandoff)!(goodEvent)) as {
+      ok: boolean;
+    };
+    expect(read.ok).toBe(true);
+    expect(services.getSessionHandoff).toHaveBeenCalledWith(goodEvent.sender.id);
+
+    const replaced = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+      goodEvent,
+      handoff,
+    )) as { ok: boolean };
+    expect(replaced.ok).toBe(true);
+    expect(services.replaceSessionHandoff).toHaveBeenCalledWith(goodEvent.sender.id, handoff);
+
+    const calls = vi.mocked(services.replaceSessionHandoff).mock.calls.length;
+    const rejected = [
+      // Text never rides along with a position.
+      { ...handoff, servers: [{ ...handoff.servers[0], draft: 'secret text' }] },
+      // The position must point at an entry.
+      { ...handoff, servers: [{ ...handoff.servers[0], index: 2 }] },
+      // Bounded history.
+      {
+        ...handoff,
+        servers: [
+          { ...handoff.servers[0], entries: Array(51).fill({ kind: 'supervisor' }), index: 0 },
+        ],
+      },
+      { ...handoff, generation: -1 },
+    ];
+    for (const payload of rejected) {
+      const result = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+        goodEvent,
+        payload,
+      )) as { ok: boolean; error?: { code: string } };
+      expect(result.ok).toBe(false);
+      expect(result.error?.code).toBe('E_SCHEMA_MISMATCH');
+    }
+    const untrusted = (await handlers.get(IPC_CHANNELS.getSessionHandoff)!(foreignEvent)) as {
+      ok: boolean;
+      error?: { code: string };
+    };
+    expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
+    expect(vi.mocked(services.replaceSessionHandoff).mock.calls.length).toBe(calls);
+  });
+
+  it('notification clicks: hands the sender id to main and rejects malformed or foreign calls', async () => {
+    const { handlers, services } = register();
+    const clickId = '1b4e28ba-2fa1-11d2-883f-0016d3cca427';
+    for (const [channel, payload, service] of [
+      [
+        IPC_CHANNELS.setAttentionClickReadiness,
+        { ready: true },
+        services.setAttentionClickReadiness,
+      ],
+      [IPC_CHANNELS.acknowledgeAttentionClick, { clickId }, services.acknowledgeAttentionClick],
+      [IPC_CHANNELS.checkAttentionClick, { clickId }, services.checkAttentionClick],
+      [IPC_CHANNELS.publishSettingsBlocking, { blocking: true }, services.publishSettingsBlocking],
+    ] as const) {
+      const result = (await handlers.get(channel)!(goodEvent, payload)) as { ok: boolean };
+      expect(result.ok).toBe(true);
+      expect(service).toHaveBeenCalledWith(goodEvent.sender.id, payload);
+    }
+    const rejected: Array<[string, unknown]> = [
+      [IPC_CHANNELS.setAttentionClickReadiness, { ready: true, route: 'settings' }],
+      [IPC_CHANNELS.acknowledgeAttentionClick, { clickId: 'x'.repeat(65) }],
+      [IPC_CHANNELS.acknowledgeAttentionClick, { clickId, draft: 'secret' }],
+      [IPC_CHANNELS.checkAttentionClick, { clickId: '../etc' }],
+      [IPC_CHANNELS.publishSettingsBlocking, { blocking: true, requestId: 'ask-2' }],
+    ];
+    for (const [channel, payload] of rejected) {
+      const result = (await handlers.get(channel)!(goodEvent, payload)) as {
+        ok: boolean;
+        error?: { code: string };
+      };
+      expect(result.error?.code).toBe('E_SCHEMA_MISMATCH');
+    }
+    const untrusted = (await handlers.get(IPC_CHANNELS.checkAttentionClick)!(foreignEvent, {
+      clickId,
+    })) as { ok: boolean; error?: { code: string } };
+    expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
+    expect(services.checkAttentionClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('session handoff drafts: accepts bounded references and text, rejects anything else before the service', async () => {
+    const { handlers, services } = register();
+    const items = { images: [], attachments: [], imageUploads: [], attachmentUploads: [] };
+    const supervisor = {
+      serverKey: 'default-runtime',
+      conversationId: 'supervisor-conversation-1',
+      text: 'unsent words',
+      errorReference: null,
+      items: {
+        ...items,
+        attachmentUploads: [
+          {
+            id: 'chip-1',
+            kind: 'attachment',
+            name: 'plan.md',
+            sourcePath: '/tmp/plan.md',
+            state: 'failed',
+            message: 'Upload was interrupted when the window reloaded. Retry.',
+          },
+        ],
+      },
+      queue: [{ id: 'q1', text: 'queued', items, errorReference: null, clientMessageId: 'k-1' }],
+      inFlight: {
+        message: {
+          id: 'q0',
+          text: 'maybe sent',
+          items,
+          errorReference: null,
+          clientMessageId: 'k-0',
+        },
+        conversationId: 'supervisor-conversation-1',
+        origin: 'queue',
+      },
+      orphaned: [],
+      failure: null,
+      alternate: null,
+      handoffConversation: null,
+    };
+    const handoff = {
+      generation: 3,
+      servers: [],
+      drafts: {
+        supervisor: [supervisor],
+        attention: [
+          {
+            serverKey: 'default-runtime',
+            questions: [
+              { requestKey: 'question:q-1', answers: [{ index: 1, selected: [2], freeText: '' }] },
+            ],
+            help: [{ requestKey: 'help:h-1', text: 'half an answer' }],
+          },
+        ],
+        creation: [],
+      },
+    };
+    const accepted = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+      goodEvent,
+      handoff,
+    )) as { ok: boolean };
+    expect(accepted.ok).toBe(true);
+    expect(services.replaceSessionHandoff).toHaveBeenCalledWith(goodEvent.sender.id, handoff);
+
+    const calls = vi.mocked(services.replaceSessionHandoff).mock.calls.length;
+    const withSupervisor = (patch: Record<string, unknown>) => ({
+      ...handoff,
+      drafts: { ...handoff.drafts, supervisor: [{ ...supervisor, ...patch }] },
+    });
+    const rejected = [
+      // File bytes never travel, only references.
+      withSupervisor({
+        items: {
+          ...items,
+          imageUploads: [{ ...supervisor.items.attachmentUploads[0], bytes: 'AAAA' }],
+        },
+      }),
+      // A delivery can only be handed off as one the next window must confirm.
+      withSupervisor({ inFlight: { ...supervisor.inFlight, status: 'sending' } }),
+      // Idempotency keys keep the server's syntax.
+      withSupervisor({ queue: [{ ...supervisor.queue[0], clientMessageId: 'a b' }] }),
+      // Bounded text, queue and per-entry size.
+      withSupervisor({ text: 'x'.repeat(200_001) }),
+      withSupervisor({ queue: Array(51).fill(supervisor.queue[0]) }),
+      // One entry per server.
+      { ...handoff, drafts: { ...handoff.drafts, supervisor: [supervisor, supervisor] } },
+      // A transcript page is not a draft.
+      withSupervisor({ records: [] }),
+      // An in-flight creation is never handed off.
+      {
+        ...handoff,
+        drafts: {
+          ...handoff.drafts,
+          creation: [
+            { serverKey: 'default-runtime', state: { creationKey: 'k', submitting: true } },
+          ],
+        },
+      },
+    ];
+    for (const payload of rejected) {
+      const result = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+        goodEvent,
+        payload,
+      )) as { ok: boolean; error?: { code: string } };
+      expect(result.ok).toBe(false);
+      expect(result.error?.code).toBe('E_SCHEMA_MISMATCH');
+    }
+    const untrusted = (await handlers.get(IPC_CHANNELS.replaceSessionHandoff)!(
+      foreignEvent,
+      handoff,
+    )) as { ok: boolean; error?: { code: string } };
+    expect(untrusted.error?.code).toBe('E_UNTRUSTED_SENDER');
+    expect(vi.mocked(services.replaceSessionHandoff).mock.calls.length).toBe(calls);
   });
 
   it('remoteServerAdd: rejects extra request fields and token-shaped response fields', async () => {

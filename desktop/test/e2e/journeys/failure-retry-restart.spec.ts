@@ -179,8 +179,14 @@ test('partial setup failure, retry on the same feature, restart persistence', as
 
     transcript.section('Journey 2 — relaunch against the same state dir');
     handle = await launchApp(world, testInfo, { traceName: 'failure-retry-restart-relaunch' });
-    // The persisted shell selection (identity only) restores; the feature
-    // itself is reloaded from the server, not from any local cache.
+    // A fresh app process opens on Supervisor: the selection was session
+    // state. Reopening the feature reloads it from the server, not from any
+    // local cache.
+    await expect(
+      handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
+    ).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
+    await expect(handle.page.getByLabel('Feature Two Repo Feature')).toHaveCount(0);
+    await handle.page.getByRole('option', { name: /Two Repo Feature/ }).click();
     const restoredCockpit = handle.page.getByLabel('Feature Two Repo Feature');
     await expect(restoredCockpit).toBeVisible({ timeout: 60_000 });
     await expect(restoredCockpit.getByText('Ready to start')).toBeVisible({ timeout: 60_000 });
@@ -198,12 +204,13 @@ test('partial setup failure, retry on the same feature, restart persistence', as
       Promise.all([window.agentico.getSettings(), window.agentico.getConnectionStatus()]),
     );
     const restoredKey = restoredState.serverKey ?? null;
+    // Selecting it again makes it this session's destination for the server.
     expect(
       restoredKey === null ? null : (settings.shell.featureByServer[restoredKey] ?? null),
     ).toBe(featureId);
-    transcript.json('restored shell prefs (identity only)', settings.shell);
+    transcript.json('shell prefs after reopening (identity only)', settings.shell);
     transcript.step(
-      'relaunch restored the selected feature and reloaded the authoritative Ready-to-start state from the server',
+      'relaunch opened Supervisor; reopening the feature reloaded the authoritative Ready-to-start state from the server',
     );
 
     // Still nothing started after failure, retry, and restart.
@@ -276,6 +283,8 @@ test('failed child review shows diagnostics and focuses its error card', async (
     setFeatureStatus(world.stateDir, parentId, 'Published');
 
     handle = await launchApp(world, testInfo);
+    // A cold launch opens Supervisor; reopen the parent from the list.
+    await openFeatureFromSupervisor(handle, 'Review parent');
     await expect(handle.page.getByLabel('Feature Review parent')).toBeVisible({ timeout: 60_000 });
     const { childId } = await handle.page.evaluate(
       (id) =>
@@ -325,6 +334,7 @@ test('failed child review shows diagnostics and focuses its error card', async (
     );
 
     handle = await launchApp(world, testInfo);
+    await openFeatureFromSupervisor(handle, 'Review parent');
     const cockpit = handle.page.getByLabel('Feature Review parent');
     await expect(cockpit).toBeVisible({ timeout: 60_000 });
     const card = cockpit.getByRole('alert').filter({ hasText: 'safety_rail_tripped' });
@@ -338,6 +348,47 @@ test('failed child review shows diagnostics and focuses its error card', async (
       .click();
     await expect(card).toBeFocused();
     await evidenceShotBothThemes(handle, 'failed-child-review-details');
+
+    // Same-run Restart from the error card, keyboard only: the sheet names the
+    // run it keeps, focuses Cancel, and Escape sends nothing.
+    const restartFromCard = card.getByRole('button', { name: 'Restart', exact: true });
+    await restartFromCard.focus();
+    await handle.page.keyboard.press('Enter');
+    const restartSheet = handle.page.getByRole('dialog', { name: /^Restart / });
+    await expect(restartSheet).toBeVisible();
+    await expect(restartSheet).toContainText('The run stays the same and its history is kept.');
+    await expect(restartSheet.getByRole('region', { name: 'Not what you need?' })).toBeVisible();
+    const restartVerb = restartSheet.getByRole('button', { name: 'Restart phase' });
+    await expect(restartVerb).toBeEnabled();
+    await expect(restartSheet.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await evidenceShotBothThemes(handle, 'restart-same-run-sheet');
+    await handle.page.keyboard.press('Escape');
+    await expect(restartSheet).toHaveCount(0);
+    const runBefore = await handle.page.evaluate(
+      (id) => window.agentico.getFeature(id).then((feature) => feature.activeRun),
+      childId,
+    );
+
+    // Confirm once: the same run is restarted, no successor run is created.
+    await restartFromCard.focus();
+    await handle.page.keyboard.press('Enter');
+    await expect(restartVerb).toBeEnabled();
+    await restartVerb.focus();
+    await handle.page.keyboard.press('Enter');
+    await expect(restartSheet).toHaveCount(0, { timeout: 30_000 });
+    // Acceptance is announced on its own; new activity is the page's to show.
+    await expect(handle.page.getByText(/^Restart accepted for .+ in Run \d+\./)).toBeAttached({
+      timeout: 30_000,
+    });
+    const runAfter = await handle.page.evaluate(
+      (id) => window.agentico.getFeature(id).then((feature) => feature.activeRun),
+      childId,
+    );
+    expect(runAfter).toBe(runBefore);
+    const checks = await handle.page.evaluate(() =>
+      window.agentico.listOperationChecks('default-runtime'),
+    );
+    expect(checks).toEqual([]);
     persistAppLogs(handle, 'failed-child-review');
     await closeApp(handle);
     handle = null;
@@ -348,3 +399,14 @@ test('failed child review shows diagnostics and focuses its error card', async (
     destroyWorld(world);
   }
 });
+
+/** After a cold launch (which opens Supervisor), select a feature by name. */
+async function openFeatureFromSupervisor(handle: AppHandle, name: string): Promise<void> {
+  await expect(
+    handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
+  await handle.page
+    .getByRole('option', { name: new RegExp(name) })
+    .first()
+    .click();
+}

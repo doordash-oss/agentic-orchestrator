@@ -15,13 +15,11 @@ limitations under the License.
 */
 
 /**
- * Recovery orphans journey: priority recovery attention, live/dead orphan
- * classification, Kill and Resume actions, and a fresh scan against the
- * packaged app and real bundled server after a relaunch.
- *
- * Seeds live and dead orphan sessions via PID files so the recovery scan
- * has real items to present, then kills the live orphan and resumes the
- * remaining one.
+ * Recovery orphans journey against the packaged app and the real bundled
+ * server: seeded live and stopped orphan sessions arrive quietly, Recovery
+ * opens and returns focus by keyboard from Supervisor and from a feature,
+ * Kill is cancelled and then confirmed against a disposable live process, and
+ * an independently seeded stopped session is resumed after a fresh scan.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -61,7 +59,7 @@ function writePidFile(
   fs.writeFileSync(path.join(dir, fileName), content);
 }
 
-test('recovery orphans: priority attention, live/dead context, batch actions, and fresh scan', async ({}, testInfo: TestInfo) => {
+test('recovery orphans: quiet arrival, keyboard return, Kill cancel and confirm, seeded Resume', async ({}, testInfo: TestInfo) => {
   const transcript = new Transcript('recovery-orphans', 'Recovery orphans journey');
   const world = createWorld('recovery-orphans', {
     auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
@@ -118,108 +116,104 @@ test('recovery orphans: priority attention, live/dead context, batch actions, an
     transcript.step('seeded 1 live orphan (alpha) and 1 dead orphan (beta) PID file');
 
     handle = await launchApp(world, testInfo, { traceName: 'recovery-orphans-seeded' });
+    const page = handle.page;
     // Recovery lives in its own sheet, opened from the toolbar on any page —
-    // the relaunch restores the feature selection, and that is fine.
-    const recoveryButton = handle.page
+    // including the Supervisor page a relaunch opens on.
+    const recoveryButton = page
       .locator('header.toolbar')
       .getByRole('button', { name: 'Recovery', exact: true });
     await expect(recoveryButton).toBeVisible({ timeout: 60_000 });
     transcript.step('relaunched against seeded orphan state');
 
-    transcript.section('Recovery workspace — auto-scan and priority attention');
-    await recoveryButton.click();
-    const recoverySheet = handle.page.getByRole('dialog', { name: 'Recovery', exact: true });
+    transcript.section('Quiet arrival');
+    // The readiness scan finds both orphans but stays quiet: no sheet opens
+    // on its own and nothing takes focus.
+    await page.waitForTimeout(1_500);
+    const recoverySheet = page.getByRole('dialog', { name: 'Recovery', exact: true });
+    await expect(recoverySheet).toHaveCount(0);
+    transcript.step('routine readiness scan opened nothing and moved no focus');
+
+    transcript.section('Keyboard open and return from Supervisor');
+    await recoveryButton.focus();
+    await page.keyboard.press('Enter');
     await expect(recoverySheet).toBeVisible({ timeout: 10_000 });
-    const recoveryPanel = recoverySheet.getByRole('region', { name: 'Recovery workspace' });
-    await expect(recoveryPanel).toBeVisible({ timeout: 15_000 });
-    await expect(
-      recoverySheet.getByRole('region', { name: 'Bulk resume and retry' }),
-    ).toBeVisible();
-    transcript.step('the toolbar Recovery button opened the sheet: Recovery above Bulk');
+    const orphans = recoverySheet.getByRole('region', { name: 'Orphan sessions' });
+    await expect(orphans.getByRole('heading', { name: 'Orphan sessions' })).toBeFocused();
+    await expect(recoverySheet.getByRole('region', { name: 'Bulk resume / retry' })).toBeVisible();
+    const rows = orphans.getByRole('list', { name: 'Orphan session rows' });
+    await expect(rows).toBeVisible({ timeout: 30_000 });
+    transcript.step('Enter on the toolbar control opened Recovery on Orphan sessions');
 
-    const recoveryQueue = recoveryPanel.locator('.recovery-workspace__queue');
-    await expect(recoveryQueue).toBeVisible({ timeout: 30_000 });
-    transcript.step('recovery workspace auto-scanned and rendered the queue');
+    const items = rows.locator('.orphan-row');
+    expect(await items.count()).toBeGreaterThanOrEqual(2);
+    // Live processes first, named with their PID; the server's process-group
+    // probe classifies each orphan.
+    const liveRow = items.first();
+    await expect(liveRow).toContainText(`Running · PID ${livePid}`);
+    await expect(liveRow).toContainText('orphan_session_live');
+    await expect(items.filter({ hasText: 'orphan_session_stale' }).first()).toBeVisible();
+    await expect(orphans.locator('.recovery-section__counts')).toContainText(/1 running/);
+    transcript.step('scan lists the live orphan first with its PID, then the stopped one');
 
-    // The priority banner was folded into the header summary: the per-item
-    // needs-action cards own the condition itself.
-    const scanSummary = recoveryPanel.locator('.recovery-workspace__summary');
-    await expect(scanSummary).toBeVisible({ timeout: 5_000 });
-    await expect(scanSummary).toContainText(/live/);
-    transcript.step('recovery workspace reports the risk-first scan summary');
+    await page.keyboard.press('Escape');
+    await expect(recoverySheet).toHaveCount(0);
+    await expect(recoveryButton).toBeFocused();
+    transcript.step('Escape closed Recovery and returned focus to the toolbar control');
 
-    const items = recoveryQueue.locator('.recovery-workspace__item');
-    const itemCount = await items.count();
-    expect(itemCount).toBeGreaterThanOrEqual(2);
-    transcript.step(`scan returned ${itemCount} orphan session(s)`);
-
-    // The server's real process-group probe classifies each orphan; the card
-    // code names the classification (card anatomy is covered by
-    // RecoveryWorkspace's renderer tests).
-    const deadItems = items.filter({ hasText: 'orphan_session_stale' });
-    await expect(deadItems.first()).toBeVisible();
-    transcript.step('the dead orphan renders the orphan_session_stale card');
-
-    const firstItem = items.first();
-    await expect(firstItem).toContainText('orphan_session_live');
-    await expect(firstItem.getByRole('button', { name: 'Resume' })).toBeVisible({
-      timeout: 5_000,
-    });
-    transcript.step('first item is the live orphan — priority ordering verified');
-
-    transcript.section('Kill impact confirmation on live orphan');
-    const killButton = firstItem.getByRole('button', { name: 'Kill' });
-    await expect(killButton).toBeVisible({ timeout: 5_000 });
-    await killButton.click();
-    const killDialog = handle.page.locator('.impact-dialog__backdrop');
+    transcript.section('Kill: cancel, then confirm');
+    await recoveryButton.click();
+    await expect(rows).toBeVisible({ timeout: 30_000 });
+    const killTrigger = rows.locator('.orphan-row').first().getByRole('button', { name: 'Kill' });
+    await killTrigger.click();
+    const killDialog = page.getByRole('dialog', { name: 'Confirm Kill' });
     await expect(killDialog).toBeVisible({ timeout: 5_000 });
-    await expect(killDialog.locator('.impact-dialog__title')).toContainText(/Kill live process/i);
-    transcript.step('Kill opens an impact confirmation naming the live process and scope');
-    const confirmKill = killDialog.getByRole('button', { name: 'Kill process' });
-    await confirmKill.click();
-    await expect(killDialog).not.toBeVisible({ timeout: 15_000 });
-    await expect(firstItem.locator('.recovery-workspace__item-outcome')).toContainText(
-      /Kill submitted/i,
-      { timeout: 15_000 },
-    );
-    transcript.step('Kill confirmed — outcome visible on live orphan item');
+    await expect(killDialog).toContainText('Kill this running session?');
+    await expect(killDialog).toContainText(`PID ${livePid}`);
+    await expect(killDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(killDialog).toHaveCount(0);
+    await expect(recoverySheet).toBeVisible();
+    await expect(killTrigger).toBeFocused();
+    expect(processAlive(livePid)).toBe(true);
+    transcript.step('Escape cancelled Kill: focus back on its trigger, the process still alive');
 
-    transcript.section('Fresh scan and Resume on remaining dead orphan');
-    const freshScanButton = recoveryPanel.locator('.recovery-workspace__rescan').last();
-    await expect(freshScanButton).toBeVisible({ timeout: 5_000 });
-    await freshScanButton.click();
-    // The orphan re-scan against the local server can settle in ~1ms, so
-    // asserting the transient "Scanning…" label races the scan and flips
-    // red once latency drops. Assert the scan's outcome instead: wait for
-    // the stale-snapshot notice to clear, then for either a refreshed
-    // item list or the empty state. The not.toContainText(/Scanning/)
-    // guard below stays as a settle check, never a transient positive.
-    await expect(recoveryPanel.locator('.recovery-workspace__complete')).not.toBeVisible({
-      timeout: 30_000,
+    await killTrigger.click();
+    await killDialog.getByRole('button', { name: 'Kill session' }).click();
+    await expect(killDialog).toHaveCount(0, { timeout: 15_000 });
+    await expect(rows.locator('.orphan-row__outcome').first()).toContainText(/Kill accepted/, {
+      timeout: 15_000,
     });
-    await expect(
-      recoveryPanel
-        .locator('.recovery-workspace__queue')
-        .or(recoveryPanel.locator('.recovery-workspace__empty')),
-    ).toBeVisible({ timeout: 30_000 });
-    await expect(recoveryPanel.locator('.recovery-workspace__scan')).not.toContainText(/Scanning/, {
-      timeout: 30_000,
+    await expect(orphans.locator('.recovery-section__stale')).toContainText(
+      /Run Fresh scan before another orphan action/,
+    );
+    await waitFor(() => !processAlive(livePid), `live orphan ${livePid} to be terminated`, 15_000);
+    transcript.step('confirmed Kill terminated the live process; the old list stays, marked stale');
+
+    transcript.section('Resume a freshly seeded stopped session');
+    writePidFile(world.stateDir, featureId, 999_999_998, 'gamma', 'implement');
+    await orphans.getByRole('button', { name: 'Fresh scan' }).click();
+    await expect(orphans.locator('.recovery-section__stale')).toHaveCount(0, { timeout: 30_000 });
+    const gammaRow = rows.locator('.orphan-row').filter({ hasText: 'gamma' });
+    await expect(gammaRow).toBeVisible({ timeout: 30_000 });
+    await gammaRow.getByRole('button', { name: 'Resume' }).click();
+    await expect(gammaRow.locator('.orphan-row__outcome')).toContainText(/Resume accepted/, {
+      timeout: 15_000,
     });
-    const rescannedItems = recoveryPanel.locator('.recovery-workspace__item');
-    const rescannedCount = await rescannedItems.count();
-    if (rescannedCount > 0) {
-      const deadItem = rescannedItems.first();
-      const resumeButton = deadItem.getByRole('button', { name: 'Resume' });
-      await expect(resumeButton).toBeVisible({ timeout: 10_000 });
-      await resumeButton.click();
-      await expect(deadItem.locator('.recovery-workspace__item-outcome')).toContainText(
-        /Resume submitted/i,
-        { timeout: 15_000 },
-      );
-      transcript.step('Resume executed directly on remaining dead orphan item after fresh scan');
-    } else {
-      transcript.step('fresh scan resolved all orphans — no items to resume');
-    }
+    transcript.step('Resume on the seeded stopped session was accepted after a fresh scan');
+
+    transcript.section('Keyboard return from a feature');
+    await recoverySheet.getByRole('button', { name: 'Close' }).click();
+    await expect(recoverySheet).toHaveCount(0);
+    await page.getByRole('option', { name: new RegExp(featureName) }).click();
+    await expect(page.getByLabel(`Feature ${featureName}`)).toBeVisible({ timeout: 15_000 });
+    await recoveryButton.focus();
+    await page.keyboard.press('Enter');
+    await expect(recoverySheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(recoverySheet).toHaveCount(0);
+    await expect(recoveryButton).toBeFocused();
+    await expect(page.getByLabel(`Feature ${featureName}`)).toBeVisible();
+    transcript.step('Recovery opened over the feature and returned focus without leaving it');
   } finally {
     if (handle !== null) {
       // However the journey ended, the live app's own logs are the only record

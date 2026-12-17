@@ -41,6 +41,7 @@ const variants: [string, WorldOptions][] = [
   ['utility', {}],
   ['workflow', { workflowProvider: true }],
   ['attention', { attentionProvider: true }],
+  ['concurrent-attention', { concurrentAttentionProvider: true }],
   ['rebase', { rebaseProvider: true }],
   ['supervisor', { supervisorProvider: true }],
 ];

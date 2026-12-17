@@ -54,7 +54,7 @@ export function InspectorContent({
   stale: boolean;
   runMetrics: RunMetrics | null;
   onOpenPullRequest(url: string): void;
-  onOpenPublish?(): void;
+  onOpenPublish?(repo: string): void;
 }) {
   return (
     <>

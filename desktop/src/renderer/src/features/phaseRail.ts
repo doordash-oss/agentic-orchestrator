@@ -44,7 +44,18 @@ export interface RailSegment {
   held: boolean;
   /** Carries the segment's state (and hold) for accessible names. */
   accessibleName: string;
+  /**
+   * The live run's handoff cue, set on at most one segment and only by
+   * `railSegments`: the current phase while it is active, waiting, paused or
+   * failed, or the reached phase once the run is confirmed at rest. Sealed
+   * archive tracks and bare step lists never carry one, so they stay
+   * unmarked.
+   */
+  cue?: RailCue;
 }
+
+/** The `HandoffMark` kinds a live run's phase can show. */
+export type RailCue = 'active' | 'waiting' | 'paused' | 'failed' | 'complete';
 
 /**
  * Per-segment completed/current/upcoming state for Setup plus the profile's
@@ -59,7 +70,27 @@ export function railSegments(snapshot: FeatureSnapshot, hold: RailHold | null): 
   const stages = spineStages(snapshot.pipeline);
   const activeIndex = spineActiveIndex(snapshot, stages);
   const atRest = isRunAtRest(snapshot.status);
-  return buildRailSegments(stages, activeIndex, atRest, hold);
+  const segments = buildRailSegments(stages, activeIndex, atRest, hold);
+  const cue = railCue(snapshot.status, atRest, hold);
+  const reached = segments[activeIndex];
+  if (cue !== null && reached !== undefined) segments[activeIndex] = { ...reached, cue };
+  return segments;
+}
+
+/**
+ * Which handoff cue the reached segment shows. Failure wins over any stale
+ * hold, and only a run at rest (CodeReady/Published/Done) settles to the
+ * check — a failed, paused or stopped run never reads as complete. A run
+ * between phases (e.g. `ImplementReady`, `Created`) is neither working nor
+ * held, so it gets no cue rather than an active stroke that would claim
+ * work is in progress.
+ */
+function railCue(status: string, atRest: boolean, hold: RailHold | null): RailCue | null {
+  if (status === 'Failed') return 'failed';
+  if (hold !== null) return hold.kind;
+  if (atRest) return 'complete';
+  if (ACTIVE_STATUSES.has(status)) return 'active';
+  return null;
 }
 
 function buildRailSegments(

@@ -97,6 +97,14 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
 
     transcript.section('Relaunch; the sidebar groups the failure under Failed');
     handle = await launchApp(world, testInfo, { traceName: 'presence-relaunch' });
+    // A cold launch opens Supervisor; the person reopens the failed feature.
+    await expect(
+      handle.page.getByRole('option', { name: 'Supervisor', exact: true }),
+    ).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 });
+    await handle.page
+      .getByRole('option', { name: new RegExp(featureName) })
+      .first()
+      .click();
     const cockpit = handle.page.getByLabel(`Feature ${featureName}`);
     await expect(cockpit).toBeVisible({ timeout: 60_000 });
     // The notification assertions below need a deterministically focused
@@ -112,13 +120,13 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     });
 
     const sidebar = handle.page.getByRole('navigation', { name: 'Feature sidebar' });
-    const failedGroup = sidebar.getByRole('group', { name: 'Failed' });
+    const failedGroup = sidebar.getByRole('group', { name: 'Needs you' });
     const failedRow = failedGroup.getByRole('option', { name: new RegExp(featureName) });
     await expect(failedRow).toBeVisible({ timeout: 60_000 });
     await expect(failedRow.locator('.sidebar__row-subline')).toHaveText(
       'Iteration budget exhausted',
     );
-    transcript.step('the Failed lane carries the feature with the catalog title as its sub-line');
+    transcript.step('Needs you carries the failed feature with the catalog title as its sub-line');
 
     // The sidebar row is the one per-feature summary there is: it reads the
     // same away from the feature, on the Supervisor page.
@@ -164,11 +172,8 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     await expect(failureCard).toBeFocused({ timeout: 15_000 });
     transcript.step('the inbox row landed on the cockpit with the failure card focused');
 
-    // The inbox jump still opens the requested live preview; close its empty
-    // overlay before exercising the title-bar chip behind it.
-    await handle.page.getByRole('button', { name: 'Exit full screen' }).click();
-    await expect(handle.page.getByRole('dialog', { name: 'Live agent preview' })).not.toBeVisible();
-    await expect(failureCard).toBeFocused({ timeout: 15_000 });
+    // An error lands on its card in place; the Live preview is not forced open.
+    await expect(handle.page.getByRole('dialog', { name: 'Live agent preview' })).toHaveCount(0);
 
     const chip = handle.page.getByRole('button', {
       name: 'Failed. Iteration budget exhausted. Focus the error card.',
@@ -203,7 +208,12 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     transcript.section('Retry clears the item and the lane entry');
     await activateNotification(handle, 0);
     await ensureMainWindowFocus(handle);
-    const retryButton = failureCard.getByRole('button', { name: 'Retry' });
+    await expect(failureCard).toBeFocused({ timeout: 30_000 });
+    await expect(handle.page.getByRole('dialog', { name: 'Live agent preview' })).toHaveCount(0);
+    transcript.step('the click landed on the failure card without opening the Live preview');
+    // A budget failure's Retry is named by its effect and states the increase.
+    const retryButton = failureCard.getByRole('button', { name: 'Retry with more iterations' });
+    await expect(failureCard.getByText(/^Adds 10 more iterations/)).toBeVisible();
     await expect(retryButton).toBeEnabled({ timeout: 30_000 });
     await retryButton.click();
     await expect
@@ -228,8 +238,8 @@ test('presence surfaces: one failure, one owner, every surface agrees', async ({
     await expect(
       handle.page.getByRole('button', { name: 'Attention inbox, 0 pending' }),
     ).toBeVisible({ timeout: 30_000 });
-    await expect(handle.page.getByRole('group', { name: 'Failed' })).toHaveCount(0);
-    transcript.step('the bell and the Failed lane entry cleared with it');
+    await expect(handle.page.getByRole('group', { name: 'Needs you' })).toHaveCount(0);
+    transcript.step('the bell and the Needs you entry cleared with it');
 
     persistAppLogs(handle, 'presence-surfaces-app-server');
   } finally {

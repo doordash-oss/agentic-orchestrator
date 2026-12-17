@@ -24,7 +24,7 @@ limitations under the License.
  *  - File ▸ New Feature opens the creation sheet from any pane;
  *  - the View toggles drive the real sidebar and inspector state, and their
  *    Show/Hide labels flip with it;
- *  - the Feature menu carries all fifteen verbs always — disabled and visible,
+ *  - the Feature menu carries all sixteen verbs always — disabled and visible,
  *    never hidden — matching the selected feature's action catalogue, and the
  *    whole group is disabled on the Supervisor page;
  *  - Feature ▸ Stop surfaces the cockpit's own confirmation before anything is
@@ -60,6 +60,13 @@ import { FEATURE_COMMAND_IDS, commandById } from '../../../src/shared/commands';
 test.use({ actionTimeout: 30_000 });
 
 const EXPECTED_FEATURE_LABELS = FEATURE_COMMAND_IDS.map((id) => commandById(id).label);
+/**
+ * With a feature selected, each item says what it will do for that feature:
+ * setup that has not failed reads Run setup rather than Retry setup.
+ */
+const EXPECTED_SELECTED_LABELS = EXPECTED_FEATURE_LABELS.map((label) =>
+  label === 'Retry setup' ? 'Run setup' : label,
+);
 
 /**
  * Bounds one round trip into the app. `page.evaluate`/`app.evaluate` have no
@@ -142,14 +149,29 @@ function readMenuState(handle: AppHandle): Promise<MenuState> {
 
 /** Clicks a real application-menu item by id, against the main window. */
 async function clickMenuItem(handle: AppHandle, id: string): Promise<void> {
+  const click = () =>
+    handle.app.evaluate(
+      ({ BrowserWindow, Menu, app }, { commandId, mainId }) => {
+        const main = BrowserWindow.getAllWindows().find((win) => win.webContents.id === mainId);
+        if (!main) throw new Error('main window missing');
+        // A parallel journey may own the foreground. Check focus and click in
+        // one main-process call, retrying only before a command is dispatched.
+        const history = commandId === 'global.back' || commandId === 'global.forward';
+        if (history && !main.isFocused()) {
+          if (process.platform === 'darwin') app.focus({ steal: true });
+          main.focus();
+          if (!main.isFocused()) return false;
+        }
+        const item = Menu.getApplicationMenu()?.getMenuItemById(commandId);
+        if (item == null) throw new Error(`menu item ${commandId} missing`);
+        if (!item.enabled) throw new Error(`menu item ${commandId} is disabled`);
+        item.click(undefined, main, undefined);
+        return true;
+      },
+      { commandId: id, mainId: handle.mainWebContentsId },
+    );
   await probe(`the click on menu item ${id}`, () =>
-    handle.app.evaluate(({ BrowserWindow, Menu }, commandId) => {
-      const item = Menu.getApplicationMenu()?.getMenuItemById(commandId);
-      if (item == null) throw new Error(`menu item ${commandId} missing`);
-      if (!item.enabled) throw new Error(`menu item ${commandId} is disabled`);
-      const main = BrowserWindow.getAllWindows()[0];
-      item.click(undefined, main, undefined);
-    }, id),
+    waitFor(click, `the main window to accept menu item ${id}`, 15_000),
   );
 }
 
@@ -227,9 +249,11 @@ test(
       await clickMenuItem(handle, 'global.recovery');
       const recoverySheet = handle.page.getByRole('dialog', { name: 'Recovery', exact: true });
       await expect(recoverySheet).toBeVisible({ timeout: 15_000 });
-      await expect(recoverySheet.getByRole('region', { name: 'Recovery workspace' })).toBeVisible();
+      await expect(recoverySheet.getByRole('region', { name: 'Orphan sessions' })).toBeVisible();
+      // Navigate ▸ Recovery starts on the orphan section, with no preview.
+      await expect(recoverySheet.getByRole('heading', { name: 'Orphan sessions' })).toBeFocused();
       await expect(
-        recoverySheet.getByRole('region', { name: 'Bulk resume and retry' }),
+        recoverySheet.getByRole('region', { name: 'Bulk resume / retry' }),
       ).toBeVisible();
       await handle.page.keyboard.press('Escape');
       await expect(recoverySheet).toHaveCount(0);
@@ -262,7 +286,7 @@ test(
       );
       expect(initial.file.find((item) => item.id === 'global.new-feature')?.enabled).toBe(true);
       transcript.step(
-        'all fifteen verbs present and dimmed on Supervisor, with Show Inspector dimmed too',
+        'all sixteen verbs present and dimmed on Supervisor, with Show Inspector dimmed too',
       );
 
       transcript.section('File ▸ New Feature opens the creation sheet');
@@ -287,7 +311,7 @@ test(
         60_000,
       );
       const selected = await menuState(handle);
-      expect(selected.feature.map((item) => item.label)).toEqual(EXPECTED_FEATURE_LABELS);
+      expect(selected.feature.map((item) => item.label)).toEqual(EXPECTED_SELECTED_LABELS);
       expect(selected.feature.every((item) => item.visible)).toBe(true);
       const enabledById = new Map(selected.feature.map((item) => [item.id, item.enabled]));
       // Configuration is a local editor: available whenever a feature is selected.
@@ -295,24 +319,37 @@ test(
       // A pre-start feature has nothing to stop or merge — dimmed, still listed.
       expect(enabledById.get('feature.pause-stop')).toBe(false);
       expect(enabledById.get('feature.merge')).toBe(false);
-      // Enablement matches the authoritative catalogue verb for verb.
-      const catalogue = await probe('the authoritative action catalogue', () =>
-        handle!.page.evaluate(async () => {
-          const settings = await window.agentico.getSettings();
-          const state = await window.agentico.getConnectionStatus();
-          const id =
-            state.serverKey == null
-              ? null
-              : (settings.shell.featureByServer[state.serverKey] ?? null);
-          if (id === null) throw new Error('no feature is selected');
-          return (await window.agentico.getFeature(id)).actions;
-        }),
-      );
-      for (const action of catalogue) {
-        const id = `feature.${action.id}`;
-        if (!enabledById.has(id)) continue;
-        expect(enabledById.get(id), `${id} drifted from the action catalogue`).toBe(action.enabled);
-      }
+      // Enablement matches the authoritative catalogue verb for verb. A fresh
+      // feature's catalogue can still settle (workspace readiness, cleanup)
+      // after the menu was read, so compare the menu and catalogue read
+      // together until they agree rather than two reads from different moments.
+      const readCatalogue = () =>
+        probe('the authoritative action catalogue', () =>
+          handle!.page.evaluate(async () => {
+            const settings = await window.agentico.getSettings();
+            const state = await window.agentico.getConnectionStatus();
+            const id =
+              state.serverKey == null
+                ? null
+                : (settings.shell.featureByServer[state.serverKey] ?? null);
+            if (id === null) throw new Error('no feature is selected');
+            return (await window.agentico.getFeature(id)).actions;
+          }),
+        );
+      const drift = async (): Promise<string[]> => {
+        const catalogue = await readCatalogue();
+        const menu = new Map((await menuState(handle!)).feature.map((i) => [i.id, i.enabled]));
+        return catalogue
+          .filter((action) => menu.has(`feature.${action.id}`))
+          .filter((action) => menu.get(`feature.${action.id}`) !== action.enabled)
+          .map((action) => `feature.${action.id} (catalogue ${String(action.enabled)})`);
+      };
+      await expect
+        .poll(drift, {
+          message: 'the Feature menu drifted from the action catalogue',
+          timeout: 20_000,
+        })
+        .toEqual([]);
       await evidenceShot(handle, 'menu-bar-feature-selected');
       transcript.step(
         'the Feature menu mirrored the selected feature’s action catalogue verb by verb',
@@ -385,7 +422,7 @@ test(
         'the menu-invoked Stop surfaced the cockpit’s confirmation, not a raw dispatch',
       );
 
-      await stopDialog.getByRole('button', { name: 'Confirm stop' }).click();
+      await stopDialog.getByRole('button', { name: 'Stop feature' }).click();
       await expect(stopDialog).toHaveCount(0, { timeout: 60_000 });
       await waitFor(
         async () => {
@@ -424,7 +461,7 @@ test(
         handle.page.getByRole('region', { name: 'Supervisor', exact: true }),
       ).toBeVisible();
       await expect(cockpit).toHaveCount(0);
-      // Back on Supervisor the Feature menu goes dark again, still listing fifteen.
+      // Back on Supervisor the Feature menu goes dark again, still listing sixteen.
       await waitFor(
         async () => (await menuState(handle!)).feature.every((item) => !item.enabled),
         'the Feature menu to go dark on the Supervisor page',
@@ -441,6 +478,38 @@ test(
       expect(trayState).not.toBeNull();
       expect(trayState!.trayInstalled || trayState!.trayFallbackActive).toBe(true);
       transcript.step('Navigate ▸ Supervisor (⌘1) went home and the tray is still installed');
+
+      transcript.section('Navigate ▸ Back / Forward: a native click and a keypress each move once');
+      // History ends … → feature → Supervisor. One step Back lands on the
+      // feature; a doubled delivery (native accelerator plus renderer) would
+      // overshoot past it.
+      const history = handle.page.getByRole('group', { name: 'History' });
+      const titleForward = history.getByRole('button', { name: 'Forward' });
+      await waitFor(
+        async () =>
+          (await menuState(handle!)).navigate.find((item) => item.id === 'global.back')?.enabled ===
+          true,
+        'Navigate ▸ Back to enable with a stop behind',
+        15_000,
+      );
+      await clickMenuItem(handle, 'global.back');
+      await expect(cockpit).toBeVisible({ timeout: 30_000 });
+      await expect(titleForward).toHaveAttribute('title', 'Forward to Supervisor');
+      await clickMenuItem(handle, 'global.forward');
+      await expect(supervisorRow).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
+      await expect(cockpit).toHaveCount(0);
+
+      await supervisorRow.focus();
+      await handle.page.keyboard.press(
+        process.platform === 'darwin' ? 'Meta+BracketLeft' : 'Alt+ArrowLeft',
+      );
+      await expect(cockpit).toBeVisible({ timeout: 30_000 });
+      await expect(titleForward).toHaveAttribute('title', 'Forward to Supervisor');
+      await handle.page.keyboard.press(
+        process.platform === 'darwin' ? 'Meta+BracketRight' : 'Alt+ArrowRight',
+      );
+      await expect(supervisorRow).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
+      transcript.step('menu Back/Forward and the platform keys each moved exactly one stop');
 
       transcript.step('journey complete');
       failed = false;

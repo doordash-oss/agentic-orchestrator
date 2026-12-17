@@ -118,6 +118,11 @@ test('explain in chat drafts the templated question into the Supervisor composer
     transcript.section('Relaunch; Explain in chat drafts into the Supervisor composer');
     handle = await launchApp(world, testInfo, { traceName: 'explain-in-chat-relaunch' });
     const page = handle.page;
+    // A cold launch opens on Supervisor; the person reopens the feature.
+    await expect(supervisorRow(page)).toHaveAttribute('aria-selected', 'true', {
+      timeout: 60_000,
+    });
+    await page.getByRole('option', { name: new RegExp(featureName) }).click();
     const cockpit = page.getByLabel(`Feature ${featureName}`);
     await expect(cockpit).toBeVisible({ timeout: 60_000 });
 

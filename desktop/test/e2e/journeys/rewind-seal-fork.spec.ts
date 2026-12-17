@@ -73,28 +73,43 @@ test('rewind: full-phase preview, typed confirmation, atomic fork, provenance, w
     await expect(rewindButton).toBeVisible();
     await rewindButton.click();
 
-    transcript.section('Verify the rewind journey dialog is visible');
-    await expect(handle.page.getByRole('dialog', { name: /Rewind/ })).toBeVisible();
-    await expect(handle.page.locator('.rewind-journey__subtitle')).toContainText('irreversible');
+    transcript.section('Verify the rewind dialog opens with nothing chosen');
+    const dialog = handle.page.getByRole('dialog', { name: /Rewind/ });
+    await expect(dialog).toBeVisible();
+    const continueButton = dialog.getByRole('button', { name: 'Continue' });
+    await expect(continueButton).toBeDisabled();
+    await expect(dialog.locator('input[name="rewind-target-phase"]:checked')).toHaveCount(0);
 
-    transcript.section('Select the Implement target and expose its hierarchical controls');
-    const targetRadio = handle.page.locator('input[name="rewind-target-phase"][value="implement"]');
+    transcript.section('Choose Implement; its scope must be chosen explicitly');
+    const targetRadio = dialog.locator('input[name="rewind-target-phase"][value="implement"]');
     await targetRadio.check();
     await expect(targetRadio).toBeChecked();
+    const scope = dialog.getByRole('radiogroup', { name: 'Implement scope' });
+    await expect(scope).toBeVisible();
+    await expect(scope.locator('input:checked')).toHaveCount(0);
+    await expect(continueButton).toBeDisabled();
+    const currentScope = scope.getByRole('radio', { name: 'Phase 2 (current)' });
+    await expect(currentScope).toBeEnabled({ timeout: 15_000 });
+    await currentScope.check();
 
     transcript.section('Wait for the consequence preview to load');
-    await expect(handle.page.locator('.rewind-journey__preview')).toBeVisible({ timeout: 15_000 });
-    // An eligible preview is what enables Continue.
-    await expect(handle.page.getByRole('button', { name: 'Continue' })).toBeEnabled();
-    await expect(handle.page.getByText('Roadmap phase')).toBeVisible();
-    await handle.page.getByText('Advanced', { exact: true }).click();
-    await expect(handle.page.getByText('Upgrade pipeline', { exact: true })).toBeVisible();
+    await expect(dialog.locator('.rewind-sheet__consequences')).toBeVisible({ timeout: 15_000 });
+    // Only an eligible preview for exactly these choices enables Continue.
+    await expect(continueButton).toBeEnabled();
+    await dialog.locator('summary.rewind-sheet__advanced-summary').click();
+    await expect(
+      dialog
+        .getByRole('radiogroup', { name: 'Pipeline' })
+        .or(dialog.getByText('No pipeline upgrades are available.')),
+    ).toBeVisible();
 
     transcript.section('Continue to confirmation step');
-    await handle.page.getByRole('button', { name: 'Continue' }).click();
-    await expect(handle.page.locator('.rewind-journey__type-confirm')).toBeVisible();
-    await expect(handle.page.getByText('Roadmap phase', { exact: true })).toBeVisible();
-    await expect(handle.page.getByText('Advanced pipeline', { exact: true })).toBeVisible();
+    await continueButton.click();
+    const confirmInput = handle.page.locator('#rewind-confirm-input');
+    await expect(confirmInput).toBeVisible();
+    await expect(dialog.getByText('Sealing cannot be undone', { exact: false })).toBeVisible();
+    await expect(dialog.getByText('Implement scope', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('From roadmap phase 2', { exact: true })).toBeVisible();
 
     transcript.section('Capture light-theme rewind confirmation at 1440x900');
     await setWindowSize(handle, 1440, 900);
@@ -112,41 +127,40 @@ test('rewind: full-phase preview, typed confirmation, atomic fork, provenance, w
     );
 
     transcript.section('Verify the destructive action is disabled until REWIND is typed');
-    const submitButton = handle.page.getByRole('button', { name: 'Rewind', exact: true });
+    const submitButton = dialog.getByRole('button', { name: 'Rewind', exact: true });
     await expect(submitButton).toBeDisabled();
 
     transcript.section('Type REWIND to enable submission');
-    const confirmInput = handle.page.locator('#rewind-confirm-input');
+    await confirmInput.fill('rewind');
+    await expect(submitButton).toBeDisabled();
     await confirmInput.fill('REWIND');
     await expect(submitButton).toBeEnabled();
 
     transcript.section('Cancel via Escape performs no mutation');
     await handle.page.keyboard.press('Escape');
-    await expect(handle.page.getByRole('dialog', { name: /Rewind/ })).not.toBeVisible();
+    await expect(dialog).not.toBeVisible();
 
-    transcript.section('Reopen and complete the rewind');
+    transcript.section('Reopen and complete the rewind with the same explicit scope');
     await handle.page.locator('summary[aria-label="More actions"]').click();
     rewindButton = handle.page.getByRole('menuitem', { name: 'Rewind feature' });
     await rewindButton.click();
     await targetRadio.check();
-    await handle.page.getByRole('button', { name: 'Continue' }).click();
+    await expect(currentScope).toBeEnabled({ timeout: 15_000 });
+    await currentScope.check();
+    await expect(continueButton).toBeEnabled({ timeout: 15_000 });
+    await continueButton.click();
     await confirmInput.fill('REWIND');
     await submitButton.click();
 
-    transcript.section('Wait for success or determining-outcome state');
-    await expect(
-      handle.page
-        .locator('.rewind-journey__success')
-        .or(handle.page.locator('.rewind-journey__progress')),
-    ).toBeVisible({ timeout: 30_000 });
+    transcript.section('Land directly on the new run with durable provenance');
+    const landing = handle.page.getByRole('region', {
+      name: /^Rewind complete: Run \d+ is current$/,
+    });
+    await expect(landing).toBeVisible({ timeout: 30_000 });
+    await expect(dialog).not.toBeVisible();
+    await expect(landing.getByText(/Run 7 is sealed and stays readable/)).toBeVisible();
 
-    transcript.section('Open the completed fork and verify durable provenance');
-    await expect(handle.page.locator('.rewind-journey__success')).toBeVisible({ timeout: 30_000 });
-    await handle.page.getByRole('button', { name: 'Open new run' }).click();
-    await expect(handle.page.getByLabel('Rewind outcome')).toBeVisible({ timeout: 15_000 });
-    await expect(handle.page.getByText(/forked from sealed Run 7/)).toBeVisible();
-
-    transcript.section('Capture the new-fork landing with provenance');
+    transcript.section('Capture the new-run landing with provenance');
     await setTheme(handle, 'light');
     await setWindowSize(handle, 1440, 900);
     await evidenceShot(
@@ -159,9 +173,11 @@ test('rewind: full-phase preview, typed confirmation, atomic fork, provenance, w
       'new-current-fork-showing-sealed-source-link-carried-from-provenance-badges-and-p-1440x900-bf76e967',
     );
 
-    transcript.section('Verify sealed-source navigation enters read-only history');
-    await handle.page.getByRole('button', { name: 'Run 7' }).click();
-    await expect(handle.page.locator('.archive-mode__band')).toContainText('Sealed run');
+    transcript.section('Open the sealed predecessor read-only and return to current');
+    await landing.getByRole('button', { name: 'Open sealed Run 7' }).click();
+    await expect(handle.page.locator('.archive-mode__heading')).toContainText('Sealed run');
+    await handle.page.getByRole('button', { name: 'Return to current' }).first().click();
+    await expect(landing).toBeVisible();
 
     transcript.section('Journey complete');
   } finally {

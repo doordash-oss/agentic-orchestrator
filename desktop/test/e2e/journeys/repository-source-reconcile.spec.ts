@@ -343,7 +343,7 @@ test('an unprovable update outcome is reconciled to a warning and the still-vali
       sheet.getByText(/Reconciled main on .+: the update did not complete/),
     ).toBeVisible();
     await sheet.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
-    await sheet.getByRole('button', { name: 'Create', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Create feature', exact: true }).click();
 
     const cockpit = app.page.getByLabel('Feature Reconciled source continuation');
     await expect(cockpit).toBeVisible({ timeout: 30_000 });
@@ -613,8 +613,10 @@ test('a mid-update server switch on the original checkout reconciles the complet
       restored.getByText(/Reconciled main on alpha: the update completed/),
     ).toBeVisible();
     await restored.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
-    await expect(restored.getByRole('button', { name: 'Create', exact: true })).toBeEnabled();
-    await restored.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(
+      restored.getByRole('button', { name: 'Create feature', exact: true }),
+    ).toBeEnabled();
+    await restored.getByRole('button', { name: 'Create feature', exact: true }).click();
 
     const cockpit = app.page.getByLabel('Feature Original checkout reconciled update');
     await expect(cockpit).toBeVisible({ timeout: 30_000 });

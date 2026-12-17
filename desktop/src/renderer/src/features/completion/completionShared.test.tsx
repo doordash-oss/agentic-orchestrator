@@ -15,8 +15,7 @@ limitations under the License.
 */
 
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { isEligibleForPublish, DiffViewer } from './completionShared';
+import { isEligibleForPublish } from './completionShared';
 
 describe('isEligibleForPublish', () => {
   it('is true only for publishable, eligible, touched repos', () => {
@@ -32,19 +31,5 @@ describe('isEligibleForPublish', () => {
     expect(isEligibleForPublish({ publishable: true, status: 'eligible', touched: false })).toBe(
       false,
     );
-  });
-});
-
-describe('DiffViewer', () => {
-  it('splits into original and modified panes when side-by-side', () => {
-    render(<DiffViewer diffText={'@@ -1 +1 @@\n-old\n+new'} renderSideBySide />);
-    expect(screen.getByText('Original')).toBeVisible();
-    expect(screen.getByText('Modified')).toBeVisible();
-  });
-  it('renders one signed listing when unified', () => {
-    render(<DiffViewer diffText={'-old\n+new'} renderSideBySide={false} />);
-    expect(screen.queryByText('Original')).not.toBeInTheDocument();
-    expect(screen.getByText('- old')).toBeVisible();
-    expect(screen.getByText('+ new')).toBeVisible();
   });
 });

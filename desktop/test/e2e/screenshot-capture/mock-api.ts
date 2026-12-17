@@ -50,7 +50,13 @@ import type {
   ThemeInfo,
   UpdateState,
   DiagnosticsSnapshot,
+  ModelCatalogue,
+  SessionHandoff,
+  SessionSupervisorDraft,
+  SettingsPaneId,
+  SupervisorRecord,
   SupervisorState,
+  SupervisorTranscriptPage,
 } from '../../../src/shared/ipc';
 import {
   applyServersPatch,
@@ -364,6 +370,82 @@ const FEATURE_SNAPSHOT: FeatureSnapshot = {
     { id: 'rewind', enabled: true, disabledReasons: [] },
   ],
 };
+
+/** Long multi-repository identity in a failed or newly finished run. */
+function firstViewSnapshot(): FeatureSnapshot {
+  const view = new URLSearchParams(window.location.search).get('view') ?? 'budget';
+  const repos = [
+    'orchestrator-core-with-a-rather-long-repository-name',
+    'signal-lab',
+    'desktop-shell',
+  ];
+  const setup = {
+    status: 'done' as const,
+    attempt: 1,
+    tasks: [
+      {
+        key: 'worktree:orchestrator-core',
+        kind: 'worktree',
+        label: 'Worktree',
+        repo: repos[0]!,
+        status: 'done' as const,
+        branch: 'agentico/history-and-rewind-sealed-run-evidence',
+        attempt: 1,
+      },
+    ],
+  };
+  const base = {
+    ...FEATURE_SNAPSHOT,
+    repos,
+    setup,
+    reviewGate: { ...FEATURE_SNAPSHOT.reviewGate, reviewingGate: false },
+  };
+  // The run finishing under the reader: running until the spec marks the
+  // same run finished, then CodeReady on the refresh it invalidates.
+  if (view === 'finished') {
+    const finished =
+      (window as typeof window & { __firstViewFinished?: boolean }).__firstViewFinished === true;
+    return {
+      ...base,
+      status: finished ? 'CodeReady' : 'Implementing',
+      currentPhase: finished ? 'Final Review' : 'Implement',
+      actions: finished
+        ? [{ id: 'cleanup', enabled: true, disabledReasons: [] }]
+        : [{ id: 'pause-stop', enabled: true, disabledReasons: [] }],
+    };
+  }
+  const failure = {
+    code: 'iteration_budget_exhausted',
+    class: 'blocking' as const,
+    title: 'Iteration budget exhausted',
+    summary: 'The Implement phase exhausted its iteration budget without converging.',
+    remediation: {
+      hint: 'Retry the phase with an extended iteration budget, or revise the plan so the work converges.',
+      actions: ['retry', 'restart'],
+    },
+  };
+  return {
+    ...base,
+    status: 'Failed',
+    currentPhase: 'Implement',
+    failure,
+    errors: [{ ref: { scope: 'run', code: failure.code, featureId: base.id }, error: failure }],
+    actions: [
+      {
+        id: 'start',
+        enabled: false,
+        disabledReasons: [{ code: 'failed', message: 'Retry or restart the failed phase first.' }],
+      },
+      {
+        id: 'pause-stop',
+        enabled: false,
+        disabledReasons: [{ code: 'not_running', message: 'Nothing is running.' }],
+      },
+      { id: 'retry', enabled: true, disabledReasons: [] },
+      { id: 'restart', enabled: true, disabledReasons: [] },
+    ],
+  };
+}
 
 /** Fixtures for the Overview lanes capture: three in-flight runs and a
  * shipped ledger, exercising live, needs-you, and published treatments. */
@@ -840,6 +922,50 @@ const READY_SNAPSHOT: ReadinessSnapshot = {
   issues: [],
 };
 
+/** Folder picker with nested repositories and one without commits. */
+function prepRepository(name: string, path: string, index: number, featureReady = true) {
+  return {
+    name,
+    path,
+    valid: true,
+    featureReady,
+    identity: { path, commonDir: `${path}/.git`, device: '16777234', inode: String(5200 + index) },
+  };
+}
+
+const PREP_BASE = (READY_SNAPSHOT.repositories ?? []).map((repo, index) =>
+  prepRepository(repo.name, repo.path, index),
+);
+const PREP_FOLDER = '/Users/sam/code/platform-services-with-a-rather-long-folder-name';
+function prepSnapshot(roots: string[], extra: ReturnType<typeof prepRepository>[]) {
+  return {
+    ...READY_SNAPSHOT,
+    workspaceRoots: [
+      ...(READY_SNAPSHOT.workspaceRoots ?? []),
+      ...roots.map((path) => ({ path, valid: true, cloneEligible: true })),
+    ],
+    repositories: [...PREP_BASE, ...extra],
+  };
+}
+
+const PREP_FOLDER_SNAPSHOT = prepSnapshot(
+  [PREP_FOLDER],
+  [
+    prepRepository('billing-api', `${PREP_FOLDER}/billing-api`, 10),
+    prepRepository('billing-web', `${PREP_FOLDER}/clients/billing-web`, 11),
+    prepRepository('ledger-tools', `${PREP_FOLDER}/ledger-tools`, 12, false),
+    prepRepository('notifications', `${PREP_FOLDER}/notifications`, 13),
+  ],
+);
+function prepOverrides(): Partial<AgenticoApi> {
+  if (new URLSearchParams(window.location.search).get('prep') !== 'folders') return {};
+  return {
+    getReadiness: async () => PREP_FOLDER_SNAPSHOT,
+    pickWorkspaceDirectory: async () => ({ path: PREP_FOLDER }) as PickedDirectory,
+    addWorkspaceRoot: async () => PREP_FOLDER_SNAPSHOT,
+  };
+}
+
 /** The mock server's identity key; per-server shell prefs are keyed on it. */
 const SERVER_KEY = 'a'.repeat(64);
 
@@ -958,6 +1084,336 @@ const SUPERVISOR_STATE: SupervisorState = {
   streamEpoch: 'supervisor-epoch-1',
 };
 
+const CAPTURE_SUPERVISOR_SCENES = [
+  'chosen',
+  'returning',
+  'running',
+  'waiting',
+  'sending',
+  'holds',
+  'held-stopped',
+  'pending-harness',
+  'context-high',
+] as const;
+type CaptureSupervisorScene = (typeof CAPTURE_SUPERVISOR_SCENES)[number] | 'unset';
+
+function captureSupervisorScene(): CaptureSupervisorScene {
+  const value = new URLSearchParams(window.location.search).get('supervisor');
+  return CAPTURE_SUPERVISOR_SCENES.find((scene) => scene === value) ?? 'unset';
+}
+
+const CAPTURE_SESSION_ID = '__supervisor__.supervisor-conversation-1.1';
+
+const CAPTURE_PERMISSION = {
+  kind: 'permission',
+  id: 'perm-capture-1',
+  sessionId: CAPTURE_SESSION_ID,
+  target: 'supervisor',
+  toolName: 'Bash',
+  summary: 'make test-fast',
+  input: { command: 'make test-fast' },
+  phase: 'research',
+  waitingSince: '2026-10-08T13:58:00.000Z',
+} satisfies SupervisorState['pendingRequests'][number];
+
+function captureRecord(
+  seq: number,
+  role: 'user' | 'assistant',
+  text: string,
+  extra: Partial<SupervisorRecord> = {},
+): SupervisorRecord {
+  return {
+    seq,
+    id: `capture-record-${String(seq)}`,
+    conversationId: SUPERVISOR_STATE.conversationId,
+    generation: 1,
+    turnId: `capture-turn-${String(Math.ceil(seq / 2))}`,
+    kind: role,
+    visibility: 'content',
+    createdAt: '2026-10-08T13:50:00Z',
+    messages: [{ index: seq, role, type: 'text', text }],
+    ...extra,
+  };
+}
+
+const RETURNING_RECORDS: SupervisorRecord[] = [
+  captureRecord(1, 'user', 'Which features are blocked on review right now?'),
+  captureRecord(
+    2,
+    'assistant',
+    'Two features are waiting on you:\n\n- **Sidebar density** — review feedback has 3 unresolved comments.\n- **Release notes** — the delivery plan needs your approval.\n\nEverything else is running or done.',
+  ),
+  captureRecord(3, 'user', 'Show me the failing check on Sidebar density.'),
+  captureRecord(
+    4,
+    'assistant',
+    'The lint step fails on one rule:\n\n```\ndesktop/src/renderer/src/features/WorkspaceShell.tsx:1173:15  error  Unsafe member access .featureByServer on an `any` value  @typescript-eslint/no-unsafe-member-access\n```\n\nI can open a fix as a follow-up once you approve.',
+  ),
+];
+
+function captureSupervisorState(): SupervisorState {
+  const scene = captureSupervisorScene();
+  if (scene === 'unset') return SUPERVISOR_STATE;
+  const chosen: SupervisorState = {
+    ...SUPERVISOR_STATE,
+    settings: { harness: 'demo', model: 'demo:builder', effort: 'medium' },
+  };
+  if (scene === 'returning') {
+    return {
+      ...chosen,
+      generation: 1,
+      sessionId: CAPTURE_SESSION_ID,
+      lifecycle: 'idle',
+      lastTurnOutcome: 'completed',
+      headSeq: RETURNING_RECORDS.length,
+    };
+  }
+  if (scene === 'waiting') {
+    return {
+      ...chosen,
+      generation: 1,
+      sessionId: CAPTURE_SESSION_ID,
+      lifecycle: 'waiting_permission',
+      pendingRequests: [CAPTURE_PERMISSION],
+      headSeq: 2,
+    };
+  }
+  const active: SupervisorState = {
+    ...chosen,
+    generation: 1,
+    sessionId: CAPTURE_SESSION_ID,
+    lifecycle: 'running',
+    lastTurnOutcome: 'completed',
+    headSeq: RETURNING_RECORDS.length,
+  };
+  if (scene === 'holds' || scene === 'running') return active;
+  if (scene === 'held-stopped') {
+    return {
+      ...active,
+      lifecycle: 'idle',
+      lastTurnOutcome: 'interrupted',
+      interruptedBy: 'user',
+    };
+  }
+  if (scene === 'pending-harness') {
+    return {
+      ...active,
+      pendingChange: {
+        requestId: 'capture-change-2',
+        kind: 'harness',
+        target: { harness: 'codex', model: 'gpt-5-codex', effort: '' },
+        requestedAt: '2026-10-08T13:59:00Z',
+      },
+    };
+  }
+  if (scene === 'context-high') {
+    return {
+      ...active,
+      lifecycle: 'idle',
+      contextUsage: { percent: 82, usedTokens: 164_000, windowTokens: 200_000 },
+      headSeq: RETURNING_RECORDS.length + 1,
+    };
+  }
+  return chosen;
+}
+
+const EMPTY_CAPTURE_ITEMS = {
+  images: [],
+  attachments: [],
+  imageUploads: [],
+  attachmentUploads: [],
+};
+
+function captureQueued(
+  id: string,
+  text: string,
+  extra: Partial<SessionSupervisorDraft['queue'][number]> = {},
+): SessionSupervisorDraft['queue'][number] {
+  return { id, text, items: EMPTY_CAPTURE_ITEMS, errorReference: null, ...extra };
+}
+
+const CAPTURE_DELIVERY_FAILURE = {
+  code: 'supervisor_send_failed',
+  class: 'blocking',
+  title: 'Message not delivered',
+  summary: 'The supervisor refused this message. Edit it or send it again.',
+} as const;
+
+function captureQueue(scene: CaptureSupervisorScene): SessionSupervisorDraft['queue'] {
+  if (scene === 'holds') {
+    return [
+      captureQueued('q-stop', 'Stop and summarize what you have so far', {
+        hold: {
+          reason: 'stop-failed',
+          detail: 'The supervisor did not answer the stop request in time.',
+        },
+      }),
+      captureQueued('q-task', 'Ask to stop: Watch CI on Sidebar density', {
+        hold: { reason: 'task-review' },
+      }),
+      captureQueued('q-provider', 'Re-run the release notes draft with the new tone', {
+        destination: 'claude',
+      }),
+      captureQueued('q-failed', 'Open a follow-up for the lint fix', {
+        failure: CAPTURE_DELIVERY_FAILURE,
+      }),
+    ];
+  }
+  if (scene === 'held-stopped') {
+    return [
+      captureQueued('q-1', 'Then rerun the lint step on Sidebar density'),
+      captureQueued('q-2', 'Summarize what changed for the release notes'),
+    ];
+  }
+  return [];
+}
+
+/**
+ * The session handoff a reload would restore: the Supervisor queue the
+ * directing-a-turn scenes start with. Null for every other scene.
+ */
+export function captureSessionHandoff(): SessionHandoff | null {
+  const queue = captureQueue(captureSupervisorScene());
+  if (queue.length === 0) return null;
+  return {
+    generation: 1,
+    servers: [],
+    drafts: {
+      supervisor: [
+        {
+          serverKey: SERVER_KEY,
+          conversationId: SUPERVISOR_STATE.conversationId,
+          text: '',
+          errorReference: null,
+          items: EMPTY_CAPTURE_ITEMS,
+          queue,
+          inFlight: null,
+          orphaned: [],
+          failure: null,
+          alternate: null,
+          handoffConversation: SUPERVISOR_STATE.conversationId,
+        },
+      ],
+      attention: [],
+      creation: [],
+    },
+  };
+}
+
+function captureSupervisorTranscript(): SupervisorTranscriptPage {
+  const scene = captureSupervisorScene();
+  const items =
+    scene === 'context-high'
+      ? [
+          ...RETURNING_RECORDS,
+          captureRecord(RETURNING_RECORDS.length + 1, 'assistant', '', {
+            kind: 'marker',
+            visibility: 'display_only',
+            messages: [],
+            marker: {
+              marker: 'compacted',
+              text: '',
+              summary:
+                'Earlier turns covered the review queue and the Sidebar density lint failure.',
+            },
+          }),
+        ]
+      : !['unset', 'chosen', 'waiting', 'sending'].includes(scene)
+        ? RETURNING_RECORDS
+        : scene === 'waiting'
+          ? [
+              captureRecord(1, 'user', 'Run the fast suite before I hand this off.'),
+              captureRecord(2, 'assistant', '', {
+                kind: 'permission',
+                visibility: 'display_only',
+                messages: [
+                  {
+                    index: 2,
+                    role: 'system',
+                    type: 'control_request',
+                    tool: 'Bash',
+                    status: 'pending',
+                    redacted: true,
+                  },
+                ],
+                request: {
+                  requestId: CAPTURE_PERMISSION.id,
+                  toolName: 'Bash',
+                  stage: 'requested',
+                  outcome: 'pending',
+                  summary: 'make test-fast',
+                },
+              }),
+            ]
+          : [];
+  const lastSeq = items.at(-1)?.seq ?? 0;
+  return {
+    conversationId: SUPERVISOR_STATE.conversationId,
+    items,
+    firstSeq: items[0]?.seq ?? 0,
+    lastSeq,
+    hasMoreBefore: false,
+    hasMoreAfter: false,
+    headSeq: lastSeq,
+  };
+}
+
+function captureSendSupervisorMessage(): Promise<never> {
+  if (captureSupervisorScene() === 'sending') return new Promise<never>(() => undefined);
+  return Promise.reject(new Error('unavailable in screenshot capture'));
+}
+
+/** `?pane=` opens the Settings scene on that pane. */
+function captureSettingsPane(): { pane?: SettingsPaneId } {
+  const pane = new URLSearchParams(window.location.search).get('pane');
+  return pane === null ? {} : { pane: pane as SettingsPaneId };
+}
+
+function captureModelCatalogue(): ModelCatalogue {
+  const multi = new URLSearchParams(window.location.search).get('catalogue') === 'multi';
+  const demo = [
+    {
+      id: 'demo:planner',
+      displayName: 'Demo Planner',
+      effortCapabilities: ['low', 'medium', 'high'] as const,
+    },
+    {
+      id: 'demo:builder',
+      displayName: 'Demo Builder',
+      effortCapabilities: ['low', 'medium', 'high', 'max'] as const,
+    },
+  ];
+  if (!multi) {
+    return {
+      providerOrder: ['demo'],
+      providerModels: {
+        demo: demo.map((model) => ({
+          ...model,
+          effortCapabilities: [...model.effortCapabilities],
+        })),
+      },
+      phaseDefaults: { planning: 'demo:planner' },
+      phaseProviderModels: { chat: { demo: ['demo:planner', 'demo:builder'] } },
+    };
+  }
+  return {
+    providerOrder: ['demo', 'claude', 'codex'],
+    providerModels: {
+      demo: demo.map((model) => ({ ...model, effortCapabilities: [...model.effortCapabilities] })),
+      claude: [{ id: 'claude-sonnet', displayName: 'Claude Sonnet' }],
+      codex: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex' }],
+    },
+    phaseDefaults: { planning: 'demo:planner' },
+    phaseProviderModels: {
+      chat: {
+        demo: ['demo:planner', 'demo:builder'],
+        claude: ['claude-sonnet'],
+        codex: ['gpt-5-codex'],
+      },
+    },
+  };
+}
+
 function makeMockApi(
   scene: string,
   listeners: Set<(event: AppEvent) => void>,
@@ -971,7 +1427,7 @@ function makeMockApi(
   let currentSettings: Settings = {
     ...defaultSettings(),
     theme: requestedTheme,
-    settingsWindow: defaultSettingsWindowPrefs(),
+    settingsWindow: { ...defaultSettingsWindowPrefs(), ...captureSettingsPane() },
     shell: {
       // Overview lanes open on Overview; every other scene restores the demo
       // feature, as the app does for the last-selected feature.
@@ -980,7 +1436,7 @@ function makeMockApi(
     },
   };
 
-  return {
+  const api: AgenticoApi = {
     platform: 'darwin',
     windowPurpose: 'main',
     getConnectionStatus: () => Promise.resolve(CONNECTION_STATE),
@@ -995,6 +1451,15 @@ function makeMockApi(
     removeServer: () => Promise.reject(new Error('removeServer not available in capture')),
     getServerTokenStatus: () =>
       Promise.reject(new Error('getServerTokenStatus not available in capture')),
+    renewRemoteServer: () =>
+      Promise.reject(new Error('renewRemoteServer not available in capture')),
+    getRuntimeFolderStatus: () =>
+      Promise.reject(new Error('getRuntimeFolderStatus not available in capture')),
+    setRuntimeFolder: () => Promise.reject(new Error('setRuntimeFolder not available in capture')),
+    checkRuntimeRestart: () =>
+      Promise.reject(new Error('checkRuntimeRestart not available in capture')),
+    applyRuntimeRestart: () =>
+      Promise.reject(new Error('applyRuntimeRestart not available in capture')),
     onServersChanged: () => () => {},
     onConnectionChanged: (listener) => {
       connectionListeners.add(listener);
@@ -1060,6 +1525,9 @@ function makeMockApi(
       }
       if (scene.startsWith('aftercare')) {
         return Promise.resolve(AFTERCARE_FEATURE_SNAPSHOT);
+      }
+      if (scene === 'cockpit-first-view') {
+        return Promise.resolve(firstViewSnapshot());
       }
       return Promise.resolve(FEATURE_SNAPSHOT);
     },
@@ -1127,7 +1595,7 @@ function makeMockApi(
       sessionOutputListeners.add(listener);
       return () => sessionOutputListeners.delete(listener);
     },
-    getSupervisorState: () => Promise.resolve(SUPERVISOR_STATE),
+    getSupervisorState: () => Promise.resolve(captureSupervisorState()),
     updateSupervisorSettings: (request) =>
       Promise.resolve({
         ...SUPERVISOR_STATE,
@@ -1139,17 +1607,8 @@ function makeMockApi(
       }),
     cancelSupervisorPendingChange: () => Promise.resolve(SUPERVISOR_STATE),
     dismissSupervisorPersistFailure: () => Promise.resolve(SUPERVISOR_STATE),
-    getSupervisorTranscript: () =>
-      Promise.resolve({
-        conversationId: SUPERVISOR_STATE.conversationId,
-        items: [],
-        firstSeq: 0,
-        lastSeq: 0,
-        hasMoreBefore: false,
-        hasMoreAfter: false,
-        headSeq: 0,
-      }),
-    sendSupervisorMessage: () => Promise.reject(new Error('unavailable in screenshot capture')),
+    getSupervisorTranscript: () => Promise.resolve(captureSupervisorTranscript()),
+    sendSupervisorMessage: captureSendSupervisorMessage,
     interruptSupervisor: () => Promise.resolve({ result: 'not_active', state: SUPERVISOR_STATE }),
     endSupervisor: () => Promise.resolve({ result: 'not_active', state: SUPERVISOR_STATE }),
     resetSupervisor: () =>
@@ -1162,7 +1621,16 @@ function makeMockApi(
     onWindowFocusChanged: () => () => undefined,
     getCreationDefaults: () =>
       Promise.resolve({
-        repositories: READY_SNAPSHOT.repositories!.map((r) => ({ ...r, valid: true })),
+        repositories: READY_SNAPSHOT.repositories!.map((r, index) => ({
+          ...r,
+          valid: true,
+          identity: {
+            path: r.path,
+            commonDir: `${r.path}/.git`,
+            device: '16777234',
+            inode: String(4242 + index),
+          },
+        })),
         workspaceRoots: READY_SNAPSHOT.workspaceRoots ?? [],
         defaults: {
           pipeline: 'large',
@@ -1170,6 +1638,15 @@ function makeMockApi(
           models: [],
           effort: [],
           useCurrentBranch: false,
+          checkpoints: {
+            inquiryReview: true,
+            researchReview: false,
+            designReview: true,
+            roadmapReview: true,
+            phasePlanReview: true,
+            manualPublish: true,
+            draftPublish: true,
+          },
         },
       } as CreationDefaults),
     inspectRepositorySources: (request) =>
@@ -1232,6 +1709,13 @@ function makeMockApi(
     loadLocalReviewDraft: () => Promise.resolve(null),
     saveLocalReviewDraft: () => Promise.reject(new Error('unused')),
     discardLocalReviewDraft: () => Promise.resolve(false),
+    listOperationChecks: () => Promise.resolve([]),
+    recordOperationCheck: (request) =>
+      Promise.resolve({ ...request, recordedAt: new Date(0).toISOString(), status: 'pending' }),
+    updateOperationCheck: () => Promise.resolve(null),
+    clearOperationCheck: () => Promise.resolve(true),
+    listPublishLocks: () => Promise.resolve([]),
+    lockPublish: () => Promise.resolve(true),
     readReview: () => Promise.reject(new Error('unused')),
     openReview: () => Promise.reject(new Error('unused')),
     saveReview: () => Promise.reject(new Error('unused')),
@@ -1256,26 +1740,23 @@ function makeMockApi(
         automaticReviewEnabled: true,
       }),
     updateWorkspaceDefaults: () => Promise.reject(new Error('unused')),
-    getModelCatalogue: () =>
-      Promise.resolve({
-        providerOrder: ['demo'],
-        providerModels: {
-          demo: [
-            {
-              id: 'demo:planner',
-              displayName: 'Demo Planner',
-              effortCapabilities: ['low', 'medium', 'high'],
-            },
-            {
-              id: 'demo:builder',
-              displayName: 'Demo Builder',
-              effortCapabilities: ['low', 'medium', 'high', 'max'],
-            },
-          ],
-        },
-        phaseDefaults: { planning: 'demo:planner' },
-        phaseProviderModels: {},
-      }),
+    readFeatureConfigTarget: async ({ featureId }) => ({
+      binding: { serverKey: 'local', generation: 1 },
+      featureId,
+      featureName: 'Demo feature',
+      activeRun: 1,
+      snapshot: { ...(await api.getFeatureConfig(featureId)), featureId },
+      workspace: await api.getWorkspaceDefaults(),
+      readAt: 0,
+    }),
+    saveFeatureConfigTarget: () => Promise.reject(new Error('unused')),
+    readWorkspaceDefaultsTarget: async () => ({
+      binding: { serverKey: 'local', generation: 1 },
+      defaults: await api.getWorkspaceDefaults(),
+      readAt: 0,
+    }),
+    saveWorkspaceDefaultsTarget: () => Promise.reject(new Error('unused')),
+    getModelCatalogue: () => Promise.resolve(captureModelCatalogue()),
     refreshProviderModels: () =>
       Promise.resolve({
         readiness: READY_SNAPSHOT,
@@ -1438,8 +1919,11 @@ function makeMockApi(
     getRewindPreview: (request) =>
       Promise.resolve({
         ...REWIND_PREVIEW,
+        // Echo the exact choices: only a matching preview authorizes Continue.
         targetPhase: request.targetPhase,
+        effectivePhase: request.targetPhase,
         roadmapPhase: request.roadmapPhase,
+        upgradePipeline: request.upgradePipeline,
       } as RewindPreviewView),
     executeRewind: () =>
       new Promise((resolve) => {
@@ -1559,6 +2043,11 @@ function makeMockApi(
         status: 'installing' as const,
         message: 'Restarting to apply the verified update.',
       }),
+    cancelScheduledUpdate: () => Promise.resolve(readyUpdateState()),
+    reportDraftHolds: () => Promise.resolve({ accepted: true }),
+    resolveUpdateDraftHold: () =>
+      Promise.resolve({ outcome: 'gone' as const, state: readyUpdateState() }),
+    completeDraftCapture: () => Promise.resolve({ accepted: true }),
     getServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
     checkServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
     installServerUpdate: () => Promise.resolve(disabledServerUpdateState()),
@@ -1578,6 +2067,16 @@ function makeMockApi(
         },
       }),
     publishUiState: () => Promise.resolve({ accepted: true }),
+    getSessionHandoff: () => Promise.resolve({ handoff: captureSessionHandoff() }),
+    replaceSessionHandoff: () => Promise.resolve({ accepted: true }),
+    setAttentionClickReadiness: () => Promise.resolve({ accepted: true }),
+    acknowledgeAttentionClick: () => Promise.resolve({ accepted: true }),
+    checkAttentionClick: () => Promise.resolve({ status: 'live' as const }),
+    publishSettingsBlocking: () => Promise.resolve({ accepted: true }),
+    takeSettingsWindowRequest: () => Promise.resolve({ request: null }),
+    onAttentionClick: () => () => {},
+    onSettingsCloseRequested: () => () => {},
+    onDraftCaptureRequested: () => () => {},
     preflightCompletion: () => {
       if (scene === 'aftercare-unpublished') {
         return Promise.resolve({
@@ -1720,6 +2219,7 @@ index 5c32b6a..8a9b3c1 100644
       return () => appEventListeners.delete(listener);
     },
   };
+  return { ...api, ...prepOverrides() };
 }
 
 function readyUpdateState(): UpdateState {

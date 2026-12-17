@@ -19,17 +19,61 @@ import { createRoot } from 'react-dom/client';
 
 import '../../../src/renderer/src/styles/tokens.css';
 import '../../../src/renderer/src/styles/app.css';
+import '../../../src/renderer/src/styles/settings.css';
+import '../../../src/renderer/src/styles/sidebar.css';
+import '../../../src/renderer/src/styles/controls.css';
+import '../../../src/renderer/src/styles/connection.css';
+import '../../../src/renderer/src/styles/supervisor-welcome.css';
+import '../../../src/renderer/src/styles/supervisor-margin.css';
+import '../../../src/renderer/src/styles/conversation-reading.css';
+import '../../../src/renderer/src/styles/phase-handoff.css';
+import '../../../src/renderer/src/styles/supervisor-direct.css';
+import '../../../src/renderer/src/styles/repository-preparation.css';
+import '../../../src/renderer/src/styles/run-evidence.css';
+import '../../../src/renderer/src/styles/evidence-viewer.css';
+import '../../../src/renderer/src/styles/recorded-session.css';
+import '../../../src/renderer/src/styles/review-document.css';
+import '../../../src/renderer/src/styles/changes.css';
+import '../../../src/renderer/src/styles/review-feedback.css';
+import '../../../src/renderer/src/styles/operations.css';
+import '../../../src/renderer/src/styles/delivery.css';
+import '../../../src/renderer/src/styles/delivery-summary.css';
+import '../../../src/renderer/src/styles/delivery-publish.css';
+import '../../../src/renderer/src/styles/delivery-sheets.css';
+import '../../../src/renderer/src/styles/passes.css';
+import '../../../src/renderer/src/styles/recovery.css';
+import '../../../src/renderer/src/styles/config-editor.css';
 
-import { installMockApi, CYCLES_FEATURE_SNAPSHOT, FEATURE_QUESTION_ITEM } from './mock-api';
+import {
+  installMockApi,
+  captureSessionHandoff,
+  CYCLES_FEATURE_SNAPSHOT,
+  FEATURE_QUESTION_ITEM,
+} from './mock-api';
+import SettingsWindow from '../../../src/renderer/src/SettingsWindow';
+import {
+  SupervisorDraftsContext,
+  SupervisorDraftsStore,
+} from '../../../src/renderer/src/features/supervisor/supervisorDrafts';
 import { CurrentRunInspection } from '../../../src/renderer/src/features/CurrentRunInspection';
 import { WorkspaceShell } from '../../../src/renderer/src/features/WorkspaceShell';
 import { SidebarChromeControls } from '../../../src/renderer/src/features/SidebarChromeControls';
 import { FeatureCockpit } from '../../../src/renderer/src/features/FeatureCockpit';
+import { ArchiveMode } from '../../../src/renderer/src/features/ArchiveMode';
+import { RunSwitcher } from '../../../src/renderer/src/features/RunSwitcher';
+import { DRAWER_MEDIA_QUERY } from '../../../src/renderer/src/features/sidebar/sidebarWidth';
 import { MonacoBuffer } from '../../../src/renderer/src/components/monaco';
 import { emptyAttentionDrafts } from '../../../src/renderer/src/features/AttentionInbox';
 import { classifyHold, railSegments, railTrio } from '../../../src/renderer/src/features/phaseRail';
 import { PhaseRail } from '../../../src/renderer/src/features/PhaseRailRow';
 import type { AttentionItem } from '../../../src/shared/ipc';
+import { currentResult } from '../../../src/renderer/src/features/attention/attentionRead';
+import { ChangesScene, FeedbackScene, installFeedbackFixture } from './changes-feedback-scenes';
+import { installOperationsFixture, OperationsScene } from './operations-scenes';
+import { installPassesFixture, PassesScene } from './passes-scenes';
+import { ConnectionScene, installConnectionFixture } from './connection-scenes';
+import { installSetupFixture, SetupScene } from './setup-scenes';
+import { installReviewDocumentFixture, ReviewDocumentScene } from './review-document-scenes';
 
 function getScene(): string {
   const params = new URLSearchParams(window.location.search);
@@ -107,7 +151,7 @@ function RunGaugeScene({
         <div className="content-column">
           <header className="toolbar" aria-hidden="true" />
           <div className="cockpit" aria-label="Feature cockpit">
-            <div className="toolbar__cockpit-actions" role="group" aria-label="Feature actions">
+            <div className="cockpit__status-row" role="group" aria-label="Feature actions">
               <p
                 className="cockpit__phase-status"
                 role="status"
@@ -115,15 +159,18 @@ function RunGaugeScene({
               >
                 <code data-status="Implementing">Implementing</code>
               </p>
-              <span style={{ flex: 1 }} />
-              <button type="button" className="cockpit__stop">
-                Stop
-              </button>
-              <details className="cockpit__overflow">
-                <summary className="cockpit__overflow-summary" aria-label="More actions">
-                  <span aria-hidden="true">⋯</span>
-                </summary>
-              </details>
+              <div className="cockpit__status-commands">
+                <button type="button" className="cockpit__stop">
+                  Stop
+                </button>
+              </div>
+              <div className="cockpit__status-view">
+                <details className="cockpit__overflow">
+                  <summary className="cockpit__overflow-summary" aria-label="More actions">
+                    <span aria-hidden="true">⋯</span>
+                  </summary>
+                </details>
+              </div>
             </div>
             <PhaseRail
               segments={railSegments(railSnapshot, railHold)}
@@ -224,11 +271,20 @@ function CockpitRedesignScene() {
         </button>
       </div>
       <div className="cockpit__stage-bar-trailing">
-        <details className="cockpit__run-switcher">
-          <summary className="cockpit__run-switcher-summary">
-            Implement #3 <span aria-hidden="true">▾</span>
-          </summary>
-        </details>
+        <div className="run-switcher">
+          <button
+            type="button"
+            className="run-switcher__trigger"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-label="Switch run. Showing current Run 3"
+          >
+            <span className="run-switcher__trigger-text">Run 3 · Implement · Iteration 3</span>
+            <span aria-hidden="true" className="run-switcher__chevron">
+              ▾
+            </span>
+          </button>
+        </div>
         {/* The Live transcript is frameless, so its view toggle and refresh
          * ride the stage bar exactly as the shell portals them. */}
         <div className="cockpit__stage-bar-controls">
@@ -369,7 +425,14 @@ function CockpitRedesignScene() {
               </p>
             </div>
             <div className="toolbar__trailing">
-              <div className="toolbar__cockpit-actions" role="group" aria-label="Feature actions">
+              <button type="button" className="toolbar__new-feature">
+                New feature
+              </button>
+            </div>
+          </header>
+          <div className="content-pane content-pane--flush">
+            <div className="cockpit" aria-label="Feature cockpit">
+              <div className="cockpit__status-row" role="group" aria-label="Feature actions">
                 <p
                   className="cockpit__phase-status"
                   role="status"
@@ -377,71 +440,69 @@ function CockpitRedesignScene() {
                 >
                   <code data-status="Implementing">Implementing</code>
                 </p>
-                <button type="button" className="cockpit__stop">
-                  Stop
-                </button>
-              </div>
-              <div className="toolbar__overflow-slot">
-                <details className="cockpit__overflow">
-                  <summary className="cockpit__overflow-summary" aria-label="More actions">
-                    <span aria-hidden="true">⋯</span>
-                  </summary>
-                  <div className="cockpit__overflow-menu" role="menu">
-                    <div className="cockpit__overflow-item" data-variant="default">
-                      <button type="button" role="menuitem">
-                        Edit configuration…
-                      </button>
+                <div className="cockpit__status-commands">
+                  <button type="button" className="cockpit__stop">
+                    Stop
+                  </button>
+                </div>
+                <div className="cockpit__status-view">
+                  <details className="cockpit__overflow">
+                    <summary className="cockpit__overflow-summary" aria-label="More actions">
+                      <span aria-hidden="true">⋯</span>
+                    </summary>
+                    <div className="cockpit__overflow-menu" role="menu">
+                      <div className="cockpit__overflow-item" data-variant="default">
+                        <button type="button" role="menuitem">
+                          Edit configuration…
+                        </button>
+                      </div>
+                      <div className="cockpit__overflow-item" data-variant="danger">
+                        <button type="button" role="menuitem">
+                          Delete
+                        </button>
+                      </div>
                     </div>
-                    <div className="cockpit__overflow-item" data-variant="danger">
-                      <button type="button" role="menuitem">
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                </details>
-              </div>
-              <div className="toolbar__inspector-slot">
-                <button
-                  type="button"
-                  className="toolbar__inspector-toggle"
-                  aria-label="Toggle inspector"
-                  aria-pressed="false"
-                >
-                  <svg
-                    aria-hidden="true"
-                    width="18"
-                    height="16"
-                    viewBox="0 0 18 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
+                  </details>
+                  <button
+                    type="button"
+                    className="toolbar__inspector-toggle"
+                    aria-label="Toggle inspector"
+                    aria-pressed="false"
                   >
-                    <rect x="1.75" y="2.75" width="14.5" height="10.5" rx="2.75" />
-                    <line x1="11.25" y1="3.25" x2="11.25" y2="12.75" />
-                  </svg>
-                </button>
+                    <svg
+                      aria-hidden="true"
+                      width="18"
+                      height="16"
+                      viewBox="0 0 18 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    >
+                      <rect x="1.75" y="2.75" width="14.5" height="10.5" rx="2.75" />
+                      <line x1="11.25" y1="3.25" x2="11.25" y2="12.75" />
+                    </svg>
+                  </button>
+                </div>
               </div>
-            </div>
-          </header>
-          <div className="cockpit" aria-label="Feature cockpit">
-            <PhaseRail
-              segments={railSegments(railSnapshot, railHold)}
-              trio={railTrio({
-                totalSeconds: 10500,
-                totalUsd: 3.08,
-                contextPercentage: 42,
-                hold: railHold,
-              })}
-              hold={railHold}
-              tone="progress"
-            />
-            <div className="cockpit__content">
-              <main className="cockpit__stage">
-                {stageBar}
-                {cohortStrip}
-                <div className="cockpit__surface cockpit__surface--live">{readingColumn}</div>
-              </main>
+              <PhaseRail
+                segments={railSegments(railSnapshot, railHold)}
+                trio={railTrio({
+                  totalSeconds: 10500,
+                  totalUsd: 3.08,
+                  contextPercentage: 42,
+                  hold: railHold,
+                })}
+                hold={railHold}
+                tone="progress"
+              />
+              <div className="cockpit__content">
+                <main className="cockpit__stage">
+                  {stageBar}
+                  {cohortStrip}
+                  <div className="cockpit__surface cockpit__surface--live">{readingColumn}</div>
+                </main>
+              </div>
             </div>
           </div>
         </div>
@@ -451,15 +512,12 @@ function CockpitRedesignScene() {
 }
 
 /**
- * Aftercare renders under a real toolbar: the trailing zone owns the state
- * chip, the wrap-up verbs, the ⋯ menu, and the inspector toggle, so the scene
- * mounts the same three portal hosts the shell provides.
+ * Aftercare renders under a real toolbar; the cockpit's own status row
+ * carries the state chip, the wrap-up verbs, the ⋯ menu and the inspector
+ * toggle.
  */
 function AftercareScene() {
   const [drafts, setDrafts] = React.useState(emptyAttentionDrafts);
-  const [actionsSlot, setActionsSlot] = React.useState<HTMLDivElement | null>(null);
-  const [overflowSlot, setOverflowSlot] = React.useState<HTMLDivElement | null>(null);
-  const [inspectorSlot, setInspectorSlot] = React.useState<HTMLDivElement | null>(null);
   const [title, setTitle] = React.useState('Configure per-phase effort level');
   return (
     <div className="app-frame">
@@ -485,23 +543,95 @@ function AftercareScene() {
               </p>
             </div>
             <div className="toolbar__trailing">
-              <div className="toolbar__actions-slot" ref={setActionsSlot} />
-              <div className="toolbar__overflow-slot" ref={setOverflowSlot} />
-              <div className="toolbar__inspector-slot" ref={setInspectorSlot} />
+              <button type="button" className="toolbar__new-feature">
+                New feature
+              </button>
             </div>
           </header>
+          <div className="content-pane content-pane--flush">
+            <FeatureCockpit
+              featureId="abcd1234ef567890"
+              titleHint="Configure per-phase effort level"
+              onClose={() => undefined}
+              onLoadedName={setTitle}
+              attentionItems={[]}
+              refreshAttention={() => Promise.resolve(currentResult([]))}
+              attentionDrafts={drafts}
+              setAttentionDrafts={setDrafts}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The real cockpit over a fixture feature, for the first-view header scenes. */
+/**
+ * The sealed-run record and the run switcher: the persistent read-only
+ * heading, the outcome lead with its three evidence choices and the
+ * recorded facts. Specs open the switcher, a file and a session from here.
+ */
+function RunEvidenceScene(): React.ReactElement {
+  const [selected, setSelected] = React.useState<number | null>(7);
+  return (
+    <div className="app-shell" style={{ height: '100vh', overflow: 'auto' }}>
+      <section className="cockpit" aria-label="Feature Search revamp">
+        <div className="cockpit__archive" data-scroll-region="archive">
+          <div className="cockpit__stage-bar" style={{ justifyContent: 'flex-end' }}>
+            <div className="cockpit__stage-bar-trailing">
+              <RunSwitcher
+                owner={{
+                  featureId: 'abcd1234ef567890',
+                  label: 'Search revamp',
+                  currentRunNumber: 8,
+                  currentPhase: 'Implement',
+                  currentIteration: 2,
+                }}
+                selection={{ featureId: 'abcd1234ef567890', runNumber: selected }}
+                onSelect={(choice) => setSelected(choice.runNumber)}
+              />
+            </div>
+          </div>
+          {selected === null ? (
+            <p>Current run</p>
+          ) : (
+            <ArchiveMode
+              key={selected}
+              featureId="abcd1234ef567890"
+              ownerLabel="Search revamp"
+              selectedRunNumber={selected}
+              pipeline="medium"
+              currentRunBadges={{ changed: true, attention: false }}
+              onReturnToCurrent={() => setSelected(null)}
+            />
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function CockpitFirstViewScene(): React.ReactElement {
+  const [drafts, setDrafts] = React.useState(emptyAttentionDrafts);
+  return (
+    <div className="app-frame">
+      <div className="workspace">
+        {/* Below the drawer breakpoint the app's sidebar is a drawer, not a column. */}
+        {window.matchMedia(DRAWER_MEDIA_QUERY).matches ? null : (
+          <div className="sidebar" aria-hidden="true" />
+        )}
+        <div className="content-column">
+          <header className="toolbar" aria-hidden="true" />
           <FeatureCockpit
             featureId="abcd1234ef567890"
-            titleHint="Configure per-phase effort level"
+            titleHint="History and Rewind"
             onClose={() => undefined}
-            onLoadedName={setTitle}
+            onLoadedName={() => undefined}
             attentionItems={[]}
-            refreshAttention={() => Promise.resolve([])}
+            refreshAttention={() => Promise.resolve(currentResult([]))}
             attentionDrafts={drafts}
             setAttentionDrafts={setDrafts}
-            actionsHost={actionsSlot}
-            overflowMenuHost={overflowSlot}
-            inspectorToggleHost={inspectorSlot}
           />
         </div>
       </div>
@@ -524,7 +654,7 @@ function FeatureQuestionScene(): React.ReactElement {
             onClose={() => undefined}
             onLoadedName={() => undefined}
             attentionItems={attentionItems}
-            refreshAttention={() => Promise.resolve(attentionItems)}
+            refreshAttention={() => Promise.resolve(currentResult(attentionItems))}
             attentionDrafts={drafts}
             setAttentionDrafts={setDrafts}
           />
@@ -534,7 +664,22 @@ function FeatureQuestionScene(): React.ReactElement {
   );
 }
 
+/**
+ * The app-session Supervisor drafts store, seeded from the mock's session
+ * handoff as App seeds it after a reload, so queue scenes start with rows.
+ */
+function useCaptureSupervisorDrafts(): SupervisorDraftsStore {
+  const store = React.useRef<SupervisorDraftsStore | null>(null);
+  if (store.current === null) {
+    store.current = new SupervisorDraftsStore();
+    const handoff = captureSessionHandoff();
+    if (handoff?.drafts !== undefined) store.current.importHandoff(handoff.drafts.supervisor);
+  }
+  return store.current;
+}
+
 function OverviewLanesScene(): React.ReactElement {
+  const supervisorDrafts = useCaptureSupervisorDrafts();
   const attentionItems: AttentionItem[] = [
     {
       kind: 'permission',
@@ -549,17 +694,19 @@ function OverviewLanesScene(): React.ReactElement {
     },
   ];
   return (
-    <div className="app-frame" style={{ height: '100vh' }}>
-      <header className="toolbar">
-        <div className="toolbar__title">
-          <p className="toolbar__title-name">Agentico</p>
-        </div>
-      </header>
-      <WorkspaceShell
-        attentionItems={attentionItems}
-        refreshAttention={async () => attentionItems}
-      />
-    </div>
+    <SupervisorDraftsContext.Provider value={supervisorDrafts}>
+      <div className="app-frame" style={{ height: '100vh' }}>
+        <header className="toolbar">
+          <div className="toolbar__title">
+            <p className="toolbar__title-name">Agentico</p>
+          </div>
+        </header>
+        <WorkspaceShell
+          attentionItems={attentionItems}
+          refreshAttention={async () => currentResult(attentionItems)}
+        />
+      </div>
+    </SupervisorDraftsContext.Provider>
   );
 }
 
@@ -594,6 +741,36 @@ function CaptureApp() {
   if (scene === 'feature-question') {
     return <FeatureQuestionScene />;
   }
+  if (scene === 'run-evidence') {
+    return <RunEvidenceScene />;
+  }
+  if (scene === 'cockpit-first-view') {
+    return <CockpitFirstViewScene />;
+  }
+  if (scene === 'changes') {
+    return <ChangesScene />;
+  }
+  if (scene === 'review-feedback') {
+    return <FeedbackScene />;
+  }
+  if (scene === 'settings') {
+    return <SettingsWindow />;
+  }
+  if (scene === 'operations' || scene === 'delivery' || scene === 'recovery') {
+    return <OperationsScene scene={scene} />;
+  }
+  if (scene === 'passes') {
+    return <PassesScene />;
+  }
+  if (scene === 'connection') {
+    return <ConnectionScene />;
+  }
+  if (scene === 'setup') {
+    return <SetupScene />;
+  }
+  if (scene === 'review-document') {
+    return <ReviewDocumentScene />;
+  }
   return <div>Unknown scene: {scene}</div>;
 }
 
@@ -607,6 +784,13 @@ if (!container) throw new Error('#root missing');
 
 const mockControls = installMockApi(getScene());
 (window as typeof window & { __agenticoMock?: typeof mockControls }).__agenticoMock = mockControls;
+if (getScene() === 'review-feedback') installFeedbackFixture();
+if (['operations', 'delivery', 'recovery'].includes(getScene()))
+  installOperationsFixture(getScene());
+if (getScene() === 'passes') installPassesFixture();
+if (getScene() === 'connection') installConnectionFixture();
+if (getScene() === 'setup') installSetupFixture();
+if (getScene() === 'review-document') installReviewDocumentFixture();
 
 createRoot(container).render(
   <React.StrictMode>

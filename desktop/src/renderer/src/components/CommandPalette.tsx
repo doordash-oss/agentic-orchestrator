@@ -19,21 +19,37 @@ import {
   COMMAND_CATALOGUE,
   FEATURE_COMMANDS,
   NO_ACTIVE_FEATURE_REASON,
+  commandAccelerator,
   commandById,
   displayAccelerator,
-  featureCommandState,
+  featureCommandViews,
+  isMacPlatform,
   type CommandDescriptor,
   type CommandGroup,
   type CommandId,
-  type FeatureActionLike,
   type FeatureCommandId,
+  type FeatureCommandView,
 } from '../../../shared/commands';
-import { activeFeatureCommandTarget, runFeatureCommand } from '../features/featureCommands';
+import {
+  activeFeatureCommandTarget,
+  featureCommandOwnerOf,
+  registerFeaturePaletteOpener,
+  runFeatureCommand,
+  subscribeFeatureCommandTarget,
+} from '../features/featureCommands';
 import { displayPhaseLabel, displayStatusLabel } from '../features/featureView';
 import { DEFAULT_RUNTIME_ID } from '../../../shared/ipc';
 import type { AppRouteEvent, FeatureSummaryView, RoutedRequest } from '../../../shared/ipc';
 import { useConnectionState } from '../hooks';
 import { defined } from '../../../shared/defined';
+import {
+  blockingModalOpen,
+  useSessionNavigation,
+  useSessionNavigationVersion,
+} from '../navigation/sessionNavigation';
+import { HISTORY_BLOCKED_REASON } from '../navigation/blockingModal';
+import { openDismissLayer, ownsEscape } from './dismissLayers';
+import { closeTransientPopover } from './transientPopover';
 
 /**
  * The palette lists two kinds of row: the command catalogue, grouped by its own
@@ -80,31 +96,81 @@ export function CommandPalette({
 }) {
   const [open, setOpen] = useState(false);
   const connection = useConnectionState();
+  const navigation = useSessionNavigation();
+  // Subscribing re-renders the palette whenever a history position changes.
+  useSessionNavigationVersion(navigation);
+  const historyServerKey = connection.serverKey ?? DEFAULT_RUNTIME_ID;
+  const canGoBack = navigation.backTarget(historyServerKey) !== null;
+  const canGoForward = navigation.forwardTarget(historyServerKey) !== null;
+  // Whether a modal was already open beneath the palette when it opened:
+  // nothing navigates under that one, so Back and Forward say why.
+  const [modalBeneath, setModalBeneath] = useState(false);
+  const history = useMemo(
+    () => ({ back: canGoBack, forward: canGoForward, blocked: modalBeneath }),
+    [canGoBack, canGoForward, modalBeneath],
+  );
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [activeFeatureId, setActiveFeatureId] = useState<string | null>(null);
-  // The selected feature's live action catalogue, or null while it is unknown.
-  const [activeActions, setActiveActions] = useState<readonly FeatureActionLike[] | null>(null);
+  // The selected feature's verbs as its visible owner presents them, or null
+  // while they are unknown.
+  const [activeCommands, setActiveCommands] = useState<readonly FeatureCommandView[] | null>(null);
+  // The owner those verbs were read from; a row hands it back on activation.
+  const [activeContext, setActiveContext] = useState<string | null>(null);
+  // “Why unavailable?” opens at the Feature group, its first row highlighted.
+  const [openAtFeature, setOpenAtFeature] = useState(false);
   const [features, setFeatures] = useState<readonly FeatureSummaryView[]>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeId, setActiveId] = useState<PaletteEntry['id'] | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const selectedRef = useRef<HTMLButtonElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
 
-  const close = useCallback(() => {
+  const close = useCallback((options: { restoreFocus?: boolean } = {}) => {
     setOpen(false);
+    setOpenAtFeature(false);
     setQuery('');
-    requestAnimationFrame(() => returnFocus.current?.focus());
+    // A successful route to a feature hands focus to that destination; the
+    // closing palette must not pull it back to the opener.
+    if (options.restoreFocus === false) return;
+    // Return focus to the opener only if nothing claimed it meanwhile: a
+    // routed command that focuses its own control (Switch Server…) keeps it.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const unclaimed =
+        active === null ||
+        active === document.body ||
+        (dialogRef.current?.contains(active) ?? false);
+      if (unclaimed) returnFocus.current?.focus();
+    });
+  }, []);
+
+  /** Only the latest list read may land; an older one never replaces it. */
+  const featureReadRef = useRef(0);
+  const refreshFeatures = useCallback(() => {
+    const read = ++featureReadRef.current;
+    window.agentico
+      .listFeatures()
+      .then((list) => {
+        if (read === featureReadRef.current) setFeatures(list.features);
+      })
+      .catch(() => {
+        // A failed refresh keeps the results already showing.
+      });
   }, []);
 
   const openPalette = useCallback(() => {
     returnFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setModalBeneath(blockingModalOpen());
     setOpen(true);
   }, []);
 
   useEffect(() => {
+    // Opened last, the palette is the innermost layer while it is open.
+    const layer = open ? openDismissLayer(() => dialogRef.current) : null;
+    // The palette is modal: the inbox, a switcher or a row's details close.
+    if (open) closeTransientPopover();
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         if (isEditingShortcutTarget(event.target)) {
@@ -113,20 +179,42 @@ export function CommandPalette({
         event.preventDefault();
         openPalette();
       }
-      if (event.key === 'Escape' && open) {
+      if (event.key === 'Escape' && layer !== null && ownsEscape(layer.token, event)) {
         event.preventDefault();
         close();
       }
     };
+    // The feature list follows the runtime while the palette is open, so a
+    // result that moves keeps its identity under the highlight.
+    const unsubscribe = open
+      ? window.agentico.onAppEvent((event) => {
+          if (event.type !== 'invalidated') return;
+          if (event.kind === 'resync' || event.kind.startsWith('feature')) refreshFeatures();
+        })
+      : () => {};
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [close, open, openPalette]);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('keydown', onKeyDown);
+      layer?.close();
+    };
+  }, [close, open, openPalette, refreshFeatures]);
 
   useEffect(() => {
     if (routeRequest?.event.target === 'palette') {
+      setOpenAtFeature(routeRequest.event.paletteGroup === 'feature');
       openPalette();
     }
   }, [openPalette, routeRequest]);
+
+  useEffect(
+    () =>
+      registerFeaturePaletteOpener(() => {
+        setOpenAtFeature(true);
+        openPalette();
+      }),
+    [openPalette],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -141,45 +229,90 @@ export function CommandPalette({
     const mounted = activeFeatureCommandTarget();
     const seededId = selectedFeatureId ?? mounted?.featureId ?? null;
     setActiveFeatureId(seededId);
-    setActiveActions(mounted !== null && mounted.featureId === seededId ? mounted.actions : null);
-    window.agentico
-      .getSettings()
-      .then((settings) => {
-        // The selection is scoped to the connected server's identity key.
-        const scoped = settings.shell.featureByServer[connection.serverKey ?? DEFAULT_RUNTIME_ID];
-        const activeId = selectedFeatureId ?? scoped ?? null;
-        if (alive) setActiveFeatureId(activeId);
-        if (activeId === null) return null;
-        return window.agentico.getFeature(activeId);
-      })
-      .then((feature) => {
-        if (alive) setActiveActions(feature === null ? null : feature.actions);
-      })
-      .catch(() => {
-        if (alive) setActiveActions(null);
-      });
+    // The visible owner is authoritative: while it is mounted for the
+    // selection, its verbs follow every change it announces, and neither the
+    // saved selection nor a late independent read can replace them.
+    const ownerShown = (): boolean => {
+      const current = activeFeatureCommandTarget();
+      return current !== null && current.featureId === seededId;
+    };
+    const followOwner = (): void => {
+      const current = activeFeatureCommandTarget();
+      if (current !== null && current.featureId === seededId) {
+        setActiveCommands(current.commands);
+        setActiveContext(current.context);
+      }
+    };
+    setActiveCommands(ownerShown() ? (mounted?.commands ?? null) : null);
+    setActiveContext(ownerShown() ? (mounted?.context ?? null) : null);
+    const unsubscribeOwner = subscribeFeatureCommandTarget(() => {
+      if (alive) followOwner();
+    });
+    if (seededId === null || !ownerShown()) {
+      window.agentico
+        .getSettings()
+        .then((settings) => {
+          // The selection is scoped to the connected server's identity key.
+          const scoped = settings.shell.featureByServer[connection.serverKey ?? DEFAULT_RUNTIME_ID];
+          const activeId = selectedFeatureId ?? scoped ?? null;
+          if (alive && !ownerShown()) setActiveFeatureId(activeId);
+          if (activeId === null) return null;
+          return window.agentico.getFeature(activeId);
+        })
+        .then((feature) => {
+          if (!alive || ownerShown()) return;
+          setActiveContext(null);
+          setActiveCommands(
+            feature === null
+              ? null
+              : featureCommandViews(feature.actions, featureCommandOwnerOf(feature), {
+                  hasSelection: true,
+                }),
+          );
+        })
+        .catch(() => {
+          if (alive && !ownerShown()) setActiveCommands(null);
+        });
+    }
     // Navigating to a feature by name needs the whole list, not just the
     // selection; the runtime owns it, so it is fetched per open.
-    window.agentico
-      .listFeatures()
-      .then((list) => {
-        if (alive) setFeatures(list.features);
-      })
-      .catch(() => {
-        if (alive) setFeatures([]);
-      });
+    setFeatures([]);
+    refreshFeatures();
     return () => {
       alive = false;
+      unsubscribeOwner();
+      featureReadRef.current += 1;
     };
-  }, [open, connection.serverKey]);
+  }, [open, connection.serverKey, refreshFeatures]);
 
   const entries = useMemo(
-    () => buildEntries({ ready, setupIncomplete, activeFeatureId, activeActions, onRoute, close }),
-    [activeFeatureId, activeActions, close, onRoute, ready, setupIncomplete],
+    () =>
+      buildEntries({
+        ready,
+        setupIncomplete,
+        history,
+        activeFeatureId,
+        activeCommands,
+        activeContext,
+        openAtFeature,
+        onRoute,
+        close,
+      }),
+    [
+      activeFeatureId,
+      activeCommands,
+      activeContext,
+      close,
+      history,
+      onRoute,
+      openAtFeature,
+      ready,
+      setupIncomplete,
+    ],
   );
 
   const featureEntries = useMemo(
-    () => features.map((feature) => featureNavEntry(feature, onRoute, close)),
+    () => featureNavEntries(features, onRoute, close),
     [close, features, onRoute],
   );
 
@@ -195,12 +328,25 @@ export function CommandPalette({
     ];
   }, [entries, featureEntries, query]);
 
+  // The highlight follows an identity, so a result list that reorders or
+  // refreshes underneath keeps the same row active; a new query starts over.
   useEffect(() => {
-    setActiveIndex(0);
+    setActiveId(null);
   }, [query, open]);
 
-  const selectable = useMemo(() => filtered.filter((entry) => entry.disabled !== true), [filtered]);
-  const activeEntry = selectable[Math.min(activeIndex, Math.max(selectable.length - 1, 0))];
+  // Arrow keys walk every row, disabled ones included, so a disabled verb's
+  // reason is read where it stands; the default highlight is the first row
+  // that can run (or, opened at Feature, the first feature verb).
+  const selectable = filtered;
+  const defaultEntry = openAtFeature
+    ? (filtered.find((entry) => entry.group === 'feature') ?? filtered[0])
+    : (filtered.find((entry) => entry.disabled !== true) ?? filtered[0]);
+  const activeEntry = selectable.find((entry) => entry.id === activeId) ?? defaultEntry;
+  const activeIndex = activeEntry === undefined ? 0 : selectable.indexOf(activeEntry);
+  const setActiveIndex = (update: (current: number) => number): void => {
+    const next = selectable[update(activeIndex)];
+    if (next !== undefined) setActiveId(next.id);
+  };
 
   // The highlighted row is the only keyboard-focus signifier the palette has —
   // focus itself stays in the search input — so it has to follow the arrow keys
@@ -239,7 +385,7 @@ export function CommandPalette({
   };
 
   return (
-    <div className="command-palette__backdrop" role="presentation" onMouseDown={close}>
+    <div className="command-palette__backdrop" role="presentation" onMouseDown={() => close()}>
       <div
         ref={dialogRef}
         className="command-palette"
@@ -251,13 +397,26 @@ export function CommandPalette({
         <input
           ref={inputRef}
           className="command-palette__input"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="command-palette-list"
+          aria-autocomplete="list"
+          {...defined(
+            'aria-activedescendant',
+            activeEntry === undefined ? undefined : paletteOptionId(activeEntry.id),
+          )}
           aria-label="Search features and commands"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onInputKeyDown}
           placeholder="Search features and commands"
         />
-        <div className="command-palette__list" role="listbox" aria-label="Commands">
+        <div
+          id="command-palette-list"
+          className="command-palette__list"
+          role="listbox"
+          aria-label="Commands"
+        >
           {filtered.length === 0 ? (
             <p className="command-palette__empty">No features or commands match.</p>
           ) : (
@@ -273,6 +432,7 @@ export function CommandPalette({
                   return (
                     <button
                       key={entry.id}
+                      id={paletteOptionId(entry.id)}
                       ref={selected ? selectedRef : undefined}
                       type="button"
                       role="option"
@@ -281,10 +441,7 @@ export function CommandPalette({
                       disabled={entry.disabled === true || busy}
                       data-selected={selected}
                       onMouseEnter={() => {
-                        const index = selectable.findIndex(
-                          (candidate) => candidate.id === entry.id,
-                        );
-                        if (index >= 0) setActiveIndex(index);
+                        setActiveId(entry.id);
                       }}
                       onClick={() => void runEntry(entry)}
                     >
@@ -305,6 +462,17 @@ export function CommandPalette({
             ))
           )}
         </div>
+        <footer className="command-palette__footer" aria-hidden="true">
+          <span>
+            <kbd>↑</kbd> <kbd>↓</kbd> Navigate
+          </span>
+          <span>
+            <kbd>Enter</kbd> Select
+          </span>
+          <span>
+            <kbd>Esc</kbd> Close
+          </span>
+        </footer>
       </div>
     </div>
   );
@@ -331,40 +499,74 @@ function rankedFeatureMatches(entries: PaletteEntry[], needle: string): PaletteE
   return scored.sort((a, b) => a.rank - b.rank).map((match) => match.entry);
 }
 
-/** A row that selects the feature in the sidebar, the same as clicking it. */
-function featureNavEntry(
-  feature: FeatureSummaryView,
+/** The first repository and how many more, e.g. "web-app +2". */
+function repositoryLabel(feature: FeatureSummaryView): string | undefined {
+  const [first, ...rest] = feature.repos;
+  if (first === undefined) return undefined;
+  return rest.length > 0 ? `${first} +${rest.length}` : first;
+}
+
+/**
+ * Rows that select a feature through the navigation owner, the same as
+ * clicking it in the list. Features that share a name also show their
+ * first repository and extra count, plus a short identifier when even that
+ * is shared, so the intended one can be told apart before opening it.
+ */
+function featureNavEntries(
+  features: readonly FeatureSummaryView[],
   onRoute: (event: AppRouteEvent) => void,
-  close: () => void,
-): PaletteEntry {
-  const phase = displayPhaseLabel(feature.currentPhase);
-  return {
-    id: `feature-nav.${feature.id}`,
-    label: feature.name,
-    group: 'feature-nav',
-    detail:
+  close: (options?: { restoreFocus?: boolean }) => void,
+): PaletteEntry[] {
+  const byName = new Map<string, FeatureSummaryView[]>();
+  for (const feature of features) {
+    const key = feature.name.trim().toLocaleLowerCase();
+    byName.set(key, [...(byName.get(key) ?? []), feature]);
+  }
+  return features.map((feature) => {
+    const phase = displayPhaseLabel(feature.currentPhase);
+    const parts = [
       phase === ''
         ? displayStatusLabel(feature.status)
         : `${displayStatusLabel(feature.status)} · ${phase}`,
-    run: () => {
-      onRoute({ target: 'select-feature', featureId: feature.id });
-      close();
-    },
-  };
+    ];
+    const namesakes = byName.get(feature.name.trim().toLocaleLowerCase()) ?? [];
+    if (namesakes.length > 1) {
+      const repos = repositoryLabel(feature);
+      if (repos !== undefined) parts.push(repos);
+      const sameRepos = namesakes.filter((other) => repositoryLabel(other) === repos);
+      if (sameRepos.length > 1) parts.push(`#${feature.id.slice(0, 6)}`);
+    }
+    return {
+      id: `feature-nav.${feature.id}` as const,
+      label: feature.name,
+      group: 'feature-nav' as const,
+      detail: parts.join(' · '),
+      run: () => {
+        onRoute({ target: 'select-feature', featureId: feature.id });
+        close({ restoreFocus: false });
+      },
+    };
+  });
 }
 
 function buildEntries({
   ready,
   setupIncomplete,
-  activeActions,
+  history,
+  activeCommands,
+  activeContext,
   activeFeatureId,
+  openAtFeature,
   onRoute,
   close,
 }: {
   ready: boolean;
   setupIncomplete: boolean;
-  activeActions: readonly FeatureActionLike[] | null;
+  history: { back: boolean; forward: boolean; blocked: boolean };
+  activeCommands: readonly FeatureCommandView[] | null;
+  activeContext: string | null;
   activeFeatureId: string | null;
+  openAtFeature: boolean;
   onRoute(event: AppRouteEvent): void;
   close(): void;
 }): PaletteEntry[] {
@@ -374,13 +576,16 @@ function buildEntries({
       command.paletteVisible === true &&
       // Setup… exists only while there is setup left to do.
       (command.id !== 'global.setup' || setupIncomplete),
-  ).map((command) => globalEntry(command, { ready, activeFeatureId }, onRoute, close));
+  ).map((command) => globalEntry(command, { ready, activeFeatureId, history }, onRoute, close));
 
   const featureEntries = FEATURE_COMMANDS.map((command) =>
-    featureEntry(command, activeFeatureId, activeActions, close),
+    featureEntry(command, activeFeatureId, activeCommands, activeContext, close),
   );
 
-  return [globalPaletteEntry(close), ...globalEntries, ...featureEntries];
+  // Opened to explain unavailable verbs, the Feature group comes first.
+  return openAtFeature
+    ? [...featureEntries, globalPaletteEntry(close), ...globalEntries]
+    : [globalPaletteEntry(close), ...globalEntries, ...featureEntries];
 }
 
 function globalPaletteEntry(close: () => void): PaletteEntry {
@@ -393,7 +598,11 @@ function globalPaletteEntry(close: () => void): PaletteEntry {
 
 function globalEntry(
   command: CommandDescriptor,
-  context: { ready: boolean; activeFeatureId: string | null },
+  context: {
+    ready: boolean;
+    activeFeatureId: string | null;
+    history: { back: boolean; forward: boolean; blocked: boolean };
+  },
   onRoute: (event: AppRouteEvent) => void,
   close: () => void,
 ): PaletteEntry {
@@ -407,16 +616,33 @@ function globalEntry(
   // the inspector additionally needs a feature to inspect.
   const needsRuntime = target !== 'settings' && target !== 'setup';
   const needsSelection = command.id === 'global.toggle-inspector';
+  // Back and Forward need a stop in their direction on this server.
+  const noHistoryStop =
+    (target === 'back' && !context.history.back) ||
+    (target === 'forward' && !context.history.forward);
+  const historyBlocked =
+    (target === 'back' || target === 'forward') && !noHistoryStop && context.history.blocked;
   const disabled =
-    (needsRuntime && !context.ready) || (needsSelection && context.activeFeatureId === null);
+    (needsRuntime && !context.ready) ||
+    (needsSelection && context.activeFeatureId === null) ||
+    noHistoryStop ||
+    historyBlocked;
+  const accelerator = commandAccelerator(command, isMacPlatform(navigator.platform));
   return {
     ...command,
+    ...defined('accelerator', accelerator),
     disabled,
     disabledReason: !disabled
       ? undefined
       : needsRuntime && !context.ready
         ? 'Runtime is not ready.'
-        : NO_ACTIVE_FEATURE_REASON,
+        : noHistoryStop
+          ? target === 'back'
+            ? 'Nothing to go back to.'
+            : 'Nothing to go forward to.'
+          : historyBlocked
+            ? `${HISTORY_BLOCKED_REASON}.`
+            : NO_ACTIVE_FEATURE_REASON,
     run: () => {
       onRoute({ target });
       close();
@@ -425,31 +651,46 @@ function globalEntry(
 }
 
 /**
- * A feature entry: enablement straight from the shared catalogue rule (so the
- * palette and the Feature menu can never disagree), dispatch straight through
- * the shared funnel (so Stop, Restart, and Delete get the cockpit's
- * confirmations rather than the raw action they used to fire).
+ * A feature entry: the visible owner's own label, eligibility, first reason
+ * and effect detail (so the palette, the page and the Feature menu can never
+ * disagree), dispatched straight through the shared funnel with the effect it
+ * showed, so Stop, Restart and Delete get the cockpit's confirmations and a
+ * verb whose effect changed meanwhile is refused.
  */
 function featureEntry(
   command: CommandDescriptor,
   activeFeatureId: string | null,
-  activeActions: readonly FeatureActionLike[] | null,
+  activeCommands: readonly FeatureCommandView[] | null,
+  activeContext: string | null,
   close: () => void,
 ): PaletteEntry {
   const id = command.id as FeatureCommandId;
-  const state = featureCommandState(id, activeActions, {
-    hasSelection: activeFeatureId !== null,
-  });
+  const view =
+    activeCommands?.find((entry) => entry.id === id) ??
+    featureCommandViews(null, {}, { hasSelection: activeFeatureId !== null }).find(
+      (entry) => entry.id === id,
+    )!;
   return {
     ...command,
-    disabled: !state.enabled,
-    ...defined('disabledReason', state.reason),
+    label: view.label,
+    ...defined('detail', view.enabled ? view.detail : undefined),
+    disabled: !view.enabled,
+    ...defined('disabledReason', view.reason),
     run: () => {
       if (activeFeatureId === null) return;
-      runFeatureCommand(id, { featureId: activeFeatureId });
+      runFeatureCommand(id, {
+        featureId: activeFeatureId,
+        effect: view.effect,
+        ...defined('context', activeContext ?? undefined),
+      });
       close();
     },
   };
+}
+
+/** A stable DOM id for a palette row, for the search box's active descendant. */
+function paletteOptionId(id: PaletteEntry['id']): string {
+  return `command-palette-option-${id.replace(/[^\w-]/g, '-')}`;
 }
 
 function grouped(entries: PaletteEntry[]): Array<[PaletteGroup, PaletteEntry[]]> {

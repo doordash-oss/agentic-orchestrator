@@ -110,9 +110,9 @@ test('supervisor helper sidebar: helper-created feature appears At rest, then mo
     expect(featureId, 'the create helper call returned a feature id').not.toBe('');
     expect(helperExits(world)).toEqual(['1:0', '2:0', '3:0', '4:0']);
 
-    const atRestRow = lane(page, 'At rest').getByRole('option', { name: FEATURE_NAME });
+    const atRestRow = lane(page, 'Ready & past').getByRole('option', { name: FEATURE_NAME });
     await expect(atRestRow).toBeVisible({ timeout: 30_000 });
-    await expect(atRestRow.locator('.sidebar__row-subline')).toHaveText('Created');
+    await expect(atRestRow.locator('.sidebar__row-state')).toHaveText('Created');
     // The row's identity is the feature id, so the Running row below is this row.
     const rowId = await atRestRow.getAttribute('id');
     expect(rowId).toBe(`sidebar-row-${featureId}`);
@@ -134,7 +134,9 @@ test('supervisor helper sidebar: helper-created feature appears At rest, then mo
     expect(helperExits(world)).toEqual(['1:0', '2:0', '3:0', '4:0', '5:0']);
     const runningRow = lane(page, 'Running').getByRole('option', { name: FEATURE_NAME });
     await expect(runningRow).toBeVisible({ timeout: 60_000 });
-    await expect(lane(page, 'At rest').getByRole('option', { name: FEATURE_NAME })).toHaveCount(0);
+    await expect(
+      lane(page, 'Ready & past').getByRole('option', { name: FEATURE_NAME }),
+    ).toHaveCount(0);
     await expect(featureRows(page)).toHaveCount(1);
     await expect(runningRow).toHaveAttribute('id', rowId!);
     await expect(supervisorRow(page)).toHaveAttribute('aria-selected', 'true');

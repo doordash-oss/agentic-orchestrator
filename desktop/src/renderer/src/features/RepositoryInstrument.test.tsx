@@ -65,7 +65,8 @@ describe('RepositoryInstrument', () => {
 
     const openPublish = within(section).getByRole('button', { name: 'Open publish' });
     await user.click(openPublish);
-    expect(onOpenPublish).toHaveBeenCalledOnce();
+    // The route opens the review for exactly the failed repository.
+    expect(onOpenPublish).toHaveBeenCalledExactlyOnceWith(failedRepo.name);
   });
 
   it('renders no indication for a repository without a stored record', () => {

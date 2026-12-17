@@ -1,0 +1,724 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * Changes: the read-only comparison. Repository tabs, the file identity bar
+ * and the mode stay pinned; only the patch scrolls, in both axes. The patch
+ * is one table so Split's two sides share every row. The gutter carries the
+ * real line numbers and an explicit +/− column, so additions and removals
+ * read without colour; the unmatched side of a replacement is a hatched gap
+ * rather than an empty line pretending to be code.
+ */
+
+.changes {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: color-mix(in srgb, var(--content) 70%, var(--raised));
+}
+
+.changes > :where(.error-surface, .history-notice) {
+  margin: var(--space-2) var(--space-4) 0;
+}
+
+.changes__intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+}
+
+.changes__intro h3 {
+  margin: 0;
+  font: 600 15px/1.3 var(--bench-font-text);
+}
+
+.changes__intro p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.changes__newer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-2) var(--space-4) 0;
+  border: 1px solid var(--attention);
+  border-radius: var(--radius);
+  padding: var(--space-1) var(--space-3);
+  background: color-mix(in srgb, var(--attention) 9%, var(--raised));
+}
+
+.changes__newer p {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* --- Repository bar ------------------------------------------------------- */
+
+.changes__repo-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.changes-repos {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-x: auto;
+  /* Room for the focus ring of the first and last tab. */
+  padding: 3px;
+  margin: -3px;
+}
+
+.changes-repos__tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 0 var(--space-3);
+  background: transparent;
+  color: var(--text);
+  font: 500 12px var(--bench-font-text);
+  cursor: pointer;
+}
+
+.changes-repos__tab:hover {
+  border-color: var(--muted);
+}
+
+.changes-repos__tab[aria-selected='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--raised));
+}
+
+.changes-repos__name {
+  font-family: var(--bench-font-mono);
+}
+
+.changes-repos__status,
+.changes__chip {
+  color: var(--muted);
+  font: 11px var(--bench-font-mono);
+  white-space: nowrap;
+}
+
+.changes__chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 0 var(--space-2);
+}
+
+.changes__chip[data-tone='warn'] {
+  border-color: var(--attention);
+  color: var(--attention);
+}
+
+.changes__repo-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  font-size: 12px;
+}
+
+.changes__inspecting {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes__inspecting strong {
+  color: var(--text);
+  font: 600 12px var(--bench-font-mono);
+}
+
+.changes__count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.changes__repo-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.changes__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.changes__manual-path {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 12px;
+}
+
+.changes__manual-path input {
+  min-height: 28px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  padding: 0 var(--space-2);
+  background: var(--content);
+  color: var(--text);
+  font: 12px var(--bench-font-mono);
+}
+
+/* --- Workspace: file rail beside the preview ------------------------------- */
+
+.changes__workspace {
+  display: grid;
+  /* Mirrors FILE_RAIL_WIDTH in changesLayout.ts. */
+  grid-template-columns: 264px minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.changes[data-list='drawer'] .changes__workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.changes-files {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--hairline);
+  background: var(--raised);
+}
+
+.changes-files__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.changes-files__heading strong {
+  font: 11px var(--bench-font-mono);
+}
+
+.changes-files__partial,
+.changes-files__empty {
+  margin: var(--space-2) var(--space-3) 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.changes-files__list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2);
+}
+
+.changes-files__entry {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.changes-files__entry:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.changes-files__entry[aria-current='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.changes-files__entry[aria-selected='true'] {
+  outline: 1px dashed var(--accent);
+  outline-offset: -2px;
+}
+
+.changes-files__op {
+  color: var(--muted);
+  font: 700 11px var(--bench-font-mono);
+  text-align: center;
+}
+
+.changes-files__op[data-op='add'] {
+  color: var(--ok);
+}
+
+.changes-files__op[data-op='delete'] {
+  color: var(--bad);
+}
+
+.changes-files__name {
+  display: grid;
+  min-width: 0;
+}
+
+.changes-files__base {
+  overflow: hidden;
+  font: 600 12px var(--bench-font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes-files__folder {
+  overflow: hidden;
+  color: var(--muted);
+  font: 11px var(--bench-font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* The distinguishing folder sits at the end; keep the end visible. */
+  direction: rtl;
+  text-align: left;
+}
+
+.changes-files__counts,
+.changes-files__binary {
+  color: var(--muted);
+  font: 11px var(--bench-font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* --- Preview: pinned bar above the scrolling patch ------------------------- */
+
+.changes-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.changes-preview__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--raised);
+}
+
+.changes-preview__step {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.changes__step {
+  min-width: 28px;
+  font-size: 15px;
+}
+
+.changes-preview__identity {
+  display: flex;
+  flex: 1 1 16rem;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: 12px;
+}
+
+.changes-preview__position {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.changes-preview__path {
+  min-width: 0;
+  overflow: hidden;
+  font: 600 12px var(--bench-font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes-preview__old-path {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.changes-preview__counts {
+  color: var(--muted);
+  font: 11px var(--bench-font-mono);
+  white-space: nowrap;
+}
+
+.changes-preview__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.changes-mode {
+  display: inline-flex;
+}
+
+.changes-mode .changes__toggle {
+  min-height: 28px;
+  border-radius: 0;
+}
+
+.changes-mode .changes__toggle:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+
+.changes-mode .changes__toggle:last-child {
+  margin-left: -1px;
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.changes-preview__feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.changes-preview__reason,
+.changes-preview__mode-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.changes-preview__mode-note {
+  flex-basis: 100%;
+}
+
+.changes-preview__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.changes-preview__code {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: color-mix(in srgb, var(--content) 82%, var(--raised));
+}
+
+.changes-preview__code:focus-visible {
+  outline-offset: -2px;
+}
+
+.changes-preview__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.changes-preview__state p {
+  margin: 0;
+}
+
+.changes-preview__state[data-tone='warn'] {
+  border-color: var(--attention);
+  color: var(--text);
+}
+
+.changes-preview__empty {
+  display: grid;
+  flex: 1 1 auto;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* --- The patch -------------------------------------------------------------- */
+
+.changes-patch {
+  min-width: 100%;
+  border-collapse: collapse;
+  color: var(--text);
+  font: 12px/1.6 var(--bench-font-mono);
+  tab-size: 4;
+}
+
+.changes-patch :where(td) {
+  padding: 0;
+  vertical-align: top;
+  white-space: pre;
+}
+
+.changes-patch__number {
+  width: 1%;
+  padding: 0 var(--space-2);
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  border-right: 1px solid var(--hairline);
+}
+
+.changes-patch__mark {
+  width: 1%;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  user-select: none;
+}
+
+.changes-patch__code {
+  padding-right: var(--space-4);
+}
+
+.changes-patch[data-mode='split'] .changes-patch__code:nth-child(3) {
+  border-right: 1px solid var(--hairline);
+}
+
+.changes-patch :is(.changes-patch__mark, .changes-patch__code)[data-kind='add'] {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+
+.changes-patch :is(.changes-patch__mark, .changes-patch__code)[data-kind='delete'] {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+
+.changes-patch__mark[data-kind='add'] {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.changes-patch__mark[data-kind='delete'] {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.changes-patch :is(.changes-patch__mark, .changes-patch__code)[data-kind='gap'] {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--hairline) 55%, transparent) 6px 7px
+  );
+}
+
+.changes-patch__hunk td {
+  padding: var(--space-1) var(--space-3);
+  border-block: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--accent) 7%, var(--raised));
+  color: var(--accent);
+}
+
+.changes-patch__meta td,
+.changes-patch__note td {
+  padding: 0 var(--space-3);
+  color: var(--muted);
+}
+
+/* --- Drawer ---------------------------------------------------------------- */
+
+.changes-drawer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  background: color-mix(in srgb, var(--content) 55%, transparent);
+}
+
+.changes-drawer__panel {
+  display: flex;
+  flex-direction: column;
+  width: min(22rem, 92%);
+  min-height: 0;
+  border-right: 1px solid var(--hairline);
+  background: var(--raised);
+  box-shadow: 0 8px 28px color-mix(in srgb, black 22%, transparent);
+  animation: changes-drawer-in 180ms ease-out;
+}
+
+.changes-drawer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.changes-drawer__header h4 {
+  margin: 0;
+  font: 600 13px var(--bench-font-text);
+}
+
+.changes-drawer__repo {
+  color: var(--muted);
+  font: 400 12px var(--bench-font-mono);
+}
+
+@keyframes changes-drawer-in {
+  from {
+    transform: translateX(-12px);
+    opacity: 0;
+  }
+}
+
+/* --- Loading ---------------------------------------------------------------- */
+
+.changes__skeleton,
+.changes__diff-skeleton,
+.changes-preview__loading {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.changes__skeleton > div,
+.changes__diff-skeleton {
+  grid-template-columns: minmax(10rem, 0.28fr) minmax(0, 1fr);
+}
+
+.changes__skeleton > div,
+.changes__diff-skeleton > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.changes__skeleton span,
+.changes__diff-skeleton span,
+.changes-preview__loading span {
+  display: block;
+  min-height: 0.75rem;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hairline) 80%, transparent),
+    color-mix(in srgb, var(--accent) 13%, var(--raised)),
+    color-mix(in srgb, var(--hairline) 80%, transparent)
+  );
+  background-size: 220% 100%;
+  animation: workspace-skeleton-scan 1.4s ease-in-out infinite;
+}
+
+.changes-preview__loading span:nth-child(2) {
+  width: 78%;
+}
+
+.changes-preview__loading span:nth-child(3) {
+  width: 56%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .changes__skeleton span,
+  .changes__diff-skeleton span,
+  .changes-preview__loading span,
+  .changes-drawer__panel {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .changes-files__entry[aria-current='true'],
+  .changes-repos__tab[aria-selected='true'] {
+    border-color: Highlight;
+  }
+
+  .changes-patch :is(.changes-patch__mark, .changes-patch__code)[data-kind='gap'] {
+    background: none;
+  }
+}
+
+/* Short windows: the explanation yields so the patch keeps a reading area. */
+@media (max-height: 560px) {
+  .changes__intro p {
+    display: none;
+  }
+
+  .changes__intro {
+    padding-block: var(--space-2) 0;
+  }
+}
+
+/* A request waiting above the comparison stays answerable in its own scroll
+ * region, but never takes the room the pinned Changes bar and code need. */
+.cockpit__stage[data-surface='changes'] > .live-preview__attention {
+  max-height: min(24vh, 12rem);
+}
+
+/* Short windows keep the code readable: the intro steps aside (its heading
+ * stays for assistive technology) and the repository picker shares one row
+ * with the repository summary. */
+@media (max-height: 820px) {
+  .changes__intro {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .changes__repo-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    padding-block: var(--space-1);
+  }
+
+  .changes__repo-bar > .changes-repos {
+    flex: 0 1 auto;
+  }
+
+  .changes__repo-bar > .changes__repo-summary {
+    flex: 1 1 24rem;
+  }
+
+  .changes__repo-bar > :not(.changes-repos, .changes__repo-summary) {
+    flex-basis: 100%;
+  }
+}

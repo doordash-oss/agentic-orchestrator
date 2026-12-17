@@ -21,7 +21,7 @@ for (const theme of ['light', 'dark'] as const) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`http://localhost:9871/?scene=feature-question&theme=${theme}`);
+    await page.goto(`/?scene=feature-question&theme=${theme}`);
 
     await expect(page.getByRole('group', { name: 'Run phases' })).toBeVisible();
     await expect(page.locator('.phase-rail__segment')).toHaveCount(8);
@@ -73,9 +73,23 @@ for (const theme of ['light', 'dark'] as const) {
     );
     expect(selectedGround).not.toBe(unselectedGround);
     expect(selectedGround).not.toBe('rgba(0, 0, 0, 0)');
-    expect(await selectedCard.evaluate((card) => getComputedStyle(card).color)).toBe(
-      'rgb(255, 255, 255)',
-    );
+    // The check and label remain legible on the filled row in both themes.
+    const contrast = await selectedCard.evaluate((card) => {
+      function luminance(color: string): number {
+        const [r = 0, g = 0, b = 0] = (color.match(/\d+/g) ?? []).map((n) => {
+          const c = Number(n) / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const ink = luminance(getComputedStyle(card).color);
+      const fill = luminance(getComputedStyle(card).backgroundColor);
+      return (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    expect(
+      await selectedCard.evaluate((card) => getComputedStyle(card, '::after').content),
+    ).not.toBe('none');
 
     // The choice previews as your drafted reply and arms Send.
     await expect(page.getByText('Your reply — not sent yet')).toBeVisible();

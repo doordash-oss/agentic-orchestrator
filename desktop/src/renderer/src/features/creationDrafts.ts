@@ -22,26 +22,39 @@ limitations under the License.
  * exists per server; nothing is copied between servers. The store lives in
  * memory only — drafts are never written to disk, browser persistent
  * storage, or the server, so closing or relaunching the application never
- * restores them.
+ * restores them. A window reload hands them to the main process's memory
+ * and back (`exportHandoff` / `importHandoff`).
  *
  * Retirement: an explicit discard or a successful creation removes the
  * server's entry; nested dialogs, Settings navigation, and
  * connection/readiness transitions never do.
  */
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react';
-import type {
-  CanonicalError,
-  CreationDefaults,
-  RepositoryFileRef,
-  RepositoryIdentity,
-  WorkspaceRootState,
+import {
+  SessionCreationDraftSchema,
+  type CanonicalError,
+  type CreationDefaults,
+  type RepositoryFileRef,
+  type RepositoryIdentity,
+  type RepositorySourceExpectation,
+  type SessionCreationDraft,
+  type WorkspaceRootState,
 } from '../../../shared/ipc';
-import type { ComposerUploadItem } from './stagedItems';
-import { checkpointsForPipeline, type CheckpointState, type Pipeline } from './runContract';
+import {
+  interruptUploads,
+  UPLOAD_INTERRUPTED_BY_RELOAD,
+  type ComposerUploadItem,
+} from './stagedItems';
+import type { Pipeline } from './runContract';
+import type { CheckpointOverrides, InheritedChange } from './creationContract';
+import { retainableSubmission, type SubmissionRecord } from './creationSubmission';
 import type { RepoSelection } from './repoSelections';
 import type { SourceUpdateUncertainty } from './sourceUpdates';
 import type { EffortLevel } from '../../../shared/ipc';
 import type { PhaseKey } from './ConfigEditor';
+
+export const CREATION_STEPS = ['Repositories', 'Describe', 'Depth', 'Contract'] as const;
+export const CONTRACT_STEP = CREATION_STEPS.length - 1;
 
 /** A creation sheet's whole user-owned state, captureable and rehydratable. */
 export interface CreationDraftState {
@@ -63,7 +76,8 @@ export interface CreationDraftState {
   repoQuery: string;
   useCurrentBranch: boolean;
   pipeline: Pipeline;
-  checkpoints: CheckpointState;
+  /** Explicit checkpoint changes over the inherited values. */
+  checkpointOverrides: CheckpointOverrides;
   modelChoices: Partial<Record<PhaseKey, string>>;
   effortChoices: Partial<Record<PhaseKey, EffortLevel>>;
   riskLevel: 'low' | 'medium' | 'high';
@@ -78,6 +92,12 @@ export interface CreationDraftState {
   folderCandidate: string | null;
   folderHoldsNoRepository: boolean;
   folderNotice: string;
+  /** The folder whose discoveries narrow the list; null shows every repository. */
+  folderScope: string | null;
+  /** A temporary parent root whose removal could not be verified. */
+  cleanupParent: string | null;
+  /** Clone operations whose initial-commit offer was declined with Not now. */
+  declinedInitializeOperations: readonly string[];
   workspaceRoots: readonly string[];
   consentOpen: boolean;
   discardOpen: boolean;
@@ -118,6 +138,25 @@ export interface CreationDraftState {
    * reconciliation on this server, and retire with the draft.
    */
   sourceUpdateUncertainty: readonly SourceUpdateUncertainty[];
+  /** The sources the user last reviewed on Contract, for detecting moves. */
+  reviewedSources: readonly RepositorySourceExpectation[] | null;
+  /** Sources that moved since review; their Describe rows show both commits. */
+  sourceChanges: ReadonlyArray<{ repoKey: string; before: string; after: string | null }>;
+  /** Inherited values that changed while confirming, shown old and new. */
+  defaultsChanges: readonly InheritedChange[];
+  /** The sent creation, from first activation to a definite outcome. */
+  submission: SubmissionRecord | null;
+  /**
+   * True once a send with this draft's key had an unknown outcome: the
+   * server may hold the key, so a key conflict means existing work.
+   */
+  creationKeyUsed: boolean;
+  /** Narrow layouts: whether the repository picker is open for editing. */
+  repoEditing: boolean;
+  /** The sheet body's scroll offset. */
+  scrollTop: number;
+  /** The id of the element that held focus, restored when it still exists. */
+  focusId: string | null;
 }
 
 /**
@@ -158,6 +197,18 @@ export interface CloneAssociation {
   idempotencyKey: string;
   operationId: string | null;
   adopted: boolean;
+  /**
+   * True once the author chose to create without this clone: automatic
+   * inclusion ends while the server work continues.
+   */
+  leftOut?: boolean;
+  /**
+   * True once the author explicitly cancelled the clone: automatic
+   * selection stops immediately, even if publication wins the race.
+   */
+  cancelRequested?: boolean;
+  /** Earlier attempts of this draft (newest last), kept visible after a retry. */
+  history?: readonly string[];
   /**
    * True while the start request itself is in flight: a keyed lookup must
    * not conclude anything yet, because the server may not have accepted.
@@ -214,6 +265,9 @@ export function retainableDraft(state: CreationDraftState): CreationDraftState {
         : state.pendingInitialize.identity === null
           ? null
           : { ...state.pendingInitialize },
+    // A send in flight is lost with its sheet; the record stays read-only
+    // until the user settles it, and continuity is never assumed after.
+    submission: retainableSubmission(state.submission),
   };
 }
 
@@ -229,7 +283,7 @@ export function freshCreationDraft(): CreationDraftState {
     repoQuery: '',
     useCurrentBranch: false,
     pipeline: 'medium',
-    checkpoints: checkpointsForPipeline('medium'),
+    checkpointOverrides: {},
     modelChoices: {},
     effortChoices: {},
     riskLevel: 'medium',
@@ -244,6 +298,9 @@ export function freshCreationDraft(): CreationDraftState {
     folderCandidate: null,
     folderHoldsNoRepository: false,
     folderNotice: '',
+    folderScope: null,
+    cleanupParent: null,
+    declinedInitializeOperations: [],
     workspaceRoots: [],
     consentOpen: false,
     discardOpen: false,
@@ -260,6 +317,14 @@ export function freshCreationDraft(): CreationDraftState {
     pendingCreate: null,
     pendingInitialize: null,
     sourceUpdateUncertainty: [],
+    reviewedSources: null,
+    sourceChanges: [],
+    defaultsChanges: [],
+    submission: null,
+    creationKeyUsed: false,
+    repoEditing: false,
+    scrollTop: 0,
+    focusId: null,
   };
 }
 
@@ -269,15 +334,106 @@ export function freshCreationDraft(): CreationDraftState {
  */
 export class CreationDraftsStore {
   private readonly entries = new Map<string, CreationDraftEntry>();
+  /**
+   * The mounted sheet's latest state per server, kept apart from `entries`:
+   * a reload never runs the sheet's detach, so the handoff reads this instead
+   * of the state captured at the last unmount. Writing it re-renders nothing.
+   */
+  private readonly live = new Map<string, CreationDraftState>();
   private readonly listeners = new Set<() => void>();
+  private readonly handoffListeners = new Set<() => void>();
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
 
+  /** Follows every change a handoff would carry, including live sheet state. */
+  subscribeHandoff = (listener: () => void): (() => void) => {
+    this.handoffListeners.add(listener);
+    return () => this.handoffListeners.delete(listener);
+  };
+
   private notify(): void {
     for (const listener of this.listeners) listener();
+    this.notifyHandoff();
+  }
+
+  private notifyHandoff(): void {
+    for (const listener of this.handoffListeners) listener();
+  }
+
+  /** Records the mounted sheet's current state for the handoff. */
+  noteLive(serverKey: string, state: CreationDraftState): void {
+    if (this.entries.get(serverKey)?.open !== true) return;
+    this.live.set(serverKey, state);
+    this.notifyHandoff();
+  }
+
+  /**
+   * Every open draft in its handoff form: retainable (no in-flight
+   * operation, uploads in flight failed and retryable) and without the
+   * catalog, which the restored sheet re-reads. A draft that does not fit
+   * the bounded schema stays behind rather than costing the others.
+   */
+  exportHandoff(): SessionCreationDraft[] {
+    const drafts: SessionCreationDraft[] = [];
+    for (const [serverKey, entry] of this.entries) {
+      if (!entry.open) continue;
+      const current = this.live.get(serverKey) ?? entry.state;
+      const state = retainableDraft({
+        ...current,
+        imageUploads: interruptUploads(current.imageUploads, UPLOAD_INTERRUPTED_BY_RELOAD),
+        attachmentUploads: interruptUploads(
+          current.attachmentUploads,
+          UPLOAD_INTERRUPTED_BY_RELOAD,
+        ),
+      });
+      const parsed = SessionCreationDraftSchema.safeParse({
+        serverKey,
+        state: {
+          ...state,
+          defaultsState:
+            state.defaultsState.phase === 'loaded'
+              ? { phase: 'loaded', defaults: state.defaultsState.defaults.defaults }
+              : state.defaultsState,
+        },
+      });
+      if (parsed.success) drafts.push(parsed.data);
+    }
+    return drafts;
+  }
+
+  /** Restores handed-off drafts, open, before any sheet mounts. */
+  importHandoff(drafts: readonly SessionCreationDraft[]): void {
+    for (const {
+      serverKey,
+      state: { settingsExpanded, ...state },
+    } of drafts) {
+      this.entries.set(serverKey, {
+        open: true,
+        state: {
+          ...state,
+          // The second step in the old sheet was the run contract.
+          stepIndex:
+            settingsExpanded !== undefined && state.stepIndex === 1
+              ? CONTRACT_STEP
+              : state.stepIndex,
+          defaultsState:
+            state.defaultsState.phase === 'loaded'
+              ? {
+                  phase: 'loaded',
+                  defaults: {
+                    repositories: [],
+                    workspaceRoots: [],
+                    defaults: state.defaultsState.defaults,
+                  },
+                }
+              : state.defaultsState,
+        },
+      });
+    }
+    if (drafts.length > 0) this.notify();
   }
 
   entry(serverKey: string): CreationDraftEntry | undefined {
@@ -302,12 +458,14 @@ export class CreationDraftsStore {
   persist(serverKey: string, state: CreationDraftState): void {
     const current = this.entries.get(serverKey);
     if (current === undefined || !current.open) return;
+    this.live.delete(serverKey);
     this.entries.set(serverKey, { open: true, state });
     this.notify();
   }
 
   /** Retires the server's draft: explicit discard or successful creation. */
   retire(serverKey: string): void {
+    this.live.delete(serverKey);
     if (this.entries.delete(serverKey)) this.notify();
   }
 }

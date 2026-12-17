@@ -30,9 +30,10 @@ const SHOTS = {
   describe:
     'creation-describe-step-with-image-and-file-previews-plus-repository-scoped-fuzzy-1440x900',
   repositories:
-    'creation-repositories-step-with-repository-browser-eligibility-detail-and-initia-1440x900',
-  depth: 'creation-depth-step-with-profile-cards-and-effective-gate-summary-light-theme-1440x900',
-  contract: 'creation-contract-step-with-models-checkpoints-exit-criteria-and-complete-1440x900',
+    'creation-describe-step-sources-column-with-repository-browser-and-initialize-offer-1440x900',
+  confirm: 'creation-confirm-step-with-run-ledger-from-workspace-defaults-light-theme-1440x900',
+  customize:
+    'creation-confirm-step-with-customized-depth-risk-questions-and-exit-criteria-1440x900',
 } as const;
 
 function gitText(dir: string, ...args: string[]): string {
@@ -135,9 +136,9 @@ test('the creation sheet covers scoped files, initialization, the contract, setu
         name: new RegExp(`initialized-lab.*Source: ${initializedBranch}`),
       }),
     ).toBeChecked();
-    await expect(app.page.getByText(`Source: ${initializedBranch}`, { exact: true })).toHaveCount(
-      initializedBranch === 'main' ? 2 : 1,
-    );
+    await expect(
+      app.page.getByText(new RegExp(`^Source: ${initializedBranch} @ [0-9a-f]{7}$`)),
+    ).toHaveCount(initializedBranch === 'main' ? 2 : 1);
     transcript.step(
       'Repositories adopted a folder as a root, consented to server-owned initialization, and observed the rediscovered repository select itself',
     );
@@ -164,35 +165,53 @@ test('the creation sheet covers scoped files, initialization, the contract, setu
     );
 
     await app.page.getByRole('button', { name: 'Next: Depth' }).click();
-    await app.page.getByRole('radio', { name: /Large/ }).check();
-    await setTheme(app, 'light');
-    await evidenceShot(app, SHOTS.depth);
     await app.page.getByRole('button', { name: 'Next: Contract' }).click();
-    // Scope the contract knobs to the creation sheet: getByLabel matches by
+    await expect(
+      creationSheet.getByRole('heading', { name: 'Review the run contract' }),
+    ).toBeFocused();
+    await expect(creationSheet.getByLabel('Run summary')).toContainText('Zero gap creation');
+    await setTheme(app, 'light');
+    await evidenceShot(app, SHOTS.confirm);
+    await app.page.getByRole('radio', { name: /Large/ }).check();
+    // Scope the run settings to the creation sheet: getByLabel matches by
     // substring, and a randomly generated server name (e.g. "frisky-lungo")
     // can otherwise collide with the sidebar server control's aria-label and
     // trip strict mode.
     await creationSheet.getByLabel('Risk').selectOption('high');
-    await creationSheet.getByLabel('Inquireness').selectOption('high');
-    await creationSheet
-      .getByText('Exit criteria')
-      .locator('..')
-      .getByRole('textbox')
-      .fill('All focused checks pass.');
+    await creationSheet.getByLabel('Planning questions').selectOption('high');
+    await creationSheet.locator('#feature-exit-criteria').fill('All focused checks pass.');
     await setTheme(app, 'dark');
-    // The sheet body is the scroll container, so the long Contract step is
+    // The sheet body is the scroll container, so the long Confirm step is
     // captured from its own top instead of a zoomed-out whole page.
     await app.page.evaluate(() => {
       const body = document.querySelector('.creation-sheet__body');
       if (body instanceof HTMLElement) body.scrollTop = 0;
     });
-    await evidenceShot(app, SHOTS.contract);
+    await evidenceShot(app, SHOTS.customize);
     await app.page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
     const acceptedCommits = {
       'creation-lab': gitText(repo, 'rev-parse', 'HEAD'),
       'initialized-lab': gitText(emptyRepository, 'rev-parse', 'HEAD'),
     };
-    await app.page.getByRole('button', { name: 'Create', exact: true }).click();
+    // The discard prompt holds the keyboard: Tab never reaches the submit
+    // button behind it, and Keep editing returns to it having created nothing.
+    const createButton = creationSheet.getByRole('button', { name: 'Create feature', exact: true });
+    await createButton.focus();
+    await app.page.keyboard.press('Escape');
+    const discardPrompt = app.page.getByRole('dialog', { name: 'Discard feature draft' });
+    await expect(discardPrompt.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+    await app.page.keyboard.press('Shift+Tab');
+    await expect(discardPrompt.getByRole('button', { name: 'Discard draft' })).toBeFocused();
+    await app.page.keyboard.press('Tab');
+    await expect(discardPrompt.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+    await app.page.keyboard.press('Enter');
+    await expect(discardPrompt).toHaveCount(0);
+    await expect(createButton).toBeFocused();
+    expect(durableFeatureIds(world.stateDir)).toEqual([]);
+    transcript.step(
+      'The discard prompt kept Tab and Shift+Tab inside it, and Keep editing returned focus to Create feature without creating anything',
+    );
+    await createButton.click();
 
     const cockpit = app.page.getByLabel('Feature Zero gap creation');
     await expect(cockpit).toBeVisible({ timeout: 30_000 });
@@ -296,7 +315,7 @@ test('origin checks report behind, retry fresh, keep stale evidence, and continu
       sheet.getByRole('checkbox', { name: /origin-lab.*Origin: 2 commits behind origin\/main/ }),
     ).toBeVisible({ timeout: 30_000 });
 
-    // The review step names the local branch and the consequence.
+    // Confirm names the local branch and the consequence.
     await sheet.getByRole('button', { name: 'Next: Describe' }).click();
     await app.page.locator('#feature-name').fill('Origin behind continuation');
     await sheet.getByRole('button', { name: 'Next: Depth' }).click();
@@ -309,9 +328,7 @@ test('origin checks report behind, retry fresh, keep stale evidence, and continu
     transcript.step('the behind warning explained the local continuation in review');
 
     // A failed recheck preserves the earlier comparison as explicitly stale.
-    await sheet.getByRole('button', { name: 'Back' }).click();
-    await sheet.getByRole('button', { name: 'Back' }).click();
-    await sheet.getByRole('button', { name: 'Back' }).click();
+    await sheet.getByRole('button', { name: 'Repositories' }).click();
     gitText(repo, 'remote', 'set-url', 'origin', path.join(world.root, 'missing-origin.git'));
     await sheet.getByRole('button', { name: 'Check again' }).click();
     await expect(
@@ -334,7 +351,7 @@ test('origin checks report behind, retry fresh, keep stale evidence, and continu
       ),
     ).toBeVisible();
     await sheet.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
-    await sheet.getByRole('button', { name: 'Create', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Create feature', exact: true }).click();
 
     const cockpit = app.page.getByLabel('Feature Origin behind continuation');
     await expect(cockpit).toBeVisible({ timeout: 30_000 });
@@ -419,7 +436,7 @@ test('creation continues from the local source while an origin check is still ru
       sheet.getByText('running-lab: origin check still running; the feature will start from main.'),
     ).toBeVisible();
     await sheet.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
-    await sheet.getByRole('button', { name: 'Create', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Create feature', exact: true }).click();
 
     const cockpit = app.page.getByLabel('Feature Origin running continuation');
     // Acceptance serializes with the in-flight check on the repository's

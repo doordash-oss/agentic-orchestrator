@@ -14,14 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   LivePreviewView,
   ReviewGateView,
   RunArtifactsListResult,
   RunLogView,
-  RunTextContent,
   SessionSummary,
   TranscriptMessage,
 } from '../../../shared/ipc';
@@ -34,10 +33,10 @@ import {
   reviewStatusSymbol,
   reviewStatusTone,
 } from './reviewModel';
-import { stripUnsafeAnsi } from './timelineModel';
 import { buildConversation, type BuildConversationOptions } from './transcript/conversation';
 import { ConversationTranscript } from './transcript/ConversationTranscript';
 import { HistoricalTimeline } from './RunTimeline';
+import { stripUnsafeAnsi } from './timelineModel';
 import { useCohortTranscripts } from './useCohortTranscripts';
 import {
   cohortSections,
@@ -45,19 +44,21 @@ import {
   cohortTabStatus,
   isTerminalSessionStatus,
 } from './liveCohort';
-import { renderSanitizedMarkdown } from './sanitizedMarkdown';
 import { CloseIcon, MaximizeIcon, MinimizeIcon } from '../components/icons';
 import { useModalDismiss } from '../components/useModalDismiss';
 import { defined } from '../../../shared/defined';
+import { SourceViewer } from './evidence/SourceViewer';
+import { WithoutSourceDetailHost } from './sourceDetailHost';
+import {
+  LogChannelGroup,
+  artifactStageLabel,
+  formatBytes,
+  groupLogsByChannel,
+  orderRunArtifacts,
+} from './evidence/runFiles';
 
 const IDLE_ACTIVITY_LABEL = 'Thinking through the next step';
 const LIVE_METRICS_REFRESH_MS = 1000;
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 /**
  * The Live surface's own small toggle: the conversation, or the raw
@@ -113,6 +114,17 @@ interface CurrentRunInspectionProps {
    * fall back to an inline row when no host is given.
    */
   controlsHost?: HTMLElement | null;
+  /** The reader's remembered preview: cohort session, view and expansion. */
+  initialView?: PreviewMemory;
+  /** Reports the reader's changes to the preview's session, view or expansion. */
+  onViewChange?(patch: PreviewMemory): void;
+}
+
+/** The part of a feature's remembered run view the live preview owns. */
+export interface PreviewMemory {
+  sessionId?: string;
+  previewView?: PreviewView;
+  expanded?: boolean;
 }
 
 /** This run's cumulative totals, surfaced to the inspector sidebar and rail. */
@@ -134,105 +146,13 @@ function liveContextPercentage(preview: LivePreviewView): number | undefined {
   return sessionPercentage !== undefined && sessionPercentage >= 0 ? sessionPercentage : undefined;
 }
 
-type RunArtifact = RunArtifactsListResult['artifacts'][number];
-
-function artifactSortKey(id: string): [number, number, string] {
-  const normalized = id.trim().toLowerCase();
-  switch (normalized) {
-    case 'inquire':
-      return [10, 0, normalized];
-    case 'research':
-      return [20, 0, normalized];
-    case 'design':
-      return [30, 0, normalized];
-    case 'roadmap':
-      return [40, 0, normalized];
-    case 'plan':
-    case 'phase-plan':
-      return [50, 0, normalized];
-    default: {
-      const phasePlan = /^phase-(\d+)-plan$/.exec(normalized);
-      if (phasePlan !== null) {
-        return [60, Number(phasePlan[1]), normalized];
-      }
-      return [100, 0, normalized];
-    }
-  }
-}
-
-function orderRunArtifacts(artifacts: readonly RunArtifact[]): RunArtifact[] {
-  return [...artifacts].sort((a, b) => {
-    const left = artifactSortKey(a.id);
-    const right = artifactSortKey(b.id);
-    return (
-      left[0] - right[0] ||
-      left[1] - right[1] ||
-      left[2].localeCompare(right[2], undefined, { numeric: true, sensitivity: 'base' })
-    );
-  });
-}
-
-/** Friendly pipeline-stage label for an artifact id; falls back to the raw id. */
-function artifactStageLabel(id: string): string {
-  const normalized = id.trim().toLowerCase();
-  switch (normalized) {
-    case 'inquire':
-      return 'Inquire';
-    case 'research':
-      return 'Research';
-    case 'design':
-      return 'Design';
-    case 'roadmap':
-      return 'Roadmap';
-    case 'plan':
-    case 'phase-plan':
-      return 'Plan';
-    default: {
-      const phasePlan = /^phase-(\d+)-plan$/.exec(normalized);
-      return phasePlan !== null ? `Phase ${Number(phasePlan[1])}` : id;
-    }
-  }
-}
-
-interface LogChannel {
-  /** Directory prefix (with trailing slash), or '' for root-level logs. */
-  channel: string;
-  logs: RunLogView[];
-}
-
-/**
- * Logs are a stream, not a list: bucket the flat paths by their directory so
- * hundreds of `phase-06/verification-events/*` entries collapse into one
- * countable channel the reader can triage before drilling in.
- */
-function groupLogsByChannel(logs: readonly RunLogView[]): LogChannel[] {
-  const buckets = new Map<string, RunLogView[]>();
-  for (const log of logs) {
-    const slash = log.path.lastIndexOf('/');
-    const channel = slash >= 0 ? log.path.slice(0, slash + 1) : '';
-    const bucket = buckets.get(channel);
-    if (bucket === undefined) buckets.set(channel, [log]);
-    else bucket.push(log);
-  }
-  return [...buckets.entries()]
-    .map(([channel, channelLogs]) => ({ channel, logs: channelLogs }))
-    .sort((a, b) => b.logs.length - a.logs.length || a.channel.localeCompare(b.channel));
-}
-
-/** Split a channel into a dim parent path and its highlighted trailing segment. */
-function splitChannel(channel: string): { parent: string; leaf: string } {
-  const trimmed = channel.endsWith('/') ? channel.slice(0, -1) : channel;
-  if (trimmed === '') return { parent: '', leaf: '(root)' };
-  const slash = trimmed.lastIndexOf('/');
-  return slash >= 0
-    ? { parent: trimmed.slice(0, slash + 1), leaf: trimmed.slice(slash + 1) }
-    : { parent: '', leaf: trimmed };
-}
-
+/** The file the reader opened; the named viewer reads it in bounded sections. */
 interface OpenedContent {
   kind: 'artifact' | 'log';
+  id: string;
   label: string;
-  value: RunTextContent;
+  size?: number;
+  modifiedAt?: string;
 }
 
 /**
@@ -358,77 +278,9 @@ function FilesSurface({
   );
 }
 
-/**
- * One collapsible log channel: a share-metered header (count + proportion of
- * the run's total) that expands to the individual files beneath it. A lone
- * channel opens by default — there is nothing to triage.
- */
-function LogChannelGroup({
-  channel,
-  logs,
-  share,
-  defaultExpanded,
-  disabled,
-  onOpen,
-}: {
-  channel: string;
-  logs: RunLogView[];
-  share: number;
-  defaultExpanded: boolean;
-  disabled: boolean;
-  onOpen(log: RunLogView): void;
-}): React.ReactElement {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-  const contentId = useId();
-  const { parent, leaf } = splitChannel(channel);
-  const noun = logs.length === 1 ? 'file' : 'files';
-  return (
-    <li className="current-inspection__channel">
-      <button
-        type="button"
-        className="current-inspection__channel-toggle"
-        aria-expanded={expanded}
-        aria-controls={contentId}
-        aria-label={`${parent}${leaf} channel — ${logs.length} ${noun}`}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span className="current-inspection__channel-caret" aria-hidden="true" />
-        <span className="current-inspection__channel-name">
-          {parent === '' ? null : <span className="current-inspection__channel-dim">{parent}</span>}
-          <span className="current-inspection__channel-leaf">{leaf}</span>
-        </span>
-        <span className="current-inspection__channel-count" aria-hidden="true">
-          {logs.length}
-        </span>
-        <span className="current-inspection__channel-meter" aria-hidden="true">
-          <span className="current-inspection__channel-fill" style={{ width: `${share}%` }} />
-        </span>
-      </button>
-      {expanded ? (
-        <ul id={contentId} className="current-inspection__channel-logs">
-          {logs.map((log) => (
-            <li key={log.id}>
-              <button
-                type="button"
-                className="current-inspection__channel-log"
-                disabled={disabled}
-                aria-label={`Open log ${log.path}`}
-                title={`${log.path} · ${formatBytes(log.size)}`}
-                onClick={() => onOpen(log)}
-              >
-                <span className="current-inspection__channel-log-name">
-                  {log.path.slice(channel.length) || log.path}
-                </span>
-                <span className="current-inspection__channel-log-size">
-                  {formatBytes(log.size)}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </li>
-  );
+function activityLabel(activity: string) {
+  if (activity === 'WaitingPermission') return 'Waiting for permission';
+  return activity === 'WaitingHelp' ? 'Waiting for your response' : activity;
 }
 
 export function CurrentRunInspection({
@@ -451,21 +303,38 @@ export function CurrentRunInspection({
   mode = 'live',
   expandHost = null,
   controlsHost = null,
+  initialView,
+  onViewChange,
 }: CurrentRunInspectionProps): React.ReactElement {
   const [preview, setPreview] = useState<LivePreviewView | null>(null);
   const [artifacts, setArtifacts] = useState<RunArtifactsListResult['artifacts']>([]);
   const [logs, setLogs] = useState<RunLogView[]>([]);
-  const [content, setContent] = useState<{
-    kind: 'artifact' | 'log';
-    label: string;
-    value: RunTextContent;
-  } | null>(null);
-  const [loadingContent, setLoadingContent] = useState(false);
+  const [content, setContent] = useState<OpenedContent | null>(null);
+  // The named viewer reads opened files itself; the lists never wait on it.
+  const loadingContent = false;
   const [error, setError] = useState<CanonicalError | null>(null);
   const [logListError, setLogListError] = useState<CanonicalError | null>(null);
   const [contentError, setContentError] = useState<FailedOpen | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
-  const [view, setView] = useState<PreviewView>('conversation');
+  // An attention request opens the conversation expanded; it outranks the
+  // remembered preview.
+  const [fullscreen, setFullscreenState] = useState(
+    () => attentionRequestId === undefined && initialView?.expanded === true,
+  );
+  const [view, setViewState] = useState<PreviewView>(() =>
+    attentionRequestId === undefined
+      ? (initialView?.previewView ?? 'conversation')
+      : 'conversation',
+  );
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  const setFullscreen = useCallback((next: boolean) => {
+    setFullscreenState(next);
+    onViewChangeRef.current?.({ expanded: next });
+  }, []);
+  const setView = useCallback((next: PreviewView) => {
+    setViewState(next);
+    onViewChangeRef.current?.({ previewView: next });
+  }, []);
   const requestRef = useRef(0);
 
   const currentReviewAxes = useMemo(
@@ -484,19 +353,68 @@ export function CurrentRunInspection({
     currentReviewAxes,
     active,
     onSessionSettled,
+    initialView?.sessionId,
   );
   const presentedCohort = live.cohort;
+  const { selectSession: selectLiveSession } = live;
+  const selectSession = useCallback(
+    (id: string) => {
+      selectLiveSession(id);
+      onViewChangeRef.current?.({ sessionId: id });
+    },
+    [selectLiveSession],
+  );
+  // A deliberately chosen agent that left the group stays readable outside
+  // the roster until the reader follows the live group.
+  const readingDeparted =
+    live.departed !== null && live.departed.id === live.selectedId ? live.departed : null;
   const selectedSession =
-    presentedCohort.find((session) => session.id === live.selectedId) ?? presentedCohort[0] ?? null;
+    presentedCohort.find((session) => session.id === live.selectedId) ??
+    readingDeparted ??
+    presentedCohort[0] ??
+    null;
   const metricPhase = currentPhase;
   const metricRoadmapPhase = currentRoadmapPhase;
-  const stage = useTranscriptStage(
+  const baseStage = useTranscriptStage(
     presentedCohort,
     live.transcripts,
     selectedSession,
     preview,
     suppressQuestion,
   );
+  const { retrySaved, followLiveGroup } = live;
+  const selectedRecordState =
+    selectedSession === null ? undefined : live.recordStates[selectedSession.id];
+  const departedLabel =
+    readingDeparted === null
+      ? undefined
+      : stripUnsafeAnsi(readingDeparted.label ?? readingDeparted.repo ?? 'This agent');
+  const stage = useMemo<TranscriptStageModel>(() => {
+    let next = baseStage;
+    if (selectedSession !== null && selectedRecordState !== undefined) {
+      next = {
+        ...next,
+        recordState: selectedRecordState,
+        onRetrySaved: () => retrySaved(selectedSession.id),
+      };
+    }
+    if (departedLabel !== undefined) {
+      next = {
+        ...next,
+        departed: { label: departedLabel, hasLiveGroup: presentedCohort.length > 0 },
+        onFollowLiveGroup: followLiveGroup,
+      };
+    }
+    return next;
+  }, [
+    baseStage,
+    departedLabel,
+    followLiveGroup,
+    presentedCohort.length,
+    retrySaved,
+    selectedRecordState,
+    selectedSession,
+  ]);
   const initialLoading =
     preview === null &&
     presentedCohort.length === 0 &&
@@ -505,13 +423,13 @@ export function CurrentRunInspection({
   const closeFullscreen = useCallback(() => {
     setFullscreen(false);
     onAttentionPreviewClose?.();
-  }, [onAttentionPreviewClose]);
+  }, [onAttentionPreviewClose, setFullscreen]);
 
   useEffect(() => {
     if (attentionRequestId === undefined) return;
     setView('conversation');
     setFullscreen(true);
-  }, [attentionRequestId]);
+  }, [attentionRequestId, setFullscreen, setView]);
 
   const refresh = useCallback(async () => {
     const request = ++requestRef.current;
@@ -606,36 +524,21 @@ export function CurrentRunInspection({
   }, [featureId, runNumber]);
 
   const openContent = useCallback(
-    async (kind: 'artifact' | 'log', id: string, size?: number, label = id) => {
-      setLoadingContent(true);
+    (kind: 'artifact' | 'log', id: string, size?: number, label = id) => {
       setContentError(null);
-      try {
-        const value =
-          kind === 'artifact'
-            ? await window.agentico.getRunArtifactContent({
-                featureId,
-                runNumber,
-                artifactId: id,
-                limit: 64 * 1024,
-              })
-            : await window.agentico.getRunLogContent({
-                featureId,
-                runNumber,
-                logId: id,
-                offset: Math.max(0, (size ?? 0) - 64 * 1024),
-                limit: 64 * 1024,
-              });
-        setContent({ kind, label, value });
-      } catch (cause) {
-        setContentError({
-          error: parseIpcError(cause),
-          request: { kind, id, ...defined('size', size), label },
-        });
-      } finally {
-        setLoadingContent(false);
-      }
+      const listed =
+        kind === 'artifact'
+          ? artifacts.find((artifact) => artifact.id === id)?.modifiedAt
+          : logs.find((log) => log.id === id)?.modifiedAt;
+      setContent({
+        kind,
+        id,
+        label,
+        ...defined('size', size),
+        ...defined('modifiedAt', listed),
+      });
     },
-    [featureId, runNumber],
+    [artifacts, logs],
   );
 
   const filesSurface = (
@@ -645,7 +548,7 @@ export function CurrentRunInspection({
       logListError={logListError}
       loadingContent={loadingContent}
       contentError={contentError}
-      onOpen={(kind, id, size, label) => void openContent(kind, id, size, label)}
+      onOpen={(kind, id, size, label) => openContent(kind, id, size, label)}
       onRefresh={() => {
         void refresh();
       }}
@@ -669,7 +572,12 @@ export function CurrentRunInspection({
         ) : null}
         {initialLoading ? <p className="setup-step__empty">Loading run files…</p> : filesSurface}
         {content !== null ? (
-          <FileOverlay content={content} onClose={() => setContent(null)} />
+          <FileOverlay
+            content={content}
+            featureId={featureId}
+            runNumber={runNumber}
+            onClose={() => setContent(null)}
+          />
         ) : null}
       </section>
     );
@@ -722,7 +630,7 @@ export function CurrentRunInspection({
           stage={stage}
           view={view}
           selectedId={live.selectedId}
-          selectSession={live.selectSession}
+          selectSession={selectSession}
           attentionTurn={attentionTurn}
         />
       )}
@@ -756,7 +664,7 @@ export function CurrentRunInspection({
         <div className="current-inspection__preview">
           {liveTranscript}
           {preview !== null ? (
-            <p className="current-inspection__activity">{preview.activity}</p>
+            <p className="current-inspection__activity">{activityLabel(preview.activity)}</p>
           ) : null}
           {attentionFooter !== undefined && !fullscreen ? (
             <section className="live-preview__attention" aria-label="Agent request">
@@ -781,7 +689,7 @@ export function CurrentRunInspection({
           view={view}
           onChangeView={setView}
           selectedId={live.selectedId}
-          selectSession={live.selectSession}
+          selectSession={selectSession}
           preview={preview}
           attentionFooter={attentionFooter}
           attentionTurn={attentionTurn}
@@ -790,7 +698,14 @@ export function CurrentRunInspection({
         />
       ) : null}
 
-      {content !== null ? <FileOverlay content={content} onClose={() => setContent(null)} /> : null}
+      {content !== null ? (
+        <FileOverlay
+          content={content}
+          featureId={featureId}
+          runNumber={runNumber}
+          onClose={() => setContent(null)}
+        />
+      ) : null}
       {controlsHost !== null ? createPortal(livePreviewControls, controlsHost) : null}
       {expandHost !== null ? createPortal(expandButton, expandHost) : null}
     </section>
@@ -821,26 +736,21 @@ function RunRecordSkeleton(): React.ReactElement {
   );
 }
 
-function RenderedArtifact({ text, ariaLabel }: { text: string; ariaLabel: string }) {
-  return (
-    <div
-      className="review-surface__preview current-inspection__artifact-markdown"
-      aria-label={ariaLabel}
-      dangerouslySetInnerHTML={{ __html: renderSanitizedMarkdown(text) }}
-    />
-  );
-}
-
 /**
  * An opened file floats above everything so it stays visible no matter where
- * the run list has scrolled. Artifacts render as sanitized markdown; logs as a
- * plain, ANSI-stripped pre.
+ * the run list has scrolled. It hosts the same named, paged viewer as sealed
+ * evidence: inert text in 64 KiB sections, artifacts from the start and logs
+ * from the tail.
  */
 function FileOverlay({
   content,
+  featureId,
+  runNumber,
   onClose,
 }: {
   content: OpenedContent;
+  featureId: string;
+  runNumber: number;
   onClose(): void;
 }): React.ReactElement {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -858,38 +768,19 @@ function FileOverlay({
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header className="live-preview__overlay-header">
-          <div>
-            <p className="cockpit__caption">{isArtifact ? 'Run artifact' : 'Run log'}</p>
-            <h2>{content.label}</h2>
-            {content.kind === 'log' && content.value.offset > 0 ? (
-              <p className="current-inspection__overlay-note">Latest 64 KB</p>
-            ) : null}
-            {content.value.truncated ? (
-              <p className="current-inspection__overlay-note">
-                Bounded page · more content remains
-              </p>
-            ) : null}
-          </div>
-          <div className="live-preview__overlay-controls">
-            <button
-              type="button"
-              className="live-preview__icon-button"
-              aria-label="Close file"
-              data-hint="Close"
-              onClick={onClose}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-        </header>
-        {isArtifact ? (
-          <RenderedArtifact text={content.value.text} ariaLabel="Current run artifact content" />
-        ) : (
-          <pre className="current-inspection__overlay-log" aria-label="Current run log content">
-            {stripUnsafeAnsi(content.value.text)}
-          </pre>
-        )}
+        <SourceViewer
+          ownerLabel="Current run"
+          featureId={featureId}
+          runNumber={runNumber}
+          source={{
+            kind: content.kind,
+            id: content.id,
+            label: content.label,
+            ...defined('size', content.size),
+            ...defined('modifiedAt', content.modifiedAt),
+          }}
+          onClose={onClose}
+        />
       </div>
     </div>
   );
@@ -897,6 +788,16 @@ function FileOverlay({
 
 interface TranscriptStageModel {
   cohort: SessionSummary[];
+  /**
+   * For a finished selection: `saved` once its saved transcript replaced the
+   * live rows, `incomplete` while that read failed (the rows are its last
+   * live lines). Absent while live or not yet verified.
+   */
+  recordState?: 'saved' | 'incomplete';
+  onRetrySaved?(): void;
+  /** The selected agent left the group while being read. */
+  departed?: { label: string; hasLiveGroup: boolean };
+  onFollowLiveGroup?(): void;
   rows: TranscriptMessage[];
   items: ReturnType<typeof buildConversation>;
   waiting: boolean;
@@ -996,8 +897,15 @@ function TranscriptStage({
 
   const withRoster = stage.cohort.length > 1;
   const items = stage.items;
+  const className = [
+    'live-preview',
+    withRoster ? 'live-preview--cohort' : null,
+    stage.recordState === undefined && stage.departed === undefined ? null : 'live-preview--noted',
+  ]
+    .filter((part) => part !== null)
+    .join(' ');
   return (
-    <div className={withRoster ? 'live-preview live-preview--cohort' : 'live-preview'}>
+    <div className={className}>
       {withRoster ? (
         <CohortStrip
           cohort={stage.cohort}
@@ -1006,6 +914,14 @@ function TranscriptStage({
           selectSession={selectSession}
         />
       ) : null}
+      {stage.recordState === undefined && stage.departed === undefined ? null : (
+        <div className="live-preview__notes">
+          {stage.departed === undefined ? null : (
+            <DepartedNote departed={stage.departed} onFollow={stage.onFollowLiveGroup} />
+          )}
+          <SavedRecordNote state={stage.recordState} onRetry={stage.onRetrySaved} />
+        </div>
+      )}
       {view === 'conversation' ? (
         <ConversationTranscript
           className="live-preview__transcript"
@@ -1019,8 +935,69 @@ function TranscriptStage({
         />
       ) : (
         <div className="live-preview__trace">
-          <HistoricalTimeline messages={stage.rows} />
+          <HistoricalTimeline
+            messages={stage.rows}
+            sessionId={selectedId ?? ''}
+            sourceGeneration={stage.recordState ?? 'live'}
+          />
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Keeps a departed agent's passage readable with a way to the live group. */
+function DepartedNote({
+  departed,
+  onFollow,
+}: {
+  departed: NonNullable<TranscriptStageModel['departed']>;
+  onFollow?(): void;
+}): React.ReactElement {
+  return (
+    <div className="live-preview__record-note" data-record-state="departed">
+      <p>
+        {departed.label} left the active group. You’re reading its recorded passage
+        {departed.hasLiveGroup ? '; the group continues without it.' : '.'}
+      </p>
+      {departed.hasLiveGroup && onFollow !== undefined ? (
+        <button type="button" onClick={onFollow}>
+          Go to the live group
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Tells a finished session's final record apart from live output: the saved
+ * transcript once verified, or the last live lines marked incomplete with a
+ * Retry until it is.
+ */
+function SavedRecordNote({
+  state,
+  onRetry,
+}: {
+  state: TranscriptStageModel['recordState'];
+  onRetry?(): void;
+}): React.ReactElement | null {
+  if (state === undefined) return null;
+  if (state === 'saved') {
+    return (
+      <p className="live-preview__record-note" data-record-state="saved">
+        Saved record · this session finished
+      </p>
+    );
+  }
+  return (
+    <div className="live-preview__record-note" data-record-state="incomplete" role="status">
+      <p>
+        Incomplete · the saved record couldn’t be read, so these are this session’s last live lines.
+      </p>
+      {onRetry === undefined ? null : (
+        <button type="button" onClick={onRetry}>
+          Retry
+        </button>
       )}
     </div>
   );
@@ -1174,55 +1151,57 @@ function LivePreviewOverlay({
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header className="live-preview__overlay-header">
-          <p className="cockpit__caption">Live activity</p>
-          <div className="live-preview__overlay-controls">
-            <ViewToggle view={view} onChange={onChangeView} showFiles={showFiles} />
-            <button
-              type="button"
-              className="live-preview__icon-button"
-              aria-label="Exit full screen"
-              data-hint="Exit full screen"
-              onClick={onClose}
-            >
-              <MinimizeIcon />
-            </button>
-            <button
-              type="button"
-              className="live-preview__icon-button"
-              aria-label="Close live preview"
-              data-hint="Close"
-              onClick={onClose}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-        </header>
-        {view === 'files' ? (
-          filesSurface
-        ) : (
-          <TranscriptStage
-            stage={stage}
-            view={view}
-            selectedId={selectedId}
-            selectSession={selectSession}
-            attentionTurn={attentionTurn}
-          />
-        )}
-        {preview !== null || attentionFooter !== undefined ? (
-          <footer className="live-preview__overlay-footer">
-            {preview !== null ? (
-              <div className="live-preview__overlay-status">
-                <p className="current-inspection__activity">{preview.activity}</p>
-              </div>
-            ) : null}
-            {attentionFooter !== undefined ? (
-              <section className="live-preview__attention" aria-label="Agent request">
-                {attentionFooter}
-              </section>
-            ) : null}
-          </footer>
-        ) : null}
+        <WithoutSourceDetailHost>
+          <header className="live-preview__overlay-header">
+            <p className="cockpit__caption">Live activity</p>
+            <div className="live-preview__overlay-controls">
+              <ViewToggle view={view} onChange={onChangeView} showFiles={showFiles} />
+              <button
+                type="button"
+                className="live-preview__icon-button"
+                aria-label="Exit full screen"
+                data-hint="Exit full screen"
+                onClick={onClose}
+              >
+                <MinimizeIcon />
+              </button>
+              <button
+                type="button"
+                className="live-preview__icon-button"
+                aria-label="Close live preview"
+                data-hint="Close"
+                onClick={onClose}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          </header>
+          {view === 'files' ? (
+            filesSurface
+          ) : (
+            <TranscriptStage
+              stage={stage}
+              view={view}
+              selectedId={selectedId}
+              selectSession={selectSession}
+              attentionTurn={attentionTurn}
+            />
+          )}
+          {preview !== null || attentionFooter !== undefined ? (
+            <footer className="live-preview__overlay-footer">
+              {preview !== null ? (
+                <div className="live-preview__overlay-status">
+                  <p className="current-inspection__activity">{activityLabel(preview.activity)}</p>
+                </div>
+              ) : null}
+              {attentionFooter !== undefined ? (
+                <section className="live-preview__attention" aria-label="Agent request">
+                  {attentionFooter}
+                </section>
+              ) : null}
+            </footer>
+          ) : null}
+        </WithoutSourceDetailHost>
       </div>
     </div>
   );

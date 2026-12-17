@@ -1,0 +1,197 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * The bounded recorded-session reader (RecordedSessionReader.tsx): a header
+ * naming the saved session, a Timeline / Conversation switch, a status line,
+ * and one bounded passage framed by Show earlier / Show later. The timeline
+ * body itself reuses the run-timeline and raw-inspector styles.
+ */
+
+.recorded-session {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.recorded-session__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.recorded-session__identity {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.recorded-session__eyebrow {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.recorded-session__title {
+  margin: 0;
+  font: var(--type-section);
+  color: var(--text);
+}
+
+.recorded-session__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  font: var(--type-meta);
+}
+
+.recorded-session__fact {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.recorded-session__fact dt {
+  color: var(--muted);
+}
+
+.recorded-session__fact dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.recorded-session__fact:last-child dd {
+  font: var(--type-meta-mono);
+}
+
+.recorded-session__return,
+.recorded-session__page,
+.recorded-session__view {
+  min-height: var(--hit-target-min);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--bench-radius-control);
+  background: var(--control-fill);
+  color: var(--control-ink);
+  font: var(--type-control);
+  cursor: pointer;
+}
+
+.recorded-session__return:hover,
+.recorded-session__page:hover:not(:disabled),
+.recorded-session__view:hover {
+  background: var(--control-hover-fill);
+  border-color: var(--control-hover-edge);
+  color: var(--control-hover-ink);
+}
+
+.recorded-session__page:disabled {
+  background: var(--control-disabled-fill);
+  border-color: var(--control-disabled-edge);
+  color: var(--control-disabled-ink);
+  cursor: default;
+}
+
+.recorded-session__return:focus-visible,
+.recorded-session__page:focus-visible,
+.recorded-session__view:focus-visible,
+.recorded-session__prose-viewport:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.recorded-session__views {
+  display: inline-flex;
+  gap: var(--space-1);
+  justify-self: start;
+}
+
+.recorded-session__view[aria-selected='true'] {
+  background: var(--control-selected-fill);
+  border-color: var(--control-selected-edge);
+  color: var(--control-selected-ink);
+}
+
+.recorded-session__status-row {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.recorded-session__status {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.recorded-session__body {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.recorded-session__edge {
+  display: flex;
+  justify-content: center;
+}
+
+.recorded-session__edge-note {
+  margin: 0;
+  color: var(--faint);
+  font: var(--type-meta);
+}
+
+.recorded-session__prose-viewport {
+  height: 360px;
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--raised) 92%, var(--content));
+}
+
+.recorded-session__prose {
+  display: grid;
+  gap: var(--space-4);
+  max-width: var(--measure-prose);
+  margin: 0;
+  padding: var(--space-4);
+  list-style: none;
+  font: var(--type-prose);
+  color: var(--text);
+}
+
+.recorded-session__passage {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.recorded-session__passage > :first-child {
+  margin-top: 0;
+}
+
+.recorded-session__passage > :last-child {
+  margin-bottom: 0;
+}
+
+.recorded-session__empty {
+  margin: 0;
+  padding: var(--space-4);
+  color: var(--muted);
+  font: var(--type-meta);
+}

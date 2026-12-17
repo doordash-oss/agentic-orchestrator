@@ -357,6 +357,12 @@ describe('SetupService.pickWorkspaceDirectory', () => {
     await expect(service.pickWorkspaceDirectory()).resolves.toEqual({ path: null });
   });
 
+  it('opens the dialog for the window that asked', async () => {
+    const { service, pick } = makeService(() => ({ status: 200, body: serverReadiness() }));
+    await service.pickWorkspaceDirectory(7);
+    expect(pick).toHaveBeenCalledWith(7);
+  });
+
   it('returns the picked absolute path unchanged', async () => {
     const { service } = makeService(
       () => ({ status: 200, body: serverReadiness() }),
@@ -585,5 +591,42 @@ describe('runtime-only setup', () => {
       'unauthenticated',
       'models_unavailable',
     ]);
+  });
+});
+
+describe('SetupService provider recheck fencing', () => {
+  function makeService() {
+    const identity = { serverKey: 'alpha' as string | null, generation: 1 };
+    const service = new SetupService({
+      transport: { apiRequest: () => Promise.reject(new Error('unused')) },
+      dialogs: { pickDirectory: () => Promise.resolve(null) },
+      identity: () => ({ ...identity }),
+    });
+    return { service, identity };
+  }
+
+  it('returns the recheck result for the server it was asked of', async () => {
+    const { service } = makeService();
+    const refresh = vi.fn((provider: string) => Promise.resolve({ provider }));
+    await expect(service.recheckProvider('claude', refresh)).resolves.toEqual({
+      provider: 'claude',
+    });
+    expect(refresh).toHaveBeenCalledWith('claude');
+  });
+
+  it('discards a result that returns after a switch, even back to the same server', async () => {
+    const { service, identity } = makeService();
+    const switched = service.recheckProvider('claude', () => {
+      identity.serverKey = 'beta';
+      return Promise.resolve({ healthy: true });
+    });
+    await expect(switched).rejects.toMatchObject({ canonical: { code: 'E_SERVER_SWITCHED' } });
+
+    identity.serverKey = 'alpha';
+    const reconnected = service.recheckProvider('claude', () => {
+      identity.generation += 1;
+      return Promise.resolve({ healthy: true });
+    });
+    await expect(reconnected).rejects.toMatchObject({ canonical: { code: 'E_SERVER_SWITCHED' } });
   });
 });

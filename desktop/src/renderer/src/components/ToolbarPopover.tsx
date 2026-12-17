@@ -27,6 +27,8 @@ limitations under the License.
  */
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { defined } from '../../../shared/defined';
+import { openDismissLayer, ownsEscape } from './dismissLayers';
+import { useTransientPopover } from './transientPopover';
 
 interface ToolbarPopoverProps {
   open: boolean;
@@ -44,6 +46,8 @@ interface ToolbarPopoverProps {
    * Escape returns focus here. */
   anchorRef: RefObject<HTMLButtonElement | null>;
   onDismiss(): void;
+  /** Where Escape sends focus after dismissing; the trigger when omitted. */
+  onEscape?(): void;
   children: ReactNode;
 }
 
@@ -55,9 +59,26 @@ export function ToolbarPopover({
   as = 'section',
   anchorRef,
   onDismiss,
+  onEscape,
   children,
 }: ToolbarPopoverProps) {
   const surface = useRef<HTMLElement>(null);
+  // One transient surface per window: opening this closes the inbox, update
+  // notice, server switcher, row details or menu that was showing.
+  useTransientPopover(open, onDismiss);
+
+  // The layer follows the open state alone: a re-render handing a new
+  // onDismiss must not re-stack this popover above a sheet opened later.
+  const layerRef = useRef<ReturnType<typeof openDismissLayer> | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const layer = openDismissLayer(() => surface.current);
+    layerRef.current = layer;
+    return () => {
+      layer.close();
+      layerRef.current = null;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -72,10 +93,13 @@ export function ToolbarPopover({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      const layer = layerRef.current;
+      if (layer === null || !ownsEscape(layer.token, event)) return;
       // Claimed here, so a page's own Escape (the Supervisor's Stop) stays out.
       event.preventDefault();
       onDismiss();
-      anchorRef.current?.focus();
+      if (onEscape !== undefined) onEscape();
+      else anchorRef.current?.focus();
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -83,7 +107,7 @@ export function ToolbarPopover({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [anchorRef, onDismiss, open]);
+  }, [anchorRef, onDismiss, onEscape, open]);
 
   if (!open) return null;
   const surfaceProps = {

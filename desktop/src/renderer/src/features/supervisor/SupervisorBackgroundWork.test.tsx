@@ -44,7 +44,7 @@ const openPopover = () => {
 it('shows confirmed background work at rest and waits for acknowledgement of a stop', () => {
   const onStop = vi.fn();
   const { rerender } = render(
-    <SupervisorBackgroundWork tasks={[monitor]} onStop={onStop} stopDisabled={false} />,
+    <SupervisorBackgroundWork tasks={[monitor]} onStop={onStop} stopBlockedReason={null} />,
   );
   const chip = screen.getByRole('button', { name: 'Background work: 1 watching' });
   expect(chip).toHaveAttribute('aria-expanded', 'false');
@@ -63,7 +63,7 @@ it('shows confirmed background work at rest and waits for acknowledgement of a s
     <SupervisorBackgroundWork
       tasks={[{ ...monitor, state: 'stopped', detail: 'Schedule cancelled' }]}
       onStop={onStop}
-      stopDisabled={false}
+      stopBlockedReason={null}
     />,
   );
   expect(chip).toHaveTextContent('1 finished');
@@ -80,7 +80,13 @@ it('makes lost execution visible and cannot request a stop for a dead session', 
     state: 'interrupted' as const,
     detail: 'Session ended; execution is no longer confirmed',
   };
-  render(<SupervisorBackgroundWork tasks={[task]} onStop={vi.fn()} stopDisabled={true} />);
+  render(
+    <SupervisorBackgroundWork
+      tasks={[task]}
+      onStop={vi.fn()}
+      stopBlockedReason="Answer the pending request first."
+    />,
+  );
   const chip = screen.getByRole('button', { name: 'Background work: 1 needs attention' });
   expect(chip).toHaveAttribute('data-state', 'interrupted');
   const panel = openPopover();
@@ -98,7 +104,7 @@ it('leads the chip with the state that most needs attention', () => {
         { ...monitor, id: '1:task:b', kind: 'task', state: 'failed', title: 'Map API' },
       ]}
       onStop={vi.fn()}
-      stopDisabled={false}
+      stopBlockedReason={null}
     />,
   );
   const chip = screen.getByTestId('supervisor-background-chip');

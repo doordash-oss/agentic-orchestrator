@@ -109,20 +109,34 @@ describe('ArchiveMode error surfaces', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('renders one compact surface with the parsed code and a Retry that reloads the artifact list', async () => {
+  /** Opens one evidence choice; the others stay usable whatever it holds. */
+  async function choose(name: RegExp) {
+    await userEvent.click(await screen.findByRole('button', { name }));
+  }
+
+  it('fails one evidence list alone and retries only that list', async () => {
     const mock = installAgenticoMock();
     mock.api.getRun.mockResolvedValue(sealedRun);
     mock.api.listRunArtifacts
       .mockRejectedValueOnce(ipcError('E_INTERNAL', 'artifacts unavailable'))
       .mockResolvedValue({ artifacts: [{ id: 'phase-plan.md', runNumber: 7 }] });
+    mock.api.listRunLogs.mockResolvedValue({
+      logs: [{ id: 'log-1', path: 'implement.log', size: 10, modifiedAt: '2026-08-03' }],
+    });
     renderArchive();
 
+    expect(await screen.findByRole('button', { name: "Artifacts: Couldn't load" })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Logs: 1' })).toBeVisible();
+    await choose(/^Artifacts/);
     await surfaceWithRetry();
-    expect(await screen.findByRole('button', { name: 'phase-plan.md' })).toBeVisible();
+    expect(
+      await screen.findByRole('button', { name: 'Open artifact phase-plan.md' }),
+    ).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(mock.api.listRunLogs).toHaveBeenCalledTimes(1);
   });
 
-  it('renders one compact surface with the parsed code and a Retry that reloads the historical sessions', async () => {
+  it('retries the historical sessions list and shows a true empty result', async () => {
     const mock = installAgenticoMock();
     mock.api.getRun.mockResolvedValue(sealedRun);
     mock.api.listRunSessions
@@ -130,14 +144,16 @@ describe('ArchiveMode error surfaces', () => {
       .mockResolvedValue({ runNumber: 7, sessions: [] });
     renderArchive();
 
+    await choose(/^Sessions/);
     await surfaceWithRetry();
     expect(
       await screen.findByText('No completed sessions were recorded for this run.'),
     ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Sessions: None recorded' })).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('renders one compact surface with the parsed code and a Retry that reloads the bounded logs', async () => {
+  it('retries the bounded logs list and groups logs by channel', async () => {
     const mock = installAgenticoMock();
     mock.api.getRun.mockResolvedValue(sealedRun);
     mock.api.listRunLogs
@@ -147,12 +163,127 @@ describe('ArchiveMode error surfaces', () => {
       });
     renderArchive();
 
+    await choose(/^Logs/);
     await surfaceWithRetry();
     expect(await screen.findByRole('button', { name: 'Open log implement.log' })).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 
+describe('ArchiveMode first visit', () => {
+  it('leads with why the run ended, its last phase and real zero totals', async () => {
+    const mock = installAgenticoMock();
+    mock.api.getRun.mockResolvedValue({
+      runNumber: 4,
+      sealedAt: '2026-08-03T11:00:00.000Z',
+      sealReason: 'Rewind',
+      currentPhase: 'review',
+      iteration: 2,
+      artifactCount: 3,
+      timing: { totalSeconds: 0, byPhase: {} },
+      cost: { totalUsd: 0, byPhase: {} },
+    });
+    mock.api.listRunArtifacts.mockReturnValue(new Promise(() => {}));
+    render(
+      <ArchiveMode
+        featureId="abcd1234ef567890"
+        ownerLabel="Checkout flow"
+        selectedRunNumber={4}
+        onReturnToCurrent={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Run 4 ended: sealed by rewind' }),
+    ).toBeVisible();
+    expect(screen.getByText(/Last phase Review · Iteration 2/)).toBeVisible();
+    expect(screen.getByText('Checkout flow · Run 4')).toBeVisible();
+    // The recorded count shows while its list is still pending.
+    expect(screen.getByRole('button', { name: 'Artifacts: 3' })).toBeVisible();
+    const inspector = screen.getByRole('complementary', { name: 'Historical inspector' });
+    expect(within(inspector).getByText('$0.00')).toBeVisible();
+    expect(within(inspector).getByText('0s')).toBeVisible();
+    // Return to current lives in the persistent heading, not the inspector.
+    expect(
+      within(inspector).queryByRole('button', { name: /Return to current/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole('region', { name: 'Sealed run' })).getByRole('button', {
+        name: 'Return to current',
+      }),
+    ).toBeVisible();
+    expect(mock.api.openSessionOutput).not.toHaveBeenCalled();
+  });
+
+  it('restores a remembered file and explains one that is gone', async () => {
+    const mock = installAgenticoMock();
+    mock.api.getRun.mockResolvedValue({ runNumber: 7, artifactCount: 1 });
+    mock.api.listRunArtifacts.mockResolvedValue({
+      artifacts: [{ id: 'design.md', runNumber: 7, size: 5 }],
+    });
+    mock.api.getRunArtifactContent.mockResolvedValue({
+      id: 'design.md',
+      offset: 0,
+      limit: 65536,
+      size: 5,
+      text: 'hello',
+      truncated: false,
+    });
+    const view = render(
+      <ArchiveMode
+        featureId="abcd1234ef567890"
+        selectedRunNumber={7}
+        initialPlace={{ section: 'artifacts', source: { kind: 'artifact', id: 'design.md' } }}
+        onReturnToCurrent={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('hello')).toBeVisible();
+    view.unmount();
+
+    render(
+      <ArchiveMode
+        featureId="abcd1234ef567890"
+        selectedRunNumber={7}
+        initialPlace={{ section: 'artifacts', source: { kind: 'artifact', id: 'gone.md' } }}
+        onReturnToCurrent={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByText('The file you last opened is no longer recorded in Run 7.'),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open artifact design.md' })).toBeVisible();
+  });
+
+  it('explains a closed pass instead of offering to return to it', async () => {
+    const mock = installAgenticoMock();
+    mock.api.getRun.mockResolvedValue({ runNumber: 2, artifactCount: 0 });
+    const onReturnToPass = vi.fn();
+    const view = render(
+      <ArchiveMode
+        featureId="abcd1234ef567890"
+        selectedRunNumber={2}
+        passOrigin={{ label: 'Refactor pass', open: true }}
+        onReturnToPass={onReturnToPass}
+        onReturnToCurrent={vi.fn()}
+      />,
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Return to pass Refactor pass' }),
+    );
+    expect(onReturnToPass).toHaveBeenCalledTimes(1);
+    view.rerender(
+      <ArchiveMode
+        featureId="abcd1234ef567890"
+        selectedRunNumber={2}
+        passOrigin={{ label: 'Refactor pass', open: false }}
+        onReturnToPass={onReturnToPass}
+        onReturnToCurrent={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /Return to pass/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/The pass Refactor pass has closed/)).toBeVisible();
+  });
+});
 describe('ArchiveMode historical sessions', () => {
   it('opens a session row from the sealed run it was recorded in', async () => {
     const mock = installAgenticoMock();
@@ -213,7 +344,11 @@ describe('ArchiveMode historical sessions', () => {
       />,
     );
 
+    await userEvent.click(await screen.findByRole('button', { name: /^Sessions/ }));
     await userEvent.click(await screen.findByRole('button', { name: /f-phase-01-impl-01/ }));
-    expect(await screen.findByText('f-phase-01-impl-01 of abcd1234ef567890, run 7')).toBeVisible();
+    expect(
+      (await screen.findAllByText('f-phase-01-impl-01 of abcd1234ef567890, run 7'))[0],
+    ).toBeVisible();
+    expect(mock.api.openSessionOutput).not.toHaveBeenCalled();
   });
 });

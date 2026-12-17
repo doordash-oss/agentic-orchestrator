@@ -114,7 +114,7 @@ test('partial readiness: banner, setup sheet, Setup… command and not_ready cre
     await page.getByRole('button', { name: 'Next: Depth' }).click();
     await page.getByRole('button', { name: 'Next: Contract' }).click();
     await page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
-    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('button', { name: 'Create feature', exact: true }).click();
     await expect(form).toContainText('Runtime not ready', { timeout: 30_000 });
     await expect(form).toBeVisible();
     await evidenceShot(handle, 'setup-partial-not-ready');
@@ -144,6 +144,10 @@ test('partial readiness: banner, setup sheet, Setup… command and not_ready cre
     await expect(page.getByRole('heading', { name: 'Set up Agentico' })).toHaveCount(0);
     expect((await page.evaluate(() => window.agentico.getRuntimeReadiness())).ready).toBe(true);
     await expect.poll(() => setupMenuItem(handle!)).toEqual({ label: 'Setup…', enabled: false });
+    // Focus left the closed sheet for the page's normal entry, the composer,
+    // where the palette shortcut stays with editing; leave it to open the palette.
+    await expect(page.getByRole('textbox', { name: 'Message the supervisor' })).toBeFocused();
+    await page.getByRole('button', { name: 'New feature' }).focus();
     const completePalette = await openPalette(page);
     await completePalette.getByLabel('Search features and commands').fill('Setup');
     await expect(completePalette.getByRole('option', { name: /Setup…/ })).toHaveCount(0);

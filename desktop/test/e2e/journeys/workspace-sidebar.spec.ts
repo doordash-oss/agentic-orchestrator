@@ -17,8 +17,8 @@ limitations under the License.
 /**
  * Bench sidebar shell mechanics against the packaged app: pointer
  * selection, the roving-tabindex Arrow/Home/End keyboard model (scoped to
- * whatever a lane's `<details>` disclosure currently shows), ⌘2-9 absolute
- * sidebar-position selection (reachable even inside a collapsed lane, unlike
+ * whatever a group's disclosure currently shows), ⌘2-9 absolute
+ * sidebar-position selection (reachable even inside a closed group, unlike
  * Arrow/Home/End) that never counts the pinned Supervisor row (the first
  * row, selected on launch), the sidebar-toggle button and ⌘⌃S collapse
  * paths, and the ~700px auto-collapse breakpoint.
@@ -39,6 +39,11 @@ import { createRepo, createWorld, destroyWorld } from '../helpers/world';
 const RUN_NAME = `workspace-sidebar-${
   process.env['AGENTICO_E2E_VARIANT'] ?? (process.platform === 'darwin' ? 'macos' : 'linux')
 }`;
+// The keys Help shows for Show/Hide Sidebar, and the Playwright chord for them.
+const SIDEBAR_KEYS =
+  process.platform === 'darwin'
+    ? { label: '⌃ ⌘ S', chord: 'Meta+Control+S' }
+    : { label: 'Ctrl Shift S', chord: 'Control+Shift+S' };
 
 test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the packaged app', async ({}, testInfo) => {
   const transcript = new Transcript(RUN_NAME, 'Bench sidebar shell-mechanics journey');
@@ -99,10 +104,10 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
       )
       .toBe(270);
 
-    transcript.section('Create three features — they land together in the At rest lane');
+    transcript.section('Create three features — they land together in Ready & past');
     const names = ['Sidebar Alpha', 'Sidebar Beta', 'Sidebar Gamma'];
     for (const name of names) {
-      // Wait for setup so every feature settles into the stable CodeReady
+      // Wait for setup so every feature settles into the stable resting
       // ("At rest") status before the next one is created — otherwise a
       // feature still mid-setup would transiently classify as Running.
       await createFeatureViaForm(handle, {
@@ -114,22 +119,26 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
       // so the next creation starts from right here.
       await expect(handle.page.getByRole('button', { name: 'New feature' })).toBeVisible();
     }
-    const atRestGroup = handle.page.getByRole('group', { name: 'At rest' });
-    await expect(atRestGroup).toBeVisible();
+    const atRestGroup = handle.page.getByRole('group', { name: 'Ready & past' });
+    const atRestHeading = atRestGroup.getByRole('button', { name: /^Ready & past, 3 features/ });
+    await expect(atRestHeading).toHaveAttribute('aria-expanded', 'true');
     for (const name of names) {
-      await expect(atRestGroup.getByText(name, { exact: true })).toBeVisible();
+      await expect(atRestGroup.getByRole('option', { name, exact: true })).toBeVisible();
+      await expect(
+        atRestGroup.getByRole('option', { name, exact: true }).locator('.sidebar__row-state'),
+      ).toHaveText('Created');
     }
-    transcript.step('three features created, all grouped under At rest');
+    transcript.step('three features created, all grouped under Ready & past as Created');
 
     transcript.section('Pointer selection switches the mounted content');
     // The pinned Supervisor row + the three created features — no Overview.
     await expect(rows).toHaveCount(4);
     // The row's bare name only — at-rest rows also carry a status sub-line
-    // ("Code ready") in the same option, which a full textContent read
+    // ("Created") in the same option, which a full textContent read
     // would otherwise glue onto the name.
     const rowNames = await listbox.locator('.sidebar__row-name').allTextContents();
     // Visual/DOM order: the pinned Supervisor row, then the three features in
-    // lane order.
+    // group order.
     expect(rowNames[0]).toBe('Supervisor');
     const [, firstName, secondName, thirdName] = rowNames as [string, string, string, string];
 
@@ -177,24 +186,30 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     );
 
     transcript.section(
-      '⌘2-9 select by absolute sidebar position — reachable even inside a collapsed lane',
+      '⌘2-9 select by absolute sidebar position — reachable even inside a closed group',
     );
-    await handle.page.locator('summary.sidebar__lane-summary', { hasText: 'At rest' }).click();
-    await expect(atRestGroup).toBeHidden();
+    await atRestHeading.click();
+    await expect(atRestHeading).toHaveAttribute('aria-expanded', 'false');
+    await expect(atRestGroup.getByRole('option')).toHaveCount(0);
 
     // ⌘2 → the 1st feature in absolute order, ⌘4 → the 3rd — both still
-    // inside the now-collapsed At rest lane. The pinned Supervisor row is not
+    // inside the now-closed Ready & past. The pinned Supervisor row is not
     // numbered, so it never shifts the feature shortcuts.
     await handle.page.keyboard.press('ControlOrMeta+2');
     await expect(handle.page.getByLabel(`Feature ${firstName}`)).toBeVisible({ timeout: 15_000 });
     await handle.page.keyboard.press('ControlOrMeta+4');
     await expect(handle.page.getByLabel(`Feature ${thirdName}`)).toBeVisible({ timeout: 15_000 });
+    // The closed heading names the selection it hides.
+    await expect(atRestHeading).toHaveAccessibleName(
+      `Ready & past, 3 features, includes selected ${thirdName}`,
+    );
+    await expect(atRestHeading).toHaveAttribute('aria-expanded', 'false');
     transcript.step(
-      `⌘2 and ⌘4 selected "${firstName}" and "${thirdName}" while their lane stayed collapsed`,
+      `⌘2 and ⌘4 selected "${firstName}" and "${thirdName}" while their group stayed closed`,
     );
 
-    await handle.page.locator('summary.sidebar__lane-summary', { hasText: 'At rest' }).click();
-    await expect(atRestGroup).toBeVisible();
+    await atRestHeading.click();
+    await expect(atRestGroup.getByRole('option')).toHaveCount(3);
 
     transcript.section('The toolbar sidebar-toggle button collapses and persists the choice');
     // A raw CSS locator, not getByRole: a collapsed sidebar is `display: none`
@@ -213,13 +228,24 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     settings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(settings.shell.sidebarCollapsed).toBe(false);
 
-    transcript.section('⌘⌃S toggles the same persisted collapse path');
-    await handle.page.keyboard.press('Meta+Control+S');
+    transcript.section('The sidebar shortcut Help lists toggles the same persisted collapse path');
+    // Through the palette: synthetic keys never reach the native menu's ⌘/ binding.
+    await handle.page.keyboard.press('ControlOrMeta+K');
+    await handle.page.getByLabel('Search features and commands').fill('keyboard shortcuts');
+    await handle.page.keyboard.press('Enter');
+    const help = handle.page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    const sidebarRow = help.locator('dl > div').filter({
+      has: handle.page.locator('dt', { hasText: /^Show\/Hide Sidebar$/ }),
+    });
+    await expect(sidebarRow.locator('kbd')).toHaveText(SIDEBAR_KEYS.label);
+    await help.getByRole('button', { name: 'Close' }).click();
+    await expect(help).toBeHidden();
+    await handle.page.keyboard.press(SIDEBAR_KEYS.chord);
     await expect(nav).toBeHidden();
     settings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(settings.shell.sidebarCollapsed).toBe(true);
     transcript.step(
-      '⌘⌃S collapsed the sidebar and persisted shell.sidebarCollapsed, same as the button',
+      `${SIDEBAR_KEYS.label} (as Help lists it) collapsed the sidebar and persisted shell.sidebarCollapsed, same as the button`,
     );
 
     transcript.section('The explicit collapse survives a full app restart');
@@ -239,23 +265,80 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
 
     // Un-collapse before the narrow-viewport check so the breakpoint's own
     // auto-collapse (not the persisted explicit choice) is what's exercised.
-    await handle.page.keyboard.press('Meta+Control+S');
+    await handle.page.keyboard.press(SIDEBAR_KEYS.chord);
     await expect(handle.page.locator('nav.sidebar')).toBeVisible();
 
     transcript.section(
-      'Below ~700px the sidebar auto-collapses without touching the persisted setting',
+      'Below 700px the list becomes a drawer without touching the persisted setting',
     );
     await setWindowSize(handle, 640, 900);
     await expect(handle.page.locator('nav.sidebar')).toBeHidden();
     const narrowSettings = await handle.page.evaluate(() => window.agentico.getSettings());
     expect(narrowSettings.shell.sidebarCollapsed).toBe(false);
+    // The server control moves into the toolbar; nothing floats over the pane.
+    const toolbar = handle.page.locator('header.toolbar');
+    await expect(toolbar.getByRole('button', { name: /switch server$/ })).toBeVisible();
+
+    transcript.section('The drawer browses without opening, and Escape returns to the work');
+    const pageBefore = await handle.page
+      .locator('.content-pane > [aria-label]')
+      .first()
+      .getAttribute('aria-label');
+    const showList = handle.page.getByRole('button', { name: 'Show sidebar' });
+    await showList.click();
+    const drawer = handle.page.getByRole('dialog', { name: 'Feature list' });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('button', { name: 'Close feature list' })).toBeVisible();
+    await handle.page.keyboard.press('Home');
+    await expect(drawer.getByRole('option', { name: 'Supervisor' })).toBeFocused();
+    await handle.page.keyboard.press('ArrowDown');
+    await expect(drawer.getByRole('option', { name: firstName, exact: true })).toBeFocused();
+    await expect(handle.page.locator('.content-pane > [aria-label]').first()).toHaveAttribute(
+      'aria-label',
+      pageBefore ?? '',
+    );
+    // Innermost first: the highlighted row's details, then the drawer.
+    for (let attempt = 0; attempt < 2 && (await drawer.isVisible()); attempt += 1) {
+      await handle.page.keyboard.press('Escape');
+    }
+    await expect(drawer).toBeHidden();
+    await expect(showList).toBeFocused();
+    expect((await handle.page.evaluate(() => window.agentico.getSettings())).shell).toMatchObject({
+      sidebarCollapsed: false,
+      sidebarWidth: 270,
+    });
+    transcript.step('drawer highlight moved without opening; Escape restored the toggle focus');
+
+    transcript.section('Enter in the drawer opens the row once and closes the drawer');
+    await showList.click();
+    await expect(drawer).toBeVisible();
+    await handle.page.keyboard.press('Home');
+    await handle.page.keyboard.press('ArrowDown');
+    await handle.page.keyboard.press('Enter');
+    await expect(drawer).toBeHidden();
+    await expect(handle.page.getByLabel(`Feature ${firstName}`)).toBeVisible({ timeout: 15_000 });
+    transcript.step(`Enter opened "${firstName}" and put the drawer away`);
 
     await setWindowSize(handle, 1440, 900);
     await expect(handle.page.locator('nav.sidebar')).toBeVisible();
     await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '270px');
-    transcript.step(
-      'narrow-viewport auto-collapse was purely visual and re-expanded above the breakpoint',
-    );
+    transcript.step('widening restored the docked list at the saved width');
+
+    transcript.section('At 700px a 350px preference docks at 300px and comes back on widening');
+    const dockDivider = handle.page.getByRole('separator', { name: 'Resize sidebar' });
+    await dockDivider.focus();
+    await dockDivider.press('Home');
+    for (let step = 0; step < 15; step += 1) await dockDivider.press('ArrowRight');
+    await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '350px');
+    await setWindowSize(handle, 700, 900);
+    await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '300px');
+    await expect(dockDivider).toHaveAttribute('aria-valuemax', '300');
+    await setWindowSize(handle, 1440, 900);
+    await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '350px');
+    expect(
+      (await handle.page.evaluate(() => window.agentico.getSettings())).shell.sidebarWidth,
+    ).toBe(350);
+    transcript.step('the 700px window fitted the list to 300px; widening restored 350px');
 
     persistAppLogs(handle, RUN_NAME);
     transcript.write(testInfo);

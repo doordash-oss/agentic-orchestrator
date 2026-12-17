@@ -14,12 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem, UpdateState } from '../../../shared/ipc';
 import { emptyAttentionDrafts } from './AttentionInbox';
+import { claimTransientPopover } from '../components/transientPopover';
 import { Toolbar, type ToolbarAttentionProps, type ToolbarUpdateProps } from './Toolbar';
+import { currentResult as current } from './attention/attentionRead';
 
 afterEach(cleanup);
 
@@ -52,7 +54,7 @@ const readyUpdate: UpdateState = {
 function attentionProps(): ToolbarAttentionProps {
   return {
     items: [pendingItem],
-    refresh: async () => [pendingItem],
+    refresh: async () => current([pendingItem]),
     featureLabel: () => 'Search revamp',
     drafts: emptyAttentionDrafts(),
     setDrafts: vi.fn(),
@@ -72,20 +74,68 @@ function updateProps(): ToolbarUpdateProps {
   };
 }
 
+describe('Toolbar commands', () => {
+  it('carries no feature run commands: those live in the feature status row', () => {
+    render(<Toolbar {...baseProps()} title="Search revamp" attention={attentionProps()} />);
+    const toolbar = screen.getByRole('banner', { name: 'Workspace toolbar' });
+    expect(within(toolbar).queryByRole('group', { name: 'Feature actions' })).toBeNull();
+    expect(within(toolbar).queryByRole('button', { name: 'More actions' })).toBeNull();
+    expect(within(toolbar).queryByRole('button', { name: 'Toggle inspector' })).toBeNull();
+  });
+
+  it('names each icon control and shows its tooltip on hover and keyboard focus', () => {
+    render(
+      <Toolbar
+        {...baseProps()}
+        attention={attentionProps()}
+        recovery={{ attention: false, onOpen: vi.fn() }}
+        update={updateProps()}
+      />,
+    );
+    for (const [name, tip] of [
+      ['Recovery', 'Recovery'],
+      ['Attention inbox, 1 pending', 'Attention inbox, 1 pending'],
+      ['Show available update', 'Update available'],
+    ] as const) {
+      const control = screen.getByRole('button', { name });
+      expect(control).toHaveAttribute('title', tip);
+      expect(control).toHaveAttribute('data-tip', tip);
+    }
+  });
+
+  it('exposes the full title and sub-line on demand', () => {
+    const { container } = render(
+      <Toolbar {...baseProps()} title="A very long feature name" subline="repo · branch" />,
+    );
+    expect(container.querySelector('.toolbar__title')).toHaveAttribute(
+      'title',
+      'A very long feature name\nrepo · branch',
+    );
+  });
+
+  it('closes its popover when another transient surface claims the slot', async () => {
+    render(<Toolbar {...baseProps()} attention={attentionProps()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Attention inbox, 1 pending' }));
+    expect(screen.getByRole('complementary', { name: 'Attention inbox' })).toBeVisible();
+    act(() => {
+      claimTransientPopover(() => {});
+    });
+    expect(
+      screen.queryByRole('complementary', { name: 'Attention inbox' }),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe('Toolbar leading slot', () => {
   it('owns no sidebar toggle of its own; it renders whatever leading content the shell hands it', () => {
-    const view = render(<Toolbar {...baseProps()} showTrailing={false} />);
+    const view = render(<Toolbar {...baseProps()} />);
     // The toggle moved into the sidebar header (SidebarChromeControls); the
     // shell only hands it back here while the sidebar is collapsed.
     expect(screen.queryByRole('button', { name: 'Hide sidebar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Search features' })).not.toBeInTheDocument();
 
     view.rerender(
-      <Toolbar
-        {...baseProps()}
-        showTrailing={false}
-        leading={<button type="button">Chrome cluster</button>}
-      />,
+      <Toolbar {...baseProps()} leading={<button type="button">Chrome cluster</button>} />,
     );
     expect(screen.getByRole('button', { name: 'Chrome cluster' })).toBeVisible();
   });
@@ -93,36 +143,18 @@ describe('Toolbar leading slot', () => {
 
 describe('Toolbar trailing notices', () => {
   it('keeps the bell mounted on every selection, with or without the cockpit slots', () => {
-    const view = render(
-      <Toolbar {...baseProps()} showTrailing={false} attention={attentionProps()} />,
-    );
+    const view = render(<Toolbar {...baseProps()} attention={attentionProps()} />);
     expect(screen.getByRole('button', { name: 'Attention inbox, 1 pending' })).toBeVisible();
 
-    view.rerender(
-      <Toolbar {...baseProps()} title="Search revamp" showTrailing attention={attentionProps()} />,
-    );
+    view.rerender(<Toolbar {...baseProps()} title="Search revamp" attention={attentionProps()} />);
     expect(screen.getByRole('button', { name: 'Attention inbox, 1 pending' })).toBeVisible();
 
-    view.rerender(
-      <Toolbar
-        {...baseProps()}
-        title="Settings"
-        showTrailing={false}
-        attention={attentionProps()}
-      />,
-    );
+    view.rerender(<Toolbar {...baseProps()} title="Settings" attention={attentionProps()} />);
     expect(screen.getByRole('button', { name: 'Attention inbox, 1 pending' })).toBeVisible();
   });
 
   it('opens at most one popover: each trigger closes the other', async () => {
-    render(
-      <Toolbar
-        {...baseProps()}
-        showTrailing={false}
-        attention={attentionProps()}
-        update={updateProps()}
-      />,
-    );
+    render(<Toolbar {...baseProps()} attention={attentionProps()} update={updateProps()} />);
     const user = userEvent.setup();
     const bell = screen.getByRole('button', { name: 'Attention inbox, 1 pending' });
     const updateTrigger = screen.getByRole('button', { name: 'Show available update' });
@@ -145,7 +177,6 @@ describe('Toolbar trailing notices', () => {
     render(
       <Toolbar
         {...baseProps()}
-        showTrailing={false}
         attention={attentionProps()}
         update={{ ...updateProps(), update: null }}
       />,
@@ -160,7 +191,6 @@ describe('Toolbar Recovery button', () => {
     render(
       <Toolbar
         {...baseProps()}
-        showTrailing={false}
         attention={attentionProps()}
         recovery={{ attention: false, onOpen }}
       />,
@@ -181,9 +211,7 @@ describe('Toolbar Recovery button', () => {
   });
 
   it('marks itself while the server reports orphaned sessions', () => {
-    render(
-      <Toolbar {...baseProps()} showTrailing recovery={{ attention: true, onOpen: vi.fn() }} />,
-    );
+    render(<Toolbar {...baseProps()} recovery={{ attention: true, onOpen: vi.fn() }} />);
     expect(screen.getByRole('button', { name: 'Recovery' })).toHaveAttribute(
       'data-attention',
       'true',
@@ -196,7 +224,6 @@ describe('Toolbar page-action slot', () => {
     const { rerender } = render(
       <Toolbar
         {...baseProps()}
-        showTrailing={false}
         onNewFeature={vi.fn()}
         pageActions={<button type="button">New conversation</button>}
       />,
@@ -206,7 +233,7 @@ describe('Toolbar page-action slot', () => {
     const newFeature = screen.getByRole('button', { name: 'New feature' });
     expect(action.compareDocumentPosition(newFeature)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
-    rerender(<Toolbar {...baseProps()} showTrailing={false} onNewFeature={vi.fn()} />);
+    rerender(<Toolbar {...baseProps()} onNewFeature={vi.fn()} />);
     expect(screen.queryByRole('button', { name: 'New conversation' })).not.toBeInTheDocument();
   });
 });
@@ -214,7 +241,7 @@ describe('Toolbar page-action slot', () => {
 describe('Toolbar new-feature button', () => {
   it('renders as a real button on the Supervisor page', async () => {
     const onNewFeature = vi.fn();
-    render(<Toolbar {...baseProps()} showTrailing={false} onNewFeature={onNewFeature} />);
+    render(<Toolbar {...baseProps()} onNewFeature={onNewFeature} />);
 
     const button = screen.getByRole('button', { name: 'New feature' });
     expect(button).not.toHaveAttribute('tabindex', '-1');
@@ -222,21 +249,29 @@ describe('Toolbar new-feature button', () => {
     expect(onNewFeature).toHaveBeenCalledTimes(1);
   });
 
-  it('stays on a feature page, after the feature-only cockpit slots', async () => {
+  it('closes the commands on a feature page, after the server control', async () => {
     const onNewFeature = vi.fn();
-    const { container } = render(
-      <Toolbar {...baseProps()} title="Search revamp" showTrailing onNewFeature={onNewFeature} />,
+    render(
+      <Toolbar
+        {...baseProps()}
+        title="Search revamp"
+        server={<button type="button">Local — switch server</button>}
+        attention={attentionProps()}
+        onNewFeature={onNewFeature}
+      />,
     );
 
+    const server = screen.getByRole('button', { name: 'Local — switch server' });
+    const bell = screen.getByRole('button', { name: 'Attention inbox, 1 pending' });
     const button = screen.getByRole('button', { name: 'New feature' });
-    const slot = container.querySelector('.toolbar__inspector-slot')!;
-    expect(slot.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(server.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bell.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(button);
     expect(onNewFeature).toHaveBeenCalledTimes(1);
   });
 
   it('is absent when the shell offers no creation handler', () => {
-    render(<Toolbar {...baseProps()} showTrailing={false} />);
+    render(<Toolbar {...baseProps()} />);
     expect(screen.queryByRole('button', { name: 'New feature' })).not.toBeInTheDocument();
   });
 });

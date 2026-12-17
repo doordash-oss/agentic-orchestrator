@@ -17,15 +17,22 @@ limitations under the License.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
+import { dockBounds } from './sidebar/sidebarWidth';
 
-// jsdom's window is 1024 wide, so the handle's maximum is 512.
-const MAXIMUM = Math.min(520, Math.floor(window.innerWidth / 2));
+// A 1024 px window: the cap is min(520, 512, 624) = 512.
+const MAXIMUM = dockBounds(1024)!.max;
 
-function renderHandle(width = 260) {
+function renderHandle(width = 260, maximum = MAXIMUM) {
   const onPreview = vi.fn();
   const onCommit = vi.fn();
   const view = render(
-    <SidebarResizeHandle width={width} onPreview={onPreview} onCommit={onCommit} />,
+    <SidebarResizeHandle
+      width={width}
+      minimum={200}
+      maximum={maximum}
+      onPreview={onPreview}
+      onCommit={onCommit}
+    />,
   );
   const handle = screen.getByRole('separator', { name: 'Resize sidebar' });
   return { handle, onPreview, onCommit, unmount: view.unmount };
@@ -108,20 +115,22 @@ describe('SidebarResizeHandle drag', () => {
     expect(onCommit).toHaveBeenCalledWith(260);
   });
 
-  it('detaches its window listeners when unmounted mid-drag', () => {
+  it('detaches its window listeners and drops the preview when unmounted mid-drag', () => {
     const { handle, onPreview, onCommit, unmount } = renderHandle();
 
     fireEvent(handle, pointer('pointerdown', { clientX: 256 }));
+    act(() => window.dispatchEvent(pointer('pointermove', { clientX: 306 })));
     unmount();
+    expect(onPreview.mock.calls).toEqual([[310], [null]]);
     act(() => window.dispatchEvent(pointer('pointermove', { clientX: 356 })));
     act(() => window.dispatchEvent(pointer('pointerup', { clientX: 356 })));
-    expect(onPreview).not.toHaveBeenCalled();
+    expect(onPreview).toHaveBeenCalledTimes(2);
     expect(onCommit).not.toHaveBeenCalled();
   });
 });
 
 describe('SidebarResizeHandle keyboard and reset', () => {
-  it('steps, jumps to the bounds, and resets on double click', () => {
+  it('steps, jumps to the bounds, and resets on double click or Enter', () => {
     const { handle, onCommit } = renderHandle();
 
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
@@ -129,6 +138,24 @@ describe('SidebarResizeHandle keyboard and reset', () => {
     fireEvent.keyDown(handle, { key: 'Home' });
     fireEvent.keyDown(handle, { key: 'End' });
     fireEvent.doubleClick(handle);
-    expect(onCommit.mock.calls).toEqual([[270], [250], [200], [MAXIMUM], [260]]);
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    expect(onCommit.mock.calls).toEqual([[270], [250], [200], [MAXIMUM], [260], [260]]);
+  });
+
+  it('names itself with its bounds and value, and says how to reset', () => {
+    const { handle } = renderHandle(300, 300);
+    expect(handle).toHaveAttribute('aria-orientation', 'vertical');
+    expect(handle).toHaveAttribute('aria-valuemin', '200');
+    expect(handle).toHaveAttribute('aria-valuemax', '300');
+    expect(handle).toHaveAttribute('aria-valuenow', '300');
+    expect(handle.getAttribute('title')).toMatch(/Double-click or press Enter to reset/);
+  });
+
+  it('steps from the displayed width, not a larger saved preference', () => {
+    // A 700 px window caps the list at 300 px; the saved 350 shows as 300.
+    const { handle, onCommit } = renderHandle(300, 300);
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    expect(onCommit.mock.calls).toEqual([[290], [300]]);
   });
 });

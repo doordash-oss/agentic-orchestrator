@@ -26,10 +26,13 @@ limitations under the License.
  */
 import { CanonicalErrorException, redactText, toCanonicalError } from '../../shared/errors';
 import type { CanonicalError } from '../../shared/api/parse';
-import type { ConnectionState } from '../../shared/ipc';
+import type { ConnectionRecovery, ConnectionState } from '../../shared/ipc';
 import type { ResolveResult } from './resources';
 import type { ChildExit } from './serverProcess';
 import type { SelectedRuntime, ServerChildLike } from './runtimeGateway';
+
+/** Automatic relaunches allowed within one rolling crash window. */
+const CRASH_RESTART_LIMIT = 3;
 
 interface ChildSupervisorTimeouts {
   /** Grace period for stopping the app-owned child before SIGKILL. */
@@ -188,38 +191,45 @@ export class ChildSupervisor {
       this.crashAttempts = [];
     }
     this.readySince = null;
-    this.host.setState({
-      status: 'crashed',
-      stage: 'connect',
+    this.scheduleAutomaticRecovery({
       detail: 'The app-managed runtime exited unexpectedly.',
-      ownership: 'none',
       error: this.host.ownedCrashError('exited unexpectedly'),
     });
-    this.scheduleAutomaticRecovery();
   }
 
-  /** Relaunches at most three times in the rolling crash window. */
-  private scheduleAutomaticRecovery(): void {
-    if (this.recoveryPending || this.host.isShuttingDown()) {
+  /**
+   * Emits one crashed state for a lost connected child together with what
+   * automatic recovery will actually do: relaunch at most three times in
+   * the rolling crash window, report an exhausted budget, or report that the
+   * delay could not be scheduled. Only the last two leave manual recovery
+   * alone, so neither keeps the catalog's promise of an automatic restart.
+   */
+  private scheduleAutomaticRecovery(crash: { detail: string; error: CanonicalError }): void {
+    if (this.host.isShuttingDown()) {
+      return;
+    }
+    if (this.recoveryPending) {
+      this.emitCrash(crash, 'scheduled');
       return;
     }
     const now = this.host.clock();
     this.crashAttempts = this.crashAttempts.filter(
       (attemptedAt) => now - attemptedAt < this.timeouts.crashWindowMs,
     );
-    if (this.crashAttempts.length >= 3) {
-      this.host.setState({
-        status: 'crashed',
-        stage: 'connect',
-        detail: 'The app-managed runtime stopped repeatedly.',
-        ownership: 'none',
-        error: this.host.ownedCrashLoopError(),
-      });
+    if (this.crashAttempts.length >= CRASH_RESTART_LIMIT) {
+      this.emitCrash(
+        {
+          detail: 'The app-managed runtime stopped repeatedly.',
+          error: this.host.ownedCrashLoopError(),
+        },
+        'exhausted',
+      );
       return;
     }
     const attempt = this.crashAttempts.length;
     this.crashAttempts.push(now);
     this.recoveryPending = true;
+    this.emitCrash(crash, 'scheduled');
     const delay = this.timeouts.crashRestartInitialMs * 2 ** attempt;
     void this.host
       .sleeper(delay)
@@ -235,16 +245,12 @@ export class ChildSupervisor {
           return;
         }
         if (this.host.getState().status !== 'ready' && !this.host.isShuttingDown()) {
-          this.host.setState({
-            status: 'crashed',
-            stage: 'connect',
+          this.scheduleAutomaticRecovery({
             detail: 'The app-managed runtime could not be recovered.',
-            ownership: 'none',
             error: this.host.ownedCrashError(
               'was restarted automatically but did not reach a healthy state',
             ),
           });
-          this.scheduleAutomaticRecovery();
         }
       })
       .catch((err: unknown) => {
@@ -252,14 +258,40 @@ export class ChildSupervisor {
         this.crashAttempts.pop();
         this.host.log(`automatic recovery delay failed: ${recoveryDelayReason(err)}`);
         if (this.host.isShuttingDown()) return;
-        this.host.setState({
-          status: 'crashed',
-          stage: 'connect',
-          detail: 'Automatic recovery could not be scheduled.',
-          ownership: 'none',
-          error: this.host.ownedCrashError('could not be restarted automatically'),
-        });
+        const error = this.host.ownedCrashError('could not be restarted automatically');
+        this.emitCrash(
+          {
+            detail: 'Automatic recovery could not be scheduled.',
+            error: {
+              ...error,
+              remediation: {
+                ...error.remediation,
+                hint: 'Automatic restart could not be scheduled. Use Retry to start a fresh supervised cycle.',
+              },
+            },
+          },
+          'unavailable',
+        );
       });
+  }
+
+  private emitCrash(
+    crash: { detail: string; error: CanonicalError },
+    recovery: ConnectionRecovery['state'],
+  ): void {
+    this.host.setState({
+      status: 'crashed',
+      stage: 'connect',
+      detail: crash.detail,
+      ownership: 'none',
+      error: crash.error,
+      recovery: {
+        owner: 'app-managed',
+        state: recovery,
+        attempt: this.crashAttempts.length,
+        limit: CRASH_RESTART_LIMIT,
+      },
+    });
   }
 
   /**
@@ -277,7 +309,7 @@ export class ChildSupervisor {
     this.crashAttempts = this.crashAttempts.filter(
       (attemptedAt) => now - attemptedAt < this.timeouts.crashWindowMs,
     );
-    if (this.crashAttempts.length >= 3) {
+    if (this.crashAttempts.length >= CRASH_RESTART_LIMIT) {
       this.host.log('detached app-owned server exhausted its restart budget; leaving it stopped');
       return;
     }

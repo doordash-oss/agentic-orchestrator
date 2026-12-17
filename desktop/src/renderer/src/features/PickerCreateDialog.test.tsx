@@ -181,6 +181,8 @@ describe('the picker create view', () => {
     mock.api.pickWorkspaceDirectory.mockResolvedValue({ path: '/work/space' });
     mock.api.addWorkspaceRoot.mockResolvedValue(withRoot);
     await user.click(within(dialog).getByRole('button', { name: /choose folder/i }));
+    // Picking never saves: the review's explicit Add does.
+    await user.click(await within(dialog).findByRole('button', { name: 'Add this folder' }));
     await waitFor(() => expect(mock.api.addWorkspaceRoot).toHaveBeenCalledWith('/work/space'));
     await waitFor(() =>
       expect(within(dialog).getByLabelText('Destination root')).toHaveValue('/work/space'),

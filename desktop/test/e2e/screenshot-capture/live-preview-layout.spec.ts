@@ -54,12 +54,28 @@ interface LayoutMeasurements {
 }
 
 async function measureLayout(
+  shared: Page,
+  scene: LiveScene,
+  height: number,
+): Promise<LayoutMeasurements> {
+  // A fresh page per measurement: repeated dev-server navigations in one
+  // renderer pile up hundreds of unbundled module requests until Chromium
+  // refuses them (net::ERR_INSUFFICIENT_RESOURCES).
+  const page = await shared.context().newPage();
+  try {
+    return await measureLayoutOn(page, scene, height);
+  } finally {
+    await page.close();
+  }
+}
+
+async function measureLayoutOn(
   page: Page,
   scene: LiveScene,
   height: number,
 ): Promise<LayoutMeasurements> {
   await page.setViewportSize({ width: 1440, height });
-  await page.goto(`http://localhost:9871/?scene=${scene}&theme=dark`);
+  await page.goto(`/?scene=${scene}&theme=dark`);
   await expect(page.locator('.phase-rail')).toBeVisible();
   await expect(page.locator('.conversation__scroll > *')).toHaveCount(5);
   await expect(page.locator('.live-preview__strip [role="tab"]')).toHaveCount(3);
@@ -219,7 +235,7 @@ test('expanded artifact content floats without changing the live surface scroll 
   await page.setViewportSize({ width: 1440, height: 900 });
   // Files is a top-level stage segment now, not reachable via a button
   // inside this scene's live surface — go straight to the files scene.
-  await page.goto('http://localhost:9871/?scene=run-gauge-files&theme=dark');
+  await page.goto('/?scene=run-gauge-files&theme=dark');
   await page
     .getByRole('button', { name: /Open artifact/ })
     .first()
@@ -235,7 +251,7 @@ test('expanded artifact content floats without changing the live surface scroll 
 
 test('transcript accepts wheel and focused keyboard scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 600 });
-  await page.goto('http://localhost:9871/?scene=run-gauge&theme=dark');
+  await page.goto('/?scene=run-gauge&theme=dark');
   const transcript = page.getByRole('region', { name: 'Live agent transcript' });
   await expect(transcript).toBeVisible();
   await expect(transcript).toHaveAttribute('tabindex', '0');
@@ -256,13 +272,13 @@ test('transcript accepts wheel and focused keyboard scrolling', async ({ page })
   await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 });
 
-test('aftercare keeps its runway and receipt legible at rest', async ({ page }) => {
+test('aftercare keeps its delivery summary legible at rest', async ({ page }) => {
   for (const viewport of [
     { width: 1440, height: 900 },
     { width: 760, height: 900 },
   ]) {
     await page.setViewportSize(viewport);
-    await page.goto('http://localhost:9871/?scene=aftercare&theme=dark');
+    await page.goto('/?scene=aftercare&theme=dark');
 
     const desk = page.getByRole('region', { name: 'Feature aftercare' });
     await expect(desk).toBeVisible();
@@ -271,30 +287,36 @@ test('aftercare keeps its runway and receipt legible at rest', async ({ page }) 
     // The rail is a run-facing instrument — aftercare has no active run to
     // show, so it renders none of the rail's DOM either.
     await expect(page.locator('.phase-rail')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'View run record' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'The work is in service' })).toBeVisible();
-    // The facts rail is gone: the receipt is the surface's own content, and the
-    // facts live behind the toolbar's inspector toggle.
-    await expect(page.getByRole('region', { name: 'What shipped' })).toBeVisible();
+    await expect(
+      desk.getByRole('heading', { level: 2, name: 'Everything is delivered' }),
+    ).toBeVisible();
+    // The summary is the surface's own content: completed steps and evidence
+    // stay inspectable, and the facts live behind the inspector toggle.
+    await expect(desk.getByRole('region', { name: 'Completed steps' })).toBeVisible();
+    const evidence = desk.getByRole('region', { name: 'Evidence' });
+    await expect(evidence.getByRole('button', { name: 'View run record' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Feature facts' })).toHaveCount(0);
     await expect(page.getByText('Waiting for the agent to respond…')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Start rebase pass/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Address review feedback/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Plan refactor/ })).toBeVisible();
+    const followUps = desk.getByRole('region', { name: 'Follow-up actions' });
+    await expect(followUps.getByRole('button', { name: /Start rebase pass/ })).toBeVisible();
+    await expect(followUps.getByRole('button', { name: /Address review feedback/ })).toBeVisible();
+    await expect(followUps.getByRole('button', { name: /Plan refactor/ })).toBeVisible();
 
     const dimensions = await page.evaluate(() => ({
       documentWidth: document.documentElement.scrollWidth,
       viewportWidth: document.documentElement.clientWidth,
-      deskWidth: document.querySelector('.aftercare-workspace')?.getBoundingClientRect().width ?? 0,
     }));
     expect(dimensions.documentWidth).toBeLessThanOrEqual(dimensions.viewportWidth);
-    expect(dimensions.deskWidth).toBeGreaterThan(0);
+    const deskBox = await desk.boundingBox();
+    expect(deskBox?.width ?? 0).toBeGreaterThan(0);
   }
 });
 
-test('aftercare already-up-to-date notice reserves runway space', async ({ page }) => {
+test('aftercare already-up-to-date notice sits above its pass and stays reachable', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('http://localhost:9871/?scene=aftercare-rebase-up-to-date&theme=dark');
+  await page.goto('/?scene=aftercare-rebase-up-to-date&theme=dark');
 
   const aftercare = page.getByRole('region', { name: 'Feature aftercare' });
   await expect(aftercare).toBeVisible();
@@ -303,11 +325,12 @@ test('aftercare already-up-to-date notice reserves runway space', async ({ page 
   await expect(startRebase).toBeVisible();
   await startRebase.click();
 
-  // The up-to-date outcome is a warning-class canonical surface: it renders
-  // with the status role, not the alert role of a blocking failure.
-  const alert = aftercare.locator('.error-surface');
+  // Already up to date is a quiet result line on the summary, not an error:
+  // no pass was created and nothing needs repair.
+  const alert = aftercare.locator('.delivery-summary__outcome');
   await expect(alert).toBeVisible({ timeout: 10_000 });
-  await expect(alert).toContainText('rebase_already_up_to_date');
+  await expect(alert).toContainText('no pass was created');
+  await expect(aftercare.locator('.error-surface')).toHaveCount(0);
 
   const reviewFeedback = aftercare.getByRole('button', { name: /Address review feedback/ });
   await expect(reviewFeedback).toBeVisible();
@@ -321,22 +344,41 @@ test('aftercare already-up-to-date notice reserves runway space', async ({ page 
 
   expect(alertBox!.y + alertBox!.height).toBeLessThanOrEqual(rebaseBox!.y);
   expect(rebaseBox!.y + rebaseBox!.height).toBeLessThanOrEqual(reviewFeedbackBox!.y);
-  expect(reviewFeedbackBox!.y + reviewFeedbackBox!.height).toBeLessThanOrEqual(900);
+  // The summary scrolls in its own region: the window never does, and the
+  // last follow-up is reachable there.
+  const windowOverflow = await page.evaluate(
+    () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+  );
+  expect(windowOverflow).toBeLessThanOrEqual(0);
+  await reviewFeedback.scrollIntoViewIfNeeded();
+  const reached = await reviewFeedback.boundingBox();
+  expect(reached!.y + reached!.height).toBeLessThanOrEqual(900);
 });
 
-test('aftercare reports unpublished commits and offers to publish them', async ({ page }) => {
-  await page.goto('http://localhost:9871/?scene=aftercare-unpublished&theme=dark');
+test('aftercare names later unpublished work apart from first delivery', async ({ page }) => {
+  await page.goto('/?scene=aftercare-unpublished&theme=dark');
 
   const aftercare = page.getByRole('region', { name: 'Feature aftercare' });
   await expect(aftercare).toBeVisible();
+  await expect(
+    aftercare.getByRole('heading', { level: 2, name: 'New work is waiting to be delivered' }),
+  ).toBeVisible();
+  const later = aftercare.getByRole('list', { name: 'Later work' });
+  await expect(later).toContainText('3 commits');
+  await expect(aftercare.getByRole('list', { name: 'First delivery' })).toHaveCount(0);
+  // The earlier publish stays inspectable alongside the new work.
+  await expect(
+    aftercare
+      .getByRole('region', { name: 'Completed steps' })
+      .getByRole('button', { name: /^Published/ }),
+  ).toBeVisible();
 
-  const publishUpdates = aftercare.getByRole('button', { name: /Publish new commits/ });
-  await expect(publishUpdates).toBeVisible();
-  await expect(publishUpdates).toContainText('Not on the pull-request branch yet: 3 commits.');
-
-  // Delivery lives on the runway only; the toolbar keeps wrap-up verbs. The
-  // verbs portal into the toolbar's own slot, so they are queried page-wide.
-  await expect(page.getByRole('button', { name: 'Publish updates', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Mark done', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Clean up', exact: true })).toBeVisible();
+  // Delivery verbs live on the summary; the wide toolbar carries none.
+  const verbs = aftercare.getByRole('group', { name: 'Delivery actions' });
+  await expect(verbs.getByRole('button', { name: 'Publish updates', exact: true })).toBeVisible();
+  const toolbar = page.getByRole('group', { name: 'Feature actions' });
+  await expect(toolbar.getByRole('button', { name: 'Publish updates', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(toolbar.getByRole('button', { name: 'Mark done', exact: true })).toHaveCount(0);
 });

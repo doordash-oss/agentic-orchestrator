@@ -158,13 +158,50 @@ describe('SupervisorNotificationCoordinator', () => {
     expect(bodies()).toEqual(['Supervisor · Read [path] and finished.']);
   });
 
-  it('caps a long preview line at 180 characters', () => {
+  it('caps the whole preview body, prefix included, at 180 characters', () => {
     const { coordinator, bodies } = setup({ previewEnabled: true });
     coordinator.handle(state('running'));
     coordinator.handle(assistant(2, 'x'.repeat(400)));
     coordinator.handle(state('idle', 'completed', { headSeq: 2 }));
     vi.advanceTimersByTime(SUPERVISOR_TURN_SETTLE_MS);
-    expect(bodies()).toEqual([`Supervisor · ${'x'.repeat(180)}`]);
+    const body = `Supervisor · ${'x'.repeat(400)}`.slice(0, 180);
+    expect(bodies()).toEqual([body]);
+    expect(bodies()[0]).toHaveLength(180);
+  });
+
+  it('redacts the first nonempty reply line before the prefix and the cap', () => {
+    // Synthetic secrets placed so that capping first would cut them mid-token.
+    const secret = 'sk-synthetic-0123456789abcdef';
+    const lead = 'y'.repeat(150);
+    const { coordinator, bodies } = setup({ previewEnabled: true });
+    coordinator.handle(state('running'));
+    coordinator.handle(
+      assistant(
+        2,
+        `\n   \n${lead} Bearer ${secret} and https://x.test/?token=${secret} /home/alice/.ssh\nnext`,
+      ),
+    );
+    coordinator.handle(state('idle', 'completed', { headSeq: 2 }));
+    vi.advanceTimersByTime(SUPERVISOR_TURN_SETTLE_MS);
+    const [body] = bodies();
+    expect(body).toBe(
+      `Supervisor · ${lead} [redacted] and https://x.test/?token=[redacted] [path]`.slice(0, 180),
+    );
+    expect(body!.length).toBeLessThanOrEqual(180);
+    expect(body).not.toContain('sk-synthetic');
+    expect(body).not.toContain('next');
+  });
+
+  it('never leaves a partial secret where the cap falls inside it', () => {
+    const { coordinator, bodies } = setup({ previewEnabled: true });
+    coordinator.handle(state('running'));
+    // The prefix is 13 characters, so the bearer token straddles position 180.
+    coordinator.handle(assistant(2, `${'z'.repeat(160)} Bearer abcdefghijklmnopqrstuvwxyz`));
+    coordinator.handle(state('idle', 'completed', { headSeq: 2 }));
+    vi.advanceTimersByTime(SUPERVISOR_TURN_SETTLE_MS);
+    const [body] = bodies();
+    expect(body!.length).toBeLessThanOrEqual(180);
+    expect(body).not.toMatch(/abcdef/);
   });
 
   it('falls back to the generic body when the turn has no reply text', () => {
@@ -314,7 +351,8 @@ describe('forwardSupervisorEvent', () => {
     const attention = new AttentionNotificationCoordinator({
       sink,
       shouldNotify: () => true,
-      show: vi.fn(),
+      activate: vi.fn(),
+      makeNoticeId: () => 'notice-1',
     });
     const turnEnd = new SupervisorNotificationCoordinator({
       sink,
@@ -340,7 +378,12 @@ describe('forwardSupervisorEvent', () => {
       const snapshot: AttentionSnapshot = {
         items: request.type === 'request' ? [request.request] : [],
       };
-      attention.update(snapshot, { previewEnabled: true, featureLabel: () => 'unused' });
+      attention.update(snapshot, {
+        serverKey: 'server-a',
+        generation: 1,
+        previewEnabled: true,
+        featureLabel: () => 'unused',
+      });
     };
 
     forwardSupervisorEvent(request, { turnEnd, refreshAttention });

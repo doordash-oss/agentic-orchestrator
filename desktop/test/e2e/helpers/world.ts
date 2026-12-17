@@ -80,6 +80,13 @@ export interface WorldOptions {
   workflowProvider?: boolean;
   /** Emit deterministic blocking-control requests for attention journeys. */
   attentionProvider?: boolean;
+  /**
+   * Emit several permission requests at once and keep them pending until
+   * answered: three for a feature whose description names "triple-decisions",
+   * one for any other feature. Each response is logged as
+   * `response:<line>` without waiting in order.
+   */
+  concurrentAttentionProvider?: boolean;
   /** Resolve the completion rebase journey's hermetic conflict and approve review gates. */
   rebaseProvider?: boolean;
   /**
@@ -329,6 +336,7 @@ export function createWorld(name: string, options: WorldOptions = {}): JourneyWo
     options.rebaseProvider === true,
     options.supervisorProvider === true,
     { home, launchFailurePath: supervisorLaunchFailurePath, gatePath: supervisorGatePath },
+    options.concurrentAttentionProvider === true,
   );
   writeAuthState(authStatePath, options.auth ?? { loggedIn: false });
   if (delaySeconds > 0) {
@@ -382,6 +390,7 @@ function writeStubCli(
   rebaseProvider: boolean,
   supervisorProvider: boolean,
   supervisorPaths: { home: string; launchFailurePath: string; gatePath: string },
+  concurrentAttentionProvider = false,
 ): void {
   const script = [
     '#!/bin/sh',
@@ -725,6 +734,32 @@ function writeStubCli(
           `emit_request '{"type":"control_request","request_id":"ask-bundle","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which verification tracks should be included?","header":"Verification tracks","multiSelect":true,"options":[{"label":"Unit tests","description":"Exercise renderer and server contracts.","confidence":0.5},{"label":"Packaged smoke","description":"Drive the shipped Electron app.","confidence":0.5},{"label":"Manual note","description":"Record a supplemental operator note.","confidence":0.2}]},{"question":"Which note should be attached to the evidence bundle?","header":"Evidence note","options":[]}]}}}' "ask-bundle"`,
           `emit_request '{"type":"control_request","request_id":"ask-single","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"How should existing tables behave?","header":"Existing tables","options":[{"label":"Keep current behavior","description":"Continue applying the existing settings."},{"label":"Disable until set"}]}]}}}' "ask-single"`,
           `echo '{"type":"result","subtype":"success","session_id":"e2e-attention-session","total_cost_usd":0}'`,
+          'exit 0',
+        ]
+      : []),
+    ...(concurrentAttentionProvider
+      ? [
+          `printf 'concurrent-attention-session\\n' >> "${providerInvocationLog}"`,
+          // The feature's slug reaches the session through its worktree or its prompt.
+          'case "$(pwd) $_agentico_prompt" in',
+          '  *triple-decisions*) _ids="triple-1 triple-2 triple-3" ;;',
+          '  *) _ids="solo-1" ;;',
+          'esac',
+          `echo '{"type":"system","subtype":"init","session_id":"e2e-concurrent-attention"}'`,
+          `echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Several decisions are waiting."}]}}'`,
+          '_count=0',
+          'for _id in $_ids; do',
+          `  printf '{"type":"control_request","request_id":"%s","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"printf %s"}}}\\n' "$_id" "$_id"`,
+          `  printf 'pending:%s\\n' "$_id" >> "${providerInvocationLog}"`,
+          '  _count=$((_count + 1))',
+          'done',
+          'while [ "$_count" -gt 0 ] && IFS= read -r _response; do',
+          `  printf 'response:%s\\n' "$_response" >> "${providerInvocationLog}"`,
+          '  _count=$((_count - 1))',
+          'done',
+          // Stay idle until the app closes stdin: finishing the turn would end the
+          // phase without an outcome and raise an unrelated error request.
+          'while IFS= read -r _line; do :; done',
           'exit 0',
         ]
       : []),

@@ -26,6 +26,7 @@ import {
   displayPhaseLabel,
   displayStatusLabel,
   featureBranch,
+  featureIdentity,
   fieldForCreationError,
   formatDuration,
   highestSeverityError,
@@ -475,5 +476,95 @@ describe('fieldForCreationError', () => {
         diagnostics: 'inquiries must be a list',
       }),
     ).toBe('form');
+  });
+});
+
+describe('featureIdentity', () => {
+  const tasks = [
+    {
+      key: 'wt-api',
+      kind: 'worktree',
+      label: 'api',
+      repo: 'api',
+      status: 'done' as const,
+      branch: 'feat/api-branch',
+      attempt: 1,
+    },
+    {
+      key: 'wt-web',
+      kind: 'worktree',
+      label: 'web',
+      repo: 'web',
+      status: 'done' as const,
+      attempt: 1,
+    },
+  ];
+
+  it('names the first repository and its own branch, counting the rest', () => {
+    const snapshot = featureSnapshot({
+      repos: ['api', 'web', 'docs'],
+      setup: { status: 'done', attempt: 1, tasks },
+    });
+    expect(featureIdentity(snapshot)).toEqual({
+      repo: 'api',
+      branch: 'feat/api-branch',
+      others: ['web', 'docs'],
+    });
+  });
+
+  it('prefers the repository the blocker implicates and never borrows another branch', () => {
+    const snapshot = featureSnapshot({
+      repos: ['api', 'web'],
+      setup: { status: 'done', attempt: 1, tasks },
+      repoStatus: [
+        { name: 'api', publishable: true },
+        {
+          name: 'web',
+          publishable: true,
+          error: {
+            code: 'publish_failed',
+            class: 'needs_action',
+            title: 'Publish failed',
+            summary: 'The push was rejected.',
+          },
+        },
+      ],
+    });
+    // web has no branch of its own: none is shown, not api's.
+    expect(featureIdentity(snapshot)).toEqual({ repo: 'web', branch: null, others: ['api'] });
+  });
+
+  it('lets a repository-less task speak only for a single-repository feature', () => {
+    const shared = [
+      {
+        key: 'branch',
+        kind: 'branch',
+        label: 'Branch',
+        status: 'done' as const,
+        branch: 'feat/x',
+        attempt: 1,
+      },
+    ];
+    expect(
+      featureIdentity(
+        featureSnapshot({ repos: ['api'], setup: { status: 'done', attempt: 1, tasks: shared } }),
+      ).branch,
+    ).toBe('feat/x');
+    expect(
+      featureIdentity(
+        featureSnapshot({
+          repos: ['api', 'web'],
+          setup: { status: 'done', attempt: 1, tasks: shared },
+        }),
+      ).branch,
+    ).toBeNull();
+  });
+
+  it('is empty for a feature with no repositories', () => {
+    expect(featureIdentity(featureSnapshot({ repos: [] }))).toEqual({
+      repo: null,
+      branch: null,
+      others: [],
+    });
   });
 });

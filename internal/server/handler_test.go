@@ -481,6 +481,44 @@ func TestPermissionAnswerAcceptsExplicitDecisions(t *testing.T) {
 	}
 }
 
+// TestAnswerMutationsPublishInvalidation pins that an answer from one client
+// tells every other connected client the request changed, and that a failed
+// answer stays silent.
+func TestAnswerMutationsPublishInvalidation(t *testing.T) {
+	t.Parallel()
+
+	answered := func(PermissionAnswerRequest) (PermissionAnswerResponse, error) {
+		return PermissionAnswerResponse{Result: "answered"}, nil
+	}
+	refused := func(PermissionAnswerRequest) (PermissionAnswerResponse, error) {
+		return PermissionAnswerResponse{}, errors.New("request already answered")
+	}
+	h := newAPIHandler(HandlerOptions{DisableHostValidation: true})
+	ch, _, _ := h.broker.subscribeAfter(0, "")
+	defer h.broker.unsubscribe(ch)
+
+	if _, err := publishOnSuccess(h, sseEventPermissionUpdated, refused)(PermissionAnswerRequest{}); err == nil {
+		t.Fatal("refused answer returned nil error")
+	}
+	select {
+	case ev := <-ch:
+		t.Fatalf("refused answer published %+v, want nothing", ev)
+	default:
+	}
+
+	if _, err := publishOnSuccess(h, sseEventPermissionUpdated, answered)(PermissionAnswerRequest{}); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	select {
+	case ev := <-ch:
+		if ev.Kind != sseEventPermissionUpdated || ev.Resource.Type != resourceTypeRuntime {
+			t.Fatalf("event = %+v, want %s on the runtime", ev, sseEventPermissionUpdated)
+		}
+	default:
+		t.Fatal("successful answer published no event")
+	}
+}
+
 func stringPtr(value string) *string {
 	return &value
 }

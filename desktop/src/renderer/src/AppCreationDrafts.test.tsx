@@ -18,7 +18,11 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import App from './App';
-import type { ConnectionState, RepositoryOriginStatusRequest } from '../../shared/ipc';
+import type {
+  ConnectionState,
+  RepositoryOriginStatusRequest,
+  SessionHandoff,
+} from '../../shared/ipc';
 import {
   cloneOperation,
   creationDefaults,
@@ -185,17 +189,34 @@ describe('creation drafts across readiness flips (App-level)', () => {
       () => new Promise<{ featureId: string }>(() => {}),
     );
     // Scoped to the sheet, so no other control matching /Create/ can win.
-    await user.click(within(sheet).getByRole('button', { name: /Create/ }));
+    await user.click(within(sheet).getByRole('button', { name: 'Create and start' }));
     await waitFor(() => expect(mock.api.createFeature).toHaveBeenCalled());
     emitConnection(mock, offlineConnection());
     emitConnection(mock, readyConnection('server-a'));
 
-    // The restored draft retries with the same idempotency key, so the
-    // server returns its original creation instead of a duplicate.
+    // The restored draft keeps the sent request read-only and never resends
+    // it by itself. Server continuity is unknown after the drop, so the
+    // user rules out recent matches before an explicit identical retry
+    // with the same idempotency key.
     mock.api.createFeature.mockResolvedValue({ featureId: 'feature0123456789ab' });
     const restored = await screen.findByRole('form', { name: /create a feature/i });
-    await user.click(within(restored).getByRole('button', { name: /Create/ }));
+    expect(
+      within(restored).getByRole('heading', { name: 'Creation result unknown' }),
+    ).toBeVisible();
+    expect(within(restored).queryByRole('button', { name: /^Create/ })).toBeNull();
+    const retry = within(restored).getByRole('button', { name: 'Retry creation' });
+    expect(retry).toBeDisabled();
+    await user.click(
+      await within(restored).findByRole('checkbox', {
+        name: 'None of these is the feature I submitted',
+      }),
+    );
+    expect(mock.api.createFeature).toHaveBeenCalledTimes(1);
+    await user.click(retry);
     await waitFor(() => expect(mock.api.createFeature).toHaveBeenCalledTimes(2));
+    expect(mock.api.createFeature.mock.calls[1]?.[0]).toEqual(
+      mock.api.createFeature.mock.calls[0]?.[0],
+    );
     const first = mock.api.createFeature.mock.calls[0]?.[0] as { idempotencyKey: string };
     const second = mock.api.createFeature.mock.calls[1]?.[0] as { idempotencyKey: string };
     expect(second.idempotencyKey).toBe(first.idempotencyKey);
@@ -224,6 +245,54 @@ describe('creation drafts across readiness flips (App-level)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New feature' }));
     const sheet = await screen.findByRole('form', { name: /create a feature/i });
     expect(within(sheet).getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
+  });
+});
+
+describe('creation drafts across a window reload (App-level)', () => {
+  function lastHandoff(mock: AgenticoMock): SessionHandoff | undefined {
+    const calls = mock.api.replaceSessionHandoff.mock.calls;
+    return calls[calls.length - 1]?.[0] as SessionHandoff | undefined;
+  }
+
+  async function draftThenReload(reloadOn: string): Promise<AgenticoMock> {
+    const mock = installReady('server-a');
+    render(<App />);
+    const user = userEvent.setup();
+    await openSheet(user);
+    await fillDraftBasics(user, 'Alpha draft');
+    // The live form reaches main without the sheet ever unmounting.
+    await waitFor(() =>
+      expect(lastHandoff(mock)?.drafts?.creation[0]?.state.name).toBe('Alpha draft'),
+    );
+    const handoff = lastHandoff(mock)!;
+    expect(handoff.drafts?.creation[0]?.serverKey).toBe('server-a');
+    // References and choices travel, never the catalog.
+    expect(JSON.stringify(handoff)).not.toContain('"repositories"');
+
+    // The reload: a new page reads back exactly what was handed off.
+    cleanup();
+    const reloaded = installReady(reloadOn);
+    reloaded.api.getSessionHandoff.mockResolvedValue({ handoff });
+    render(<App />);
+    return reloaded;
+  }
+
+  it('restores the open form with its choices after a reload, without creating anything', async () => {
+    const reloaded = await draftThenReload('server-a');
+    const sheet = await screen.findByRole('form', { name: /create a feature/i });
+    expect(within(sheet).getByLabelText('Name')).toHaveValue('Alpha draft');
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Back' }));
+    expect(await within(sheet).findByRole('checkbox', { name: /repo-a/ })).toBeChecked();
+    expect(within(sheet).getByRole('radio', { name: 'Current branches' })).toBeChecked();
+    // The catalog is re-read, not trusted from the handoff; nothing replays.
+    expect(reloaded.api.getReadiness).toHaveBeenCalled();
+    expect(reloaded.api.createFeature).not.toHaveBeenCalled();
+  });
+
+  it('restores nothing into another server', async () => {
+    await draftThenReload('server-b');
+    await screen.findByRole('button', { name: 'New feature' });
+    expect(screen.queryByRole('form', { name: /create a feature/i })).toBeNull();
   });
 });
 
@@ -258,6 +327,68 @@ describe('CreationDraftsStore', () => {
     expect(retained.imageUploads[0]?.state).toBe('failed');
     expect(retained.imageUploads[0]?.message).toMatch(/interrupted/i);
     expect(retained.restored).toBe(true);
+  });
+
+  it('hands off the live form without its catalog, never an in-flight operation', () => {
+    const store = new CreationDraftsStore();
+    store.openDraft('a');
+    const live: CreationDraftState = {
+      ...freshCreationDraft(),
+      name: 'Live name',
+      defaultsState: { phase: 'loaded', defaults: creationDefaults() },
+      imageUploads: [
+        {
+          id: 'u1',
+          kind: 'image',
+          name: 'shot.png',
+          sourcePath: '/tmp/shot.png',
+          state: 'uploading',
+        },
+      ],
+      cloneAssociation: {
+        idempotencyKey: 'clone-1',
+        operationId: null,
+        adopted: false,
+        startInFlight: true,
+      },
+      pendingCreate: { idempotencyKey: 'create-1', identity: null },
+    };
+    const changed: string[] = [];
+    store.subscribeHandoff(() => changed.push('handoff'));
+    const rendered: string[] = [];
+    store.subscribe(() => rendered.push('render'));
+    store.noteLive('a', live);
+    // A live snapshot schedules a handoff without re-rendering the sheet.
+    expect(changed).toEqual(['handoff']);
+    expect(rendered).toEqual([]);
+
+    const [handed] = store.exportHandoff();
+    expect(handed?.serverKey).toBe('a');
+    expect(handed?.state.name).toBe('Live name');
+    expect(handed?.state.restored).toBe(true);
+    expect(handed?.state.imageUploads[0]).toMatchObject({ state: 'failed' });
+    expect(handed?.state.cloneAssociation?.startInFlight).toBe(false);
+    expect(handed?.state.pendingCreate).toBeNull();
+    expect(JSON.stringify(handed)).not.toContain('"repositories"');
+
+    const restored = new CreationDraftsStore();
+    restored.importHandoff(store.exportHandoff());
+    const entry = restored.entry('a');
+    expect(entry?.open).toBe(true);
+    expect(entry?.state.name).toBe('Live name');
+    expect(entry?.state.defaultsState).toMatchObject({
+      phase: 'loaded',
+      defaults: { repositories: [], workspaceRoots: [] },
+    });
+    expect(restored.entry('b')).toBeUndefined();
+  });
+
+  it('hands off nothing once a draft is retired', () => {
+    const store = new CreationDraftsStore();
+    store.openDraft('a');
+    store.noteLive('a', { ...freshCreationDraft(), name: 'Gone' });
+    store.retire('a');
+    expect(store.exportHandoff()).toEqual([]);
   });
 });
 

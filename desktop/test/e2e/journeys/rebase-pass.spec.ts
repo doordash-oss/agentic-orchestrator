@@ -26,14 +26,16 @@ limitations under the License.
  * behind its target by advancing `origin/main` after feature creation. Its
  * existing pull-request branch stays at the pre-rebase parent tip, so child
  * completion must refresh the aftercare preflight and reveal Publish updates
- * without closing the tab. The rebase-provider stub resolves the merge during
+ * without closing the tab; Mark done then acknowledges that outstanding update,
+ * after which the summary holds Publish updates with its reason and still
+ * reads back the earlier publish record. The rebase-provider stub resolves the merge during
  * the child's implement phase and approves the review, so the full child
  * lifecycle runs against the real bundled server without network or real
  * provider CLIs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { closeApp, createFeatureViaForm, launchApp, type AppHandle } from '../helpers/app';
 import { Transcript } from '../helpers/transcript';
 import {
@@ -105,6 +107,19 @@ function seedBehindFeature(world: ReturnType<typeof createWorld>, featureId: str
   git(alphaRepo, 'commit', '-m', 'Remote advance for rebase pass journey');
   git(alphaRepo, 'push', 'origin', 'main');
   git(alphaRepo, 'checkout', '-');
+}
+
+/**
+ * Activates a control from the keyboard: waits until it can act (a fresh
+ * re-read briefly holds a sheet's primary button), focuses it and presses Enter.
+ */
+async function activate(page: Page, control: Locator): Promise<void> {
+  await expect(async () => {
+    await expect(control).toBeEnabled({ timeout: 1_000 });
+    await control.focus();
+    await expect(control).toBeFocused({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+  await page.keyboard.press('Enter');
 }
 
 test('rebase pass: behind feature → card click → pass workspace → completion → history', async ({}, testInfo: TestInfo) => {
@@ -184,7 +199,12 @@ test('rebase pass: behind feature → card click → pass workspace → completi
 
     const startRebase = aftercare.getByRole('button', { name: /Start rebase pass/ });
     await expect(startRebase).toBeVisible();
-    await expect(aftercare.getByRole('button', { name: /Publish new commits/ })).toHaveCount(0);
+    const verbs = aftercare.getByRole('group', { name: 'Delivery actions' });
+    // Nothing is waiting to publish yet: the pull-request branch is at the feature tip.
+    await expect(verbs.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+    await expect(verbs.getByRole('button', { name: 'Publish updates', exact: true })).toHaveCount(
+      0,
+    );
     await startRebase.click();
     transcript.step('clicked "Start rebase pass" in aftercare');
 
@@ -222,13 +242,75 @@ test('rebase pass: behind feature → card click → pass workspace → completi
     const hasRebase = (finalSnapshot.childHistory ?? []).some((child) => child.kind === 'rebase');
     expect(hasRebase, 'rebase pass should appear in child history after completion').toBe(true);
     await expect(aftercare).toBeVisible({ timeout: 30_000 });
-    const publishUpdates = aftercare.getByRole('button', { name: /Publish new commits/ });
-    await expect(publishUpdates).toBeVisible({ timeout: 30_000 });
-    await expect(publishUpdates).toContainText('Publish updates');
+    const publishUpdates = verbs.getByRole('button', { name: 'Publish updates', exact: true });
+    await expect(publishUpdates).toBeEnabled({ timeout: 30_000 });
+    await expect(
+      aftercare.getByRole('list', { name: 'Later work' }).getByText('alpha', { exact: true }),
+    ).toBeVisible();
     transcript.step(
       'rebase child completed; parent returned to aftercare with Publish updates and pass history',
     );
     transcript.json('final feature status', finalSnapshot.status);
+
+    transcript.section('Mark done with the update still outstanding');
+    const page = handle.page;
+    const markDone = verbs.getByRole('button', { name: 'Mark done', exact: true });
+    await activate(page, markDone);
+    const markDoneDialog = page.getByRole('dialog', { name: 'Mark done' });
+    await expect(markDoneDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const outstanding = markDoneDialog.getByRole('region', { name: 'Delivery outstanding' });
+    await expect(outstanding.getByRole('listitem', { name: 'alpha' })).toContainText(
+      'Publish updates',
+      { timeout: 15_000 },
+    );
+    const confirmDone = markDoneDialog.getByRole('button', { name: 'Mark done', exact: true });
+    await expect(confirmDone).toBeDisabled();
+    const ack = markDoneDialog.getByRole('checkbox', {
+      name: 'Mark done with delivery outstanding',
+    });
+    await ack.focus();
+    await page.keyboard.press('Space');
+    await expect(ack).toBeChecked();
+    await activate(page, confirmDone);
+    await expect(markDoneDialog).toHaveCount(0, { timeout: 30_000 });
+    const announced = page.getByRole('status').filter({ hasText: `${featureName} is Done.` });
+    await expect(announced).toHaveCount(1, { timeout: 15_000 });
+    await expect(announced).toHaveAttribute('aria-live', 'polite');
+    const markDoneRecord = aftercare.locator('#delivery-step-0');
+    await expect(markDoneRecord).toBeFocused({ timeout: 15_000 });
+    await expect(
+      markDoneRecord.getByRole('heading', { name: 'Marked done — record' }),
+    ).toBeVisible();
+    await expect(markDoneRecord).toContainText('Marked done with delivery outstanding in alpha');
+    transcript.step('Mark done acknowledged the outstanding update and confirmed Done');
+
+    transcript.section(
+      'The pending update is held after Done; the earlier publish stays inspectable',
+    );
+    await expect(
+      aftercare.getByRole('heading', { level: 2, name: 'Done, with updates still to deliver' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      aftercare.getByRole('list', { name: 'Later work' }).getByText('alpha', { exact: true }),
+    ).toBeVisible();
+    await expect(publishUpdates).toBeDisabled();
+    await expect(publishUpdates).toHaveAccessibleDescription(/status is Done/);
+    await expect(verbs.getByText(/status is Done/).first()).toBeVisible();
+    const earlierPublish = aftercare.getByRole('button', { name: /^Published · partial record$/ });
+    await activate(page, earlierPublish);
+    await expect(earlierPublish).toHaveAttribute('aria-expanded', 'true');
+    const publishRecord = aftercare.getByRole('region', { name: 'Published — record' });
+    await expect(publishRecord).toContainText('1 repository has a pull request.');
+    await expect(publishRecord.getByRole('listitem').filter({ hasText: 'alpha' })).toContainText(
+      'Has a pull request.',
+    );
+    await expect(publishRecord.getByRole('link', { name: /Pull request #1/ })).toBeVisible();
+    await expect(
+      publishRecord.getByText('When and how this happened isn’t recorded.'),
+    ).toBeVisible();
+    transcript.step(
+      'Publish updates is held after Done with its reason; the publish record reads back',
+    );
   } finally {
     if (handle !== null) {
       await closeApp(handle);
@@ -466,16 +548,14 @@ test('rebase pass up-to-date: card click renders inline notice, stays in afterca
     await startRebase.click();
     transcript.step('clicked "Start rebase pass" on an up-to-date feature');
 
-    transcript.section('Assert inline already-up-to-date notice, cockpit stays in aftercare');
-    // The catalog renders the already-up-to-date rejection as a warning
-    // surface, so it reads as a status — not an alert. Scope past the
-    // cockpit's other live statuses by the stable code tag.
-    const errorStatus = seededCockpit
-      .getByRole('status')
-      .filter({ hasText: 'rebase_already_up_to_date' });
-    await expect(errorStatus).toBeVisible({ timeout: 30_000 });
-    await expect(errorStatus).toContainText('rebase_already_up_to_date');
-    transcript.step('inline already-up-to-date notice rendered near the aftercare surface');
+    transcript.section('Assert quiet already-up-to-date result, cockpit stays on delivery');
+    // Already up to date is a quiet result on the delivery summary, not an
+    // error: it names the repository and says no pass was created.
+    const upToDate = aftercare.getByText(/^Already up to date/);
+    await expect(upToDate).toBeVisible({ timeout: 30_000 });
+    await expect(upToDate).toContainText('no pass was created');
+    await expect(seededCockpit.getByRole('alert')).toHaveCount(0);
+    transcript.step('quiet already-up-to-date result rendered on the delivery summary');
 
     await expect(aftercare).toBeVisible({ timeout: 5_000 });
     await expect(seededCockpit.getByRole('region', { name: 'Rebase pass' })).not.toBeVisible({

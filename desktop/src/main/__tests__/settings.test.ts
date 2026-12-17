@@ -192,7 +192,7 @@ describe('SettingsStore', () => {
     expect(reloaded.get().shell).toEqual({ featureByServer: {}, sidebarCollapsed: true });
   });
 
-  it('persists shell presentation prefs and restores them on reload', () => {
+  it('persists shell presentation prefs but keeps the active feature to this app process', () => {
     const store = makeStore();
     store.update({
       shell: {
@@ -200,10 +200,30 @@ describe('SettingsStore', () => {
         setActiveFeature: { serverKey: 'a'.repeat(64), featureId: 'abcd1234ef567890' },
       },
     });
-    expect(makeStore().get().shell).toEqual({
+    // The running process keeps its destination for reconnects and new windows.
+    expect(store.get().shell).toEqual({
       featureByServer: { ['a'.repeat(64)]: 'abcd1234ef567890' },
       sidebarCollapsed: true,
     });
+    // A fresh process (a relaunch) keeps the preference and opens on Supervisor.
+    expect(makeStore().get().shell).toEqual({ featureByServer: {}, sidebarCollapsed: true });
+    const onDisk = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    expect(onDisk.shell.featureByServer).toEqual({});
+  });
+
+  it('drops an active feature an older build wrote to disk', () => {
+    fs.writeFileSync(
+      settingsPath(),
+      JSON.stringify({
+        ...defaultSettings(),
+        shell: {
+          featureByServer: { ['a'.repeat(64)]: 'abcd1234ef567890' },
+          sidebarCollapsed: true,
+        },
+      }),
+    );
+    expect(makeStore().get().shell).toEqual({ featureByServer: {}, sidebarCollapsed: true });
+    expect(warnings).toEqual([]);
   });
 
   it('scopes the active feature per server and never disturbs other entries', () => {
@@ -228,7 +248,6 @@ describe('SettingsStore', () => {
     // Clearing one entry leaves the other intact.
     store.update({ shell: { setActiveFeature: { serverKey: serverA, featureId: null } } });
     expect(store.get().shell.featureByServer).toEqual({ [serverB]: 'ffee0011aa223344' });
-    expect(makeStore().get().shell.featureByServer).toEqual({ [serverB]: 'ffee0011aa223344' });
   });
 
   it('evicts the oldest featureByServer entry once the map exceeds the known-servers cap', () => {
@@ -463,10 +482,8 @@ describe('SettingsStore', () => {
         JSON.stringify(v3Fixture({ servers: { known: [], lastUsed } })),
       );
       const store = makeStore();
-      expect(store.get().shell).toEqual({
-        featureByServer: { [lastUsed]: 'abcd1234ef567890' },
-        sidebarCollapsed: true,
-      });
+      // The migrated selection is session state, so a fresh process drops it.
+      expect(store.get().shell).toEqual({ featureByServer: {}, sidebarCollapsed: true });
       expect(store.get().runtime).toEqual({ selection: 'claude' });
       expect(store.get().servers.lastUsed).toBe(lastUsed);
       expect(store.get().settingsWindow.pane).toBe('diagnostics');
@@ -474,10 +491,7 @@ describe('SettingsStore', () => {
       expect(fs.existsSync(`${settingsPath()}.bak-1`)).toBe(false);
       const onDisk = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
       expect(onDisk.schemaVersion).toBe(6);
-      expect(onDisk.shell).toEqual({
-        featureByServer: { [lastUsed]: 'abcd1234ef567890' },
-        sidebarCollapsed: true,
-      });
+      expect(onDisk.shell).toEqual({ featureByServer: {}, sidebarCollapsed: true });
     });
 
     it('drops a null global selection even with a last-used pointer', () => {
@@ -554,11 +568,9 @@ describe('SettingsStore', () => {
       expect(servers.known.every((entry) => entry.kind === 'local')).toBe(true);
       expect(servers.known[0]).toEqual({ ...v4KnownServer(2), kind: 'local' });
       expect(servers.lastUsed).toBe(v4KnownServer(2).serverKey);
-      // Every other field is carried over byte-for-byte.
-      expect(store.get().shell).toEqual({
-        featureByServer: { ['a'.repeat(64)]: 'abcd1234ef567890' },
-        sidebarCollapsed: true,
-      });
+      // Every other field is carried over byte-for-byte; the session-only
+      // active feature is dropped.
+      expect(store.get().shell).toEqual({ featureByServer: {}, sidebarCollapsed: true });
       expect(store.get().theme).toBe('dark');
       expect(store.get().settingsWindow.pane).toBe('diagnostics');
       expect(warnings).toEqual([]);
@@ -612,7 +624,9 @@ describe('SettingsStore', () => {
         ama: { drawer: 'expanded', geometry: { right: 96, bottom: 48, width: 520, height: 400 } },
         notifications: { previewEnabled: true },
         shell: {
-          featureByServer: { ['a'.repeat(64)]: 'abcd1234ef567890' },
+          // The active feature is session-only; an older file's value is
+          // covered by 'drops an active feature an older build wrote to disk'.
+          featureByServer: {},
           sidebarCollapsed: true,
           sidebarWidth: 320,
         },

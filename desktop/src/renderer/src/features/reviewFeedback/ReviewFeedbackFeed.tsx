@@ -22,9 +22,8 @@ limitations under the License.
  * its draft controller; this component only renders it.
  */
 import { COMMENT_TYPE_LABEL } from '../refactor/refactorPassModel';
-import { ReviewFeedbackCard } from './ReviewFeedbackCard';
-import type { ReviewFeedbackFilters } from './feedbackFilters';
-import type { PendingSelection } from './useReviewFeedbackDraft';
+import { ReviewFeedbackCard, type SelectionSaveState } from './ReviewFeedbackCard';
+import type { FeedbackFileScope, ReviewFeedbackFilters } from './feedbackFilters';
 import type {
   ReviewFeedbackDraftCommentView,
   ReviewFeedbackDraftRepoGroup,
@@ -44,9 +43,13 @@ interface ReviewFeedbackFeedProps {
   scopedCount: number;
   /** Overlay-aware selection lookup for cards and section ledgers. */
   selectedOf(comment: ReviewFeedbackDraftCommentView): boolean;
-  /** Unacknowledged overlay, for the unsaved badge while a save failure is frozen. */
-  pending: ReadonlyMap<string, PendingSelection>;
-  saveFailed: boolean;
+  /** Each card's persistence state against the server draft. */
+  saveStateOf(comment: ReviewFeedbackDraftCommentView): SelectionSaveState;
+  /** The exact-file constraint from a "Feedback for this file" entry. */
+  fileScope: FeedbackFileScope | null;
+  onRemoveFileScope(): void;
+  includeOldPath: boolean;
+  onIncludeOldPath(include: boolean): void;
   /** Freezes every selection checkbox (launch in flight or unresolved recovery). */
   selectionDisabled: boolean;
   onToggle(comment: ReviewFeedbackDraftCommentView, checked: boolean): void;
@@ -65,8 +68,11 @@ export function ReviewFeedbackFeed({
   visibleCount,
   scopedCount,
   selectedOf,
-  pending,
-  saveFailed,
+  saveStateOf,
+  fileScope,
+  onRemoveFileScope,
+  includeOldPath,
+  onIncludeOldPath,
   selectionDisabled,
   onToggle,
   onOpen,
@@ -79,9 +85,22 @@ export function ReviewFeedbackFeed({
   return (
     <main className="review-feedback-workspace__feed" aria-label="Review feedback" ref={feedRef}>
       <div className="review-feedback-feedbar">
-        {activeFilters ? (
+        {activeFilters || fileScope !== null ? (
           <div className="review-feedback-feedbar__chips">
             <ul className="review-feedback-chips" aria-label="Active filters">
+              {fileScope !== null ? (
+                <li key="file">
+                  <button
+                    type="button"
+                    className="review-feedback-chip"
+                    data-kind="file"
+                    aria-label={`Remove file filter: ${fileScope.path}`}
+                    onClick={onRemoveFileScope}
+                  >
+                    File: {fileScope.path}
+                  </button>
+                </li>
+              ) : null}
               {filters.authors.map((author) => (
                 <li key={`author:${author}`}>
                   <button
@@ -119,20 +138,42 @@ export function ReviewFeedbackFeed({
                 </li>
               ) : null}
             </ul>
-            <button
-              type="button"
-              className="review-feedback-feedbar__clear"
-              onClick={onClearFilters}
-            >
-              Clear all filters
-            </button>
+            {activeFilters ? (
+              <button
+                type="button"
+                className="review-feedback-feedbar__clear"
+                onClick={onClearFilters}
+              >
+                Clear all filters
+              </button>
+            ) : null}
           </div>
+        ) : null}
+        {fileScope?.oldPath !== undefined ? (
+          <label className="review-feedback-feedbar__rename">
+            <input
+              type="checkbox"
+              checked={includeOldPath}
+              onChange={(event) => onIncludeOldPath(event.target.checked)}
+            />
+            <span>Include comments on {fileScope.oldPath}</span>
+          </label>
         ) : null}
         <p className="review-feedback-feedbar__summary" aria-live="polite">
           {visibleCount} of {scopedCount} comments visible
         </p>
       </div>
-      {visibleCount === 0 && activeFilters ? (
+      {visibleCount === 0 && fileScope !== null ? (
+        <div className="review-feedback-feedbar__empty" role="status">
+          <p>
+            No comments on {fileScope.path} in {fileScope.repo}.
+          </p>
+          <button type="button" onClick={onRemoveFileScope}>
+            Show all feedback
+          </button>
+        </div>
+      ) : null}
+      {visibleCount === 0 && fileScope === null && activeFilters ? (
         <div className="review-feedback-feedbar__empty" role="status">
           <p>No comments match the active filters.</p>
           <button type="button" onClick={onClearFilters}>
@@ -164,7 +205,7 @@ export function ReviewFeedbackFeed({
                 key={comment.stableRef}
                 comment={comment}
                 checked={selectedOf(comment)}
-                unsaved={saveFailed && pending.has(comment.stableRef)}
+                saveState={saveStateOf(comment)}
                 disabled={selectionDisabled}
                 onToggle={onToggle}
                 onOpen={onOpen}

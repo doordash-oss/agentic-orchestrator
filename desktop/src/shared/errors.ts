@@ -160,6 +160,33 @@ export const ERROR_CATALOG = {
     remediationHint: () =>
       'Wait for the feature to refresh — retrying could repeat work that already succeeded.',
   }),
+  /** One answer at a time: another answer on this server is still being sent. */
+  E_ATTENTION_ANSWER_BUSY: entry({
+    class: 'warning',
+    title: 'Another answer is being sent',
+    summary: () => 'Answers are sent one at a time, and another answer is still on its way.',
+    remediationHint: () => 'Wait for it to finish, then send this one.',
+  }),
+  /** The request changed or stopped waiting between choosing an answer and sending it. */
+  E_ATTENTION_REQUEST_CHANGED: entry({
+    class: 'warning',
+    title: 'This request is no longer waiting',
+    summary: () =>
+      'It was answered, withdrawn or replaced before your answer was sent, so nothing was sent.',
+    remediationHint: () => 'Your text is kept. Copy it if you still need it.',
+  }),
+  /**
+   * An earlier send for this exact request ended without an acknowledgment:
+   * it may have arrived, so sending again could answer twice.
+   */
+  E_ATTENTION_ANSWER_HELD: entry({
+    class: 'needs_action',
+    title: 'An earlier answer may have arrived',
+    summary: () =>
+      'The last send for this request ended without a reply, so the answer may already have been delivered.',
+    remediationHint: () =>
+      'Check status before answering again. Copy keeps your text if you need it.',
+  }),
   /**
    * The distinct locality refusal: local-filesystem work (pickers, clipboard
    * capture, repository file walks, local path submission) is meaningless
@@ -232,6 +259,15 @@ export const ERROR_CATALOG = {
     remediationHint: () =>
       'Check that the remote server is running and reachable. The app keeps probing in the ' +
       'background for a few minutes and reconnects automatically; you can also use Retry.',
+  }),
+  /** A lost remote once the bounded re-probe has stopped or could not run. */
+  E_REMOTE_SERVER_LOST: entry({
+    class: 'blocking',
+    title: 'The remote server is not responding',
+    summary: () => 'The remote Agentico server stopped responding and did not come back.',
+    remediationHint: () =>
+      'Automatic reconnect has stopped. Check that the remote server is running and reachable, ' +
+      'then use Retry, or choose another server.',
   }),
   E_RESOURCES_MISSING: entry({
     class: 'blocking',
@@ -351,6 +387,14 @@ export const ERROR_CATALOG = {
     remediationHint: () =>
       'The server always prints host:port — recopy the string including the port after the colon.',
   }),
+  E_CONNECTION_STRING_TOO_LONG: entry({
+    class: 'needs_action',
+    title: 'The connection string is too long',
+    summary: ({ limit }: { limit: number }) =>
+      `Connection strings are at most ${limit.toLocaleString('en-US')} characters; nothing was sent.`,
+    remediationHint: () =>
+      'Copy only the agentico:// line the server printed, without surrounding text, and paste it again.',
+  }),
   E_CONNECTION_STRING_PORT_RANGE: entry({
     class: 'needs_action',
     title: 'The connection string port is invalid',
@@ -378,6 +422,22 @@ export const ERROR_CATALOG = {
     summary: () => 'The server rejected the token from the connection string.',
     remediationHint: () =>
       'Re-copy the FULL connection string the server printed — the token is the part before the @ sign — and paste it again.',
+  }),
+  E_REMOTE_KEYCHAIN_UNAVAILABLE: entry({
+    class: 'needs_action',
+    title: 'The credential could not be saved',
+    summary: () =>
+      'The server answered, but the OS keychain on this machine is unavailable, so nothing was saved and Agentico did not switch.',
+    remediationHint: () =>
+      'Unlock or set up the OS keychain (on Linux, a Secret Service keyring), then paste the connection string again.',
+  }),
+  E_REMOTE_RENEW_MISMATCH: entry({
+    class: 'needs_action',
+    title: 'That connection string is for a different server',
+    summary: () =>
+      'The pasted connection string points at a different server address, so the saved credential was left unchanged.',
+    remediationHint: () =>
+      'Paste the connection string this server printed, or use Add a remote server to save the other one.',
   }),
   E_INCOMPATIBLE_SERVER: entry({
     class: 'blocking',
@@ -584,6 +644,21 @@ export const ERROR_CATALOG = {
     title: 'Invalid local draft',
     summary: () => 'The local draft did not match the supported schema.',
   }),
+  /** The pending-operation record could not be written, so the command was not sent. */
+  E_OPERATION_CHECK_SAVE_FAILED: entry({
+    class: 'needs_action',
+    title: 'Could not save the pending check',
+    summary: () =>
+      'The app could not record this operation before sending it, so nothing was sent.',
+    remediationHint: () => 'Retry saving. If it keeps failing, check free disk space.',
+  }),
+  /** A pending-operation record belongs to another server than the one now connected. */
+  E_OPERATION_CHECK_SERVER_CHANGED: entry({
+    class: 'warning',
+    title: 'Server changed',
+    summary: () => 'The connected server changed, so this operation was not recorded or sent.',
+    remediationHint: () => 'Reopen the feature on its server and check it again.',
+  }),
   E_LOCAL_DRAFT_LIMIT: entry({
     class: 'needs_action',
     title: 'Too many local drafts',
@@ -707,6 +782,36 @@ export const ERROR_CATALOG = {
     class: 'blocking',
     title: 'Update install failed',
     summary: () => 'Agentico could not install the verified update.',
+  }),
+  /**
+   * A server update choice was made from a reading that no longer matches:
+   * another server, a reconnect, a different release or changed activity.
+   * Nothing was requested.
+   */
+  E_UPDATE_CHOICE_STALE: entry({
+    class: 'warning',
+    title: 'Update choice is out of date',
+    summary: () =>
+      'The server, its connection or its release changed after this choice was shown. Nothing was requested.',
+    remediationHint: () => 'Review the refreshed update state and choose again.',
+  }),
+  /** Another update action for the same server is still running. */
+  E_UPDATE_ACTION_IN_FLIGHT: entry({
+    class: 'warning',
+    title: 'An update action is already running',
+    summary: () => 'Another update action for this server is still running.',
+    remediationHint: () => 'Wait for it to finish, then review the result.',
+  }),
+  /**
+   * Cancelling an operation produced no clear result: the request failed,
+   * timed out or the follow-up reading still shows it active.
+   */
+  E_UPDATE_CANCEL_UNCERTAIN: entry({
+    class: 'warning',
+    title: 'Cancellation is not confirmed',
+    summary: () =>
+      'The server did not confirm that the installation was cancelled. Nothing else was requested.',
+    remediationHint: () => 'Refresh to see what is still scheduled before choosing again.',
   }),
 } as const;
 

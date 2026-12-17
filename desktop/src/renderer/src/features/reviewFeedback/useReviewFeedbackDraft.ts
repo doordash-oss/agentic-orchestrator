@@ -107,6 +107,11 @@ interface UseReviewFeedbackDraft {
   retrying: boolean;
   /** Polite one-shot flag after a deliberate reload succeeded. */
   reloaded: boolean;
+  /**
+   * References whose unacknowledged choice a conflict discarded in favour of
+   * another writer's committed view; cleared per reference on the next edit.
+   */
+  conflicted: ReadonlySet<string>;
   /** Selection with the overlay applied: pending choice else committed value. */
   selectedOf(comment: ReviewFeedbackDraftCommentView): boolean;
   /** The latest acknowledged revision, for constant-size launch requests. */
@@ -140,6 +145,7 @@ export function useReviewFeedbackDraft({
   const [conflictNotice, setConflictNotice] = useState<CanonicalError | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [reloaded, setReloaded] = useState(false);
+  const [conflicted, setConflicted] = useState<ReadonlySet<string>>(new Set());
 
   const revisionRef = useRef(0);
   const pendingRef = useRef<ReadonlyMap<string, PendingSelection>>(new Map());
@@ -262,10 +268,12 @@ export function useReviewFeedbackDraft({
       setReloaded(false);
       setConflictNotice(null);
       mirrorRecovery({ kind: 'conflictReloading', conflict });
+      const discarded = new Set(pendingRef.current.keys());
       fetchReviewFeedbackDraft(featureId)
         .then((view) => {
           if (epoch !== epochRef.current) return;
           adoptServerView(view);
+          setConflicted(discarded);
           mirrorRecovery(null);
           setConflictNotice(conflict);
         })
@@ -297,6 +305,15 @@ export function useReviewFeedbackDraft({
     [recoverFromConflict],
   );
 
+  const clearConflicted = useCallback((refs: readonly string[]): void => {
+    setConflicted((current) => {
+      if (!refs.some((ref) => current.has(ref))) return current;
+      const next = new Set(current);
+      for (const ref of refs) next.delete(ref);
+      return next;
+    });
+  }, []);
+
   const toggle = useCallback(
     (comment: ReviewFeedbackDraftCommentView, checked: boolean): void => {
       if (recoveryRef.current !== null) return;
@@ -306,11 +323,12 @@ export function useReviewFeedbackDraft({
       next.set(comment.stableRef, { value: !checked, seq });
       mirrorPending(next);
       setReloaded(false);
+      clearConflicted([comment.stableRef]);
       enqueueBatches([{ stableRef: comment.stableRef, selected: !checked, seq }], epoch, {
         onFailure: (err) => handleSaveFailure(err, epoch),
       });
     },
-    [enqueueBatches, handleSaveFailure],
+    [enqueueBatches, handleSaveFailure, clearConflicted],
   );
 
   const applyBulk = useCallback(
@@ -325,11 +343,12 @@ export function useReviewFeedbackDraft({
       for (const edit of edits) next.set(edit.stableRef, { value: edit.selected, seq: edit.seq });
       mirrorPending(next);
       setReloaded(false);
+      clearConflicted(updates.map((update) => update.stableRef));
       enqueueBatches(edits, epoch, {
         onFailure: (err) => handleSaveFailure(err, epoch),
       });
     },
-    [enqueueBatches, handleSaveFailure],
+    [enqueueBatches, handleSaveFailure, clearConflicted],
   );
 
   /**
@@ -381,6 +400,7 @@ export function useReviewFeedbackDraft({
         adoptServerView(view);
         mirrorRecovery(null);
         setConflictNotice(null);
+        setConflicted(new Set());
         setReloaded(true);
       })
       .catch(() => {
@@ -409,6 +429,7 @@ export function useReviewFeedbackDraft({
     setConflictNotice(null);
     setRetrying(false);
     setReloaded(false);
+    setConflicted(new Set());
     fetchReviewFeedbackDraft(featureId)
       .then((view) => {
         adoptServerView(view);
@@ -435,6 +456,7 @@ export function useReviewFeedbackDraft({
     conflictNotice,
     retrying,
     reloaded,
+    conflicted,
     selectedOf,
     getRevision,
     reload,

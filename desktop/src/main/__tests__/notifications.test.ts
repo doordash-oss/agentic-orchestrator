@@ -18,8 +18,20 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AttentionSnapshot } from '../../shared/ipc';
 import { AttentionNotificationCoordinator, type NotificationHandle } from '../notifications';
 
+const READ = {
+  serverKey: 'server-a',
+  generation: 1,
+  previewEnabled: false,
+  featureLabel: () => 'Search revamp',
+};
+
+function nextNoticeId(): () => string {
+  let n = 0;
+  return () => `notice-${++n}`;
+}
+
 describe('AttentionNotificationCoordinator', () => {
-  it('reveals the application when its notification is clicked', () => {
+  it('hands the click its request identity, server and connection generation', () => {
     let activateNotification: (() => void) | undefined;
     const notification: NotificationHandle = {
       show: vi.fn(),
@@ -27,14 +39,15 @@ describe('AttentionNotificationCoordinator', () => {
         activateNotification = listener;
       }),
     };
-    const show = vi.fn();
+    const activate = vi.fn();
     const deps = {
       sink: {
         isSupported: () => true,
         create: vi.fn(() => notification),
       },
       shouldNotify: () => true,
-      show,
+      activate,
+      makeNoticeId: () => 'notice-1',
     };
     const coordinator = new AttentionNotificationCoordinator(deps);
     const snapshot: AttentionSnapshot = {
@@ -49,13 +62,18 @@ describe('AttentionNotificationCoordinator', () => {
       ],
     };
 
-    coordinator.update(snapshot, {
-      previewEnabled: false,
-      featureLabel: () => 'Search revamp',
-    });
+    coordinator.update(snapshot, { ...READ, previewEnabled: false });
     activateNotification?.();
 
-    expect(show).toHaveBeenCalledOnce();
+    expect(activate).toHaveBeenCalledOnce();
+    expect(activate).toHaveBeenCalledWith({
+      noticeId: 'notice-1',
+      serverKey: 'server-a',
+      generation: 1,
+      kind: 'permission',
+      id: 'permission-1',
+      occurrence: expect.stringMatching(/^[a-z0-9]+$/),
+    });
   });
 
   it('never notifies for synthetic help items but still notifies real help requests', () => {
@@ -64,7 +82,8 @@ describe('AttentionNotificationCoordinator', () => {
     const coordinator = new AttentionNotificationCoordinator({
       sink: { isSupported: () => true, create },
       shouldNotify: () => true,
-      show: vi.fn(),
+      activate: vi.fn(),
+      makeNoticeId: nextNoticeId(),
     });
     const snapshot: AttentionSnapshot = {
       items: [
@@ -87,7 +106,7 @@ describe('AttentionNotificationCoordinator', () => {
       ],
     };
 
-    coordinator.update(snapshot, { previewEnabled: true, featureLabel: () => 'Search revamp' });
+    coordinator.update(snapshot, { ...READ, previewEnabled: true });
 
     expect(create).toHaveBeenCalledOnce();
     expect(create.mock.calls[0]?.[0].body).toContain('Help request');
@@ -114,9 +133,10 @@ describe('AttentionNotificationCoordinator error items', () => {
     const coordinator = new AttentionNotificationCoordinator({
       sink: { isSupported: () => true, create },
       shouldNotify: () => true,
-      show: vi.fn(),
+      activate: vi.fn(),
+      makeNoticeId: nextNoticeId(),
     });
-    const options = { previewEnabled: true, featureLabel: () => 'Search revamp' };
+    const options = { ...READ, previewEnabled: true };
 
     coordinator.update({ items: [errorItem()] }, options);
     expect(create).toHaveBeenCalledOnce();
@@ -135,13 +155,11 @@ describe('AttentionNotificationCoordinator error items', () => {
     const coordinator = new AttentionNotificationCoordinator({
       sink: { isSupported: () => true, create },
       shouldNotify: () => true,
-      show: vi.fn(),
+      activate: vi.fn(),
+      makeNoticeId: nextNoticeId(),
     });
 
-    coordinator.update(
-      { items: [errorItem()] },
-      { previewEnabled: true, featureLabel: () => 'Search revamp' },
-    );
+    coordinator.update({ items: [errorItem()] }, { ...READ, previewEnabled: true });
 
     const body = create.mock.calls[0]?.[0]?.body ?? '';
     expect(body).toContain('Failed');
@@ -155,13 +173,11 @@ describe('AttentionNotificationCoordinator error items', () => {
     const coordinator = new AttentionNotificationCoordinator({
       sink: { isSupported: () => true, create },
       shouldNotify: () => true,
-      show: vi.fn(),
+      activate: vi.fn(),
+      makeNoticeId: nextNoticeId(),
     });
 
-    coordinator.update(
-      { items: [errorItem()] },
-      { previewEnabled: false, featureLabel: () => 'Search revamp' },
-    );
+    coordinator.update({ items: [errorItem()] }, { ...READ, previewEnabled: false });
 
     expect(create.mock.calls[0]?.[0].body).toBe('Agentico needs attention.');
   });
@@ -171,7 +187,8 @@ describe('AttentionNotificationCoordinator error items', () => {
     const coordinator = new AttentionNotificationCoordinator({
       sink: { isSupported: () => true, create },
       shouldNotify: () => true,
-      show: vi.fn(),
+      activate: vi.fn(),
+      makeNoticeId: nextNoticeId(),
     });
     const snapshot: AttentionSnapshot = {
       items: [
@@ -196,11 +213,224 @@ describe('AttentionNotificationCoordinator error items', () => {
       ],
     };
 
-    coordinator.update(snapshot, { previewEnabled: true, featureLabel: () => 'Search revamp' });
+    coordinator.update(snapshot, { ...READ, previewEnabled: true });
 
     expect(create.mock.calls.map(([options]) => options.body)).toEqual([
       'Permission · Supervisor · Bash',
       'Questions · Supervisor · Which?',
     ]);
+  });
+});
+
+describe('AttentionNotificationCoordinator delivery scope', () => {
+  type Item = AttentionSnapshot['items'][number];
+  const permission = (id: string, waitingSince = '2026-12-01T10:00:00.000Z'): Item => ({
+    kind: 'permission',
+    id,
+    featureId: 'feature-1',
+    toolName: 'Bash',
+    waitingSince,
+  });
+  const question = (id: string): Item => ({
+    kind: 'questions',
+    id,
+    featureId: 'feature-1',
+    waitingSince: '2026-12-01T10:00:00.000Z',
+    questions: [
+      { index: 1, question: 'Which?', header: 'Which?', multiSelect: false, options: [] },
+    ],
+  });
+  const help = (prompt: string, waitingSince = '2026-12-01T10:00:00.000Z'): Item => ({
+    kind: 'help',
+    id: 'feature-1:session-1',
+    featureId: 'feature-1',
+    sessionId: 'session-1',
+    waitingSince,
+    prompt,
+    waitingKind: 'question',
+  });
+  const childReview = (): Item => ({
+    kind: 'review',
+    id: 'review:child-1:2:plan:plan_review',
+    featureId: 'child-1',
+    parentFeatureId: 'feature-1',
+    passName: 'Refactor pass',
+    waitingSince: '2026-12-01T10:00:00.000Z',
+    reviewKind: 'Plan',
+    phase: 'plan',
+  });
+
+  function harness(options: { focused?: () => boolean } = {}) {
+    const clicks: Array<() => void> = [];
+    const create = vi.fn((_options: { title: string; body: string }) => {
+      const handle: NotificationHandle = {
+        show: vi.fn(),
+        on: vi.fn((_event, listener) => {
+          clicks.push(listener);
+        }),
+      };
+      return handle;
+    });
+    const activate = vi.fn();
+    const coordinator = new AttentionNotificationCoordinator({
+      sink: { isSupported: () => true, create },
+      shouldNotify: () => !(options.focused?.() ?? false),
+      activate,
+      makeNoticeId: nextNoticeId(),
+    });
+    return { coordinator, create, activate, clicks };
+  }
+
+  it('stays quiet on repeated reads and on A–B–A with the same request', () => {
+    const { coordinator, create } = harness();
+    coordinator.update({ items: [permission('p-1')] }, READ);
+    coordinator.update({ items: [permission('p-1')] }, READ);
+    // Server B has nothing pending; switching back to A keeps A's history.
+    coordinator.update({ items: [] }, { ...READ, serverKey: 'server-b', generation: 2 });
+    coordinator.update({ items: [permission('p-1')] }, { ...READ, generation: 3 });
+    expect(create).toHaveBeenCalledOnce();
+  });
+
+  it('alerts for an identical id on another server and for a different kind with the same id', () => {
+    const { coordinator, create } = harness();
+    coordinator.update({ items: [permission('shared')] }, READ);
+    coordinator.update(
+      { items: [permission('shared')] },
+      { ...READ, serverKey: 'server-b', generation: 2 },
+    );
+    coordinator.update({ items: [permission('shared'), question('shared')] }, READ);
+    expect(create).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a suppressed request eligible for a later qualifying read', () => {
+    let focused = true;
+    const { coordinator, create } = harness({ focused: () => focused });
+    coordinator.update({ items: [permission('p-1')] }, READ);
+    expect(create).not.toHaveBeenCalled();
+    focused = false;
+    coordinator.update({ items: [permission('p-1')] }, READ);
+    expect(create).toHaveBeenCalledOnce();
+  });
+
+  it('expires the old click after a confirmed disappearance and alerts the recurrence', () => {
+    const { coordinator, create, activate, clicks } = harness();
+    coordinator.update({ items: [permission('p-1')] }, READ);
+    const first = () => activate.mock.calls[0]![0];
+    clicks[0]!();
+    expect(coordinator.isCurrent(first())).toBe(true);
+    coordinator.update({ items: [] }, READ);
+    expect(coordinator.isCurrent(first())).toBe(false);
+    coordinator.update({ items: [permission('p-1')] }, READ);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(coordinator.isCurrent(first())).toBe(false);
+  });
+
+  it('never compares observations across servers', () => {
+    const { coordinator, activate, clicks } = harness();
+    coordinator.update({ items: [permission('p-1')] }, READ);
+    clicks[0]!();
+    // An empty read of server B says nothing about server A.
+    coordinator.update({ items: [] }, { ...READ, serverKey: 'server-b', generation: 2 });
+    expect(coordinator.isCurrent(activate.mock.calls[0]![0])).toBe(true);
+  });
+
+  it('treats a replaced help prompt at the same address as a new request', () => {
+    const { coordinator, create, activate, clicks } = harness();
+    coordinator.update({ items: [help('Which region?')] }, READ);
+    clicks[0]!();
+    coordinator.update({ items: [help('Which bucket?', '2026-12-01T10:05:00.000Z')] }, READ);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(coordinator.isCurrent(activate.mock.calls[0]![0])).toBe(false);
+  });
+
+  it('keeps a child review delivered when its detail read is inconclusive', () => {
+    const { coordinator, create, activate, clicks } = harness();
+    coordinator.update({ items: [childReview()] }, READ);
+    clicks[0]!();
+    coordinator.update({ items: [], unverifiedFeatureIds: ['child-1'] }, READ);
+    coordinator.update({ items: [childReview()] }, READ);
+    expect(create).toHaveBeenCalledOnce();
+    expect(coordinator.isCurrent(activate.mock.calls[0]![0])).toBe(true);
+  });
+
+  it('keeps prompt bodies, summaries and arguments out of the click identity', () => {
+    const { coordinator, activate, clicks } = harness();
+    coordinator.update(
+      {
+        items: [
+          {
+            kind: 'permission',
+            id: 'p-secret',
+            featureId: 'feature-1',
+            toolName: 'Bash',
+            summary: 'curl -H "Authorization: Bearer sk-live-123"',
+            input: { command: 'echo hunter2' },
+            waitingSince: '2026-12-01T10:00:00.000Z',
+          },
+          help('My password is hunter2'),
+        ],
+      },
+      READ,
+    );
+    clicks.forEach((click) => click());
+    const serialized = JSON.stringify(activate.mock.calls);
+    expect(serialized).not.toMatch(/hunter2|sk-live|Bearer|curl|password/);
+  });
+
+  it('redacts the whole preview before capping it at 180 characters', () => {
+    const { coordinator, create } = harness();
+    const secretLabel = `Deploy ${'x'.repeat(150)} Bearer abcdefghijklmnopqrstuvwxyz0123456789`;
+    coordinator.update(
+      { items: [permission('p-long')] },
+      { ...READ, previewEnabled: true, featureLabel: () => secretLabel },
+    );
+    const body = create.mock.calls[0]![0].body;
+    expect(body.length).toBeLessThanOrEqual(180);
+    // The token straddles the cap: capping first would leave "Bearer ab".
+    expect(body).not.toMatch(/Bearer\s+\w/);
+  });
+
+  it('uses the identical generic body for every request while previews are off', () => {
+    const { coordinator, create } = harness();
+    coordinator.update({ items: [permission('p-1'), question('q-1'), help('Why?')] }, READ);
+    expect(new Set(create.mock.calls.map(([options]) => options.body))).toEqual(
+      new Set(['Agentico needs attention.']),
+    );
+    expect(new Set(create.mock.calls.map(([options]) => options.title))).toEqual(
+      new Set(['Agentico']),
+    );
+  });
+
+  it('follows a preference change on the next alert only', () => {
+    const { coordinator, create } = harness();
+    coordinator.update({ items: [permission('p-1')] }, READ);
+    coordinator.update(
+      { items: [permission('p-1'), question('q-2')] },
+      { ...READ, previewEnabled: true },
+    );
+    expect(create.mock.calls.map(([options]) => options.body)).toEqual([
+      'Agentico needs attention.',
+      'Questions · Search revamp · Which?',
+    ]);
+  });
+
+  it('never alerts for recovery or coordination waits', () => {
+    const { coordinator, create } = harness();
+    coordinator.update(
+      {
+        items: [
+          {
+            kind: 'recovery',
+            id: 'recovery',
+            waitingSince: '2026-12-01T10:00:00.000Z',
+            liveCount: 1,
+            deadCount: 0,
+          },
+          { ...(help('parked') as Extract<Item, { kind: 'help' }>), waitingKind: 'coordinating' },
+        ],
+      },
+      READ,
+    );
+    expect(create).not.toHaveBeenCalled();
   });
 });

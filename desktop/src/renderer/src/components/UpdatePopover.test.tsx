@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -177,5 +177,73 @@ describe('UpdatePopover', () => {
     await user.click(trigger());
     await user.click(trigger());
     expect(popover()).not.toBeInTheDocument();
+  });
+
+  it('shows the version comparison and status word beside the message', async () => {
+    render(<Harness />);
+    await userEvent.click(trigger());
+    expect(popover()).toHaveTextContent('Ready');
+    expect(popover()).toHaveTextContent('0.1.0 → 0.2.0');
+  });
+
+  it('reports a failed schedule in place without closing', async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        update={{ ...readyUpdate, activeWorkSummary: '1 workflow' }}
+        onInstallWhenIdle={() => Promise.reject(new Error('no'))}
+      />,
+    );
+    await user.click(trigger());
+    await user.click(screen.getByRole('button', { name: 'Install When Idle' }));
+    expect(await screen.findByText(/Scheduling failed/)).toBeVisible();
+    expect(popover()).toBeVisible();
+  });
+
+  it('confirms a schedule in place and says where to cancel it', async () => {
+    render(
+      <Harness update={{ ...readyUpdate, status: 'scheduled', activeWorkSummary: '1 workflow' }} />,
+    );
+    await userEvent.click(trigger());
+    expect(popover()).toHaveTextContent(/Cancel it any time before then in Settings › Updates/);
+  });
+
+  it('never offers scheduling or a supervisor warning for an external-only connection', async () => {
+    render(
+      <Harness
+        update={{
+          ...readyUpdate,
+          impact: {
+            runtime: 'external',
+            workflows: 0,
+            supervisor: 'none',
+            protectedOperations: 0,
+            verified: true,
+          },
+        }}
+      />,
+    );
+    await userEvent.click(trigger());
+    expect(popover()).toHaveTextContent(/external server keeps running/);
+    expect(popover()).not.toHaveTextContent('Updating restarts the supervisor');
+    expect(screen.queryByRole('button', { name: 'Install When Idle' })).toBeNull();
+  });
+
+  it('moves focus to a surviving toolbar control when Dismiss removes the trigger', async () => {
+    const user = userEvent.setup();
+    function Toolbar() {
+      const [dismissed, setDismissed] = useState<string | null>(null);
+      return (
+        <div>
+          <Harness dismissedVersion={dismissed} onDismiss={setDismissed} />
+          <button type="button">New feature</button>
+        </div>
+      );
+    }
+    render(<Toolbar />);
+    await user.click(trigger());
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('button', { name: 'Show available update' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New feature' })).toHaveFocus());
   });
 });

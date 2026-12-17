@@ -22,7 +22,7 @@ limitations under the License.
  * form (model per phase, inquireness, gates) → save through the server →
  * verify persistence → open the Settings window → workspace defaults form with
  * the Utilities model → workspace-root management → advanced path change →
- * restart-pending → idle prompt → Later → Restart Now → close Settings and quit.
+ * restart-pending → inline idle offer → Later → Restart now → close Settings and quit.
  *
  * Everything from "Workspace defaults" on drives the Settings window's own
  * page, one pane at a time, because that window renders exactly one pane.
@@ -160,8 +160,10 @@ test('configuration, workspace, and restart journey against the packaged app', a
     await skipDialog.getByRole('button', { name: 'Confirm skip permissions' }).click();
     await expect(skipMode).toBeChecked();
 
-    const saveButton = editor.getByRole('button', { name: 'Save changes' });
-    await expect(editor.getByRole('status')).toContainText('Unsaved changes');
+    // Reset, Save and the save status stay pinned below the scrolling editor.
+    const saveButton = configuration.getByRole('button', { name: 'Save changes' });
+    const featureStatus = configuration.locator('.config-editor__status');
+    await expect(featureStatus).toContainText('Unsaved changes');
     await expect(saveButton).toBeEnabled();
 
     await setWindowSize(handle, 1440, 900);
@@ -172,7 +174,7 @@ test('configuration, workspace, and restart journey against the packaged app', a
     await setTheme(handle, 'light');
 
     await saveButton.click();
-    await expect(editor.getByRole('status')).toContainText('Saved', { timeout: 15_000 });
+    await expect(featureStatus).toContainText('Saved', { timeout: 15_000 });
     transcript.step('feature config saved through the server');
 
     const persisted = await handle.page.evaluate(async () => {
@@ -203,7 +205,9 @@ test('configuration, workspace, and restart journey against the packaged app', a
     transcript.step('workspace defaults form visible including the Utilities model row');
 
     await defaultsEditor.locator('.config-editor__segment', { hasText: 'None' }).click();
-    const defaultsSave = defaultsEditor.getByRole('button', { name: 'Save changes' });
+    // The pane footer pins Reset, Save and the save status.
+    const defaultsPane = settings.getByRole('region', { name: 'Workspace defaults', exact: true });
+    const defaultsSave = defaultsPane.getByRole('button', { name: 'Save changes' });
     await expect(defaultsSave).toBeEnabled();
     const workspaceSkip = defaultsEditor.getByRole('radio', {
       name: 'Dangerously Skip Permissions',
@@ -226,7 +230,9 @@ test('configuration, workspace, and restart journey against the packaged app', a
         .dangerouslySkipPermissions,
     ).toBe(false);
     await defaultsSave.click();
-    await expect(defaultsEditor.getByRole('status')).toContainText('Saved', { timeout: 15_000 });
+    await expect(defaultsPane.locator('.config-editor__status')).toContainText('Saved', {
+      timeout: 15_000,
+    });
 
     const workspaceDefaults = await settings.evaluate(() => window.agentico.getWorkspaceDefaults());
     expect(workspaceDefaults.inquireness).toBe('none');
@@ -249,52 +255,93 @@ test('configuration, workspace, and restart journey against the packaged app', a
     createPlainFolder(world, 'extra-dir');
     await mockDirectoryPicker(handle, `${world.workspaceRoot}/extra-dir`);
     await settings.getByRole('button', { name: 'Add workspace root' }).click();
+    // Picking reviews the folder; only the explicit Add saves it.
+    const rootReview = settings.getByRole('region', { name: 'Add this folder to the workspace?' });
+    await expect(rootReview).toContainText(`${world.workspaceRoot}/extra-dir`);
+    await expect(rootReview).toContainText(/stays saved even if you cancel/);
+    await expect(rootList).not.toContainText('extra-dir');
+    await rootReview.getByRole('button', { name: 'Add this folder' }).click();
     await expect(rootList).toContainText('extra-dir', { timeout: 15_000 });
-    transcript.step('workspace root added through the native picker');
+    // An empty folder offers the next actions instead of implying success.
+    await expect(
+      settings.getByRole('region', { name: 'No repository in this folder' }),
+    ).toBeVisible();
+    transcript.step('workspace root reviewed, then added through the native picker');
+
+    // Order: named actions keep focus on the moved folder and announce it;
+    // each change is read back from the server.
+    const extraPath = `${world.workspaceRoot}/extra-dir`;
+    const moveUp = settings.getByRole('button', { name: `Move up ${extraPath}` });
+    await moveUp.focus();
+    await settings.keyboard.press('Enter');
+    await expect(settings.getByText(`Moved ${extraPath} to position 1 of 2.`)).toBeVisible({
+      timeout: 15_000,
+    });
+    const moveDown = settings.getByRole('button', { name: `Move down ${extraPath}` });
+    await expect(moveDown).toBeFocused();
+    await settings.keyboard.press('Enter');
+    await expect(settings.getByText(`Moved ${extraPath} to position 2 of 2.`)).toBeVisible({
+      timeout: 15_000,
+    });
+    expect(
+      (await settings.evaluate(() => window.agentico.getReadiness())).workspaceRoots.map(
+        (root) => root.path,
+      ),
+    ).toEqual([world.workspaceRoot, extraPath]);
+    transcript.step('folder moved up and back down by keyboard; order verified');
+
+    // Removal reviews in place and Cancel changes nothing.
+    await settings.getByRole('button', { name: `Remove ${extraPath}` }).click();
+    const removal = settings.getByRole('region', {
+      name: new RegExp(`^Remove ${extraPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} from `),
+    });
+    await expect(removal).toContainText(/files stay on disk and existing features keep working/);
+    await removal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(removal).toHaveCount(0);
+    await expect(rootList).toContainText('extra-dir');
+    transcript.step('inline removal review cancelled; folder kept');
 
     transcript.section('Restart-pending flow: advanced runtime path change');
     await setWindowSize(handle, 1440, 900);
     await selectSettingsPane(settings, 'Advanced');
-    const advancedSection = settings.locator('section[aria-label="Advanced runtime path"]');
+    const advancedSection = settings.getByRole('region', { name: 'Runtime folder' });
     await expect(advancedSection).toBeVisible();
 
     createPlainFolder(world, 'alt-runtime');
-    // The picked path is canonicalized here on purpose. The gateway reports
-    // `connectedRuntimeDir` through realpath (wiring.ts selectRuntime) while
-    // the stored `runtime.selection` keeps whatever the picker returned, and
-    // Settings compares the two as plain strings — so on macOS, where the
-    // journey's world lives under the symlinked /var → /private/var temp root,
-    // an uncanonicalized pick would leave "restart pending" stuck forever no
-    // matter how well the restart worked. A real picker on a real /Users path
-    // returns the canonical path, which is what this reproduces.
+    // Main compares folders canonically (realpath), so the symlinked macOS
+    // temp root no longer matters; the pick stays canonical to keep the
+    // connected-path assertion below a plain substring check.
     await mockDirectoryPicker(handle, fs.realpathSync(`${world.workspaceRoot}/alt-runtime`));
-    await advancedSection.getByRole('button', { name: 'Change runtime path' }).click();
-    await expect(settings.locator('.restart-pending__banner')).toBeVisible({
-      timeout: 10_000,
+    await advancedSection.getByRole('button', { name: 'Change folder…' }).click();
+    const pendingBanner = advancedSection.getByRole('group', {
+      name: 'Pending runtime folder change',
     });
-    transcript.step('runtime path changed; restart-pending banner visible');
+    await expect(pendingBanner).toBeVisible({ timeout: 10_000 });
+    await expect(pendingBanner).toContainText('alt-runtime');
+    transcript.step('runtime folder changed; pending change names the new folder');
 
-    await expect(settings.locator('.restart-prompt__backdrop')).toBeVisible({
+    // Idle is offered inline once — never as a dialog.
+    await expect(pendingBanner.getByRole('button', { name: 'Later' })).toBeVisible({
       timeout: 15_000,
     });
-    transcript.step('idle detected; restart prompt dialog appeared');
+    await expect(pendingBanner).toContainText('The runtime is idle and ready to restart.');
+    await expect(settings.getByRole('dialog')).toHaveCount(0);
+    transcript.step('idle verified; inline Restart now / Later offer appeared');
 
-    await settings
-      .locator('.restart-prompt__actions')
-      .getByRole('button', { name: 'Later' })
-      .click();
-    await expect(settings.locator('.restart-prompt__backdrop')).not.toBeVisible();
-    transcript.step('chose Later; prompt dismissed, pending reminder preserved');
+    await pendingBanner.getByRole('button', { name: 'Later' }).click();
+    await expect(pendingBanner.getByRole('button', { name: 'Later' })).toHaveCount(0);
+    transcript.step('chose Later; offer dismissed, pending reminder preserved');
 
-    transcript.section('Restart Now: deliberate activation');
-    await expect(settings.locator('.restart-pending__banner')).toBeVisible();
-    const restartNowBtn = settings
-      .locator('.restart-pending__banner')
-      .getByRole('button', { name: 'Restart Now' });
+    transcript.section('Restart now: deliberate activation');
+    await expect(pendingBanner).toBeVisible();
+    const restartNowBtn = pendingBanner.getByRole('button', { name: 'Restart now' });
     await expect(restartNowBtn).toBeVisible({ timeout: 5_000 });
     await restartNowBtn.click();
-    transcript.step('clicked Restart Now on the pending banner — graceful restart initiated');
+    transcript.step('clicked Restart now on the pending reminder — main rechecked and restarted');
 
+    await expect(advancedSection).toContainText('Restarted. The bundled runtime now runs from', {
+      timeout: 60_000,
+    });
     await waitFor(
       () =>
         settings
@@ -305,8 +352,8 @@ test('configuration, workspace, and restart journey against the packaged app', a
       'restart-pending banner to clear after restart',
       60_000,
     );
-    await expect(settings.locator('.restart-pending__banner')).not.toBeVisible();
-    transcript.step('restart-pending banner cleared after deliberate activation');
+    await expect(pendingBanner).toHaveCount(0);
+    transcript.step('pending reminder cleared after the verified restart; Settings stayed open');
 
     // Verify the connected runtime path actually changed to the selected path.
     const postRestartConnection = await handle.page.evaluate(() =>

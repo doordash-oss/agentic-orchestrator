@@ -14,127 +14,141 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { installAgenticoMock, orphanSessionError } from '../test/agenticoMock';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FeatureSnapshot } from '../../../shared/ipc';
+import { ExplainChatProvider } from '../explainChat';
+import { installAgenticoMock } from '../test/agenticoMock';
 import { RecoverySheet } from './RecoverySheet';
+import { resetRecoveryScansForTests, setRecoveryServer } from './recovery/recoveryScans';
+import {
+  BULK_IDS,
+  bulkPreviewOf,
+  deferred,
+  featureWith,
+  orphan,
+  scanOf,
+} from './recovery/testFixtures';
 
-afterEach(cleanup);
+beforeEach(() => setRecoveryServer('local'));
+afterEach(() => {
+  cleanup();
+  resetRecoveryScansForTests();
+});
 
-function liveOrphanScan() {
-  return {
-    snapshotId: 'recovery-1',
-    items: [
-      {
-        key: 'feature-a:repo-a',
-        featureId: 'abcd1234ef567890',
-        featureName: 'Recovery target',
-        repoName: 'repo-a',
-        phase: 'Implement',
-        iteration: 2,
-        pid: 4242,
-        processAlive: true,
-        error: orphanSessionError(),
-        allowedActions: ['resume', 'kill', 'skip'],
-        defaultAction: 'resume',
-      },
-    ],
-  };
-}
+const frames = () =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
 describe('RecoverySheet', () => {
-  it('stacks the Recovery workspace above Bulk resume and retry inside one modal sheet', async () => {
+  it('stacks Orphan sessions above Bulk resume / retry, starts on orphans, scans once and never previews', async () => {
     const mock = installAgenticoMock();
-    mock.api.scanRecovery.mockResolvedValue({ snapshotId: 'recovery-1', items: [] });
-    render(<RecoverySheet bulkPreviewKey={null} onClose={() => {}} />);
-
+    mock.api.scanRecovery.mockResolvedValue(scanOf('s1', []));
+    render(<RecoverySheet serverKey="local" bulkPreviewKey={null} onClose={() => {}} />);
     const sheet = screen.getByRole('dialog', { name: 'Recovery' });
     expect(sheet).toHaveAttribute('aria-modal', 'true');
-    const recovery = within(sheet).getByRole('region', { name: 'Recovery workspace' });
-    const bulk = within(sheet).getByRole('region', { name: 'Bulk resume and retry' });
-    expect(recovery.compareDocumentPosition(bulk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(recovery).getByRole('heading', { name: 'Recovery' })).toBeVisible();
-    expect(within(bulk).getByRole('heading', { name: 'Bulk resume / retry' })).toBeVisible();
-
-    // Recovery auto-scans exactly once per open; Bulk previews only when asked.
-    await waitFor(() => expect(mock.api.scanRecovery).toHaveBeenCalledTimes(1));
+    const orphans = within(sheet).getByRole('region', { name: 'Orphan sessions' });
+    const bulk = within(sheet).getByRole('region', { name: 'Bulk resume / retry' });
+    expect(orphans.compareDocumentPosition(bulk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(orphans).getByRole('heading', { name: 'Orphan sessions' })).toHaveFocus();
+    await screen.findByText(/No orphan sessions\. Every/);
+    expect(mock.api.scanRecovery).toHaveBeenCalledTimes(1);
     expect(mock.api.bulkPreview).not.toHaveBeenCalled();
   });
 
-  it('loads the bulk preview on open when this open asked for it', async () => {
+  it('starts on the bulk section and asks for a preview when the bulk route opened it', async () => {
     const mock = installAgenticoMock();
-    mock.api.scanRecovery.mockResolvedValue({ snapshotId: 'recovery-1', items: [] });
-    mock.api.bulkPreview.mockResolvedValue({ previewId: 'p-1', eligible: [], excluded: [] });
-    render(<RecoverySheet bulkPreviewKey={3} onClose={() => {}} />);
-
-    expect(await screen.findByText('No features are eligible for resume or retry.')).toBeVisible();
+    mock.api.scanRecovery.mockResolvedValue(scanOf('s1', []));
+    mock.api.bulkPreview.mockResolvedValue(bulkPreviewOf(BULK_IDS.slice(0, 1)));
+    render(<RecoverySheet serverKey="local" bulkPreviewKey={7} onClose={() => {}} />);
+    expect(screen.getByRole('heading', { name: 'Bulk resume / retry' })).toHaveFocus();
+    await screen.findByRole('checkbox', { name: 'Select Bulk 1 to resume' });
     expect(mock.api.bulkPreview).toHaveBeenCalledTimes(1);
+    // The bulk preview and the orphan section share one scan in flight.
+    expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
   });
 
-  it('closes on Escape, on the scrim, and on its Close button, but not on a click inside', async () => {
+  it('closes on Escape, the scrim and Close, but not on a click inside', async () => {
     const mock = installAgenticoMock();
-    mock.api.scanRecovery.mockResolvedValue({ snapshotId: 'recovery-1', items: [] });
+    mock.api.scanRecovery.mockResolvedValue(scanOf('s1', []));
     const onClose = vi.fn();
-    render(<RecoverySheet bulkPreviewKey={null} onClose={onClose} />);
-    const user = userEvent.setup();
+    render(<RecoverySheet serverKey="local" bulkPreviewKey={null} onClose={onClose} />);
     const sheet = screen.getByRole('dialog', { name: 'Recovery' });
-
-    fireEvent.mouseDown(within(sheet).getByRole('region', { name: 'Recovery workspace' }));
+    fireEvent.mouseDown(sheet);
     expect(onClose).not.toHaveBeenCalled();
-
-    await user.keyboard('{Escape}');
+    fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
-
     fireEvent.mouseDown(sheet.parentElement!);
     expect(onClose).toHaveBeenCalledTimes(2);
-
-    await user.click(within(sheet).getByRole('button', { name: 'Close' }));
+    await userEvent.setup().click(within(sheet).getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(3);
   });
 
-  it('keeps the kill confirmation working as a dialog nested inside the sheet', async () => {
+  it('defers Escape to the nested Kill confirmation first', async () => {
     const mock = installAgenticoMock();
-    mock.api.scanRecovery.mockResolvedValue(liveOrphanScan());
+    mock.api.scanRecovery.mockResolvedValue(scanOf('s1', [orphan()]));
     const onClose = vi.fn();
-    render(<RecoverySheet bulkPreviewKey={null} onClose={onClose} />);
+    render(<RecoverySheet serverKey="local" bulkPreviewKey={null} onClose={onClose} />);
     const user = userEvent.setup();
-
-    const sheet = screen.getByRole('dialog', { name: 'Recovery' });
-    const kill = await within(sheet).findByRole('button', { name: 'Kill' });
-    await user.click(kill);
-    const confirm = within(sheet).getByRole('dialog', { name: 'Confirm kill' });
-    expect(confirm).toBeVisible();
-
-    // Escape dismisses only the innermost dialog: the sheet stays open.
+    await user.click(await screen.findByRole('button', { name: 'Kill' }));
+    await screen.findByRole('dialog', { name: 'Confirm Kill' });
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: 'Confirm kill' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Confirm Kill' })).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
-    expect(kill).toHaveFocus();
-
-    // A mousedown on the confirmation's own backdrop never reaches the scrim.
-    await user.click(kill);
-    const reopened = within(sheet).getByRole('dialog', { name: 'Confirm kill' });
-    fireEvent.mouseDown(reopened);
-    expect(onClose).not.toHaveBeenCalled();
-    await user.click(within(reopened).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('dialog', { name: 'Confirm kill' })).toBeNull();
-    expect(screen.getByRole('dialog', { name: 'Recovery' })).toBeVisible();
+    await frames();
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('hands a feature jump to its caller', async () => {
+  it('cannot be dismissed while the bulk queue runs, and withholds links and Explain', async () => {
     const mock = installAgenticoMock();
-    mock.api.scanRecovery.mockResolvedValue(liveOrphanScan());
+    mock.api.scanRecovery.mockResolvedValue(scanOf('s1', [orphan()]));
+    mock.api.bulkPreview.mockResolvedValue(bulkPreviewOf(BULK_IDS.slice(0, 1)));
+    const read = deferred<FeatureSnapshot>();
+    mock.api.getFeature.mockReturnValue(read.promise);
+    const onClose = vi.fn();
+    render(
+      <ExplainChatProvider requestRoute={vi.fn()}>
+        <RecoverySheet
+          serverKey="local"
+          bulkPreviewKey={1}
+          onClose={onClose}
+          onNavigateToFeature={vi.fn()}
+        />
+      </ExplainChatProvider>,
+    );
+    const user = userEvent.setup();
+    expect(await screen.findAllByRole('button', { name: 'Explain in chat' })).not.toHaveLength(0);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Bulk 1 to resume' }));
+    await user.click(screen.getByRole('button', { name: 'Run 1 action' }));
+    await waitFor(() => expect(mock.api.getFeature).toHaveBeenCalled());
+    const sheet = screen.getByRole('dialog', { name: 'Recovery' });
+    expect(within(sheet).getByRole('button', { name: 'Close' })).toBeDisabled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.mouseDown(sheet.parentElement!);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Explain in chat' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Live target' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel after current' })).toBeEnabled();
+    await act(async () => read.resolve(featureWith(BULK_IDS[0]!, 'resume')));
+    await screen.findByRole('region', { name: 'Outcome' });
+    expect(within(sheet).getByRole('button', { name: 'Close' })).toBeEnabled();
+  });
+
+  it('hands a feature link to its caller', async () => {
+    const mock = installAgenticoMock();
+    mock.api.scanRecovery.mockResolvedValue(scanOf('s1', [orphan()]));
     const onNavigateToFeature = vi.fn();
     render(
       <RecoverySheet
+        serverKey="local"
         bulkPreviewKey={null}
         onClose={() => {}}
         onNavigateToFeature={onNavigateToFeature}
       />,
     );
-    const queue = await screen.findByRole('list', { name: 'Recovery items' });
-    await userEvent.click(within(queue).getByRole('button', { name: 'Recovery target' }));
-    expect(onNavigateToFeature).toHaveBeenCalledWith('abcd1234ef567890');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Live target' }));
+    expect(onNavigateToFeature).toHaveBeenCalledWith(orphan().featureId);
   });
 });

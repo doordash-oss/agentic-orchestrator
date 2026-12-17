@@ -15,49 +15,102 @@ limitations under the License.
 */
 
 /**
- * The Recovery sheet: the window-modal home of the two operational panels,
- * the recovery workspace stacked above bulk resume/retry, reachable from
- * every page (the toolbar button, the Recovery and Bulk Resume / Retry
- * commands, and the attention inbox's recovery jump).
+ * The Recovery sheet: one named modal over whatever page is showing, with a
+ * stable header and a scrolling body holding Orphan sessions above Bulk
+ * resume / retry.
  *
- * The shell mounts one sheet per open, so the recovery workspace's
- * auto-scan runs once per open, and a bulk preview requested by the opening
- * route (`bulkPreviewKey`) belongs to this instance alone — a later plain
- * open starts without one. The Recovery kill confirmation is an
- * `aria-modal` dialog inside the sheet, which the shared dismiss hook defers
- * to: Escape closes the confirmation first and the sheet only after.
+ * Each entry route has its own starting point. The toolbar, Navigate, the
+ * palette and the inbox's recovery link land on Orphan sessions; the bulk
+ * command and ⌘⇧B / Ctrl+Shift+B land on the bulk section and ask it for a
+ * preview (`bulkPreviewKey`), which belongs to this opening alone — a later
+ * ordinary open starts without one. Opening never submits anything.
+ *
+ * The shell mounts one sheet per open, so Orphan sessions scans once per
+ * open. While the bulk queue is active the sheet cannot be dismissed by
+ * Close, Escape or the backdrop, its feature links and Explain in chat are
+ * withheld, and a repeated bulk command only brings the section back into
+ * view. The Kill confirmation is a nested modal the shared dismiss hook
+ * defers to, so Escape closes it first.
  */
-import { useId, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useModalDismiss } from '../components/useModalDismiss';
-import { BulkPreviewPanel } from './BulkPreviewPanel';
-import { RecoveryWorkspace } from './RecoveryWorkspace';
+import { ExplainChatProvider, useExplainChat } from '../explainChat';
+import { BulkRecovery } from './recovery/BulkRecovery';
+import { orphanRowId } from './recovery/OrphanRow';
+import { OrphanSessions } from './recovery/OrphanSessions';
 import { defined } from '../../../shared/defined';
 
 interface RecoverySheetProps {
+  serverKey: string;
   /** Non-null when the opening route asked for a bulk preview (⌘⇧B, the bulk command). */
   bulkPreviewKey: number | null;
   onClose(): void;
-  /** A recovery item's feature link; the shell closes the sheet and opens the feature. */
+  /** A row's feature link; the shell closes the sheet and opens the feature. */
   onNavigateToFeature?(featureId: string): void;
 }
 
+function reveal(id: string): void {
+  const node = document.getElementById(id);
+  if (node === null) return;
+  node.scrollIntoView?.({ block: 'start' });
+  node.focus({ preventScroll: true });
+}
+
 export function RecoverySheet({
+  serverKey,
   bulkPreviewKey,
   onClose,
   onNavigateToFeature,
 }: RecoverySheetProps) {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
-  useModalDismiss(sheetRef, onClose);
+  const [queueActive, setQueueActive] = useState(false);
+  const [orphanBusy, setOrphanBusy] = useState(false);
+  const lockedRef = useRef(false);
+  lockedRef.current = queueActive;
+  const explain = useExplainChat();
+  // The route this sheet was opened by decides where it starts; later bulk
+  // requests only bring the bulk section back into view.
+  const [openedForBulk] = useState(bulkPreviewKey !== null);
+  const firstKey = useRef(bulkPreviewKey);
+
+  const dismiss = useCallback(() => {
+    if (!lockedRef.current) onClose();
+  }, [onClose]);
+  useModalDismiss(sheetRef, dismiss);
+
+  useEffect(() => {
+    if (bulkPreviewKey === null || bulkPreviewKey === firstKey.current) return;
+    reveal('recovery-bulk-heading');
+  }, [bulkPreviewKey]);
+
+  useEffect(() => {
+    if (openedForBulk) {
+      requestAnimationFrame(() =>
+        document.getElementById('recovery-bulk-heading')?.scrollIntoView?.({ block: 'start' }),
+      );
+    }
+  }, [openedForBulk]);
+
+  const showOrphan = useCallback((key: string) => {
+    const row = document.getElementById(orphanRowId(key));
+    if (row === null) {
+      reveal('recovery-orphans-heading');
+      return;
+    }
+    row.scrollIntoView?.({ block: 'nearest' });
+    row.focus({ preventScroll: true });
+  }, []);
 
   return (
-    <div className="sheet-scrim" onMouseDown={onClose}>
+    <div className="sheet-scrim" onMouseDown={dismiss}>
       <div
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         className="sheet recovery-sheet"
+        data-locked={queueActive}
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -67,16 +120,44 @@ export function RecoverySheet({
               Recovery
             </h2>
             <p className="recovery-sheet__lede">
-              Clean up orphaned sessions, then resume or retry stalled features.
+              Clean up sessions the server lost track of, then resume or retry stalled features.
             </p>
           </div>
-          <button type="button" className="sheet__footer-secondary" onClick={onClose}>
-            Close
-          </button>
+          <div className="recovery-sheet__close">
+            {queueActive ? (
+              <span className="recovery-sheet__close-reason" id={`${titleId}-lock`}>
+                Available when the queue settles
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="recovery-section__button"
+              onClick={dismiss}
+              disabled={queueActive}
+              {...(queueActive ? { 'aria-describedby': `${titleId}-lock` } : {})}
+            >
+              Close
+            </button>
+          </div>
         </header>
         <div className="sheet__body recovery-sheet__body">
-          <RecoveryWorkspace {...defined('onNavigateToFeature', onNavigateToFeature)} />
-          <BulkPreviewPanel autoPreviewKey={bulkPreviewKey} />
+          <ExplainChatProvider requestRoute={queueActive ? null : explain}>
+            <OrphanSessions
+              serverKey={serverKey}
+              queueActive={queueActive}
+              initialFocus={!openedForBulk}
+              onBusyChange={setOrphanBusy}
+              {...defined('onNavigateToFeature', onNavigateToFeature)}
+            />
+            <BulkRecovery
+              serverKey={serverKey}
+              autoPreviewKey={bulkPreviewKey}
+              orphanBusy={orphanBusy}
+              initialFocus={openedForBulk}
+              onActiveChange={setQueueActive}
+              onShowOrphan={showOrphan}
+            />
+          </ExplainChatProvider>
         </div>
       </div>
     </div>

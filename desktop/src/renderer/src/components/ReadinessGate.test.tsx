@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReadinessSnapshot } from '../../../shared/ipc';
@@ -25,6 +25,7 @@ import {
   unreadySnapshot,
 } from '../test/agenticoMock';
 import { matchMediaState } from '../test/setup';
+import { SetupDeferrals } from '../wizard/setupDeferrals';
 import { ReadinessGate } from './ReadinessGate';
 
 beforeEach(() => {
@@ -187,6 +188,25 @@ function modelsPartialSnapshot(): ReadinessSnapshot {
 const setupBanner = () => screen.queryByRole('region', { name: 'Setup incomplete' });
 
 describe('ReadinessGate partial readiness', () => {
+  it('updates the banner in place on a provider recheck and ignores a late result', async () => {
+    const mock = installAgenticoMock({ readiness: modelsPartialSnapshot() });
+    render(<ReadinessGate />);
+    const button = await screen.findByRole('button', { name: 'New feature' });
+    button.focus();
+    const late = deferred<ReadinessSnapshot>();
+    mock.api.getRuntimeReadiness
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(readySnapshot());
+    const notify = () =>
+      mock.emitAppEvent({ type: 'invalidated', kind: 'config.providers.rechecked' });
+    act(notify);
+    act(notify);
+    await waitFor(() => expect(setupBanner()).toBeNull());
+    await act(async () => late.resolve(unreadySnapshot()));
+    expect(setupBanner()).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
   it('keeps the full-page wizard while no provider is ready', async () => {
     installAgenticoMock({ readiness: unreadySnapshot() });
     render(<ReadinessGate />);
@@ -397,5 +417,253 @@ describe('ReadinessGate partial readiness', () => {
     const alert = await within(creation).findByRole('alert');
     expect(within(alert).getByText('not_ready')).toBeInTheDocument();
     expect(within(alert).getByText('Runtime not ready')).toBeVisible();
+  });
+});
+
+describe('ReadinessGate deferral memory', () => {
+  it('remembers Set up later per server across a remount, and only for that server', async () => {
+    const mock = installAgenticoMock({ readiness: unreadySnapshot() });
+    const deferrals = new SetupDeferrals();
+    const { unmount } = render(<ReadinessGate serverKey="alpha" setupDeferrals={deferrals} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Set up later' }));
+    expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
+    unmount();
+
+    // Same-session reconnect (or A→B→A return): the gate remounts, rereads
+    // readiness, and the deferral still skips the page — without claiming
+    // readiness.
+    const reconnect = render(<ReadinessGate serverKey="alpha" setupDeferrals={deferrals} />);
+    expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
+    expect(setupBanner()).not.toBeNull();
+    expect(mock.api.getRuntimeReadiness).toHaveBeenCalledTimes(2);
+    reconnect.unmount();
+
+    // Another server never inherits it.
+    render(<ReadinessGate serverKey="beta" setupDeferrals={deferrals} />);
+    expect(await screen.findByLabelText(/first-launch setup/i)).toBeInTheDocument();
+  });
+
+  it('enters a ready server straight into the workspace even after a deferral', async () => {
+    installAgenticoMock({ readiness: readySnapshot() });
+    const deferrals = new SetupDeferrals();
+    deferrals.defer('alpha');
+    render(<ReadinessGate serverKey="alpha" setupDeferrals={deferrals} />);
+    expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
+    expect(setupBanner()).toBeNull();
+  });
+});
+
+describe('ReadinessGate failed readiness read', () => {
+  it('keeps the server connected with Retry for readiness alone and Choose another server', async () => {
+    const mock = installAgenticoMock();
+    mock.api.getRuntimeReadiness.mockRejectedValueOnce(
+      ipcError('E_HTTP_REJECTED', 'The server rejected the request.'),
+    );
+    render(<ReadinessGate />);
+    const region = await screen.findByRole('region', { name: 'Runtime readiness' });
+    expect(within(region).getByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(within(region).getByRole('button', { name: 'Choose another server' })).toBeVisible();
+    expect(mock.api.retryConnection).not.toHaveBeenCalled();
+
+    await userEvent.click(within(region).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByLabelText(/first-launch setup/i)).toBeInTheDocument();
+    expect(mock.api.getRuntimeReadiness).toHaveBeenCalledTimes(2);
+    expect(mock.api.retryConnection).not.toHaveBeenCalled();
+  });
+});
+
+describe('ReadinessGate shared check', () => {
+  it('moves from the page to the partial workspace when a provider becomes ready', async () => {
+    const mock = installAgenticoMock({ readiness: unreadySnapshot() });
+    mock.api.refreshRuntimeReadiness.mockResolvedValue(modelsPartialSnapshot());
+    render(<ReadinessGate />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
+    expect(within(setupBanner()!).getByText('Models unavailable')).toBeVisible();
+  });
+
+  it('keeps the sheet over the workspace when a recheck loses the last provider, and closing defers', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock({ readiness: modelsPartialSnapshot() });
+    mock.api.refreshRuntimeReadiness.mockResolvedValue(unreadySnapshot());
+    const deferrals = new SetupDeferrals();
+    const { unmount } = render(<ReadinessGate serverKey="alpha" setupDeferrals={deferrals} />);
+    await user.click(await screen.findByRole('button', { name: 'Open setup' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
+
+    await user.click(within(sheet).getByRole('button', { name: 'Check again' }));
+
+    expect(await within(sheet).findByRole('heading', { name: 'Connect a provider' })).toBeVisible();
+    expect(screen.queryByLabelText(/first-launch setup/i)).toBeNull();
+    expect(screen.getByRole('option', { name: 'Supervisor' })).toBeInTheDocument();
+    expect(deferrals.has('alpha')).toBe(false);
+
+    await user.click(within(sheet).getByRole('button', { name: 'Close' }));
+    expect(setupBanner()).not.toBeNull();
+    expect(deferrals.has('alpha')).toBe(true);
+    unmount();
+    render(<ReadinessGate serverKey="alpha" setupDeferrals={deferrals} />);
+    expect(await screen.findByRole('option', { name: 'Supervisor' })).toBeVisible();
+  });
+
+  it('lets a check finish after the sheet closes and shows it still pending on reopen', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock({ readiness: configPartialSnapshot() });
+    const refresh = deferred<ReadinessSnapshot>();
+    mock.api.refreshRuntimeReadiness.mockReturnValue(refresh.promise);
+    render(<ReadinessGate />);
+    await user.click(await screen.findByRole('button', { name: 'Open setup' }));
+    let sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
+    await user.click(within(sheet).getByRole('button', { name: 'Check again' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Set up Agentico' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Open setup' }));
+    sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
+    const again = within(sheet).getByRole('button', { name: 'Check again' });
+    expect(again).toHaveAttribute('aria-busy', 'true');
+    await user.click(again);
+    await user.keyboard('{Escape}');
+    expect(mock.api.refreshRuntimeReadiness).toHaveBeenCalledTimes(1);
+
+    // The late result updates the banner quietly, with the sheet still closed.
+    refresh.resolve(modelsPartialSnapshot());
+    await waitFor(() =>
+      expect(within(setupBanner()!).getByText('Models unavailable')).toBeVisible(),
+    );
+    expect(screen.queryByRole('dialog', { name: 'Set up Agentico' })).toBeNull();
+  });
+
+  it('leaves the workspace partial when providers are lost after the sheet was dismissed', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock({ readiness: modelsPartialSnapshot() });
+    const refresh = deferred<ReadinessSnapshot>();
+    mock.api.refreshRuntimeReadiness.mockReturnValue(refresh.promise);
+    const deferrals = new SetupDeferrals();
+    render(<ReadinessGate serverKey="alpha" setupDeferrals={deferrals} />);
+    await user.click(await screen.findByRole('button', { name: 'Open setup' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
+    await user.click(within(sheet).getByRole('button', { name: 'Check again' }));
+    await user.click(within(sheet).getByRole('button', { name: 'Close' }));
+
+    refresh.resolve(unreadySnapshot());
+    await waitFor(() => expect(deferrals.has('alpha')).toBe(true));
+    expect(screen.queryByLabelText(/first-launch setup/i)).toBeNull();
+    expect(setupBanner()).not.toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Set up Agentico' })).toBeNull();
+  });
+
+  it('keeps a failed check retryable beside the banner once the sheet is closed', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock({ readiness: configPartialSnapshot() });
+    mock.api.refreshRuntimeReadiness
+      .mockRejectedValueOnce(ipcError('E_GATEWAY', 'The runtime did not answer.'))
+      .mockResolvedValueOnce(readySnapshot());
+    render(<ReadinessGate />);
+    await user.click(await screen.findByRole('button', { name: 'Open setup' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
+    await user.click(within(sheet).getByRole('button', { name: 'Check again' }));
+    await within(sheet).findByText('E_GATEWAY');
+    await user.click(within(sheet).getByRole('button', { name: 'Close' }));
+
+    const banner = setupBanner()!;
+    expect(within(banner).getByText('E_GATEWAY')).toBeVisible();
+    await user.click(within(banner).getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(setupBanner()).toBeNull());
+  });
+
+  it('drops a check that resolves after the gate unmounted for a server switch', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock({ readiness: configPartialSnapshot() });
+    const refresh = deferred<ReadinessSnapshot>();
+    mock.api.refreshRuntimeReadiness.mockReturnValue(refresh.promise);
+    const errors = vi.spyOn(console, 'error');
+    const { unmount } = render(<ReadinessGate serverKey="alpha" />);
+    await user.click(await screen.findByRole('button', { name: 'Open setup' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
+    await user.click(within(sheet).getByRole('button', { name: 'Check again' }));
+    unmount();
+
+    render(<ReadinessGate serverKey="beta" />);
+    await screen.findByRole('button', { name: 'Open setup' });
+    refresh.resolve(readySnapshot());
+    await refresh.promise;
+    // Beta's banner is untouched by alpha's late result; no sheet reopens.
+    expect(setupBanner()).not.toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Set up Agentico' })).toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  it('ignores the setup route while another modal owns the window', async () => {
+    const user = userEvent.setup();
+    installAgenticoMock({ readiness: modelsPartialSnapshot() });
+    const { rerender } = render(<ReadinessGate />);
+    await user.click(await screen.findByRole('button', { name: 'New feature' }));
+    await screen.findByRole('dialog', { name: 'New feature' });
+
+    rerender(<ReadinessGate routeRequest={{ id: 7, event: { target: 'setup' } }} />);
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'New feature' })).toBeVisible());
+    expect(screen.queryByRole('dialog', { name: 'Set up Agentico' })).toBeNull();
+  });
+
+  it('resumes normal entry focus when completion removes the sheet and its opener', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock({ readiness: configPartialSnapshot() });
+    mock.api.refreshRuntimeReadiness.mockResolvedValue(readySnapshot());
+    render(<ReadinessGate />);
+    await user.click(await screen.findByRole('button', { name: 'Open setup' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
+    await user.click(within(sheet).getByRole('button', { name: 'Check again' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Set up Agentico' })).toBeNull(),
+    );
+    expect(setupBanner()).toBeNull();
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+  });
+});
+
+describe('ReadinessGate refused creation', () => {
+  it('keeps a not_ready refusal in the form and never resubmits it when setup completes', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock({ readiness: modelsPartialSnapshot() });
+    mock.api.createFeature.mockRejectedValue(
+      ipcError('not_ready', 'The runtime is not ready to create features: Models unavailable.', {
+        class: 'needs_action',
+        title: 'Runtime not ready',
+        remediation: 'Finish setup, then create the feature again.',
+      }),
+    );
+    const refresh = deferred<ReadinessSnapshot>();
+    mock.api.refreshRuntimeReadiness.mockReturnValue(refresh.promise);
+    render(<ReadinessGate />);
+    // A check is already running when the user turns to creating a feature.
+    await user.click(await screen.findByRole('button', { name: 'Open setup' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Set up Agentico' });
+    await user.click(within(sheet).getByRole('button', { name: 'Check again' }));
+    await user.click(within(sheet).getByRole('button', { name: 'Close' }));
+
+    await user.click(screen.getByRole('button', { name: 'New feature' }));
+    const creation = await screen.findByRole('dialog', { name: 'New feature' });
+    await within(creation).findByRole('button', { name: 'Next: Describe' });
+    await user.click(within(creation).getByRole('checkbox', { name: /repo-a/ }));
+    await user.click(within(creation).getByRole('button', { name: 'Next: Describe' }));
+    await user.type(within(creation).getByRole('textbox', { name: /^Name/ }), 'Premature');
+    await user.click(within(creation).getByRole('button', { name: 'Next: Depth' }));
+    await user.click(within(creation).getByRole('button', { name: 'Next: Contract' }));
+    await user.click(await within(creation).findByRole('button', { name: /^Create/ }));
+
+    const refusal = await within(creation).findByText('not_ready');
+    expect(refusal).toBeVisible();
+    expect(
+      within(creation).getByText(/finish setup, then create the feature again/i),
+    ).toBeVisible();
+    expect(mock.api.createFeature).toHaveBeenCalledTimes(1);
+
+    refresh.resolve(readySnapshot());
+    await waitFor(() => expect(setupBanner()).toBeNull());
+    expect(screen.getByRole('dialog', { name: 'New feature' })).toBe(creation);
+    expect(mock.api.createFeature).toHaveBeenCalledTimes(1);
   });
 });

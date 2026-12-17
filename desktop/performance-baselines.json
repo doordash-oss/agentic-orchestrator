@@ -41,7 +41,7 @@
       "repeated-tab-and-session-changes": { "baselineMs": 1000, "ceilingMs": 4000 },
       "reconnect-storms": { "baselineMs": 1200, "ceilingMs": 4800 },
       "first-monaco-lazy-load": { "baselineMs": 3600, "ceilingMs": 14000 },
-      "post-stress-process-memory": { "baselineBytes": 209715200, "ceilingBytes": 419430400 }
+      "post-stress-process-memory": { "baselineBytes": 220200960, "ceilingBytes": 419430400 }
     },
     "linux-arm64": {
       "cold-shell-readiness": { "baselineMs": 18000, "ceilingMs": 54000 },

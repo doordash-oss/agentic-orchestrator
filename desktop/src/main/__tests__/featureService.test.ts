@@ -171,6 +171,33 @@ describe('FeatureService.creationDefaults', () => {
       { phase: 'Implementation', effort: 'max' },
     ]);
   });
+
+  it('carries the workspace checkpoints, treating an omitted flag as off', async () => {
+    const body = runtimeConfigBody();
+    (body.feature_defaults as Record<string, unknown>).checkpoints = {
+      roadmap_review: true,
+      draft_publish: true,
+    };
+    const { service } = makeService(() => ({ status: 200, body }));
+    const defaults = await service.creationDefaults();
+    expect(defaults.defaults.checkpoints).toEqual({
+      inquiryReview: false,
+      researchReview: false,
+      designReview: false,
+      roadmapReview: true,
+      phasePlanReview: false,
+      manualPublish: false,
+      draftPublish: true,
+    });
+  });
+
+  it('leaves checkpoints unavailable when the runtime omits them entirely', async () => {
+    const body = runtimeConfigBody();
+    delete (body.feature_defaults as Record<string, unknown>).checkpoints;
+    const { service } = makeService(() => ({ status: 200, body }));
+    const defaults = await service.creationDefaults();
+    expect(defaults.defaults.checkpoints).toBeUndefined();
+  });
 });
 
 describe('FeatureService.inspectRepositorySources', () => {
@@ -1629,6 +1656,21 @@ describe('FeatureService relationship operations', () => {
     });
   });
 
+  it('sends the reviewed worktree revision as the delete guard only when known', async () => {
+    const { service, calls } = makeService(() => ({
+      status: 200,
+      body: {
+        api_version: 'v1',
+        feature_id: 'abcd1234ef567890',
+        operation_id: 'cascade:abcd1234ef567890',
+        status: 'completed',
+      },
+    }));
+    await service.deleteFeatureCascade({ featureId: 'abcd1234ef567890' });
+    await service.deleteFeatureCascade({ featureId: 'abcd1234ef567890', sourceRevision: 'rev-1' });
+    expect(calls.map((call) => call.init?.body)).toEqual([{}, { source_revision: 'rev-1' }]);
+  });
+
   it('projects active child, immutable history, impact preview, and transaction diagnostics', async () => {
     const relationship = {
       id: 'child1234ef567890',
@@ -2053,5 +2095,45 @@ describe('FeatureService review-feedback operations', () => {
       expectedRevision: 7,
     });
     expect(calls[0]?.init?.body).not.toHaveProperty('gate');
+  });
+});
+
+describe('FeatureService delivery command fencing', () => {
+  it('reports a delivery reply that crossed a reconnect as an unknown outcome', async () => {
+    let generation = 0;
+    const { service, calls } = makeService(
+      (path) =>
+        path.endsWith('/actions/merge')
+          ? {
+              status: 200,
+              body: { api_version: 'v1', feature_id: 'abcd1234ef567890', result: 'merged' },
+            }
+          : { status: 200, body: detailBody() },
+      () => Promise.resolve([]),
+      { identity: () => ({ serverKey: 'server-key-1', generation }) },
+    );
+    const flight = service.dispatchAction({
+      featureId: 'abcd1234ef567890',
+      action: 'merge',
+      body: { source_revision: 'rev-1' },
+    });
+    generation += 1;
+    await expect(flight).rejects.toMatchObject({ canonical: { code: 'E_SERVER_SWITCHED' } });
+    expect(calls.filter((call) => call.path.endsWith('/actions/merge'))).toHaveLength(1);
+  });
+
+  it('leaves lifecycle commands on the existing unfenced path', async () => {
+    let generation = 0;
+    const { service } = makeService(
+      () => ({
+        status: 200,
+        body: { api_version: 'v1', feature_id: 'abcd1234ef567890', result: 'started' },
+      }),
+      () => Promise.resolve([]),
+      { identity: () => ({ serverKey: 'server-key-1', generation }) },
+    );
+    const flight = service.dispatchAction({ featureId: 'abcd1234ef567890', action: 'start' });
+    generation += 1;
+    await expect(flight).resolves.toMatchObject({ result: 'started' });
   });
 });

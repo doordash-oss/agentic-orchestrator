@@ -19,11 +19,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { installAgenticoMock } from '../../test/agenticoMock';
 import { installTranscriptLayout, viewportOffset } from '../../test/transcriptLayout';
-import {
-  ActivityIndicator,
-  ConversationTranscript,
-  FileChangeCard,
-} from './ConversationTranscript';
+import { ActivityGroup, ConversationTranscript, FileChangeCard } from './ConversationTranscript';
+import type { ActivityStep } from './activitySteps';
 import type { ConversationItem, DelegatedTask } from './conversation';
 
 afterEach(cleanup);
@@ -91,6 +88,9 @@ describe('FileChangeCard', () => {
     expect(within(diff).queryByText('line 9')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show 32 more lines' }));
     expect(within(diff).getByText('line 40')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show less' }));
+    expect(within(diff).queryByText('line 9')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show 32 more lines' })).toBeVisible();
   });
 
   it('keeps the header without a diff body for placeholder details', () => {
@@ -158,40 +158,69 @@ describe('conversation turns', () => {
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
-  it('folds tool activity into one quiet line', async () => {
+  it('folds a run of tools into one disclosure that recaps the kinds of work', async () => {
     const user = userEvent.setup();
     render(
       <ConversationTranscript
         ariaLabel="Transcript"
         idleLabel="Idle"
         waiting={false}
-        items={[{ kind: 'activity', key: 'act', labels: ['Using bash', 'Using read'] }]}
+        items={[{ kind: 'activity', key: 'act', steps: steps('command', 'read', 'command') }]}
       />,
     );
 
-    expect(screen.getByText('Worked')).toBeVisible();
+    const toggle = screen.getByRole('button', { name: 'Ran commands and read files 3 steps' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('step 1')).not.toBeVisible();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.getByText('Using read')).not.toBeVisible();
-    await user.click(screen.getByText('2 activity steps'));
-    expect(screen.getByText('Using bash')).toBeVisible();
-    expect(screen.getByText('Using read')).toBeVisible();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const list = screen.getByRole('list', { name: 'Steps' });
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['step 0', 'step 1', 'step 2']);
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.keyboard(' ');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveFocus();
   });
 
-  it('keeps a single completed tool available in history without crowding the summary', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(
-      <ActivityIndicator labels={['Using bash']} active idleLabel="Idle" />,
+  it('counts a single live call as one step and names the action, never its command', () => {
+    render(
+      <ActivityGroup
+        steps={[{ key: '1:0', label: 'bash · rm -rf build', kind: 'command' }]}
+        active
+        idleLabel="Idle"
+      />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent('WorkingUsing bash');
-    expect(screen.queryByText('1 activity step')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Running a command 1 step' })).toBeVisible();
+    expect(screen.getByText('bash · rm -rf build')).not.toBeVisible();
+  });
 
-    rerender(<ActivityIndicator labels={['Using bash']} active={false} idleLabel="Idle" />);
-    expect(screen.getByText('Worked')).toBeVisible();
-    expect(screen.getByText('Using bash')).not.toBeVisible();
-    await user.click(screen.getByText('1 activity step'));
-    expect(screen.getByText('Using bash')).toBeVisible();
+  it('shows no step and no content for a hidden-reasoning-only run', () => {
+    const { container } = render(
+      <ConversationTranscript
+        ariaLabel="Transcript"
+        idleLabel="Idle"
+        waiting={false}
+        items={[{ kind: 'activity', key: 'act', steps: [] }]}
+      />,
+    );
+    expect(container.querySelector('.conversation__activity')).toBeNull();
   });
 });
+
+function steps(...kinds: ActivityStep['kind'][]): ActivityStep[] {
+  return kinds.map((kind, index) => ({
+    key: `${String(index)}:0`,
+    label: `step ${String(index)}`,
+    kind,
+  }));
+}
 
 function rows(from: number, to: number): ConversationItem[] {
   return Array.from({ length: to - from + 1 }, (_, offset) => ({
@@ -242,6 +271,113 @@ describe('ConversationTranscript', () => {
 
       expect(viewportOffset(article('Row 12'))).toBe(before);
       expect(region.scrollTop).toBe(120 + 9 * 50);
+    } finally {
+      restore();
+    }
+  });
+
+  it('holds the visible step of an open run an earlier page extends from the front', () => {
+    const restore = installTranscriptLayout(isTranscript);
+    try {
+      const step = (seq: number): ActivityStep => ({
+        key: `${String(seq)}:0`,
+        label: `Running reading-step ${String(seq)}`,
+        kind: 'command',
+      });
+      const run = (first: number): ConversationItem => ({
+        kind: 'activity',
+        key: `activity-${String(first)}:0`,
+        steps: Array.from({ length: 304 - first }, (_, index) => step(first + index)),
+      });
+      const tail = rows(304, 320);
+      const props = { ariaLabel: 'Transcript', idleLabel: 'Idle', waiting: false } as const;
+      // The owner keeps the reader's choice under the key it was made on.
+      const disclosures = new Map([['activity-301:0', true]]);
+      const onDisclosureChange = vi.fn();
+      const { rerender } = render(
+        <ConversationTranscript
+          {...props}
+          items={[run(301), ...tail]}
+          anchorPrepend
+          disclosures={disclosures}
+          onDisclosureChange={onDisclosureChange}
+        />,
+      );
+      const region = screen.getByRole('region', { name: 'Transcript' });
+      const part = (seq: number): Element =>
+        region.querySelector(`[data-anchor-part="step:${String(seq)}:0"]`)!;
+      region.scrollTop = 0;
+      fireEvent.scroll(region);
+      const before = viewportOffset(part(303));
+
+      rerender(
+        <ConversationTranscript
+          {...props}
+          items={[...rows(290, 295), run(296), ...tail]}
+          anchorPrepend
+          disclosures={disclosures}
+          onDisclosureChange={onDisclosureChange}
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: /8 steps/ })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      expect(viewportOffset(part(303))).toBe(before);
+    } finally {
+      restore();
+    }
+  });
+
+  it('restores a remembered step and a scrolled frame inside its row', () => {
+    const restore = installTranscriptLayout(isTranscript);
+    try {
+      const run: ConversationItem = {
+        kind: 'activity',
+        key: 'activity-20:0',
+        steps: [20, 21, 22].map((seq) => ({
+          key: `${String(seq)}:0`,
+          label: `Running step ${String(seq)}`,
+          kind: 'command' as const,
+        })),
+      };
+      const table: ConversationItem = {
+        kind: 'message',
+        key: 'message-23:0',
+        role: 'assistant',
+        text: '| a | b |\n| --- | --- |\n| 1 | 2 |',
+      };
+      const items = [...rows(1, 19), run, table, ...rows(24, 40)];
+      const disclosures = new Map([['activity-20:0', true]]);
+      render(
+        <ConversationTranscript
+          ariaLabel="Transcript"
+          idleLabel="Idle"
+          waiting={false}
+          items={items}
+          anchorPrepend
+          disclosures={disclosures}
+          onDisclosureChange={vi.fn()}
+          restore={{
+            token: 1,
+            mode: 'anchor',
+            key: 'activity-20:0',
+            offset: -40,
+            part: 'step:22:0',
+            partOffset: 6,
+            local: [{ key: 'message-23:0', index: 0, left: 120, top: 0 }],
+          }}
+        />,
+      );
+      const region = screen.getByRole('region', { name: 'Transcript' });
+      const step = region.querySelector('[data-anchor-part="step:22:0"]')!;
+      // The step itself lands where it was, not merely its row.
+      expect(viewportOffset(step)).toBe(6);
+      const frame = region.querySelector<HTMLElement>(
+        '[data-item-key="message-23:0"] [data-local-scroll]',
+      )!;
+      expect(frame.scrollLeft).toBe(120);
     } finally {
       restore();
     }
@@ -306,36 +442,103 @@ describe('ConversationTranscript', () => {
 });
 
 describe('long running activity', () => {
-  it('advances elapsed time and explains quiet periods without changing tool labels', () => {
+  it('shows one labelled turn time from the send and the quiet cue, never a mount-time clock', () => {
     vi.useFakeTimers();
     try {
-      const now = new Date('2026-10-08T12:00:00Z');
-      vi.setSystemTime(now);
+      const sent = new Date('2026-10-08T12:00:00Z');
+      vi.setSystemTime(new Date(sent.getTime() + 5000));
       const props = {
-        labels: ['bash · Run tests'],
+        steps: steps('command'),
         idleLabel: 'Waiting',
         active: true,
-        startedAt: now.toISOString(),
-        lastActivityAt: now.toISOString(),
+        turnClock: true,
+        startedAt: sent.toISOString(),
+        lastActivityAt: sent.toISOString(),
       };
-      const view = render(<ActivityIndicator {...props} />);
-      act(() => vi.advanceTimersByTime(31000));
-      expect(screen.getByText(/31s elapsed/)).toHaveTextContent('No new update for 31s');
+      const view = render(<ActivityGroup {...props} />);
+      const clock = () => document.querySelector('.conversation__activity-time');
+      expect(clock()).toHaveTextContent('Turn time 5s');
+      act(() => vi.advanceTimersByTime(26000));
+      expect(clock()).toHaveTextContent('Turn time 31s · No new update for 31s');
       view.rerender(
-        <ActivityIndicator
+        <ActivityGroup
           {...props}
           lastActivityAt={new Date().toISOString()}
-          labels={['bash · Run tests', 'read · Inspect results']}
+          steps={steps('command', 'read')}
         />,
       );
-      expect(screen.getByText('31s elapsed')).toBeVisible();
-      expect(screen.queryByText(/No new update/)).toBeNull();
-      view.rerender(<ActivityIndicator {...props} active={false} />);
-      expect(screen.queryByText(/elapsed/)).toBeNull();
+      expect(clock()).toHaveTextContent(/^Turn time 31s$/);
+      // A remount keeps counting from the send.
+      view.unmount();
+      render(<ActivityGroup {...props} />);
+      expect(clock()).toHaveTextContent('Turn time 31s');
+      cleanup();
+      render(<ActivityGroup {...props} startedAt={undefined} />);
+      expect(clock()).toBeNull();
+      cleanup();
+      render(<ActivityGroup {...props} active={false} />);
+      expect(clock()).toBeNull();
     } finally {
       cleanup();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the live activity mark', () => {
+  const history: ConversationItem[] = [
+    { kind: 'message', key: 'u1', role: 'user', text: 'First question' },
+    { kind: 'activity', key: 'act1', steps: steps('read') },
+    { kind: 'message', key: 'a1', role: 'assistant', text: 'First answer' },
+    { kind: 'message', key: 'u2', role: 'user', text: 'Second question' },
+    { kind: 'activity', key: 'act2', steps: steps('command') },
+  ];
+  const marks = () => document.querySelectorAll('svg.agentico-activity-mark');
+  const margin = new Map([
+    ['u1', { voice: 'you' as const, meet: false }],
+    ['a1', { voice: 'agent' as const, meet: true }],
+    ['u2', { voice: 'you' as const, meet: false }],
+  ]);
+
+  it('settles to a check on the latest completed turn only, with words for the state', () => {
+    const view = render(
+      <ConversationTranscript
+        items={history}
+        waiting
+        idleLabel="Working through your message"
+        ariaLabel="Conversation"
+        margin={margin}
+        liveActivity={{ key: 'turn-2', state: 'working' }}
+      />,
+    );
+    expect(marks()).toHaveLength(1);
+    expect(marks()[0]).toHaveAttribute('data-state', 'working');
+    // The live margin's mark keeps the 20 px gutter box.
+    expect(marks()[0]).toHaveAttribute('width', '20');
+    // The words carry the state; the mark itself stays silent.
+    expect(marks()[0]).toHaveAttribute('aria-hidden', 'true');
+    const live = marks()[0]!.closest('.conversation__activity')!;
+    expect(live).toHaveTextContent('Running a command');
+
+    view.rerender(
+      <ConversationTranscript
+        items={history}
+        waiting={false}
+        idleLabel="Working through your message"
+        ariaLabel="Conversation"
+        margin={margin}
+        liveActivity={{ key: 'turn-2', state: 'complete' }}
+      />,
+    );
+    expect(marks()).toHaveLength(1);
+    expect(marks()[0]).toHaveAttribute('data-state', 'complete');
+    // The earlier turn's run keeps its still, unmarked line.
+    expect(
+      document.querySelectorAll('svg.agentico-activity-mark[data-state="complete"]'),
+    ).toHaveLength(1);
+    expect(document.querySelector('[data-item-key="act1"] svg.agentico-activity-mark')).toBeNull();
+    // No new focus target appears with the state change.
+    expect(marks()[0]!.closest('[tabindex]')).toBe(document.querySelector('.conversation__scroll'));
   });
 });
 
@@ -416,7 +619,7 @@ describe('delegated tasks', () => {
     expect(screen.getByText('read interceptors/client_access.go')).toBeVisible();
     expect(screen.getByText('14 tools')).toBeVisible();
     expect(screen.getByText('6 tools · 12.4k tok · 40s')).toBeVisible();
-    expect(screen.getByText('waiting on 1 agent · 1 command')).toBeInTheDocument();
+    expect(screen.getByText('Waiting on 1 agent · 1 command')).toBeInTheDocument();
   });
 
   it('trims a failure summary that restates the command to its closing note', () => {
@@ -440,7 +643,7 @@ describe('delegated tasks', () => {
     ]);
 
     expect(screen.getByRole('button', { name: /2 agents · 1 command/ })).toHaveTextContent(
-      '1 cancelled · 2 without a final update',
+      '1 cancelled · 2 No final update',
     );
   });
 

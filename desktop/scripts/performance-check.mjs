@@ -626,9 +626,10 @@ async function main() {
     checks.push(
       await sample('authoritative-dashboard-render', () =>
         // The old home and overview surfaces are gone; `overview-lanes` renders
-        // the workspace shell, and its first populated sidebar lane marks the
-        // authoritative dashboard render on the surface that replaced them.
-        renderScene(browser, 'overview-lanes', '.sidebar__lane-rows >> nth=0'),
+        // the workspace shell, and the first feature row in an open status
+        // group marks the authoritative dashboard render on the surface that
+        // replaced them.
+        renderScene(browser, 'overview-lanes', '.sidebar__group [role="option"] >> nth=0'),
       ),
     );
     checks.push(

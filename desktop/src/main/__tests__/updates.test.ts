@@ -35,7 +35,7 @@ import {
   isSupervisorWaiting,
   type ActiveWorkCheck,
 } from '../quitCoordinator';
-import type { SupervisorLifecycle } from '../../shared/ipc';
+import type { SupervisorLifecycle, UpdateDraftHold } from '../../shared/ipc';
 
 const RELEASES_API = 'https://api.github.com/repos/doordash-oss/agentic-orchestrator/releases';
 const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
@@ -1187,6 +1187,289 @@ describe('UpdateCoordinator', () => {
   });
 });
 
+describe('UpdateCoordinator scheduling, ownership and holds', () => {
+  const idle = (): UpdateActiveWork => ({
+    featureCount: 0,
+    supervisorActive: false,
+    supervisorWaiting: false,
+    detectionFailed: false,
+  });
+  const macCoordinator = (
+    overrides: Partial<Parameters<typeof makeCoordinator>[0]> = {},
+  ): UpdateCoordinator =>
+    makeCoordinator({
+      platform: 'darwin',
+      arch: 'arm64',
+      packageFormat: 'macos',
+      fixture: signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes'),
+      ...overrides,
+    });
+
+  it('restarts with only an external server connected without stopping or waiting for its work', async () => {
+    const restart = vi.fn();
+    const stopActiveWork = vi.fn(() => Promise.resolve({ stopped: true }));
+    const update = macCoordinator({
+      activeWork: { ...idle(), runtime: 'external' },
+      restart,
+      stopActiveWork,
+    });
+    await update.checkNow();
+    expect(update.getState()).toMatchObject({
+      status: 'ready',
+      impact: { runtime: 'external', workflows: 0, supervisor: 'none', verified: true },
+    });
+
+    await expect(update.installNow({ consent: true, stopActiveWork: true })).resolves.toMatchObject(
+      { status: 'installing' },
+    );
+    expect(stopActiveWork).not.toHaveBeenCalled();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the package staged and withdraws scheduling while the bundled child runs behind an external connection', async () => {
+    const restart = vi.fn();
+    const activeWork: UpdateActiveWork = { ...idle(), featureCount: 1 };
+    const update = macCoordinator({ activeWork, restart });
+    await update.checkNow();
+    await expect(update.installWhenIdle()).resolves.toMatchObject({ status: 'scheduled' });
+
+    Object.assign(activeWork, { featureCount: 0, runtime: 'background-bundled' });
+    const reconciled = await update.reconcileScheduledInstall();
+    expect(reconciled).toMatchObject({
+      status: 'ready',
+      impact: { runtime: 'background-bundled' },
+    });
+    expect(reconciled.withdrawn).toMatch(/switch back/i);
+    await expect(update.installWhenIdle()).resolves.toMatchObject({ status: 'ready' });
+    await expect(update.restartToUpdate()).resolves.toMatchObject({ status: 'ready' });
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('never infers idle from unknown ownership', async () => {
+    const restart = vi.fn();
+    const update = macCoordinator({ activeWork: { ...idle(), runtime: 'unknown' }, restart });
+    await update.checkNow();
+    await expect(update.restartToUpdate()).resolves.toMatchObject({
+      status: 'ready',
+      impact: { runtime: 'unknown', verified: false },
+    });
+    await expect(update.installWhenIdle()).resolves.toMatchObject({ status: 'scheduled' });
+    await expect(update.reconcileScheduledInstall()).resolves.toMatchObject({
+      status: 'scheduled',
+    });
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('lets protected repository work finish even with stop consent, while idle scheduling waits for it', async () => {
+    const restart = vi.fn();
+    const stopActiveWork = vi.fn(() => Promise.resolve({ stopped: true }));
+    const activeWork: UpdateActiveWork = { ...idle(), featureCount: 1, protectedOperations: 1 };
+    const update = macCoordinator({ activeWork, restart, stopActiveWork });
+    await update.checkNow();
+
+    const refused = await update.installNow({ consent: true, stopActiveWork: true });
+    expect(refused).toMatchObject({ status: 'ready', impact: { protectedOperations: 1 } });
+    expect(refused.message).toMatch(/repository/i);
+    expect(stopActiveWork).not.toHaveBeenCalled();
+
+    await expect(update.installWhenIdle()).resolves.toMatchObject({ status: 'scheduled' });
+    Object.assign(activeWork, { featureCount: 0 });
+    await expect(update.reconcileScheduledInstall()).resolves.toMatchObject({
+      status: 'scheduled',
+    });
+    Object.assign(activeWork, { protectedOperations: 0 });
+    await expect(update.reconcileScheduledInstall()).resolves.toMatchObject({
+      status: 'installing',
+    });
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it('cancelling while waiting revokes consent once and a late idle callback never installs', async () => {
+    const restart = vi.fn();
+    const activeWork: UpdateActiveWork = { ...idle(), featureCount: 1 };
+    let releaseRead: (() => void) | null = null;
+    const update = macCoordinator({ activeWork, restart });
+    await update.checkNow();
+    await update.installWhenIdle();
+
+    // The next activity read stalls until the cancel lands.
+    const detect = (update as unknown as { options: { detectActiveWork: () => unknown } }).options;
+    detect.detectActiveWork = () =>
+      new Promise((resolve) => {
+        releaseRead = () => resolve(idle());
+      });
+    const late = update.reconcileScheduledInstall();
+    const cancelled = await update.cancelScheduledInstall();
+    expect(cancelled).toMatchObject({ status: 'ready', signatureStatus: 'verified' });
+    expect(cancelled.message).toMatch(/cancelled/i);
+    releaseRead!();
+    await expect(late).resolves.toMatchObject({ status: 'ready' });
+    expect(restart).not.toHaveBeenCalled();
+    // A second cancel is a no-op on a ready package.
+    await expect(update.cancelScheduledInstall()).resolves.toMatchObject({ status: 'ready' });
+  });
+
+  it('reports the actual state when installation already won the race with cancel', async () => {
+    let finishRestart: (() => void) | null = null;
+    const restart = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRestart = resolve;
+        }),
+    );
+    const update = macCoordinator({ restart });
+    await update.checkNow();
+    const installing = update.restartToUpdate();
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledOnce());
+    await expect(update.cancelScheduledInstall()).resolves.toMatchObject({
+      status: 'installing',
+    });
+    finishRestart!();
+    await installing;
+  });
+
+  it('coalesces repeated install input into one dispatch', async () => {
+    const restart = vi.fn();
+    const update = macCoordinator({ restart });
+    await update.checkNow();
+    await Promise.all([
+      update.restartToUpdate(),
+      update.restartToUpdate(),
+      update.installNow({ consent: true, stopActiveWork: false }),
+    ]);
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it('keeps consent through a recheck of the identical verified package and ignores checks while installing', async () => {
+    const activeWork: UpdateActiveWork = { ...idle(), featureCount: 1 };
+    const update = macCoordinator({ activeWork });
+    await update.checkNow();
+    await update.installWhenIdle();
+    await expect(update.checkNow()).resolves.toMatchObject({ status: 'scheduled' });
+    expect(update.getState().withdrawn).toBeUndefined();
+  });
+
+  it('withdraws consent with an explanation when a newer package replaces the scheduled one', async () => {
+    const first = signedFixture('v0.2.0', 'Agentico-mac-universal.dmg', 'package bytes');
+    const second = signedFixture('v0.3.0', 'Agentico-mac-universal.dmg', 'newer bytes');
+    let feed = first;
+    const update = macCoordinator({
+      fixture: { ...first, fetch: ((...args) => feed.fetch(...args)) as typeof fetch },
+      activeWork: { ...idle(), featureCount: 1 },
+    });
+    await update.checkNow();
+    await update.installWhenIdle();
+    feed = second;
+    const next = await update.checkNow();
+    expect(next).toMatchObject({ status: 'ready', targetVersion: '0.3.0' });
+    expect(next.withdrawn).toMatch(/newer|replaced/i);
+    await expect(update.reconcileScheduledInstall()).resolves.toMatchObject({ status: 'ready' });
+  });
+
+  it('holds an immediate restart for unsent drafts without exposing contents and keeps the package ready', async () => {
+    const restart = vi.fn();
+    const stopActiveWork = vi.fn(() => Promise.resolve({ stopped: true }));
+    const holds: UpdateDraftHold[] = [
+      {
+        id: 'main:k1:supervisor-message',
+        kind: 'supervisor-message',
+        workspace: 'Local',
+        window: 'main',
+      },
+    ];
+    const update = macCoordinator({
+      restart,
+      stopActiveWork,
+      activeWork: { ...idle(), featureCount: 1 },
+      detectDraftHolds: () => Promise.resolve(holds),
+    });
+    await update.checkNow();
+    await expect(update.restartToUpdate()).resolves.toMatchObject({ status: 'ready' });
+    const held = await update.installNow({ consent: true, stopActiveWork: true });
+    expect(held).toMatchObject({ status: 'ready', holds });
+    expect(stopActiveWork).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('withdraws a schedule when drafts remain at the idle boundary and requires a fresh choice after', async () => {
+    const restart = vi.fn();
+    const activeWork: UpdateActiveWork = { ...idle(), featureCount: 1 };
+    let holds: UpdateDraftHold[] = [
+      { id: 'settings:k1:a', kind: 'configuration-form', workspace: 'Local', window: 'settings' },
+    ];
+    const update = macCoordinator({
+      restart,
+      activeWork,
+      detectDraftHolds: () => Promise.resolve(holds),
+    });
+    await update.checkNow();
+    // Temporary drafts while work runs leave the schedule intact.
+    await expect(update.installWhenIdle()).resolves.toMatchObject({ status: 'scheduled' });
+    await expect(update.reconcileScheduledInstall()).resolves.toMatchObject({
+      status: 'scheduled',
+    });
+    activeWork.featureCount = 0;
+    const withdrawn = await update.reconcileScheduledInstall();
+    expect(withdrawn).toMatchObject({ status: 'ready', holds });
+    expect(withdrawn.withdrawn).toMatch(/unsent/i);
+    holds = [];
+    await expect(update.reconcileScheduledInstall()).resolves.toMatchObject({ status: 'ready' });
+    expect(restart).not.toHaveBeenCalled();
+    await expect(update.restartToUpdate()).resolves.toMatchObject({ status: 'installing' });
+  });
+
+  it('refreshing holds after one is resolved never installs; a fresh install choice is needed', async () => {
+    const restart = vi.fn();
+    let holds: UpdateDraftHold[] = [
+      { id: 'main:k1:creation-form', kind: 'creation-form', workspace: 'Local', window: 'main' },
+    ];
+    const update = macCoordinator({ restart, detectDraftHolds: () => Promise.resolve(holds) });
+    await update.checkNow();
+    await expect(update.restartToUpdate()).resolves.toMatchObject({ status: 'ready', holds });
+    holds = [];
+    const refreshed = await update.refreshDraftHolds();
+    expect(refreshed.status).toBe('ready');
+    expect(refreshed.holds).toBeUndefined();
+    expect(refreshed.message).toMatch(/choose .*install again/i);
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('refreshing holds while nothing is held leaves the state alone', async () => {
+    const update = macCoordinator({ detectDraftHolds: () => Promise.resolve([]) });
+    const before = await update.checkNow();
+    await expect(update.refreshDraftHolds()).resolves.toEqual(before);
+  });
+
+  it('a postponed restart says why, and leaves the package ready without a relaunch', async () => {
+    const restart = vi.fn(() =>
+      Promise.reject(
+        new UpdateRestartPostponedError(
+          'Work is running again. Choose the install again once it is finished.',
+        ),
+      ),
+    );
+    const update = macCoordinator({ restart });
+    await update.checkNow();
+    const postponed = await update.restartToUpdate();
+    expect(postponed.status).toBe('ready');
+    expect(postponed.message).toContain('Work is running again.');
+    expect(postponed.message).toContain('remains staged');
+  });
+
+  it('treats a failed draft check as a hold', async () => {
+    const restart = vi.fn();
+    const update = macCoordinator({
+      restart,
+      detectDraftHolds: () => Promise.reject(new Error('window unreachable')),
+    });
+    await update.checkNow();
+    const held = await update.restartToUpdate();
+    expect(held.status).toBe('ready');
+    expect(held.message).toMatch(/could not confirm/i);
+    expect(restart).not.toHaveBeenCalled();
+  });
+});
+
 describe('detectPackageFormat', () => {
   it('detects AppImage, DEB, and macOS formats without exposing paths', () => {
     expect(
@@ -1336,7 +1619,9 @@ function makeCoordinator({
   stopActiveWork = vi.fn(() => Promise.resolve({ stopped: true })),
   endWaitingSupervisor = vi.fn(() => Promise.resolve({ ended: true })),
   restart = vi.fn(),
+  detectDraftHolds,
 }: {
+  detectDraftHolds?: () => Promise<UpdateDraftHold[]>;
   platform: NodeJS.Platform;
   arch: string;
   packageFormat: 'macos' | 'appimage' | 'deb';
@@ -1371,6 +1656,7 @@ function makeCoordinator({
     stopActiveWork,
     endWaitingSupervisor,
     restart,
+    ...(detectDraftHolds === undefined ? {} : { detectDraftHolds }),
   });
 }
 

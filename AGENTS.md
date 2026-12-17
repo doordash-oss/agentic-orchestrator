@@ -81,6 +81,15 @@ Skipping this because "the packaged tier runs on CI" is how CI ends up red:
 CI is where these failures are most expensive to diagnose, not a substitute
 for running them.
 
+## Visual verification
+
+Keep exploratory screenshot sweeps, capture scripts and before/after images
+in the run's evidence directory or a temporary directory. Use the packaged
+app for visual review and the scene harness for targeted stress cases.
+Add a permanent browser test only when it protects a distinct regression
+that needs rendered layout, contrast or interaction. Choose the smallest
+set of states, themes and window sizes that exposes the risk.
+
 ## Test isolation and parallelism
 
 Tests are disqualified from `t.Parallel()` when they touch package-level

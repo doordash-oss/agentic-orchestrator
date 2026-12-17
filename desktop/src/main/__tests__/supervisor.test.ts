@@ -601,6 +601,21 @@ describe('SupervisorService', () => {
     expect(body.client_message_id).toMatch(/^[A-Za-z0-9._-]{1,128}$/);
   });
 
+  it('sends the renderer’s idempotency key for a retry so the server can deduplicate', async () => {
+    const api = transport(() => ({
+      status: 200,
+      body: { api_version: 'v1', record: wireRecord(10), launched: false, deduplicated: true },
+    }));
+    const service = new SupervisorService({ transport: api, makeClientMessageId: () => 'fresh' });
+    await service.sendMessage({ text: 'hi', clientMessageId: 'retry-key-1' });
+    expect(api.apiRequest).toHaveBeenCalledWith('/api/v1/supervisor/messages', {
+      method: 'POST',
+      body: { text: 'hi', client_message_id: 'retry-key-1' },
+    });
+    await expect(service.sendMessage({ text: 'hi', clientMessageId: 'a b' })).rejects.toThrow();
+    expect(api.apiRequest).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a minted id that violates the server syntax without sending', async () => {
     const api = transport(() => ({ status: 200, body: {} }));
     const service = new SupervisorService({ transport: api, makeClientMessageId: () => 'a b' });

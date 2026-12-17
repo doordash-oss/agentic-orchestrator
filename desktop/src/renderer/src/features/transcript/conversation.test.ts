@@ -118,7 +118,11 @@ describe('buildConversation', () => {
         key: 'status-1:0',
         text: 'Auto-approved Bash: go test ./internal/permission',
       },
-      { kind: 'activity', key: 'activity-2:0', labels: ['Using bash'] },
+      {
+        kind: 'activity',
+        key: 'activity-2:0',
+        steps: [{ key: '2:0', label: 'Using bash', kind: 'command' }],
+      },
     ]);
   });
 
@@ -129,7 +133,11 @@ describe('buildConversation', () => {
       row({ index: 2, type: 'text', text: 'Here is what I found.' }),
     ]);
     expect(items).toEqual([
-      { kind: 'activity', key: 'activity-1:0', labels: ['Using read'] },
+      {
+        kind: 'activity',
+        key: 'activity-1:0',
+        steps: [{ key: '1:0', label: 'Using read', kind: 'read' }],
+      },
       { kind: 'message', key: 'message-2:0', role: 'assistant', text: 'Here is what I found.' },
     ]);
   });
@@ -282,12 +290,18 @@ describe('buildConversation', () => {
       row({ index: 0, type: 'thinking', text: 'chain of thought' }),
       row({ index: 1, type: 'tool_use', tool: 'bash' }),
     ]);
-    expect(items).toEqual([{ kind: 'activity', key: 'activity-0:0', labels: ['Using bash'] }]);
+    expect(items).toEqual([
+      {
+        kind: 'activity',
+        key: 'activity-0:0',
+        steps: [{ key: '1:0', label: 'Using bash', kind: 'command' }],
+      },
+    ]);
   });
 
   it('keeps a pure reasoning run as a label-less thinking activity', () => {
     const items = buildConversation([row({ index: 0, type: 'thinking', text: 'hidden' })]);
-    expect(items).toEqual([{ kind: 'activity', key: 'activity-0:0', labels: [] }]);
+    expect(items).toEqual([{ kind: 'activity', key: 'activity-0:0', steps: [] }]);
   });
 
   it('keeps structured file changes as first-class conversation items', () => {
@@ -647,7 +661,13 @@ describe('buildConversation', () => {
     const items = buildConversation([
       row({ index: 0, type: 'task_progress', redacted: true, task: { lastToolName: 'Read' } }),
     ]);
-    expect(items).toEqual([{ kind: 'activity', key: 'activity-0:0', labels: ['Using read'] }]);
+    expect(items).toEqual([
+      {
+        kind: 'activity',
+        key: 'activity-0:0',
+        steps: [{ key: '0:0', label: 'Using read', kind: 'read' }],
+      },
+    ]);
   });
 
   it('keeps multi-block assistant responses as distinct items', () => {

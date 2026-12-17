@@ -28,6 +28,7 @@ import type {
   DiagnosticLevel,
   DiagnosticSource,
   DiagnosticsRetention,
+  DiagnosticsRevealResult,
   DiagnosticsSnapshot,
 } from '../shared/ipc';
 import { defined } from '../shared/defined';
@@ -91,10 +92,10 @@ export class DiagnosticsService {
       time: this.now().toISOString(),
       source,
       level,
-      message: truncate(redactText(message), MAX_MESSAGE_CHARS),
+      message: truncate(redactDiagnostic(message), MAX_MESSAGE_CHARS),
       ...(detail === undefined || detail.trim() === ''
         ? {}
-        : { detail: truncate(redactText(detail), MAX_DETAIL_CHARS) }),
+        : { detail: truncate(redactDiagnostic(detail), MAX_DETAIL_CHARS) }),
     };
     this.ensureRoot();
     fs.appendFileSync(this.eventsPath(), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
@@ -114,10 +115,10 @@ export class DiagnosticsService {
       platform: this.platform,
       architecture: this.arch,
       processRole: input.processRole,
-      category: truncate(redactText(input.category), 80),
+      category: truncate(redactDiagnostic(input.category), 80),
       ...(input.context === undefined || input.context.trim() === ''
         ? {}
-        : { context: truncate(redactText(input.context), 700) }),
+        : { context: truncate(redactDiagnostic(input.context), 700) }),
     };
     this.ensureRoot();
     const crashes = [crash, ...this.readCrashes()].slice(0, DIAGNOSTICS_RETENTION.maxCrashRecords);
@@ -129,22 +130,53 @@ export class DiagnosticsService {
 
   snapshot(): DiagnosticsSnapshot {
     this.prune();
-    const persisted = this.readEntries();
+    // Records written before redaction covered every secret shape are
+    // redacted again on the way out.
+    const persisted = this.readEntries().map((entry): DiagnosticEntry => ({
+      ...entry,
+      message: truncate(redactDiagnostic(entry.message), MAX_MESSAGE_CHARS),
+      ...(entry.detail === undefined
+        ? {}
+        : { detail: truncate(redactDiagnostic(entry.detail), MAX_DETAIL_CHARS) }),
+      origin: 'local',
+    }));
     const serverEntries = this.serverEntries();
     const entries = [...serverEntries, ...persisted]
       .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
       .slice(0, MAX_ENTRY_COUNT);
-    const crashes = this.readCrashes().slice(0, DIAGNOSTICS_RETENTION.maxCrashRecords);
+    const crashes = this.readCrashes()
+      .slice(0, DIAGNOSTICS_RETENTION.maxCrashRecords)
+      .map((crash) => ({
+        ...crash,
+        ...(crash.context === undefined
+          ? {}
+          : { context: truncate(redactDiagnostic(crash.context), 700) }),
+      }));
     return {
-      retention: this.retention(entries.length, crashes.length),
+      retention: {
+        ...this.retention(entries.length, crashes.length),
+        localEntryCount: Math.min(persisted.length, MAX_ENTRY_COUNT),
+        liveEntryCount: serverEntries.length,
+      },
       entries,
       crashes,
     };
   }
 
+  /**
+   * Removes this desktop's records and crash metadata — the diagnostics
+   * folder and nothing else. Live server entries come from the running
+   * server's output and remain. A failure names the OS code only, never the
+   * folder path.
+   */
   clear(): DiagnosticsSnapshot {
-    fs.rmSync(this.root, { recursive: true, force: true });
-    this.ensureRoot();
+    try {
+      fs.rmSync(this.root, { recursive: true, force: true });
+      this.ensureRoot();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+      throw new Error(`Local diagnostics could not be removed (${code}).`);
+    }
     return this.snapshot();
   }
 
@@ -201,7 +233,8 @@ export class DiagnosticsService {
       time: now,
       source: 'server' as const,
       level: inferLevel(line),
-      message: truncate(redactText(line), MAX_MESSAGE_CHARS),
+      message: truncate(redactDiagnostic(line), MAX_MESSAGE_CHARS),
+      origin: 'live' as const,
     }));
   }
 
@@ -281,6 +314,44 @@ export class DiagnosticsService {
     this.sequence += 1;
     return `${prefix}-${this.now().getTime().toString(36)}-${this.sequence.toString(36)}`;
   }
+}
+
+/**
+ * Opens the diagnostics folder in the OS file manager. Electron's `openPath`
+ * reports refusal as a non-empty string rather than throwing, so both paths
+ * map to a typed failure; neither the folder path nor the OS text leaves main.
+ */
+export async function revealDiagnosticsFolder(
+  service: Pick<DiagnosticsService, 'snapshot' | 'rootPath'>,
+  openPath: (folder: string) => Promise<string>,
+): Promise<DiagnosticsRevealResult> {
+  try {
+    // Snapshot first so the folder exists and is pruned before it is shown.
+    service.snapshot();
+  } catch {
+    return { ok: false, failure: 'unavailable' };
+  }
+  try {
+    const result = await openPath(service.rootPath());
+    return result === '' ? { ok: true } : { ok: false, failure: 'open-failed' };
+  } catch {
+    return { ok: false, failure: 'open-failed' };
+  }
+}
+
+const CONNECTION_USERINFO_RE = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
+const AUTH_HEADER_RE =
+  /\b(authorization|proxy-authorization|x-api-key|cookie)(\s*[:=]\s*)[^\r\n]+/gi;
+
+/**
+ * The shared redaction plus the shapes a desktop record can carry that it
+ * does not cover: credentials in URL userinfo (every `agentico://` connection
+ * string carries its bearer token there) and whole authorization headers.
+ */
+function redactDiagnostic(text: string): string {
+  return redactText(
+    text.replace(CONNECTION_USERINFO_RE, '$1[redacted]@').replace(AUTH_HEADER_RE, '$1$2[redacted]'),
+  );
 }
 
 function truncate(value: string, max: number): string {

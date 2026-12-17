@@ -27,7 +27,9 @@ limitations under the License.
  */
 import type { MenuItemConstructorOptions } from 'electron';
 import {
+  CONSEQUENTIAL_FEATURE_COMMANDS,
   FEATURE_COMMANDS,
+  commandAccelerator,
   commandById,
   type CommandId,
   type FeatureCommandId,
@@ -50,6 +52,8 @@ export interface MenuTemplateDeps {
   startLocalRuntime(): void;
   adjustZoom(delta: number): void;
   setZoom(factor: number): void;
+  /** Picks platform bindings; defaults to the running platform. */
+  isMac?: boolean;
 }
 
 /** True when the summary allows any per-feature verb at all. */
@@ -87,10 +91,11 @@ function routedItem(
   if (target === undefined) {
     throw new Error(`Command ${id} has no route target.`);
   }
+  const isMac = deps.isMac ?? process.platform === 'darwin';
   return {
     id,
     label: options.label ?? command.label,
-    ...defined('accelerator', command.accelerator),
+    ...defined('accelerator', commandAccelerator(command, isMac)),
     ...(command.rendererAccelerator === true ? { registerAccelerator: false } : {}),
     ...defined('enabled', options.enabled),
     click: () => deps.route({ target }),
@@ -99,14 +104,25 @@ function routedItem(
 
 function featureItem(command: (typeof FEATURE_COMMANDS)[number], deps: MenuTemplateDeps) {
   const id = command.id as FeatureCommandId;
+  const details = deps.uiState.featureCommandDetails?.[id];
+  // Captured when the menu is built from the pushed state, so the click
+  // carries what the item said at the time it was shown.
+  const featureId = deps.uiState.activeFeatureId;
+  const context = deps.uiState.featureCommandContext;
   return {
     id,
-    label: command.label,
+    label: details?.label ?? command.label,
     enabled: featureCommandEnabled(deps.uiState, id),
-    // The route carries the command's identity only — the renderer funnel
-    // resolves the target from the live selection, so a click racing a
-    // selection change can never act on a stale feature.
-    click: () => deps.route({ target: 'feature-command', command: id }),
+    // The renderer funnel resolves the target from the live selection and
+    // refuses the click unless the feature, owner context and effect still match.
+    click: () =>
+      deps.route({
+        target: 'feature-command',
+        command: id,
+        ...(featureId === null ? {} : { featureId }),
+        ...(details === undefined ? {} : { effect: details.effect }),
+        ...(context === undefined ? {} : { context }),
+      }),
   } satisfies MenuItemConstructorOptions;
 }
 
@@ -156,6 +172,11 @@ export function buildApplicationMenuTemplate(deps: MenuTemplateDeps): MenuItemCo
       submenu: [
         routedItem('global.palette', deps),
         routedItem('global.help', deps),
+        { type: 'separator' },
+        routedItem('global.back', deps, { enabled: uiState.runtimeReady && uiState.canGoBack }),
+        routedItem('global.forward', deps, {
+          enabled: uiState.runtimeReady && uiState.canGoForward,
+        }),
         { type: 'separator' },
         routedItem('global.home', deps),
         routedItem('global.settings', deps),
@@ -229,7 +250,17 @@ export function buildApplicationMenuTemplate(deps: MenuTemplateDeps): MenuItemCo
     // always present; an inapplicable one is disabled, never missing.
     {
       label: 'Feature',
-      submenu: FEATURE_COMMANDS.map((command) => featureItem(command, deps)),
+      // Consequential verbs close the menu as their own separated group.
+      submenu: FEATURE_COMMANDS.flatMap((command, index) => {
+        const item = featureItem(command, deps);
+        const startsGroup =
+          CONSEQUENTIAL_FEATURE_COMMANDS.has(command.id as FeatureCommandId) &&
+          (index === 0 ||
+            !CONSEQUENTIAL_FEATURE_COMMANDS.has(
+              FEATURE_COMMANDS[index - 1]!.id as FeatureCommandId,
+            ));
+        return startsGroup ? [{ type: 'separator' as const }, item] : [item];
+      }),
     },
     { role: 'windowMenu' },
   ];

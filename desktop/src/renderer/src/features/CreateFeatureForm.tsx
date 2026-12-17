@@ -15,23 +15,37 @@ limitations under the License.
 */
 
 /**
- * The creation sheet: a window-modal, title-bar-attached sheet carrying the
- * four-step creation contract — Repositories, Describe, Depth, Contract.
- * Cancel and Escape are the only exits (with today's discard confirmation for
- * a dirty draft); the workspace stays mounted and navigable beneath the
- * scrim. Initial defaults prefill the draft once; later repository discovery
- * must preserve every user-owned choice.
+ * Choose repositories, describe the work, select the depth and review the
+ * resulting contract. Each step edits the same recoverable draft. Only a
+ * deliberate activation of the final action submits. Cancel and Escape are
+ * the only exits (with a discard confirmation for a dirty draft); the
+ * workspace stays mounted beneath the scrim. Initial defaults prefill the
+ * draft once; later repository discovery preserves every user-owned choice.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   type CloneOperation,
+  type CreateFeatureInput,
   type CreationDefaults,
   type EffortLevel,
+  type FeatureSummaryView,
   type ReadinessSnapshot,
   type RepositoryFileRef,
   type RepositoryIdentity,
   type RepositoryOriginStatusResult,
   type RepositoryOriginStatusSnapshot,
+  type RepositorySourceExpectation,
   type RepositorySourceReconcileResult,
   type RepositorySourcesResult,
   type RepositoryState,
@@ -49,7 +63,6 @@ import {
   type ComposerUploadItem,
 } from './stagedItems';
 import { parseIpcError } from '../wizard/ipcError';
-import { buildCanonicalError } from '../../../shared/errors';
 import type { CanonicalError } from '../../../shared/ipc';
 import {
   GATE_FIELDS,
@@ -60,13 +73,36 @@ import {
   type PhaseKey,
 } from './ConfigEditor';
 import {
+  CREATION_STEPS as STEPS,
+  CONTRACT_STEP as CONTRACT,
   retainableDraft,
   type CloneAssociation,
   type CreationDraftState,
   type PendingCreate,
   type PendingInitialize,
 } from './creationDrafts';
-import { InitializeOffer, type InitializeOfferController } from './cloneViews';
+import {
+  CLONE_ACTIVE_STATES,
+  CLONE_STATE_LABELS,
+  InitializeOffer,
+  type InitializeOfferController,
+} from './cloneViews';
+import { FolderReview, useReviewedFolderSave } from './FolderReview';
+import {
+  checkServerPath,
+  classifyFolderDiscovery,
+  computerLabel,
+  planInitialization,
+  repositoriesUnder,
+  repositoryBlocker,
+  REPOSITORY_SELECTION_LIMIT,
+} from './folderPreparation';
+import {
+  initializeLocalFolder,
+  recheckTemporaryParent,
+  removeTemporaryParent,
+  repositoryAt,
+} from './folderInitialization';
 import { PickerCloneDialog } from './PickerCloneDialog';
 import { PickerCreateDialog } from './PickerCreateDialog';
 import type { CreateRepositoryStartInput } from './createViews';
@@ -104,14 +140,30 @@ import {
   type SourceUpdateNotice,
   type SourceUpdateUncertainty,
 } from './sourceUpdates';
+import { PIPELINES, isPipeline, type Pipeline } from './runContract';
 import {
-  PIPELINES,
-  checkpointSummary,
-  checkpointsForPipeline,
-  isPipeline,
-  type CheckpointState,
-  type Pipeline,
-} from './runContract';
+  defaultEffortByKey,
+  defaultModelsByKey,
+  effectiveCheckpoints,
+  groupModelEffort,
+  inheritedChanges,
+  inheritedCheckpoints,
+  publishingSummary,
+  reviewStopsText,
+  withCheckpointChange,
+  type CheckpointOverrides,
+  type InheritedChange,
+} from './creationContract';
+import {
+  changedSources,
+  continuityAfter,
+  isUncertainCreationError,
+  possibleMatches,
+  shortSha,
+  type CreationFollowUp,
+  type SubmissionRecord,
+  type SubmittedCreation,
+} from './creationSubmission';
 import { defined } from '../../../shared/defined';
 
 type DefaultsState = LoadState<{ phase: 'loaded'; defaults: CreationDefaults }>;
@@ -238,75 +290,36 @@ function formatOriginCheckTime(checkedAt: string): string {
 
 const EMPTY_REPOSITORIES: readonly RepositoryState[] = [];
 
-const STEPS = ['Repositories', 'Describe', 'Depth', 'Contract'] as const;
-type Step = (typeof STEPS)[number];
-
-/** CreationDefaults phase labels → catalogue phase keys. */
-const DEFAULT_MODEL_LABELS: ReadonlyArray<readonly [string, PhaseKey]> = [
-  ['Inquiry', 'inquiry'],
-  ['Research', 'research'],
-  ['Planning', 'planning'],
-  ['Implementation', 'implementation'],
-  ['Review', 'review'],
-  ['Utilities', 'utilities'],
-];
-
-function defaultModelsByKey(defaults: CreationDefaults): Partial<Record<PhaseKey, string>> {
-  const byLabel = new Map(defaults.defaults.models.map(({ phase, model }) => [phase, model]));
-  const result: Partial<Record<PhaseKey, string>> = {};
-  for (const [label, key] of DEFAULT_MODEL_LABELS) {
-    const model = byLabel.get(label);
-    if (model !== undefined && model !== '') result[key] = model;
-  }
-  return result;
-}
-
-function defaultEffortByKey(defaults: CreationDefaults): Partial<Record<PhaseKey, EffortLevel>> {
-  const byLabel = new Map(defaults.defaults.effort.map(({ phase, effort }) => [phase, effort]));
-  const result: Partial<Record<PhaseKey, EffortLevel>> = {};
-  for (const [label, key] of DEFAULT_MODEL_LABELS) {
-    const effort = byLabel.get(label);
-    if (effort !== undefined) result[key] = effort;
-  }
-  return result;
-}
-
-function withoutTrailingSeparators(folder: string): string {
-  return folder.replace(/[\\/]+$/, '');
-}
-
-/** Null when the folder has no usable parent to configure as a root. */
-function parentDirectory(folder: string): string | null {
-  const trimmed = withoutTrailingSeparators(folder);
-  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
-  return cut <= 0 ? null : trimmed.slice(0, cut);
-}
-
-/** Usable repositories at or below a folder, per the authoritative snapshot. */
-function repositoriesWithin(
-  repositories: readonly RepositoryState[],
-  folder: string,
-): readonly RepositoryState[] {
-  const prefix = withoutTrailingSeparators(folder);
-  return repositories.filter((repository) => {
-    const path = withoutTrailingSeparators(repository.path);
-    return (
-      repository.valid &&
-      (path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}\\`))
-    );
-  });
-}
+/** Field limits shared with the creation contract. */
+const NAME_LIMIT = 200;
+const DESCRIPTION_LIMIT = 10_000;
+const EXIT_CRITERIA_LIMIT = 4_000;
+const REPOSITORY_LIMIT = REPOSITORY_SELECTION_LIMIT;
+/** Sheet widths below this stack the writing above compact repositories. */
+const NARROW_SHEET_PX = 720;
+/** Work summaries longer than this fold their remainder in place. */
+const SUMMARY_PREVIEW_CHARS = 240;
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+export interface CreatedFeature {
+  featureId: string;
+  name: string;
+  warnings?: readonly CanonicalError[];
+  /** Dispatched once by the owner after it opens the feature. */
+  followUp: CreationFollowUp;
+}
+
 interface CreateFeatureFormProps {
-  onCreated(created: {
-    featureId: string;
-    name: string;
-    warnings?: readonly CanonicalError[];
-  }): void;
+  /** Creation succeeded: the owner opens the feature and runs the follow-up. */
+  onCreated(created: CreatedFeature): void;
+  /**
+   * The user identified an existing feature as their lost creation: the
+   * owner opens it without dispatching creation, setup or start.
+   */
+  onOpenExisting?(featureId: string): void;
   /** Cancel/Escape after any confirmation: the sheet closes, draft discarded. */
   onClose(): void;
   /**
@@ -321,13 +334,21 @@ interface CreateFeatureFormProps {
    * successful creation) never call it. Absent in standalone renders.
    */
   onDraftDetach?(state: CreationDraftState): void;
+  /**
+   * Receives the live draft after every render, for the session handoff: a
+   * window reload never unmounts the sheet, so the detach capture alone
+   * would miss it. Absent in standalone renders.
+   */
+  onDraftChange?(state: CreationDraftState): void;
 }
 
 export function CreateFeatureForm({
   onCreated,
+  onOpenExisting,
   onClose,
   retainedDraft,
   onDraftDetach,
+  onDraftChange,
 }: CreateFeatureFormProps) {
   // A retained draft rehydrates every user-owned value; only in-flight
   // work (a submission, a folder probe) resets, and the mount effect
@@ -336,7 +357,11 @@ export function CreateFeatureForm({
   const [state, setState] = useState<DefaultsState>(() =>
     retained ? retained.defaultsState : { phase: 'loading' },
   );
-  const [stepIndex, setStepIndex] = useState(() => retained?.stepIndex ?? 0);
+  const [stepIndex, setStepIndex] = useState(() => Math.min(retained?.stepIndex ?? 0, CONTRACT));
+  const stepIndexRef = useRef(stepIndex);
+  stepIndexRef.current = stepIndex;
+  /** A selection that changed during final review, which must be reviewed again. */
+  const [selectionReview, setSelectionReview] = useState<string | null>(null);
   const [name, setName] = useState(() => retained?.name ?? '');
   const [description, setDescription] = useState(() => retained?.description ?? '');
   // Selections are bound to the server-resolved repository identity captured
@@ -351,8 +376,8 @@ export function CreateFeatureForm({
     () => retained?.useCurrentBranch ?? false,
   );
   const [pipeline, setPipeline] = useState<Pipeline>(() => retained?.pipeline ?? 'medium');
-  const [checkpoints, setCheckpoints] = useState<CheckpointState>(
-    () => retained?.checkpoints ?? checkpointsForPipeline('medium'),
+  const [checkpointOverrides, setCheckpointOverrides] = useState<CheckpointOverrides>(
+    () => retained?.checkpointOverrides ?? {},
   );
   const [modelChoices, setModelChoices] = useState<Partial<Record<PhaseKey, string>>>(
     () => retained?.modelChoices ?? {},
@@ -389,6 +414,21 @@ export function CreateFeatureForm({
     () => retained?.folderHoldsNoRepository ?? false,
   );
   const [folderNotice, setFolderNotice] = useState(() => retained?.folderNotice ?? '');
+  /** The folder whose discoveries narrow the list; the search is kept for return. */
+  const [folderScope, setFolderScope] = useState<string | null>(
+    () => retained?.folderScope ?? null,
+  );
+  /** A temporary parent root whose removal could not be verified. */
+  const [cleanupParent, setCleanupParent] = useState<string | null>(
+    () => retained?.cleanupParent ?? null,
+  );
+  const [cleanupPending, setCleanupPending] = useState(false);
+  /** A refusal or failure shown at the folder it concerns. */
+  const [folderActionError, setFolderActionError] = useState<CanonicalError | null>(null);
+  /** An initialization or lookup whose result must be re-read before acting again. */
+  const [folderUnclear, setFolderUnclear] = useState<string | null>(null);
+  /** A repository adopted in the background, revealed only on request. */
+  const [revealKey, setRevealKey] = useState<string | null>(null);
   const [workspaceRoots, setWorkspaceRoots] = useState<readonly string[]>(
     () => retained?.workspaceRoots ?? [],
   );
@@ -400,7 +440,40 @@ export function CreateFeatureForm({
   const [folderError, setFolderError] = useState<string | null>(
     () => retained?.folderError ?? null,
   );
-  const [pending, setPending] = useState(false);
+  /** The defaults recheck that precedes a send; null when none is running. */
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<CanonicalError | null>(null);
+  const [submission, setSubmission] = useState<SubmissionRecord | null>(
+    () => retained?.submission ?? null,
+  );
+  const [defaultsChanges, setDefaultsChanges] = useState<readonly InheritedChange[]>(
+    () => retained?.defaultsChanges ?? [],
+  );
+  const [reviewedSources, setReviewedSources] = useState<
+    readonly RepositorySourceExpectation[] | null
+  >(() => retained?.reviewedSources ?? null);
+  const [sourceChanges, setSourceChanges] = useState<CreationDraftState['sourceChanges']>(
+    () => retained?.sourceChanges ?? [],
+  );
+  /** Sources to compare once a refresh settles (a stale rejection or a return). */
+  const [staleBaseline, setStaleBaseline] = useState<readonly RepositorySourceExpectation[] | null>(
+    null,
+  );
+  const [repoEditing, setRepoEditing] = useState(() => retained?.repoEditing ?? false);
+  const [descriptionError, setDescriptionError] = useState<string | null>(null);
+  const [exitCriteriaError, setExitCriteriaError] = useState<string | null>(null);
+  /** A one-line explanation for an exit that cannot happen right now. */
+  const [cancelNotice, setCancelNotice] = useState('');
+  /** Polite announcements of step and state changes, never per keystroke. */
+  const [announcement, setAnnouncement] = useState('');
+  const [matches, setMatches] = useState<
+    | { phase: 'idle' | 'loading' }
+    | { phase: 'loaded'; features: readonly FeatureSummaryView[] }
+    | { phase: 'error'; error: CanonicalError }
+  >({ phase: 'idle' });
+  const [creationKeyUsed, setCreationKeyUsed] = useState(() => retained?.creationKeyUsed ?? false);
+  const pending = submission?.status === 'sending';
+  const frozen = submission !== null;
   const [nameError, setNameError] = useState<string | null>(() => retained?.nameError ?? null);
   const [repoError, setRepoError] = useState<string | null>(() => retained?.repoError ?? null);
   const [formError, setFormError] = useState<CanonicalError | null>(
@@ -457,7 +530,7 @@ export function CreateFeatureForm({
   /** Clone-success offers declined with Not now (hidden per operation). */
   const [declinedInitializeOperations, setDeclinedInitializeOperations] = useState<
     ReadonlySet<string>
-  >(new Set());
+  >(() => new Set(retained?.declinedInitializeOperations ?? []));
   /** The unborn catalog row whose inline later-opt-in offer is expanded. */
   const [initializeExpandedKey, setInitializeExpandedKey] = useState<string | null>(null);
   // All configured workspace roots (the destination controls filter for
@@ -475,6 +548,25 @@ export function CreateFeatureForm({
   const nameRef = useRef<HTMLInputElement | null>(null);
   const repoGroupRef = useRef<HTMLFieldSetElement | null>(null);
   const formErrorRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const confirmHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const exitCriteriaRef = useRef<HTMLTextAreaElement | null>(null);
+  const createButtonRef = useRef<HTMLButtonElement | null>(null);
+  const outcomeRef = useRef<HTMLElement | null>(null);
+  /** Synchronous single flight: one check and at most one send per activation. */
+  const submitInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // Scroll and focus are read at capture time rather than re-rendered per
+  // scroll event or focus move.
+  const scrollRef = useRef(retained?.scrollTop ?? 0);
+  const focusIdRef = useRef<string | null>(retained?.focusId ?? null);
+  const narrow = useNarrowSheet(sheetRef);
   const catalogRefreshSeq = useRef(0);
   const cloneResolveSeq = useRef(0);
   const initializeRequestSeq = useRef(0);
@@ -514,7 +606,7 @@ export function CreateFeatureForm({
     retiredRef.current = true;
   }, []);
   const handleCreated = useCallback(
-    (created: { featureId: string; name: string; warnings?: readonly CanonicalError[] }) => {
+    (created: CreatedFeature) => {
       retire();
       onCreated(created);
     },
@@ -527,6 +619,7 @@ export function CreateFeatureForm({
 
   /** Unsaved work worth confirming before it is thrown away. */
   const dirty =
+    submission !== null ||
     name.trim() !== '' ||
     description !== '' ||
     repoSelections.length > 0 ||
@@ -612,13 +705,36 @@ export function CreateFeatureForm({
     );
   }, [activeUncertainty, reconciledSelections]);
 
+  // Keep editing hands focus back to the control that asked to cancel, after
+  // the form has left its inert state.
+  const discardOpenerRef = useRef<HTMLElement | null>(null);
   const requestCancel = useCallback(() => {
+    // The request is already with the server: closing cannot take it back,
+    // and the outcome must stay reachable here.
+    if (submitInFlightRef.current) {
+      setCancelNotice(
+        'The creation request is already with the server and can’t be canceled. Wait for its result here.',
+      );
+      return;
+    }
     if (dirty) {
+      // Keep editing returns focus here once the form is interactive again.
+      const focused = document.activeElement;
+      discardOpenerRef.current = focused instanceof HTMLElement ? focused : null;
       setDiscardOpen(true);
       return;
     }
     handleClose();
   }, [dirty, handleClose]);
+
+  useEffect(() => {
+    if (discardOpen) return;
+    const opener = discardOpenerRef.current;
+    discardOpenerRef.current = null;
+    if (opener !== null && opener.isConnected && sheetRef.current?.contains(opener) === true) {
+      opener.focus({ preventScroll: true });
+    }
+  }, [discardOpen]);
 
   // Escape routes to the same Cancel path; the hook's nested-dialog bail
   // leaves Escape to the consent and discard dialogs while either is open.
@@ -632,10 +748,7 @@ export function CreateFeatureForm({
         setState({ phase: 'loaded', defaults });
         setCloneableRoots(defaults.workspaceRoots);
         setUseCurrentBranch(defaults.defaults.useCurrentBranch);
-        if (isPipeline(defaults.defaults.pipeline)) {
-          setPipeline(defaults.defaults.pipeline);
-          setCheckpoints(checkpointsForPipeline(defaults.defaults.pipeline));
-        }
+        if (isPipeline(defaults.defaults.pipeline)) setPipeline(defaults.defaults.pipeline);
         setInquireness(normalizeInquireness(defaults.defaults.inquireness));
       })
       .catch((err: unknown) => setState({ phase: 'error', error: parseIpcError(err) }));
@@ -809,7 +922,7 @@ export function CreateFeatureForm({
       repoQuery,
       useCurrentBranch,
       pipeline,
-      checkpoints,
+      checkpointOverrides: { ...checkpointOverrides },
       modelChoices,
       effortChoices,
       riskLevel,
@@ -824,6 +937,9 @@ export function CreateFeatureForm({
       folderCandidate,
       folderHoldsNoRepository,
       folderNotice,
+      folderScope,
+      cleanupParent,
+      declinedInitializeOperations: [...declinedInitializeOperations],
       workspaceRoots: [...workspaceRoots],
       consentOpen,
       discardOpen,
@@ -840,7 +956,16 @@ export function CreateFeatureForm({
       pendingCreate: pendingCreate === null ? null : { ...pendingCreate },
       pendingInitialize: pendingInitialize === null ? null : { ...pendingInitialize },
       sourceUpdateUncertainty: scopeUncertainty.map((record) => ({ ...record })),
+      reviewedSources: reviewedSources === null ? null : [...reviewedSources],
+      sourceChanges: [...sourceChanges],
+      defaultsChanges: [...defaultsChanges],
+      submission,
+      creationKeyUsed: creationKeyUsed || submission !== null,
+      repoEditing,
+      scrollTop: scrollRef.current,
+      focusId: focusIdRef.current,
     };
+    if (!retiredRef.current) onDraftChange?.(snapshotRef.current);
   });
   const detachRef = useRef(onDraftDetach);
   useEffect(() => {
@@ -850,10 +975,39 @@ export function CreateFeatureForm({
     () => () => {
       if (retiredRef.current || snapshotRef.current === null) return;
       // A detach only retains the draft when a store is listening.
-      detachRef.current?.(retainableDraft(snapshotRef.current));
+      detachRef.current?.(
+        retainableDraft({
+          ...snapshotRef.current,
+          scrollTop: scrollRef.current,
+          focusId: focusIdRef.current,
+        }),
+      );
     },
     [],
   );
+
+  /**
+   * Presents an adoption. In the foreground (the nested view that produced
+   * it is open on Repositories) the row is revealed and focused. In the
+   * background it is only announced, with a Show control: the step, typing
+   * focus, cursor, scroll and filters stay exactly where the author left
+   * them. On Confirm the updated selection must be reviewed before creating.
+   */
+  const adoptedInto = (key: string, text: string, foreground: boolean): void => {
+    setFolderNotice(text);
+    if (foreground && stepIndexRef.current === 0) {
+      setFolderScope(null);
+      setRepoQuery('');
+      setFocusRepoKey(key);
+      setCloneOpen(false);
+      setCreateOpen(false);
+      setRevealKey(null);
+      return;
+    }
+    setRevealKey(key);
+    setAnnouncement(text);
+    if (stepIndexRef.current === CONTRACT) setSelectionReview(text);
+  };
 
   /**
    * A usable clone success adopts into exactly this draft, once: the
@@ -870,7 +1024,20 @@ export function CreateFeatureForm({
     // selecting anything here.
     if (cloneOperation.idempotencyKey !== cloneAssociation.idempotencyKey) return;
     const published = cloneOperation.published;
-    if (published === undefined || !published.hasHead || published.identity === undefined) return;
+    if (published === undefined || published.identity === undefined) return;
+    if (cloneAssociation.cancelRequested === true || cloneAssociation.leftOut === true) {
+      // Cancel or leave-out ended automatic inclusion: the published
+      // repository exists and stays available for a manual choice only.
+      setCloneAssociation({ ...cloneAssociation, adopted: true });
+      setFolderNotice(
+        cloneAssociation.cancelRequested === true
+          ? `${published.repoKey} finished cloning before it could be cancelled. The repository exists; select it yourself if you want it.`
+          : `${published.repoKey} finished cloning. It was left out of this feature; select it yourself if you want it.`,
+      );
+      setRevealKey(published.repoKey);
+      return;
+    }
+    if (!published.hasHead) return;
     const identity = published.identity;
     // Adoption requires the succeeded snapshot plus the repository still
     // being the published one and feature-ready: stream completion alone,
@@ -888,17 +1055,20 @@ export function CreateFeatureForm({
     // makes the exactly-once guarantee structural — no later invalidation
     // can reselect, and the clone view is free to start a fresh clone.
     setCloneAssociation(null);
+    if (repoSelections.length >= REPOSITORY_LIMIT) {
+      setFolderNotice(
+        `Cloned ${match.name}, but this feature already has ${REPOSITORY_LIMIT} repositories. Remove one to add it.`,
+      );
+      setRevealKey(match.name);
+      return;
+    }
     setRepoSelections((current) =>
       current.some((selection) => sameRepoIdentity(selection.identity, matchIdentity))
         ? current
         : [...current, { key: match.name, identity: matchIdentity }],
     );
-    // A search filter cannot hide the focus target.
-    setRepoQuery('');
-    setFocusRepoKey(match.name);
-    setCloneOpen(false);
-    setFolderNotice(`Cloned ${match.name} and selected it.`);
     setRepoError(null);
+    adoptedInto(match.name, `Cloned ${match.name} and selected it.`, cloneOpen);
   }, [cloneOperation, cloneAssociation, repositories]);
 
   /**
@@ -1345,20 +1515,10 @@ export function CreateFeatureForm({
         sameRepoIdentity(repo.identity, identity),
     );
     if (match === undefined || match.identity === undefined) return;
-    const matchIdentity = match.identity;
     // Exactly-once is structural: the marker retires with the adoption.
     setPendingCreate(null);
-    setRepoSelections((current) =>
-      current.some((selection) => sameRepoIdentity(selection.identity, matchIdentity))
-        ? current
-        : [...current, { key: match.name, identity: matchIdentity }],
-    );
-    // A search filter cannot hide the focus target.
-    setRepoQuery('');
-    setFocusRepoKey(match.name);
-    setCreateOpen(false);
-    setFolderNotice(`Created ${match.name} and selected it.`);
-    setRepoError(null);
+    if (!selectDiscovered(match)) return;
+    adoptedInto(match.name, `Created ${match.name} and selected it.`, createOpen);
   }, [pendingCreate, repositories]);
 
   /**
@@ -1500,25 +1660,16 @@ export function CreateFeatureForm({
         sameRepoIdentity(repo.identity, identity),
     );
     if (match === undefined || match.identity === undefined) return;
-    const matchIdentity = match.identity;
     // Exactly-once is structural: the marker retires with the adoption.
     setPendingInitialize(null);
     // The terminal clone association is historical once its repository is
     // initialized and adopted. Retire it so a later Clone action opens a
     // fresh form instead of reviving the unborn success card.
     setCloneAssociation(null);
-    setRepoSelections((current) =>
-      current.some((selection) => sameRepoIdentity(selection.identity, matchIdentity))
-        ? current
-        : [...current, { key: match.name, identity: matchIdentity }],
-    );
-    // A search filter cannot hide the focus target.
-    setRepoQuery('');
-    setFocusRepoKey(match.name);
-    setCloneOpen(false);
     setInitializeExpandedKey(null);
-    setFolderNotice(`Initialized ${match.name} and selected it.`);
-    setRepoError(null);
+    if (!selectDiscovered(match)) return;
+    // A deliberate opt-in is the author's own foreground action.
+    adoptedInto(match.name, `Initialized ${match.name} and selected it.`, true);
   }, [pendingInitialize, repositories]);
 
   /**
@@ -1565,6 +1716,11 @@ export function CreateFeatureForm({
    */
   useEffect(() => {
     if (focusRepoKey === null || cloneOpen || createOpen || stepIndex !== 0) return;
+    // A compact narrow summary opens the picker so the row can take focus.
+    if (narrow && !repoEditing) {
+      setRepoEditing(true);
+      return;
+    }
     const group = repoGroupRef.current;
     if (group === null) return;
     const row = Array.from(group.querySelectorAll<HTMLElement>('[data-repo-key]'))
@@ -1573,233 +1729,516 @@ export function CreateFeatureForm({
     if (!(row instanceof HTMLInputElement)) return;
     (row as HTMLInputElement).focus();
     setFocusRepoKey(null);
-  }, [focusRepoKey, cloneOpen, createOpen, stepIndex, repositories, repoQuery]);
+  }, [
+    focusRepoKey,
+    cloneOpen,
+    createOpen,
+    stepIndex,
+    repositories,
+    repoQuery,
+    narrow,
+    repoEditing,
+  ]);
 
-  // Field errors are announced by moving focus to the control that must
-  // change — from an effect, so a submit-time error that first has to jump
-  // back to an earlier step focuses the field once that step has rendered.
-  useEffect(() => {
-    if (formError !== null) formErrorRef.current?.focus();
-  }, [formError]);
-  useEffect(() => {
-    if (nameError !== null) nameRef.current?.focus();
-  }, [nameError]);
-  useEffect(() => {
-    if (repoError !== null) repoGroupRef.current?.focus();
-  }, [repoError]);
-
-  const browseDirectory = async (): Promise<void> => {
-    try {
-      const picked = await window.agentico.pickWorkspaceDirectory();
-      if (picked.path !== null) {
-        setFolderCandidate(picked.path);
-        setFolderHoldsNoRepository(false);
-        setFolderNotice('');
-      }
-    } catch (err) {
-      setFormError(parseIpcError(err));
-    }
-  };
+  const browseButtonRef = useRef<HTMLButtonElement | null>(null);
+  const folderPathRef = useRef<HTMLInputElement | null>(null);
+  const scopeHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const folderBusyRef = useRef(false);
+  const computer = computerLabel(connection);
 
   /**
-   * Remote-only candidate entry: the folder lives on the server host, so the
-   * typed path is adopted as-is and the server's own filesystem check (the
-   * tightened PATCH on workspace roots) is the validation gate.
+   * Selects one discovered repository into this draft, once, without
+   * replacing earlier choices or exceeding the selection limit.
    */
-  const checkTypedFolder = (): void => {
-    const folder = folderDraft.trim();
-    if (folder === '') return;
-    if (!folder.startsWith('/')) {
-      setFolderError('Enter the path exactly as the server sees it, starting with /.');
-      return;
+  const selectDiscovered = (repo: RepositoryState): boolean => {
+    const identity = repo.identity;
+    if (identity === undefined || repositoryBlocker(repo) !== null) return false;
+    if (repoSelections.some((selection) => sameRepoIdentity(selection.identity, identity))) {
+      return true;
     }
-    setFolderCandidate(folder);
-    setFolderHoldsNoRepository(false);
-    setFolderError(null);
-    setFolderNotice('');
-  };
-
-  /** Adopts a snapshot's workspace view and selects whatever it discovered. */
-  const adoptSnapshot = (snapshot: {
-    repositories: readonly RepositoryState[];
-    workspaceRoots: readonly WorkspaceRootState[];
-  }): readonly RepositoryState[] => {
-    setState((current) =>
-      current.phase === 'loaded'
-        ? {
-            phase: 'loaded',
-            defaults: { ...current.defaults, repositories: [...snapshot.repositories] },
-          }
-        : current,
-    );
-    setRepositoryFiles((files) => [...reconcileRepositoryFiles(files, snapshot.repositories)]);
-    setCloneableRoots(snapshot.workspaceRoots);
-    setWorkspaceRoots(snapshot.workspaceRoots.map((root) => root.path));
-    return snapshot.repositories;
-  };
-
-  /** An unambiguous discovery selects itself; several stay for the user. */
-  const selectDiscovered = (discovered: readonly RepositoryState[]): void => {
-    const only = discovered.length === 1 ? discovered[0] : undefined;
-    if (only === undefined || !isSelectableRepository(only)) return;
-    const identity = only.identity;
-    if (identity === undefined) return;
+    if (repoSelections.length >= REPOSITORY_LIMIT) {
+      setFolderNotice(
+        `This feature already has ${REPOSITORY_LIMIT} repositories. Remove one to add ${repo.name}.`,
+      );
+      return false;
+    }
     setRepoSelections((current) =>
       current.some((selection) => sameRepoIdentity(selection.identity, identity))
         ? current
-        : [...current, { key: only.name, identity }],
+        : [...current, { key: repo.name, identity }],
     );
     setRepoError(null);
-  };
-
-  /**
-   * One verb for any folder: adding it as a workspace root covers both an
-   * existing repository (discovery registers a root that is one) and a folder
-   * that holds several. Only when it yields none does initialization become
-   * the remaining option.
-   */
-  const useFolder = async (): Promise<void> => {
-    const folder = folderCandidate;
-    if (folder === null) return;
-    setFolderPending(true);
-    setFormError(null);
-    try {
-      const discovered = repositoriesWithin(
-        adoptSnapshot(await window.agentico.addWorkspaceRoot(folder)),
-        folder,
-      );
-      if (discovered.length === 0) {
-        setFolderHoldsNoRepository(true);
-        setFolderNotice(
-          'Added as a workspace root, but it holds no git repository yet. Initialize it, ' +
-            (remoteServer ? 'or type a different folder.' : 'or browse for a different folder.'),
-        );
-        return;
-      }
-      selectDiscovered(discovered);
-      setFolderCandidate(null);
-      setFolderDraft('');
-      setFolderNotice(
-        discovered.length === 1
-          ? `Added ${discovered[0]?.name} and selected it.`
-          : `Added a workspace root holding ${discovered.length} repositories.`,
-      );
-    } catch (err) {
-      setFormError(parseIpcError(err));
-    } finally {
-      setFolderPending(false);
-    }
-  };
-
-  /**
-   * Server-owned `git init`. The server only initializes a folder strictly
-   * inside a configured root, so the parent is configured for the call and
-   * dropped again afterwards — the folder itself stays the root, and once it
-   * is a repository discovery registers it without the parent's siblings.
-   */
-  const initializeFolder = async (): Promise<void> => {
-    const folder = folderCandidate;
-    if (folder === null) return;
-    const parent = parentDirectory(folder);
-    if (parent === null) {
-      setConsentOpen(false);
-      setFormError(
-        buildCanonicalError('E_INVALID_PATH', {
-          remediationHint:
-            'Choose a folder inside another directory to initialize it as a repository.',
-        }),
-      );
-      return;
-    }
-    const parentAlreadyRoot = workspaceRoots.includes(parent);
-    setFolderPending(true);
-    setFormError(null);
-    try {
-      if (!parentAlreadyRoot) await window.agentico.addWorkspaceRoot(parent);
-      let snapshot = await window.agentico.initRepository({ path: folder, consent: true });
-      if (!parentAlreadyRoot) {
-        snapshot = await window.agentico.removeWorkspaceRoot(parent).catch(() => snapshot);
-      }
-      const initialized = repositoriesWithin(adoptSnapshot(snapshot), folder);
-      selectDiscovered(initialized);
-      setFolderCandidate(null);
-      setFolderHoldsNoRepository(false);
-      setFolderNotice(
-        initialized.length === 0
-          ? 'Initialized the folder; the runtime has not discovered it yet.'
-          : `Initialized ${initialized[0]?.name} and selected it.`,
-      );
-    } catch (err) {
-      setFormError(parseIpcError(err));
-      if (!parentAlreadyRoot) {
-        await window.agentico
-          .removeWorkspaceRoot(parent)
-          .then(adoptSnapshot)
-          .catch(() => undefined);
-      }
-    } finally {
-      setConsentOpen(false);
-      setFolderPending(false);
-    }
-  };
-
-  const validateStep = (index: number): boolean => {
-    setNameError(null);
-    setRepoError(null);
-    if (index === 0) {
-      if (hasUnresolvedSelection(reconciledSelections)) {
-        setRepoError(
-          'Resolve or remove the repositories marked as needing reselection before continuing.',
-        );
-        return false;
-      }
-      if (selectedKeys.length === 0) {
-        setRepoError('Select at least one repository.');
-        return false;
-      }
-      if (sourceState.phase !== 'loaded') {
-        setRepoError(
-          sourceState.phase === 'loading'
-            ? 'Wait for the selected repository sources to finish loading.'
-            : 'Refresh or reselect repositories whose local source could not be resolved.',
-        );
-        return false;
-      }
-    }
-    if (index === 1 && name.trim() === '') {
-      setNameError('Enter a feature name.');
-      return false;
-    }
     return true;
   };
 
-  const next = (): void => {
-    if (validateStep(stepIndex)) setStepIndex((current) => Math.min(current + 1, 3));
+  /**
+   * Applies fresh discovery for a folder the author chose: exactly one
+   * usable result is selected once; anything else is shown in place, scoped
+   * to the folder, for the author to choose. Unavailable or unverified
+   * results say why and never claim selection.
+   */
+  const presentFolderDiscovery = (
+    folder: string,
+    discovered: readonly RepositoryState[],
+    origin: 'local' | 'remote',
+  ): void => {
+    const discovery = classifyFolderDiscovery(discovered, folder);
+    setFolderActionError(null);
+    setFolderUnclear(null);
+    setRevealKey(null);
+    if (discovery.kind === 'none') {
+      setFolderScope(null);
+      setFolderHoldsNoRepository(true);
+      setFolderNotice(
+        origin === 'local'
+          ? `Added ${folder} as a workspace root, but it holds no git repository yet.`
+          : `The server lists no repository at or below ${folder}.`,
+      );
+      return;
+    }
+    setFolderHoldsNoRepository(false);
+    if (origin === 'local') setFolderCandidate(null);
+    setFolderScope(folder);
+    const verb = origin === 'local' ? 'Added' : 'Found';
+    switch (discovery.kind) {
+      case 'single-ready': {
+        const selected = selectDiscovered(discovery.repository);
+        if (selected) {
+          setFolderNotice(`${verb} ${discovery.repository.name} and selected it.`);
+          setFocusRepoKey(discovery.repository.name);
+        }
+        return;
+      }
+      case 'single-unborn':
+        setFolderNotice(
+          `${verb} ${discovery.repository.name}, but it has no commits yet. Create its initial commit to use it, or choose another repository.`,
+        );
+        setInitializeExpandedKey(discovery.repository.name);
+        return;
+      case 'single-blocked':
+        setFolderNotice(
+          `${verb} ${discovery.repository.name}, but it can’t be selected: ${discovery.reason}`,
+        );
+        return;
+      case 'several':
+        setFolderNotice(
+          `${verb} ${discovery.repositories.length} repositories in ${folder}. Choose the ones this feature needs.`,
+        );
+        requestAnimationFrame(() => scopeHeadingRef.current?.focus());
+        return;
+    }
   };
 
-  const submit = (event: FormEvent): void => {
+  const folderSave = useReviewedFolderSave({
+    connection,
+    onSaved: (snapshot, path) => {
+      setCatalogRefreshError(null);
+      applyCatalogSnapshot(snapshot);
+      presentFolderDiscovery(path, snapshot.repositories, 'local');
+    },
+  });
+
+  // A review belongs to the server it was opened on: a switch drops it
+  // before it could save the path anywhere else.
+  const reviewServerRef = useRef(serverKey);
+  useEffect(() => {
+    if (reviewServerRef.current === serverKey) return;
+    reviewServerRef.current = serverKey;
+    if (folderCandidate !== null && !folderHoldsNoRepository) {
+      setFolderCandidate(null);
+      folderSave.reset();
+    }
+  }, [serverKey, folderCandidate, folderHoldsNoRepository, folderSave]);
+
+  const browseDirectory = async (): Promise<void> => {
+    const startKey = serverKey;
+    try {
+      const picked = await window.agentico.pickWorkspaceDirectory();
+      if (serverKeyRef.current !== startKey) return;
+      // Cancelling the picker keeps every earlier input and selection.
+      if (picked.path === null) return;
+      folderSave.reset();
+      setFolderCandidate(picked.path);
+      setFolderHoldsNoRepository(false);
+      setFolderActionError(null);
+      setFolderNotice('');
+    } catch (err) {
+      setFormError(parseIpcError(err));
+    }
+  };
+
+  const cancelFolderReview = (): void => {
+    folderSave.reset();
+    setFolderCandidate(null);
+    setFolderHoldsNoRepository(false);
+    setFolderActionError(null);
+    requestAnimationFrame(() => browseButtonRef.current?.focus());
+  };
+
+  /**
+   * Remote lookup: the typed path is matched against the server's fresh,
+   * authorized catalog — the folder itself and everything below it at
+   * directory boundaries. Nothing is sent as a mutation and roots never
+   * change: they belong to the server administrator.
+   */
+  const findTypedFolder = (): void => {
+    if (folderBusyRef.current) return;
+    const checked = checkServerPath(folderDraft);
+    if (!checked.ok) {
+      setFolderError(checked.message);
+      folderPathRef.current?.focus();
+      return;
+    }
+    const folder = checked.path;
+    const startKey = serverKey;
+    folderBusyRef.current = true;
+    setFolderPending(true);
+    setFolderError(null);
+    setFolderActionError(null);
+    setFolderNotice('');
+    void window.agentico.getReadiness().then(
+      (snapshot) => {
+        folderBusyRef.current = false;
+        setFolderPending(false);
+        if (serverKeyRef.current !== startKey) return;
+        setCatalogRefreshError(null);
+        applyCatalogSnapshot(snapshot);
+        setFolderCandidate(folder);
+        presentFolderDiscovery(folder, snapshot.repositories, 'remote');
+      },
+      (err: unknown) => {
+        folderBusyRef.current = false;
+        setFolderPending(false);
+        if (serverKeyRef.current !== startKey) return;
+        // A failed read never implies an empty folder.
+        setFolderActionError(parseIpcError(err));
+      },
+    );
+  };
+
+  /** Leaves the folder-scoped list, restoring the earlier search. */
+  const showAllRepositories = (): void => {
+    setFolderScope(null);
+    setRevealKey(null);
+  };
+
+  /** Reveals a background adoption on request: never on its own. */
+  const revealRepository = (key: string): void => {
+    setFolderScope(null);
+    setRepoQuery('');
+    setRevealKey(null);
+    setFocusRepoKey(key);
+  };
+
+  /**
+   * Server-owned `git init` after one explicit confirmation. The sequence
+   * (temporary parent, initialization, removal, fresh read) lives in
+   * folderInitialization; here only the verified target is selected, and a
+   * cleanup that cannot be proved stays visible instead of being retried.
+   */
+  const initializeFolder = async (): Promise<void> => {
+    const folder = folderCandidate;
+    if (folder === null || folderBusyRef.current) return;
+    folderBusyRef.current = true;
+    const startKey = serverKey;
+    setFolderPending(true);
+    setFolderActionError(null);
+    setFolderUnclear(null);
+    try {
+      const outcome = await initializeLocalFolder(folder);
+      if (serverKeyRef.current !== startKey) return;
+      if (outcome.snapshot !== null) {
+        setCatalogRefreshError(null);
+        applyCatalogSnapshot(outcome.snapshot);
+      }
+      if (outcome.cleanup.kind === 'unverified') setCleanupParent(outcome.cleanup.parent);
+      if (outcome.result === 'failed') {
+        setFolderActionError(outcome.error);
+        return;
+      }
+      if (outcome.result === 'unclear') {
+        setFolderUnclear(folder);
+        setFolderNotice(
+          `Agentico couldn’t confirm whether ${folder} was initialized. Refresh before trying anything else.`,
+        );
+        return;
+      }
+      const repo =
+        outcome.snapshot === null ? undefined : repositoryAt(outcome.snapshot.repositories, folder);
+      setFolderHoldsNoRepository(false);
+      setFolderCandidate(null);
+      if (repo === undefined) {
+        setFolderUnclear(folder);
+        setFolderNotice('Initialized the folder; the runtime has not discovered it yet. Refresh.');
+        return;
+      }
+      setFolderScope(folder);
+      // Only the verified target itself is ever selected — never a sibling
+      // the temporary parent exposed, nor a same-name replacement.
+      if (repositoryBlocker(repo) === null && selectDiscovered(repo)) {
+        setFolderNotice(`Initialized ${repo.name} and selected it.`);
+        setFocusRepoKey(repo.name);
+      } else {
+        setFolderNotice(
+          `Initialized ${repo.name}, but it can’t be selected yet: ${repositoryBlocker(repo) ?? ''}`,
+        );
+      }
+    } finally {
+      folderBusyRef.current = false;
+      setConsentOpen(false);
+      setFolderPending(false);
+    }
+  };
+
+  /** Re-reads current state after an unclear outcome; never repeats the write. */
+  const refreshUnclearFolder = (): void => {
+    const folder = folderUnclear;
+    if (folder === null || folderBusyRef.current) return;
+    folderBusyRef.current = true;
+    setFolderPending(true);
+    const startKey = serverKey;
+    void window.agentico.getReadiness().then(
+      (snapshot) => {
+        folderBusyRef.current = false;
+        setFolderPending(false);
+        if (serverKeyRef.current !== startKey) return;
+        setCatalogRefreshError(null);
+        applyCatalogSnapshot(snapshot);
+        setFolderUnclear(null);
+        presentFolderDiscovery(folder, snapshot.repositories, remoteServer ? 'remote' : 'local');
+      },
+      (err: unknown) => {
+        folderBusyRef.current = false;
+        setFolderPending(false);
+        if (serverKeyRef.current !== startKey) return;
+        setFolderActionError(parseIpcError(err));
+      },
+    );
+  };
+
+  /** Check again / Remove for a temporary parent whose removal was not proved. */
+  const settleCleanup = (remove: boolean): void => {
+    const parent = cleanupParent;
+    if (parent === null || cleanupPending) return;
+    setCleanupPending(true);
+    void (remove ? removeTemporaryParent(parent) : recheckTemporaryParent(parent)).then(
+      (status) => {
+        setCleanupPending(false);
+        if (status.kind === 'removed') {
+          setCleanupParent(null);
+          refreshCatalog();
+        }
+      },
+    );
+  };
+
+  type FocusTarget =
+    | 'depth'
+    | 'repositoryHeading'
+    | 'name'
+    | 'description'
+    | 'repos'
+    | 'confirm'
+    | 'exit'
+    | 'form'
+    | 'outcome'
+    | 'changes';
+  const [focusRequest, setFocusRequest] = useState<{ target: FocusTarget; seq: number } | null>(
+    null,
+  );
+  const focusSeq = useRef(0);
+  /** Focus lands once the step that holds the target has rendered. */
+  const requestFocus = useCallback((target: FocusTarget) => {
+    focusSeq.current += 1;
+    setFocusRequest({ target, seq: focusSeq.current });
+  }, []);
+  const defaultsChangesRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (focusRequest === null) return;
+    const { target } = focusRequest;
+    const element: HTMLElement | null =
+      target === 'depth'
+        ? document.getElementById('creation-depth')
+        : target === 'repositoryHeading'
+          ? document.getElementById('creation-repositories')
+          : target === 'name'
+            ? nameRef.current
+            : target === 'description'
+              ? document.getElementById('feature-description')
+              : target === 'repos'
+                ? repoGroupRef.current
+                : target === 'confirm'
+                  ? confirmHeadingRef.current
+                  : target === 'exit'
+                    ? exitCriteriaRef.current
+                    : target === 'outcome'
+                      ? outcomeRef.current
+                      : target === 'changes'
+                        ? defaultsChangesRef.current
+                        : formErrorRef.current;
+    if (element === null) return;
+    element.focus();
+    setFocusRequest(null);
+  }, [focusRequest, stepIndex, repoEditing, submission, defaultsChanges]);
+
+  // Once the defaults first render: a fresh sheet focuses Name; a restored
+  // one returns to its scroll offset and its focused control, or the
+  // logical start of its step. Nested dialogs keep their own initial focus.
+  const initialFocusDone = useRef(false);
+  useLayoutEffect(() => {
+    if (initialFocusDone.current || state.phase !== 'loaded') return;
+    initialFocusDone.current = true;
+    if (bodyRef.current !== null && scrollRef.current > 0) {
+      bodyRef.current.scrollTop = scrollRef.current;
+    }
+    if (discardOpen || consentOpen || cloneOpen || createOpen) return;
+    const restoredId = focusIdRef.current;
+    const restored = restoredId === null ? null : document.getElementById(restoredId);
+    if (restored !== null && sheetRef.current?.contains(restored) === true) {
+      restored.focus({ preventScroll: true });
+      return;
+    }
+    if (submission !== null) outcomeRef.current?.focus({ preventScroll: true });
+    else if (stepIndex === CONTRACT) confirmHeadingRef.current?.focus({ preventScroll: true });
+    else if (stepIndex === 1) nameRef.current?.focus({ preventScroll: true });
+    else
+      document
+        .getElementById(stepIndex === 2 ? 'creation-depth' : 'creation-repositories')
+        ?.focus({ preventScroll: true });
+  }, [state.phase]);
+  const validateDescribe = (repositoriesOnly = false): boolean => {
+    const nextName =
+      name.trim() === ''
+        ? 'Enter a feature name.'
+        : name.length > NAME_LIMIT
+          ? `Use ${NAME_LIMIT} characters or fewer.`
+          : null;
+    const nextDescription =
+      description.length > DESCRIPTION_LIMIT
+        ? `Shorten the description to ${DESCRIPTION_LIMIT.toLocaleString('en-US')} characters or fewer.`
+        : null;
+    let nextRepo: string | null = null;
+    if (hasUnresolvedSelection(reconciledSelections)) {
+      nextRepo =
+        'Resolve or remove the repositories marked as needing reselection before continuing.';
+    } else if (selectedKeys.length === 0) {
+      nextRepo = 'Select at least one repository.';
+    } else if (selectedKeys.length > REPOSITORY_LIMIT) {
+      nextRepo = `Select at most ${REPOSITORY_LIMIT} repositories.`;
+    } else if (sourceState.phase !== 'loaded') {
+      nextRepo =
+        sourceState.phase === 'loading'
+          ? 'Wait for the selected repository sources to finish loading.'
+          : 'Refresh or reselect repositories whose local source could not be resolved.';
+    }
+    if (repositoriesOnly) {
+      setRepoError(nextRepo);
+      if (nextRepo === null) return true;
+      setRepoEditing(true);
+      requestFocus('repos');
+      return false;
+    }
+    setNameError(nextName);
+    setDescriptionError(nextDescription);
+    setRepoError(nextRepo);
+    if (nextRepo !== null) setRepoEditing(true);
+    const first: FocusTarget | null =
+      nextName !== null
+        ? 'name'
+        : nextDescription !== null
+          ? 'description'
+          : nextRepo !== null
+            ? 'repos'
+            : null;
+    if (first === null) return true;
+    setStepIndex(first === 'repos' ? 0 : 1);
+    requestFocus(first);
+    return false;
+  };
+
+  const goToConfirm = (): void => {
+    if (!frozen && !validateDescribe()) return;
+    setStepIndex(CONTRACT);
+    setSelectionReview(null);
+    if (!frozen) {
+      setSourceChanges([]);
+      setReviewedSources(
+        sourceState.phase === 'loaded' ? [...sourceState.value.repositories] : null,
+      );
+    }
+    setAnnouncement('Step 4 of 4, Contract.');
+    requestFocus('confirm');
+  };
+
+  const visitStep = (index: number): void => {
+    if (frozen || index < 0 || index > stepIndex + 1) return;
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    if (index === CONTRACT) {
+      goToConfirm();
+      return;
+    }
+    if (index > stepIndex && !validateDescribe(stepIndex === 0)) return;
+    setStepIndex(index);
+    setAnnouncement(`Step ${index + 1} of ${STEPS.length}, ${STEPS[index]}.`);
+    if (index === 0 && revealKey !== null) {
+      revealRepository(revealKey);
+      return;
+    }
+    if (index !== 0 || focusRepoKey === null)
+      requestFocus(index === 0 ? 'repositoryHeading' : index === 1 ? 'name' : 'depth');
+  };
+
+  /** Enter in Name moves forward; composition and key repeat never do. */
+  const onNameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    // A selected source update may still be mutating the branch the feature
-    // would start from, and an uncertain one may have mutated it already:
-    // submission waits for the attempt to settle or be reconciled.
+    if (event.repeat) return;
+    visitStep(2);
+  };
+
+  /**
+   * A single-line field never submits implicitly: only the final action's
+   * own activation creates. Multiline fields and nested controls keep their
+   * own Enter handling.
+   */
+  const blockImplicitSubmit = (event: ReactKeyboardEvent<HTMLFormElement>): void => {
+    if (event.key !== 'Enter' || event.defaultPrevented) return;
+    const target = event.target;
     if (
-      pending ||
-      uploadsBlocking ||
-      sourceUpdate.phase === 'active' ||
-      uncertainBlocked ||
-      state.phase !== 'loaded'
-    )
-      return;
-    if (!validateStep(0)) {
-      setStepIndex(0);
-      return;
+      target instanceof HTMLInputElement &&
+      target.type !== 'button' &&
+      target.type !== 'submit' &&
+      target.type !== 'reset'
+    ) {
+      event.preventDefault();
     }
-    if (!validateStep(1)) {
-      setStepIndex(1);
-      return;
+  };
+
+  // The source a reviewed draft relied on moved (a stale rejection, or a
+  // refresh while confirming or after returning): its repository row shows
+  // both commits and takes focus, and Confirm must be visited again.
+  useEffect(() => {
+    if (sourceState.phase !== 'loaded') return;
+    const baseline =
+      staleBaseline ??
+      (stepIndex === CONTRACT && !frozen && reviewedSources !== null ? reviewedSources : null);
+    if (baseline === null) return;
+    if (staleBaseline !== null) setStaleBaseline(null);
+    const moved = changedSources(baseline, sourceState.value.repositories);
+    if (moved.length === 0) return;
+    setSourceChanges(moved);
+    setReviewedSources(null);
+    setStepIndex(0);
+    const first = moved[0];
+    if (first !== undefined) {
+      setFocusRepoKey(first.repoKey);
+      setAnnouncement(
+        `${first.repoKey} changed since you reviewed it. Check its source, then continue to Contract again.`,
+      );
     }
-    setFormError(null);
-    setPending(true);
+  }, [sourceState]);
+
+  const buildRequest = (): CreateFeatureInput => {
     const models: Record<string, string> = {};
     const effort: Record<string, EffortLevel> = {};
     for (const field of applicablePhaseFields(pipeline, false)) {
@@ -1808,196 +2247,1977 @@ export function CreateFeatureForm({
       const chosenEffort = effortChoices[field.key];
       if (chosenEffort !== undefined) effort[field.key] = chosenEffort;
     }
-    const submittedGates = applicableGates(pipeline);
-    void (async () => {
-      try {
-        const createdImageRefs = submittableReferences(imageUploads, 'image', serverKey);
-        const createdAttachmentRefs = submittableReferences(
-          attachmentUploads,
-          'attachment',
-          serverKey,
-        );
-        const created = await window.agentico.createFeature({
-          name: name.trim(),
-          description,
-          repoKeys: [...selectedKeys],
-          useCurrentBranch,
-          repositorySources:
-            sourceState.phase === 'loaded' ? [...sourceState.value.repositories] : [],
-          images: [...images],
-          attachments: [...attachments],
-          ...(createdImageRefs.length === 0 ? {} : { imageUploads: createdImageRefs }),
-          ...(createdAttachmentRefs.length === 0
-            ? {}
-            : { attachmentUploads: createdAttachmentRefs }),
-          repositoryFiles: [...repositoryFiles],
-          pipeline,
-          riskLevel,
-          inquireness,
-          exitCriteria,
-          models,
-          effort,
-          checkpoints: {
-            inquiryReview: submittedGates.has('inquiryReview') && checkpoints.inquiryReview,
-            researchReview: submittedGates.has('researchReview') && checkpoints.researchReview,
-            designReview: submittedGates.has('designReview') && checkpoints.designReview,
-            roadmapReview: submittedGates.has('roadmapReview') && checkpoints.roadmapReview,
-            phasePlanReview: submittedGates.has('phasePlanReview') && checkpoints.phasePlanReview,
-            manualPublish: submittedGates.has('manualPublish') && checkpoints.manualPublish,
-            draftPublish: checkpoints.draftPublish,
-          },
-          idempotencyKey: creationKey.current,
-        });
-        if (autoStart) {
-          try {
-            // Auto-start: creation flows straight into setup + orchestration.
-            await window.agentico.dispatchFeatureAction({
-              featureId: created.featureId,
-              action: 'start',
-            });
-          } catch {
-            /* cockpit owns retry */
-          }
-        } else {
-          try {
-            await window.agentico.dispatchFeatureSetup(created.featureId);
-          } catch {
-            /* cockpit owns retry */
-          }
-        }
+    const createdImageRefs = submittableReferences(imageUploads, 'image', serverKey);
+    const createdAttachmentRefs = submittableReferences(attachmentUploads, 'attachment', serverKey);
+    return {
+      name: name.trim(),
+      description,
+      repoKeys: [...selectedKeys],
+      useCurrentBranch,
+      repositorySources: sourceState.phase === 'loaded' ? [...sourceState.value.repositories] : [],
+      images: [...images],
+      attachments: [...attachments],
+      ...(createdImageRefs.length === 0 ? {} : { imageUploads: createdImageRefs }),
+      ...(createdAttachmentRefs.length === 0 ? {} : { attachmentUploads: createdAttachmentRefs }),
+      repositoryFiles: [...repositoryFiles],
+      pipeline,
+      riskLevel,
+      inquireness,
+      exitCriteria,
+      models,
+      effort,
+      checkpoints: { ...checkpoints },
+      idempotencyKey: creationKey.current,
+    };
+  };
+
+  /** Maps a definite rejection back to the step and field that must change. */
+  const showRejection = (parsed: CanonicalError, request: CreateFeatureInput): void => {
+    if (parsed.code === 'local_source_stale') {
+      setStaleBaseline(request.repositorySources ?? []);
+      setStepIndex(0);
+      setRepoError(null);
+      setFormError(parsed);
+      setSourceRefreshRevision((revision) => revision + 1);
+      requestFocus('form');
+      return;
+    }
+    // An unresolved repository-file reference surfaces where its chips are.
+    if (parsed.code === 'E_REPOSITORY_FILE_UNRESOLVED') {
+      setStepIndex(1);
+      setFormError(parsed);
+      requestFocus('form');
+      return;
+    }
+    const detail = `${parsed.summary}\n${parsed.diagnostics ?? ''}`;
+    if (/exit[ _]criteria/i.test(detail)) {
+      setStepIndex(CONTRACT);
+      setExitCriteriaError(parsed.summary);
+      requestFocus('exit');
+      return;
+    }
+    const field = fieldForCreationError(parsed);
+    if (field === 'name') {
+      setStepIndex(1);
+      setNameError(parsed.summary);
+      requestFocus('name');
+    } else if (field === 'repos') {
+      setStepIndex(0);
+      setRepoError(parsed.summary);
+      setRepoEditing(true);
+      requestFocus('repos');
+    } else {
+      setFormError(parsed);
+      requestFocus('form');
+    }
+  };
+
+  /** Sends one reviewed request and settles its outcome exactly once. */
+  const send = (request: CreateFeatureInput, followUpStart: boolean): void => {
+    const keyUsed = creationKeyUsed;
+    const submitted: SubmittedCreation = {
+      request,
+      autoStart: followUpStart,
+      sentAt: new Date().toISOString(),
+      serverKey,
+    };
+    setSubmission({ status: 'sending', submitted });
+    setFormError(null);
+    setCancelNotice('');
+    setAnnouncement('Creating the feature…');
+    window.agentico.createFeature(request).then(
+      (created) => {
+        submitInFlightRef.current = false;
+        // A sheet that is gone hands the record to its retained draft as an
+        // unknown outcome; a late reply never navigates for it.
+        if (!mountedRef.current) return;
         handleCreated({
           featureId: created.featureId,
-          name: name.trim(),
+          name: request.name.trim(),
           ...defined('warnings', created.warnings),
+          followUp: followUpStart ? 'start' : 'setup',
         });
-      } catch (err) {
+      },
+      (err: unknown) => {
+        submitInFlightRef.current = false;
+        if (!mountedRef.current) return;
         const parsed = parseIpcError(err);
-        if (parsed.code === 'local_source_stale') {
-          setStepIndex(0);
-          setRepoError(null);
-          setFormError(parsed);
-          setSourceRefreshRevision((revision) => revision + 1);
+        // A lost reply, or a key the server already holds for different
+        // input (possible only after an earlier unknown outcome), both mean
+        // the feature may exist: check before any retry.
+        const keyConflict = keyUsed && parsed.code === 'conflict';
+        if (isUncertainCreationError(parsed) || keyConflict) {
+          setCreationKeyUsed(true);
+          setSubmission({
+            status: 'uncertain',
+            submitted,
+            continuity: keyConflict ? 'unknown' : continuityAfter(parsed),
+            error: parsed,
+            noneMatch: false,
+          });
+          setAnnouncement('The creation result is unknown. Nothing was resent.');
+          requestFocus('outcome');
           return;
         }
-        // An unresolved repository-file reference keeps the editable draft
-        // and surfaces where the reference chips are visible.
-        if (parsed.code === 'E_REPOSITORY_FILE_UNRESOLVED') {
-          setStepIndex(1);
-          setFormError(parsed);
-          return;
-        }
-        const field = fieldForCreationError(parsed);
-        if (field === 'name') {
-          setStepIndex(1);
-          setNameError(parsed.summary);
-        } else if (field === 'repos') {
-          setStepIndex(0);
-          setRepoError(parsed.summary);
-        } else setFormError(parsed);
-      } finally {
-        setPending(false);
+        setSubmission(null);
+        showRejection(parsed, request);
+      },
+    );
+  };
+
+  /**
+   * Rechecks the inherited values this run relies on. Changed values are
+   * adopted (explicit changes are kept) and returned for review; null means
+   * the check itself failed.
+   */
+  const recheckDefaults = async (): Promise<readonly InheritedChange[] | null> => {
+    const held = loadedDefaults?.defaults;
+    if (held === undefined) return null;
+    let fresh: CreationDefaults;
+    try {
+      fresh = await window.agentico.getCreationDefaults();
+    } catch (err) {
+      if (mountedRef.current) setCheckError(parseIpcError(err));
+      return null;
+    }
+    const changes = inheritedChanges(held, fresh.defaults, {
+      pipeline,
+      inquireness,
+      checkpointOverrides,
+      modelChoices,
+      effortChoices,
+    });
+    if (changes.length > 0 && mountedRef.current) {
+      setState((current) =>
+        current.phase === 'loaded'
+          ? { phase: 'loaded', defaults: { ...current.defaults, defaults: fresh.defaults } }
+          : current,
+      );
+      if (pipeline === held.pipeline && isPipeline(fresh.defaults.pipeline)) {
+        setPipeline(fresh.defaults.pipeline);
       }
-    })();
+      if (inquireness === normalizeInquireness(held.inquireness)) {
+        setInquireness(normalizeInquireness(fresh.defaults.inquireness));
+      }
+    }
+    return changes;
+  };
+
+  // An open Contract step shows inherited values that change on the server
+  // meanwhile, so the run is confirmed again against what it will use.
+  const recheckDefaultsRef = useRef(recheckDefaults);
+  recheckDefaultsRef.current = recheckDefaults;
+  const confirmOpen = stepIndex === CONTRACT && state.phase === 'loaded' && submission === null;
+  useEffect(() => {
+    if (!confirmOpen) return;
+    return window.agentico.onAppEvent((event) => {
+      if (event.type !== 'invalidated') return;
+      const defaultsMoved =
+        event.kind === 'resync' ||
+        (event.kind === 'config.updated' && event.featureId === undefined);
+      if (!defaultsMoved || submitInFlightRef.current) return;
+      void recheckDefaultsRef.current().then((changes) => {
+        if (changes === null || changes.length === 0 || !mountedRef.current) return;
+        setDefaultsChanges(changes);
+        setAnnouncement(
+          'Workspace defaults changed. Review the highlighted values, then create again.',
+        );
+      });
+    });
+  }, [confirmOpen]);
+
+  /** The deliberate activation of the final action. */
+  const startSubmit = async (): Promise<void> => {
+    if (submitInFlightRef.current || frozen || blockedReason !== null) return;
+    if (state.phase !== 'loaded') return;
+    if (!validateDescribe()) return;
+    if (exitCriteria.length > EXIT_CRITERIA_LIMIT) {
+      setExitCriteriaError(
+        `Shorten the exit criteria to ${EXIT_CRITERIA_LIMIT.toLocaleString('en-US')} characters or fewer.`,
+      );
+      requestFocus('exit');
+      return;
+    }
+    submitInFlightRef.current = true;
+    setChecking(true);
+    setCheckError(null);
+    setFormError(null);
+    const changes = await recheckDefaults();
+    if (!mountedRef.current) return;
+    setChecking(false);
+    if (changes === null) {
+      submitInFlightRef.current = false;
+      requestFocus('form');
+      return;
+    }
+    if (changes.length > 0) {
+      submitInFlightRef.current = false;
+      setDefaultsChanges(changes);
+      setAnnouncement(
+        'Workspace defaults changed. Review the highlighted values, then create again.',
+      );
+      requestFocus('changes');
+      return;
+    }
+    setDefaultsChanges([]);
+    send(buildRequest(), autoStart);
+  };
+
+  /**
+   * An explicit identical retry of an uncertain submission with the same
+   * key. Inputs are rechecked first: anything that moved returns the draft
+   * to review with the original values shown, and the same key goes with
+   * the next confirmation.
+   */
+  const retryCreation = async (): Promise<void> => {
+    if (submission?.status !== 'uncertain' || submitInFlightRef.current) return;
+    if (submission.continuity === 'unknown' && !submission.noneMatch) return;
+    const { submitted } = submission;
+    submitInFlightRef.current = true;
+    setChecking(true);
+    setCheckError(null);
+    const expected = submitted.request.repositorySources ?? [];
+    let sources: RepositorySourcesResult | null = null;
+    try {
+      sources =
+        expected.length === 0
+          ? null
+          : await window.agentico.inspectRepositorySources({
+              mode: submitted.request.useCurrentBranch ? 'current' : 'default',
+              repositories: expected.map((source) => ({
+                repoKey: source.repoKey,
+                identity: source.identity,
+              })),
+            });
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setCheckError(parseIpcError(err));
+      setChecking(false);
+      submitInFlightRef.current = false;
+      requestFocus('form');
+      return;
+    }
+    const changes = await recheckDefaults();
+    if (!mountedRef.current) return;
+    setChecking(false);
+    if (changes === null) {
+      submitInFlightRef.current = false;
+      requestFocus('form');
+      return;
+    }
+    const moved = sources === null ? [] : changedSources(expected, sources.repositories);
+    if (moved.length > 0 || changes.length > 0) {
+      submitInFlightRef.current = false;
+      setSubmission(null);
+      setDefaultsChanges(changes);
+      if (moved.length > 0 && sources !== null) {
+        setSourceState({ phase: 'loaded', value: sources });
+        setSourceChanges(moved);
+        setReviewedSources(null);
+        setStepIndex(0);
+        setFocusRepoKey(moved[0]?.repoKey ?? null);
+        setAnnouncement('A source changed since the request. Review it, then confirm again.');
+      } else {
+        setAnnouncement(
+          'Workspace defaults changed since the request. Review them, then create again.',
+        );
+        requestFocus('changes');
+      }
+      return;
+    }
+    send(submitted.request, submitted.autoStart);
+  };
+
+  // Possible matches for an uncertain creation whose server continuity is
+  // unknown: a fresh read on every entry and refresh, never a cached list.
+  const [matchesRevision, setMatchesRevision] = useState(0);
+  const matchesNeeded =
+    submission?.status === 'uncertain' && submission.continuity === 'unknown'
+      ? submission.submitted
+      : null;
+  useEffect(() => {
+    if (matchesNeeded === null) {
+      setMatches({ phase: 'idle' });
+      return;
+    }
+    let alive = true;
+    setMatches({ phase: 'loading' });
+    window.agentico.listFeatures().then(
+      (result) => {
+        if (!alive) return;
+        // A list missing features it could not read is incomplete: the lost
+        // creation could be among them, so nothing is concluded from it.
+        const incomplete = result.warnings[0];
+        if (incomplete !== undefined) {
+          setMatches({ phase: 'error', error: incomplete });
+          return;
+        }
+        setMatches({ phase: 'loaded', features: possibleMatches(result.features, matchesNeeded) });
+      },
+      (err: unknown) => {
+        if (alive) setMatches({ phase: 'error', error: parseIpcError(err) });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [matchesNeeded, matchesRevision]);
+
+  /** The user identified their creation: open it, dispatching nothing. */
+  const openExisting = (featureId: string): void => {
+    retire();
+    if (onOpenExisting === undefined) onClose();
+    else onOpenExisting(featureId);
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    // The discard prompt is open: nothing behind it may create a feature.
+    if (discardOpen) return;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter ?? null;
+    if (stepIndex !== CONTRACT || submitter === null || submitter !== createButtonRef.current)
+      return;
+    void startSubmit();
   };
 
   const loadedDefaults = loadedDefaultsEarly;
   const filteredRepositories = useMemo(() => {
+    // A folder scope narrows to that folder's discoveries; the search is
+    // kept untouched for the return to the full list.
+    if (folderScope !== null) return repositoriesUnder(repositories, folderScope);
     const query = repoQuery.trim().toLowerCase();
     if (query === '') return repositories;
     return repositories.filter(
       (repo) => repo.name.toLowerCase().includes(query) || repo.path.toLowerCase().includes(query),
     );
-  }, [repoQuery, repositories]);
+  }, [repoQuery, repositories, folderScope]);
 
-  const currentStep = STEPS[stepIndex] as Step;
   const gates = applicableGates(pipeline);
   const visibleGates = GATE_FIELDS.filter((gate) => gates.has(gate.key));
-  const modelDefaults = loadedDefaults === null ? {} : defaultModelsByKey(loadedDefaults);
-  const effortDefaults = loadedDefaults === null ? {} : defaultEffortByKey(loadedDefaults);
-  const checkedCheckpoints = visibleGates.filter((gate) => checkpoints[gate.key]).length;
+  const modelDefaults = loadedDefaults === null ? {} : defaultModelsByKey(loadedDefaults.defaults);
+  const effortDefaults = loadedDefaults === null ? {} : defaultEffortByKey(loadedDefaults.defaults);
+  const inherited = inheritedCheckpoints(loadedDefaults?.defaults ?? null, pipeline);
+  const checkpoints = effectiveCheckpoints(inherited.values, checkpointOverrides, pipeline);
+  const overriddenGates = visibleGates.filter(
+    (gate) => checkpointOverrides[gate.key] !== undefined,
+  );
+  const modelGroups = groupModelEffort(
+    pipeline,
+    modelChoices,
+    effortChoices,
+    modelDefaults,
+    effortDefaults,
+  );
+  const publishing = publishingSummary(
+    checkpoints,
+    selectedKeys,
+    originState.phase === 'loaded' ? originState.value.repositories : null,
+  );
+  const changedLabels = new Set(defaultsChanges.map((change) => change.label));
+  const profile = PIPELINES.find((entry) => entry.id === pipeline);
 
-  /** The three depth profiles; compact on Contract, where depth is confirmed. */
-  const depthProfiles = (variant: 'full' | 'compact') => (
-    <div className="creation-sheet__profiles" data-variant={variant}>
-      {PIPELINES.map((profile) => (
+  /** Why the final action cannot run right now, or null when it can. */
+  /**
+   * The draft's clone, as far as Confirm is concerned. While it runs the
+   * submission waits by default; a resolved problem keeps the decision on
+   * Confirm. Leaving it out, an earlier Cancel or Not now end the wait.
+   */
+  const pendingClone = useMemo((): {
+    kind: 'waiting' | 'problem' | 'unborn';
+    target: string;
+    state: string;
+  } | null => {
+    if (
+      cloneAssociation === null ||
+      cloneAssociation.adopted ||
+      cloneAssociation.leftOut === true ||
+      cloneAssociation.cancelRequested === true
+    ) {
+      return null;
+    }
+    const op = cloneOperation;
+    if (op !== null && op.idempotencyKey !== cloneAssociation.idempotencyKey) return null;
+    const target =
+      op === null
+        ? 'the repository you are cloning'
+        : `${op.rootPath.replace(/\/+$/, '')}/${op.destination}`;
+    if (op === null || CLONE_ACTIVE_STATES.includes(op.state)) {
+      return {
+        kind: 'waiting',
+        target,
+        state: op === null ? 'Starting' : CLONE_STATE_LABELS[op.state],
+      };
+    }
+    if (op.state === 'succeeded') {
+      if (op.published?.hasHead === false) {
+        return declinedInitializeOperations.has(op.id)
+          ? null
+          : { kind: 'unborn', target, state: 'Cloned without commits' };
+      }
+      return { kind: 'waiting', target, state: 'Adding it to this feature' };
+    }
+    return { kind: 'problem', target, state: CLONE_STATE_LABELS[op.state] };
+  }, [cloneAssociation, cloneOperation, declinedInitializeOperations]);
+
+  /** Ends automatic inclusion; the server keeps working on the clone. */
+  const leaveCloneOut = (): void => {
+    if (cloneAssociation === null) return;
+    setCloneAssociation({ ...cloneAssociation, leftOut: true });
+    setAnnouncement('The clone was left out of this feature. It keeps running on the server.');
+    requestFocus('confirm');
+  };
+
+  const pendingClonePanel =
+    pendingClone === null ? null : (
+      <section
+        className="pending-clone"
+        aria-labelledby="creation-pending-clone"
+        {...(pendingClone.kind === 'waiting' ? {} : { 'data-tone': 'warning' })}
+      >
+        <h3 id="creation-pending-clone" className="pending-clone__title">
+          {pendingClone.kind === 'waiting'
+            ? 'Waiting for a clone to join this feature'
+            : pendingClone.kind === 'unborn'
+              ? 'The clone has no commits yet'
+              : `The clone did not finish: ${pendingClone.state}`}
+        </h3>
+        <p className="pending-clone__body">
+          <code>{pendingClone.target}</code>
+          {pendingClone.kind === 'waiting' ? (
+            <>
+              {' '}
+              — <span className="pending-clone__state">{pendingClone.state}</span>. Creating waits
+              until it is added. You can create without it instead; the clone keeps running on the
+              server.
+            </>
+          ) : pendingClone.kind === 'unborn' ? (
+            ' — a feature needs at least one commit to branch from. Create its initial commit, or leave it out of this feature.'
+          ) : (
+            ' — open the clone to recover it, or leave it out of this feature.'
+          )}
+        </p>
+        <div className="pending-clone__actions">
+          {pendingClone.kind === 'waiting' ? null : (
+            <button
+              type="button"
+              className="creation-sheet__button"
+              disabled={frozen}
+              onClick={() => setCloneOpen(true)}
+            >
+              {pendingClone.kind === 'unborn' ? 'Create initial commit…' : 'Open clone'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="creation-sheet__button"
+            disabled={frozen}
+            onClick={leaveCloneOut}
+          >
+            {pendingClone.kind === 'waiting' ? 'Create without it' : 'Leave it out'}
+          </button>
+        </div>
+      </section>
+    );
+
+  const selectionReviewPanel =
+    selectionReview === null ? null : (
+      <section className="pending-clone" aria-labelledby="creation-selection-review">
+        <h3 id="creation-selection-review" className="pending-clone__title">
+          The repositories changed while you reviewed
+        </h3>
+        <p className="pending-clone__body">
+          {selectionReview} Check the updated sources below before creating.
+        </p>
+        <div className="pending-clone__actions">
+          <button
+            type="button"
+            className="creation-sheet__button"
+            onClick={() => {
+              setSelectionReview(null);
+              setReviewedSources(
+                sourceState.phase === 'loaded' ? [...sourceState.value.repositories] : null,
+              );
+            }}
+          >
+            I’ve reviewed the update
+          </button>
+          <button type="button" className="creation-sheet__button" onClick={() => visitStep(0)}>
+            Back to Repositories
+          </button>
+        </div>
+      </section>
+    );
+
+  const blockedReason: string | null = uploadsBlocking
+    ? STAGED_ITEMS_BLOCK_SUBMIT
+    : sourceUpdate.phase === 'active'
+      ? 'Wait for the source update to finish before creating.'
+      : uncertainBlocked
+        ? 'A source update’s outcome is unknown. Resolve it on Repositories before creating.'
+        : pendingClone?.kind === 'waiting'
+          ? 'Waiting for the clone to finish. Create without it to go ahead now.'
+          : pendingClone !== null
+            ? 'Decide what to do with the clone before creating.'
+            : selectionReview !== null
+              ? 'Review the updated repositories before creating.'
+              : null;
+  const footerNote =
+    cancelNotice !== ''
+      ? cancelNotice
+      : checking
+        ? 'Checking workspace defaults…'
+        : pending
+          ? 'Creating the feature…'
+          : (blockedReason ??
+            (stepIndex === CONTRACT
+              ? `${plural(selectedKeys.length, 'repository', 'repositories')} · ${
+                  autoStart ? 'starts immediately' : 'setup only'
+                }`
+              : ''));
+
+  /** The three depth profiles, each naming what the run does. */
+  const depthProfiles = (
+    <div className="creation-sheet__profiles" data-variant={stepIndex === 2 ? 'full' : 'compact'}>
+      {PIPELINES.map((entry) => (
         <label
-          key={profile.id}
+          key={entry.id}
           className="creation-sheet__profile"
-          data-selected={pipeline === profile.id}
+          data-selected={pipeline === entry.id}
         >
           <input
             type="radio"
             name="pipeline"
-            checked={pipeline === profile.id}
-            onChange={() => {
-              setPipeline(profile.id);
-              setCheckpoints(checkpointsForPipeline(profile.id));
-            }}
+            checked={pipeline === entry.id}
+            onChange={() => setPipeline(entry.id)}
           />
           <span className="creation-sheet__profile-body">
-            <b className="creation-sheet__profile-title">{profile.title}</b>
-            <span className="creation-sheet__profile-note">{profile.note}</span>
-            {variant === 'full' ? (
+            <b className="creation-sheet__profile-title">{entry.title}</b>
+            <span className="creation-sheet__profile-note">{entry.note}</span>
+            {stepIndex === 2 && (
               <small className="creation-sheet__profile-gates">
-                {checkpointSummary(profile.id, profile.checkpoints)}
+                {reviewStopsText(
+                  effectiveCheckpoints(
+                    inheritedCheckpoints(loadedDefaults?.defaults ?? null, entry.id).values,
+                    checkpointOverrides,
+                    entry.id,
+                  ),
+                  entry.id,
+                )}
               </small>
-            ) : null}
+            )}
           </span>
         </label>
       ))}
     </div>
   );
 
+  const fileCount =
+    images.length + attachments.length + imageUploads.length + attachmentUploads.length;
+  const fileNames = [
+    ...images,
+    ...attachments,
+    ...imageUploads.map((item) => item.name),
+    ...attachmentUploads.map((item) => item.name),
+  ].map(baseName);
+
+  const renderSources = () =>
+    sourceState.phase !== 'loaded' ? (
+      <span className="creation-sheet__ledger-muted creation-sheet__ledger-note">
+        Not resolved yet.
+      </span>
+    ) : (
+      <ul className="creation-sheet__ledger-list">
+        {sourceState.value.repositories.map((source) => {
+          const originRow =
+            originState.phase === 'loaded'
+              ? originState.value.repositories.find((row) => row.repoKey === source.repoKey)
+              : undefined;
+          const uncertain = uncertaintyFor(activeUncertainty, source.identity);
+          const notice = noticeFor(updateNotices, source.identity);
+          return (
+            <li key={source.repoKey}>
+              <span className="creation-sheet__ledger-strong">{source.repoKey}</span>{' '}
+              <code className="creation-sheet__ledger-code">{sourceSpec(source)}</code>
+              <span className="creation-sheet__ledger-muted creation-sheet__ledger-note">
+                {originRow === undefined ? 'Origin not checked yet.' : originReviewText(originRow)}
+              </span>
+              {notice === undefined ? null : (
+                <span
+                  className="creation-sheet__ledger-muted creation-sheet__ledger-note"
+                  data-tone={notice.tone}
+                >
+                  {notice.text}
+                </span>
+              )}
+              {uncertain === undefined ? null : (
+                <span
+                  className="creation-sheet__ledger-muted creation-sheet__ledger-note"
+                  data-tone="warning"
+                >
+                  {updateUncertainText(uncertain, serverLabel)}{' '}
+                  <button
+                    type="button"
+                    className="creation-sheet__link"
+                    disabled={frozen}
+                    onClick={() => {
+                      setStepIndex(0);
+                      setFocusRepoKey(source.repoKey);
+                    }}
+                  >
+                    Show {source.repoKey} on Repositories
+                  </button>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
+
+  const uncertainPanel = (record: Extract<SubmissionRecord, { status: 'uncertain' }>) => (
+    <>
+      <h3 id="creation-outcome" className="creation-sheet__subheading">
+        Creation result unknown
+      </h3>
+      <p className="creation-sheet__outcome-text">
+        {record.error.summary} No feature has been confirmed and nothing was resent. The details
+        below are exactly what was sent.
+      </p>
+      <dl className="creation-sheet__outcome-facts">
+        <div>
+          <dt>Name</dt>
+          <dd>{record.submitted.request.name}</dd>
+        </div>
+        <div>
+          <dt>Repositories</dt>
+          <dd>{record.submitted.request.repoKeys.join(', ')}</dd>
+        </div>
+        <div>
+          <dt>After creating</dt>
+          <dd>{record.submitted.autoStart ? 'Start immediately' : 'Set up only'}</dd>
+        </div>
+        <div>
+          <dt>Sent</dt>
+          <dd>{formatClock(record.submitted.sentAt)}</dd>
+        </div>
+      </dl>
+      {record.continuity === 'same' ? (
+        <p className="creation-sheet__outcome-text">
+          The connection to this server never dropped, so it still remembers the request. Retrying
+          sends the identical request with the same creation key; if the feature was already
+          created, the server returns it instead of creating another.
+        </p>
+      ) : (
+        <>
+          <p className="creation-sheet__outcome-text">
+            The server may have restarted or changed since the request, so it can’t confirm whether
+            it created the feature. Check the recent features on this server first.
+          </p>
+          {matches.phase === 'error' ? (
+            <ErrorSurface
+              error={matches.error}
+              variant="compact"
+              caption="The feature list could not be read completely"
+              localAction={retryAction(() => setMatchesRevision((revision) => revision + 1))}
+            />
+          ) : matches.phase !== 'loaded' ? (
+            <p className="creation-sheet__outcome-text">
+              Looking for recent features that share these repositories…
+            </p>
+          ) : matches.features.length === 0 ? (
+            <p className="creation-sheet__outcome-text">
+              No feature on this server created since the request shares these repositories.
+            </p>
+          ) : (
+            <ul className="creation-sheet__matches" aria-label="Possible matches">
+              {matches.features.map((feature) => (
+                <li key={feature.id} className="creation-sheet__match">
+                  <span className="creation-sheet__match-body">
+                    <b className="creation-sheet__match-name">{feature.name}</b>
+                    <span className="creation-sheet__match-meta">
+                      {feature.repos.join(', ')} · created {formatClock(feature.createdAt)} ·{' '}
+                      {feature.status}
+                    </span>
+                    <code className="creation-sheet__match-id">{feature.id}</code>
+                  </span>
+                  <button
+                    type="button"
+                    className="creation-sheet__button"
+                    aria-label={`Open ${feature.name} (${feature.id})`}
+                    onClick={() => openExisting(feature.id)}
+                  >
+                    Open this feature
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="creation-sheet__outcome-actions">
+            <button
+              type="button"
+              className="creation-sheet__button"
+              disabled={matches.phase === 'loading'}
+              onClick={() => setMatchesRevision((revision) => revision + 1)}
+            >
+              Refresh list
+            </button>
+          </div>
+          <label className="creation-sheet__row creation-sheet__row--choice creation-sheet__none-match">
+            <input
+              type="checkbox"
+              checked={record.noneMatch}
+              disabled={matches.phase !== 'loaded'}
+              onChange={(event) =>
+                setSubmission((current) =>
+                  current?.status === 'uncertain'
+                    ? { ...current, noneMatch: event.target.checked }
+                    : current,
+                )
+              }
+            />
+            <span className="creation-sheet__row-name">
+              None of these is the feature I submitted
+            </span>
+          </label>
+        </>
+      )}
+      <div className="creation-sheet__outcome-actions">
+        <button
+          type="button"
+          className="creation-sheet__button creation-sheet__button--primary"
+          disabled={checking || (record.continuity === 'unknown' && !record.noneMatch)}
+          onClick={() => void retryCreation()}
+        >
+          Retry creation
+        </button>
+      </div>
+    </>
+  );
+
+  const outcomePanel =
+    submission === null ? null : (
+      <section
+        ref={outcomeRef}
+        tabIndex={-1}
+        className="creation-sheet__outcome"
+        data-status={submission.status}
+        aria-labelledby="creation-outcome"
+      >
+        {submission.status === 'sending' ? (
+          <>
+            <h3 id="creation-outcome" className="creation-sheet__subheading">
+              Creating “{submission.submitted.request.name}”
+            </h3>
+            <p className="creation-sheet__outcome-text">
+              The request is with the server. Cancel and Escape can’t take it back; its result
+              appears here.
+            </p>
+          </>
+        ) : (
+          uncertainPanel(submission)
+        )}
+      </section>
+    );
+
+  const ledgerRow = (key: string, label: string, value: ReactNode, changed = false) => (
+    <div className="creation-sheet__ledger-row" data-row={key} data-changed={changed || undefined}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+
+  const summaryLedger = (
+    <dl className="creation-sheet__ledger" aria-label="Run summary">
+      {ledgerRow('name', 'Name', name.trim())}
+      {ledgerRow(
+        'work',
+        'Work',
+        description.trim() === '' ? (
+          <span className="creation-sheet__ledger-muted">No description</span>
+        ) : (
+          <FoldedText text={description.trim()} label="Show the full description" />
+        ),
+      )}
+      {ledgerRow(
+        'files',
+        'Included files',
+        fileCount === 0 && repositoryFiles.length === 0 ? (
+          <span className="creation-sheet__ledger-muted">None</span>
+        ) : (
+          <>
+            {fileCount === 0 ? null : (
+              <span className="creation-sheet__ledger-text">
+                {plural(fileCount, 'attachment', 'attachments')}: {fileNames.join(', ')}
+              </span>
+            )}
+            {repositoryFiles.length === 0 ? null : (
+              <span className="creation-sheet__ledger-text">
+                {plural(repositoryFiles.length, 'file reference', 'file references')}:{' '}
+                {repositoryFiles.map((file) => `${file.repoKey}/${file.path}`).join(', ')}
+              </span>
+            )}
+          </>
+        ),
+      )}
+      {ledgerRow(
+        'sources',
+        useCurrentBranch ? 'Sources (current branches)' : 'Sources (default branches)',
+        renderSources(),
+      )}
+      {ledgerRow(
+        'depth',
+        'Depth',
+        `${profile?.title ?? pipeline} — ${profile?.note ?? ''}`,
+        changedLabels.has('Depth'),
+      )}
+      {ledgerRow(
+        'stops',
+        'Review stops',
+        <>
+          <span className="creation-sheet__ledger-text">
+            {reviewStopsText(checkpoints, pipeline)}
+          </span>
+          <span className="creation-sheet__ledger-muted">
+            {overriddenGates.length > 0
+              ? `Changed for this run: ${overriddenGates.map((gate) => gate.label).join(', ')}`
+              : inherited.source === 'workspace'
+                ? 'From workspace defaults'
+                : 'Depth preset — workspace values unavailable'}
+          </span>
+        </>,
+        GATE_FIELDS.some((gate) => gate.key !== 'manualPublish' && changedLabels.has(gate.label)),
+      )}
+      {ledgerRow(
+        'models',
+        'Models',
+        <ul className="creation-sheet__ledger-list">
+          {modelGroups.map((group) => (
+            <li key={group.phases.join()}>
+              <span className="creation-sheet__ledger-strong">
+                {group.model === '' ? 'Server default model' : group.model}
+              </span>
+              {' · '}
+              {group.effort === undefined ? 'automatic effort' : `${group.effort} effort`}
+              {' — '}
+              {group.phases.join(', ')}
+              {group.overridden ? (
+                <span className="creation-sheet__tag">changed</span>
+              ) : (
+                <span className="creation-sheet__ledger-muted"> (inherited)</span>
+              )}
+            </li>
+          ))}
+        </ul>,
+        defaultsChanges.some((change) => / (model|effort)$/.test(change.label)),
+      )}
+      {ledgerRow('risk', 'Risk', capitalize(riskLevel))}
+      {ledgerRow(
+        'questions',
+        'Planning questions',
+        capitalize(inquireness),
+        changedLabels.has('Planning questions'),
+      )}
+      {ledgerRow(
+        'exit',
+        'Exit criteria',
+        exitCriteria.trim() === '' ? (
+          <span className="creation-sheet__ledger-muted">Server default</span>
+        ) : (
+          <FoldedText text={exitCriteria.trim()} label="Show all exit criteria" />
+        ),
+      )}
+      {ledgerRow(
+        'publishing',
+        'Publishing',
+        <>
+          <span className="creation-sheet__ledger-text" data-kind={publishing.kind}>
+            {publishing.text}
+          </span>
+          {publishing.draftText === null ? null : (
+            <span className="creation-sheet__ledger-muted">{publishing.draftText}</span>
+          )}
+        </>,
+        changedLabels.has('Manual publish') || changedLabels.has('Draft pull requests'),
+      )}
+      {ledgerRow(
+        'start',
+        'After creating',
+        autoStart
+          ? 'Starts immediately: setup, then the first phase.'
+          : 'Waits for you to start it. Setup still runs.',
+      )}
+    </dl>
+  );
+
+  const settingsPanel = (
+    <div id="creation-settings" className="creation-sheet__settings">
+      <fieldset className="creation-sheet__group">
+        <legend className="creation-sheet__group-label">Depth</legend>
+        {depthProfiles}
+      </fieldset>
+      <fieldset className="creation-sheet__group">
+        <legend className="creation-sheet__group-label">Where the run stops for you</legend>
+        <p className="creation-sheet__group-desc">
+          Checkpoints pause the run for your review before it continues. {profile?.title} offers the
+          checkpoints below.
+        </p>
+        <div className="creation-sheet__rows">
+          {visibleGates.map((gate) => (
+            <label key={gate.key} className="creation-sheet__row">
+              <span className="creation-sheet__row-body">
+                <b className="creation-sheet__row-name">{gate.label}</b>
+                <span className="creation-sheet__row-hint">
+                  {gate.hint}
+                  {checkpointOverrides[gate.key] === undefined ? ' · inherited' : ' · changed'}
+                </span>
+              </span>
+              <input
+                className="creation-sheet__row-control"
+                type="checkbox"
+                checked={checkpoints[gate.key]}
+                onChange={(event) =>
+                  setCheckpointOverrides((current) =>
+                    withCheckpointChange(current, inherited.values, gate.key, event.target.checked),
+                  )
+                }
+              />
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="creation-sheet__group">
+        <legend className="creation-sheet__group-label">Models</legend>
+        <p className="creation-sheet__group-desc">
+          Only models available from provider discovery can be selected. Default keeps the workspace
+          model for that phase.
+        </p>
+        <div className="config-editor__phase-rows">
+          {applicablePhaseFields(pipeline, false).map((field) => (
+            <ModelEffortRow
+              key={field.key}
+              field={field}
+              modelValue={modelChoices[field.key] ?? ''}
+              defaultModel={modelDefaults[field.key] ?? ''}
+              effortValue={effortChoices[field.key]}
+              defaultEffort={effortDefaults[field.key]}
+              catalogue={catalogue}
+              pipeline={pipeline}
+              onModelChange={(model, resetEffort) => {
+                setModelChoices((choices) => ({ ...choices, [field.key]: model }));
+                if (resetEffort !== undefined) {
+                  setEffortChoices((choices) => ({ ...choices, [field.key]: resetEffort }));
+                }
+              }}
+              onEffortChange={(effort) =>
+                setEffortChoices((choices) => {
+                  const next = { ...choices };
+                  if (effort === undefined) delete next[field.key];
+                  else next[field.key] = effort;
+                  return next;
+                })
+              }
+            />
+          ))}
+        </div>
+      </fieldset>
+      <div className="creation-sheet__knobs">
+        <div className="creation-sheet__knob-pair">
+          <label className="creation-sheet__field">
+            <span className="creation-sheet__field-label">Risk</span>
+            <select
+              className="creation-sheet__select"
+              value={riskLevel}
+              onChange={(e) => setRiskLevel(e.target.value as typeof riskLevel)}
+            >
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+          <label className="creation-sheet__field">
+            <span className="creation-sheet__field-label">Planning questions</span>
+            <select
+              className="creation-sheet__select"
+              value={inquireness}
+              onChange={(e) => setInquireness(e.target.value as typeof inquireness)}
+            >
+              <option value="none">None</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+        </div>
+        <label className="creation-sheet__field">
+          <span className="creation-sheet__field-label">Exit criteria</span>
+          <textarea
+            ref={exitCriteriaRef}
+            id="feature-exit-criteria"
+            className="creation-sheet__input creation-sheet__input--multiline"
+            value={exitCriteria}
+            maxLength={EXIT_CRITERIA_LIMIT}
+            rows={3}
+            placeholder="Leave empty to use the server’s default exit criteria."
+            aria-invalid={fieldAriaInvalid(exitCriteriaError !== null)}
+            aria-describedby={fieldAriaDescribedBy(
+              'feature-exit-criteria-error',
+              exitCriteriaError !== null,
+            )}
+            onChange={(event) => {
+              setExitCriteria(event.target.value);
+              setExitCriteriaError(null);
+            }}
+          />
+          <span className="creation-sheet__counter" aria-hidden="true">
+            {exitCriteria.length.toLocaleString('en-US')} /{' '}
+            {EXIT_CRITERIA_LIMIT.toLocaleString('en-US')}
+          </span>
+          <FieldError id="feature-exit-criteria-error" message={exitCriteriaError} />
+        </label>
+      </div>
+    </div>
+  );
+
+  const confirmStep = (
+    <section
+      className="creation-sheet__step creation-sheet__confirm"
+      aria-labelledby="creation-confirm"
+    >
+      <h2
+        id="creation-confirm"
+        ref={confirmHeadingRef}
+        tabIndex={-1}
+        className="creation-sheet__heading"
+      >
+        Review the run contract
+      </h2>
+      {pendingClonePanel}
+      {selectionReviewPanel}
+      {defaultsChanges.length > 0 ? (
+        <div
+          ref={defaultsChangesRef}
+          tabIndex={-1}
+          className="creation-sheet__changes"
+          role="group"
+          aria-labelledby="creation-defaults-changed"
+        >
+          <h3 id="creation-defaults-changed" className="creation-sheet__subheading">
+            Workspace defaults changed
+          </h3>
+          <p className="creation-sheet__outcome-text">
+            These inherited values changed after you reviewed them. Your own changes are kept.
+            Review the run below, then create again.
+          </p>
+          <ul className="creation-sheet__ledger-list">
+            {defaultsChanges.map((change) => (
+              <li key={change.label}>
+                <span className="creation-sheet__ledger-strong">{change.label}:</span>{' '}
+                <del>{change.before}</del> <span aria-hidden="true">→</span>
+                <span className="visually-hidden">now</span> <ins>{change.after}</ins>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {outcomePanel}
+      {!frozen && settingsPanel}
+      <label className="creation-sheet__row creation-sheet__start">
+        <span className="creation-sheet__row-body">
+          <b className="creation-sheet__row-name">Start immediately</b>
+          <span className="creation-sheet__row-hint">
+            {autoStart
+              ? 'Runs setup and begins the first phase as soon as the feature exists.'
+              : 'Creates the feature and runs setup; you start the run later.'}
+          </span>
+        </span>
+        <input
+          className="creation-sheet__row-control"
+          type="checkbox"
+          checked={autoStart}
+          disabled={frozen}
+          onChange={(event) => setAutoStart(event.target.checked)}
+        />
+      </label>
+      {summaryLedger}
+    </section>
+  );
+
+  const selectedSummary = reconciledSelections.flatMap((selection) =>
+    selection.status === 'selected' ? [selection.key] : [],
+  );
+  const compactRepositories = narrow && !repoEditing && repoSelections.length > 0;
+
+  /** Loaded, readable and truly empty — not loading and not a failed read. */
+  const emptyWorkspace =
+    state.phase === 'loaded' && repositories.length === 0 && catalogRefreshError === null;
+  const describeStep = (
+    <section
+      className="creation-sheet__step creation-sheet__describe"
+      aria-labelledby="creation-describe"
+    >
+      <h2 id="creation-describe" className="creation-sheet__heading">
+        Describe the work
+      </h2>
+
+      <div className="creation-sheet__writing">
+        <label className="creation-sheet__field">
+          <span className="creation-sheet__field-label">Name</span>
+          <input
+            ref={nameRef}
+            id="feature-name"
+            className="creation-sheet__input"
+            value={name}
+            maxLength={NAME_LIMIT}
+            autoComplete="off"
+            aria-invalid={fieldAriaInvalid(nameError !== null)}
+            aria-describedby={fieldAriaDescribedBy('feature-name-error', nameError !== null)}
+            onKeyDown={onNameKeyDown}
+            onChange={(event) => {
+              setName(event.target.value);
+              setNameError(null);
+            }}
+          />
+          <FieldError id="feature-name-error" message={nameError} />
+        </label>
+        <DescriptionComposer
+          id="feature-description"
+          label="Description"
+          placeholder="Describe the work. Type @ to reference files in the selected repositories; paste or drop images and files to attach them."
+          value={description}
+          searchRepositories={searchRepositories}
+          images={images}
+          attachments={attachments}
+          imageUploads={imageUploads}
+          attachmentUploads={attachmentUploads}
+          repositoryFiles={repositoryFiles}
+          onValueChange={(value) => {
+            setDescription(value);
+            setDescriptionError(null);
+          }}
+          onImagesChange={setImages}
+          onAttachmentsChange={setAttachments}
+          onImageUploadsChange={setImageUploads}
+          onAttachmentUploadsChange={setAttachmentUploads}
+          onRepositoryFilesChange={setRepositoryFiles}
+          onError={(error) => {
+            setFormError(error);
+            requestFocus('form');
+          }}
+        />
+        <FieldError id="feature-description-error" message={descriptionError} />
+      </div>
+    </section>
+  );
+  const repositoryNotice = (
+    <>
+      <p className="creation-sheet__browser-notice" role="status" aria-live="polite">
+        {folderNotice}
+      </p>
+      {revealKey !== null ? (
+        <div className="creation-sheet__browser-actions">
+          <button
+            type="button"
+            className="creation-sheet__button"
+            onClick={() => {
+              setStepIndex(0);
+              revealRepository(revealKey);
+            }}
+          >
+            Show {revealKey}
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+  const repositoryStep = (
+    <section
+      className="creation-sheet__step creation-sheet__sources"
+      aria-labelledby="creation-repositories"
+    >
+      <h2 tabIndex={-1} id="creation-repositories" className="creation-sheet__heading">
+        Choose repositories
+      </h2>
+      {compactRepositories ? (
+        <div className="creation-sheet__repo-summary">
+          <ul className="creation-sheet__ledger-list">
+            {selectedSummary.map((key) => {
+              const source =
+                sourceState.phase === 'loaded'
+                  ? sourceState.value.repositories.find((entry) => entry.repoKey === key)
+                  : undefined;
+              return (
+                <li key={key}>
+                  <span className="creation-sheet__ledger-strong">{key}</span>{' '}
+                  {source === undefined ? null : (
+                    <code className="creation-sheet__ledger-code">{sourceSpec(source)}</code>
+                  )}
+                </li>
+              );
+            })}
+            {unresolvedSelections.map((selection) => (
+              <li key={`unresolved:${selection.key}`} data-tone="warning">
+                {selection.key} needs reselection
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="creation-sheet__button"
+            onClick={() => setRepoEditing(true)}
+          >
+            Edit repositories
+          </button>
+        </div>
+      ) : (
+        <>
+          {narrow && repoSelections.length > 0 ? (
+            <button
+              type="button"
+              className="creation-sheet__button creation-sheet__repo-done"
+              onClick={() => setRepoEditing(false)}
+            >
+              Done choosing
+            </button>
+          ) : null}
+          {state.phase === 'loading' ? (
+            <p role="status" className="creation-sheet__status">
+              Loading creation defaults from the runtime…
+            </p>
+          ) : null}
+          {catalogRefreshError !== null ? (
+            <ErrorSurface
+              error={catalogRefreshError}
+              variant="compact"
+              caption={
+                repositories.length === 0
+                  ? 'The repository list could not be loaded'
+                  : 'Showing the last repository list the server returned'
+              }
+              localAction={retryAction(refreshCatalog)}
+            />
+          ) : null}
+          {folderScope !== null ? (
+            <div className="folder-matches">
+              <h4
+                ref={scopeHeadingRef}
+                tabIndex={-1}
+                id="creation-folder-scope-title"
+                className="folder-matches__title"
+              >
+                {plural(filteredRepositories.length, 'repository', 'repositories')} in{' '}
+                <code className="folder-matches__path">{folderScope}</code>
+              </h4>
+              <p className="folder-matches__note">
+                {(() => {
+                  const ready = filteredRepositories.filter(
+                    (repo) => repositoryBlocker(repo) === null,
+                  ).length;
+                  const elsewhere = selectedSummary.filter(
+                    (key) => !filteredRepositories.some((repo) => repo.name === key),
+                  );
+                  return [
+                    `${ready} ready to use.`,
+                    elsewhere.length === 0 ? null : `Also selected: ${elsewhere.join(', ')}.`,
+                    `${repoSelections.length} of ${REPOSITORY_LIMIT} selected.`,
+                  ]
+                    .filter((part) => part !== null)
+                    .join(' ');
+                })()}
+              </p>
+              <div className="folder-matches__actions">
+                <button
+                  type="button"
+                  className="creation-sheet__button"
+                  onClick={showAllRepositories}
+                >
+                  Show all repositories
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {repositories.length > 0 && folderScope === null ? (
+            <label className="creation-sheet__field">
+              <span className="creation-sheet__field-label">Search repositories</span>
+              <input
+                className="creation-sheet__input"
+                type="search"
+                value={repoQuery}
+                placeholder="Filter by name or path"
+                onChange={(event) => setRepoQuery(event.target.value)}
+              />
+            </label>
+          ) : null}
+          <fieldset
+            ref={repoGroupRef}
+            tabIndex={-1}
+            className="creation-sheet__group"
+            aria-invalid={fieldAriaInvalid(repoError !== null)}
+            aria-describedby={fieldAriaDescribedBy(
+              'creation-repositories-error',
+              repoError !== null,
+            )}
+          >
+            <legend className="creation-sheet__group-label">
+              {state.phase === 'loading'
+                ? 'Loading repositories'
+                : repositories.length === 0
+                  ? catalogRefreshError !== null
+                    ? 'Repository list unavailable'
+                    : 'No repositories yet'
+                  : catalogRefreshError !== null
+                    ? 'Last known workspace discovery'
+                    : 'Fresh workspace discovery'}
+            </legend>
+            {repositories.length === 0 && unresolvedSelections.length === 0 ? (
+              <p className="creation-sheet__group-desc">
+                {state.phase === 'loading'
+                  ? 'Repositories appear here once the server answers.'
+                  : catalogRefreshError !== null
+                    ? 'Agentico couldn’t read the server’s repositories, so this is not an empty workspace. Retry above.'
+                    : remoteServer
+                      ? 'Enter a folder path on the server below, or create or clone a repository.'
+                      : 'Browse for a folder below: an existing repository, a folder that holds several, or an empty folder to start something new. Or create or clone one.'}
+              </p>
+            ) : (
+              <ul
+                className="creation-sheet__rows"
+                {...(folderScope === null
+                  ? {}
+                  : {
+                      'data-scoped': 'true',
+                      'aria-labelledby': 'creation-folder-scope-title',
+                    })}
+              >
+                {unresolvedSelections.map((selection) => (
+                  <li key={`unresolved:${selection.key}`} className="creation-sheet__row-item">
+                    <div className="creation-sheet__row" data-valid={false} data-unresolved="true">
+                      <span className="creation-sheet__row-body">
+                        <b className="creation-sheet__row-name">{selection.key}</b>
+                        <span className="creation-sheet__row-issue">
+                          Needs reselection — this repository is no longer available on the server.
+                          Reselect it below, or remove it.
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="creation-sheet__row-control creation-sheet__button"
+                        disabled={frozen}
+                        onClick={() => {
+                          setRepoSelections((current) =>
+                            current.filter(
+                              (item) => !sameRepoIdentity(item.identity, selection.identity),
+                            ),
+                          );
+                          setRepositoryFiles((files) =>
+                            files.filter((file) => file.repoKey !== selection.key),
+                          );
+                          setRepoError(null);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </li>
+                ))}
+                {filteredRepositories.map((repo) => {
+                  const repoSelected =
+                    repo.identity !== undefined &&
+                    reconciledSelections.some(
+                      (selection) =>
+                        selection.status === 'selected' &&
+                        sameRepoIdentity(
+                          selection.identity,
+                          repo.identity as NonNullable<RepositoryState['identity']>,
+                        ),
+                    );
+                  const originRow =
+                    originState.phase === 'loaded' && repoSelected
+                      ? originState.value.repositories.find((row) => row.repoKey === repo.name)
+                      : undefined;
+                  const updateTarget = originRow === undefined ? null : updateTargetFor(originRow);
+                  const updateBlockedText =
+                    originRow === undefined || updateTarget !== null
+                      ? null
+                      : updateBlockedExplanation(originRow, serverLabel);
+                  // One selected update at a time: the active
+                  // repository's own row and any common-directory
+                  // alias of it (the same git store under another
+                  // catalog entry) cannot start a conflicting
+                  // action through a second row.
+                  const rowUpdateActive =
+                    sourceUpdate.phase === 'active' &&
+                    repo.identity !== undefined &&
+                    (sameRepoIdentity(sourceUpdate.record.identity, repo.identity) ||
+                      sharesCommonDirectory(sourceUpdate.record.identity, repo.identity));
+                  // An uncertain attempt on this row's repository
+                  // (or its common-directory alias) blocks a new
+                  // mutation against expectations the settlement
+                  // has not validated; only its own server's
+                  // records reach this sheet.
+                  const rowIdentity = repo.identity;
+                  const rowUncertain =
+                    rowIdentity !== undefined &&
+                    activeUncertainty.some(
+                      (record) =>
+                        sameRepoIdentity(record.identity, rowIdentity) ||
+                        sharesCommonDirectory(record.identity, rowIdentity),
+                    );
+                  const rowUncertainRecord =
+                    repo.identity === undefined
+                      ? undefined
+                      : uncertaintyFor(activeUncertainty, repo.identity);
+                  const updateNotice =
+                    repo.identity === undefined
+                      ? undefined
+                      : noticeFor(updateNotices, repo.identity);
+                  const sourceChange = sourceChanges.find((change) => change.repoKey === repo.name);
+                  return (
+                    <li
+                      key={repo.name}
+                      className="creation-sheet__row-item"
+                      data-repo-key={repo.name}
+                    >
+                      <label className="creation-sheet__row" data-valid={repo.valid}>
+                        <span className="creation-sheet__row-body">
+                          <b className="creation-sheet__row-name">{repo.name}</b>
+                          <code className="creation-sheet__row-path">{repo.path}</code>
+                          {!repo.valid || repo.issue !== undefined ? (
+                            <span className="creation-sheet__row-issue">
+                              {repo.issue?.summary ?? 'Unavailable'}
+                            </span>
+                          ) : !repo.featureReady ? (
+                            <span className="creation-sheet__row-issue">
+                              No commits yet — an initial commit is required before feature work can
+                              start.
+                            </span>
+                          ) : repo.identity === undefined ? (
+                            <span className="creation-sheet__row-issue">
+                              The server could not resolve this repository's identity, so it cannot
+                              be selected.
+                            </span>
+                          ) : null}
+                          {sourceState.phase === 'loaded'
+                            ? sourceState.value.repositories
+                                .filter((source) => source.repoKey === repo.name)
+                                .map((source) => (
+                                  <span
+                                    key={source.observedSha}
+                                    className="creation-sheet__row-hint"
+                                  >
+                                    {sourceText(source)}
+                                  </span>
+                                ))
+                            : null}
+                          {sourceChange === undefined ? null : (
+                            <span className="creation-sheet__row-changed" data-tone="warning">
+                              {sourceChangeText(sourceChange)}
+                            </span>
+                          )}
+                          {originRow === undefined ? null : (
+                            <span className="creation-sheet__row-hint creation-sheet__row-origin-hint">
+                              {originStatusText(originRow)}
+                            </span>
+                          )}
+                        </span>
+                        <input
+                          className="creation-sheet__row-control"
+                          type="checkbox"
+                          checked={repoSelected}
+                          disabled={!isSelectableRepository(repo) || frozen || rowUpdateActive}
+                          onChange={() => {
+                            if (repo.identity === undefined) return;
+                            const identity = repo.identity;
+                            const isSelected = repoSelections.some((selection) =>
+                              sameRepoIdentity(selection.identity, identity),
+                            );
+                            const nextSelections = isSelected
+                              ? repoSelections.filter(
+                                  (selection) => !sameRepoIdentity(selection.identity, identity),
+                                )
+                              : [...repoSelections, { key: repo.name, identity }];
+                            setRepoSelections(nextSelections);
+                            // Choosing keeps the full list open on a
+                            // narrow sheet until Done choosing.
+                            setRepoEditing(true);
+                            // Deselecting a repository retires its
+                            // row-scoped update notices with it.
+                            if (isSelected) {
+                              setUpdateNotices((current) => withoutNoticesFor(current, identity));
+                            }
+                            const nextKeys = resolvedSelectionKeys(
+                              reconcileRepoSelections(nextSelections, repositories),
+                            );
+                            setRepositoryFiles((files) =>
+                              files.filter((file) => nextKeys.includes(file.repoKey)),
+                            );
+                            setRepoError(null);
+                          }}
+                        />
+                      </label>
+                      {originRow !== undefined && originRow.status !== 'checking' ? (
+                        <div className="creation-sheet__row-origin-actions">
+                          {updateTarget !== null ? (
+                            <span className="creation-sheet__row-update-copy">
+                              {updateImpactText(updateTarget, serverLabel)}
+                            </span>
+                          ) : updateBlockedText !== null ? (
+                            <span className="creation-sheet__row-update-copy creation-sheet__row-update-copy--blocked">
+                              {updateBlockedText}
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="creation-sheet__button"
+                            disabled={frozen || rowUpdateActive}
+                            onClick={() => {
+                              requestOriginRecheck(repo.name);
+                              // On an uncertain row, Check again also
+                              // re-triggers the settlement read.
+                              if (rowUncertain) {
+                                setReconcileRevision((revision) => revision + 1);
+                              }
+                            }}
+                          >
+                            Check again
+                          </button>
+                          {updateTarget !== null ? (
+                            <button
+                              type="button"
+                              className="creation-sheet__button"
+                              disabled={frozen || rowUpdateActive || rowUncertain}
+                              onClick={() => requestSourceUpdate(originRow)}
+                            >
+                              {rowUpdateActive ? 'Updating…' : 'Update from origin'}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {rowUncertainRecord !== undefined ? (
+                        <p
+                          className="creation-sheet__row-update-notice"
+                          role="status"
+                          data-tone="warning"
+                        >
+                          {updateUncertainText(rowUncertainRecord, serverLabel)}
+                        </p>
+                      ) : updateNotice === undefined ? null : (
+                        <p
+                          className="creation-sheet__row-update-notice"
+                          role="status"
+                          data-tone={updateNotice.tone}
+                        >
+                          {updateNotice.text}
+                        </p>
+                      )}
+                      {repo.valid && !repo.featureReady && repo.identity !== undefined ? (
+                        <div className="creation-sheet__row-initialize">
+                          <button
+                            type="button"
+                            className="creation-sheet__button"
+                            aria-expanded={initializeExpandedKey === repo.name}
+                            aria-controls={`repo-${encodeURIComponent(repo.name)}-initialize-copy`}
+                            disabled={initializeSuppressed(repo) || frozen}
+                            onClick={() =>
+                              setInitializeExpandedKey((current) =>
+                                current === repo.name ? null : repo.name,
+                              )
+                            }
+                          >
+                            Create initial commit…
+                          </button>
+                          {initializeExpandedKey === repo.name ? (
+                            <InitializeOffer
+                              idPrefix={`repo-${encodeURIComponent(repo.name)}`}
+                              controller={{
+                                pending: initializeSuppressed(repo),
+                                error: initializeError,
+                                onInitialize: () => {
+                                  const identity = repo.identity;
+                                  if (identity === undefined) return;
+                                  // The rejection is already surfaced as the scoped
+                                  // offer error; this catch only keeps the discarded
+                                  // promise quiet.
+                                  void handleInitialize({
+                                    repoKey: repo.name,
+                                    identity,
+                                    path: repo.path,
+                                  }).catch(() => undefined);
+                                },
+                                onDecline: () => setInitializeExpandedKey(null),
+                              }}
+                            />
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+                {filteredRepositories.length === 0 &&
+                unresolvedSelections.length === 0 &&
+                folderScope === null ? (
+                  <li className="creation-sheet__row-item creation-sheet__row-empty">
+                    No repositories match “{repoQuery.trim()}”.
+                  </li>
+                ) : null}
+              </ul>
+            )}
+            <FieldError id="creation-repositories-error" message={repoError} />
+          </fieldset>
+          <section
+            className="creation-sheet__browser"
+            aria-label="Add a repository to the workspace"
+            {...(emptyWorkspace ? { 'data-primary': 'true' } : {})}
+          >
+            <div className="creation-sheet__browser-head">
+              <h3 className="creation-sheet__browser-title">
+                {emptyWorkspace
+                  ? 'Add your first repository'
+                  : remoteServer
+                    ? 'Find a repository on the server'
+                    : 'Bring in another folder'}
+              </h3>
+              {remoteServer ? null : (
+                <button
+                  ref={browseButtonRef}
+                  type="button"
+                  className="creation-sheet__button"
+                  disabled={folderPending || frozen}
+                  onClick={() => void browseDirectory()}
+                >
+                  Browse for folder
+                </button>
+              )}
+            </div>
+            {remoteServer ? (
+              <div className="creation-sheet__path-entry">
+                <label className="creation-sheet__field">
+                  <span className="creation-sheet__field-label">Folder path on the server</span>
+                  <input
+                    ref={folderPathRef}
+                    id="creation-folder-path"
+                    className="creation-sheet__input"
+                    type="text"
+                    value={folderDraft}
+                    placeholder="/srv/work/my-repo"
+                    spellCheck={false}
+                    autoComplete="off"
+                    disabled={folderPending || frozen}
+                    aria-invalid={fieldAriaInvalid(folderError !== null)}
+                    aria-describedby={fieldAriaDescribedBy(
+                      'creation-folder-path-error',
+                      folderError !== null,
+                    )}
+                    onChange={(event) => {
+                      setFolderDraft(event.target.value);
+                      setFolderError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter' &&
+                        !event.nativeEvent.isComposing &&
+                        event.keyCode !== 229
+                      ) {
+                        event.preventDefault();
+                        findTypedFolder();
+                      }
+                    }}
+                  />
+                </label>
+                <p className="creation-sheet__browser-hint">
+                  Agentico looks for repositories at or below this path among the workspace roots
+                  the server administrator configured. Nothing on the server changes.
+                </p>
+                <div className="creation-sheet__browser-actions">
+                  <button
+                    type="button"
+                    className="creation-sheet__button"
+                    disabled={folderPending || frozen || folderDraft.trim() === ''}
+                    onClick={findTypedFolder}
+                  >
+                    {folderPending ? 'Looking…' : 'Find repositories'}
+                  </button>
+                </div>
+                <FieldError id="creation-folder-path-error" message={folderError} />
+              </div>
+            ) : null}
+            {repositoryNotice}
+            {folderActionError !== null ? (
+              <ErrorSurface
+                error={folderActionError}
+                variant="compact"
+                caption={
+                  folderCandidate === null ? undefined : `Nothing was changed at ${folderCandidate}`
+                }
+              />
+            ) : null}
+            {folderUnclear !== null ? (
+              <div className="creation-sheet__browser-actions">
+                <button
+                  type="button"
+                  className="creation-sheet__button"
+                  disabled={folderPending}
+                  onClick={refreshUnclearFolder}
+                >
+                  Refresh
+                </button>
+              </div>
+            ) : null}
+            {cleanupParent !== null ? (
+              <div className="preparation-warning" role="status">
+                <h4 className="preparation-warning__title">
+                  A temporary workspace root may still be configured
+                </h4>
+                <p className="preparation-warning__body">
+                  Agentico added <code>{cleanupParent}</code> only to initialize a folder inside it,
+                  and couldn’t confirm it was removed afterwards. Other repositories in it may
+                  appear in discovery until it is. Your initialized repository is unaffected.
+                </p>
+                <div className="preparation-warning__actions">
+                  <button
+                    type="button"
+                    className="creation-sheet__button"
+                    disabled={cleanupPending}
+                    onClick={() => settleCleanup(false)}
+                  >
+                    Check again
+                  </button>
+                  <button
+                    type="button"
+                    className="creation-sheet__button"
+                    disabled={cleanupPending}
+                    onClick={() => settleCleanup(true)}
+                  >
+                    Remove {cleanupParent}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            {!remoteServer && folderCandidate !== null && !folderHoldsNoRepository ? (
+              <FolderReview
+                idPrefix="creation"
+                path={folderCandidate}
+                serverLabel={computer}
+                confirmLabel="Use this folder"
+                state={folderSave.state}
+                onConfirm={() => folderSave.save(folderCandidate)}
+                onRecheck={() => folderSave.recheck(folderCandidate)}
+                onChooseAnother={() => void browseDirectory()}
+                onCancel={cancelFolderReview}
+              />
+            ) : null}
+            {folderCandidate !== null && folderHoldsNoRepository ? (
+              <section className="folder-next" aria-labelledby="creation-folder-next-title">
+                <h4 id="creation-folder-next-title" className="folder-next__title">
+                  {remoteServer ? 'No repository found' : 'No repository in this folder'}
+                </h4>
+                <code className="creation-sheet__browser-path">{folderCandidate}</code>
+                <p className="folder-next__body">
+                  {remoteServer
+                    ? 'The server lists only repositories inside the workspace roots its administrator configured. Check the path, refresh, or ask the administrator to add a root that contains this folder. You can also create or clone a repository below.'
+                    : 'The folder stays saved as a workspace root. Initialize it as a new repository if it is empty, choose another folder, or create or clone a repository below.'}
+                </p>
+                <div className="folder-next__actions">
+                  {remoteServer ? (
+                    <>
+                      <button
+                        type="button"
+                        className="creation-sheet__button"
+                        onClick={() => {
+                          setFolderCandidate(null);
+                          setFolderHoldsNoRepository(false);
+                          requestAnimationFrame(() => folderPathRef.current?.focus());
+                        }}
+                      >
+                        Edit path
+                      </button>
+                      <button
+                        type="button"
+                        className="creation-sheet__button"
+                        disabled={folderPending}
+                        onClick={findTypedFolder}
+                      >
+                        Refresh
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="creation-sheet__button creation-sheet__button--primary"
+                        disabled={folderPending || frozen}
+                        onClick={() => setConsentOpen(true)}
+                      >
+                        Initialize it as a repository…
+                      </button>
+                      <button
+                        type="button"
+                        className="creation-sheet__button"
+                        disabled={folderPending}
+                        onClick={() => void browseDirectory()}
+                      >
+                        Choose another folder…
+                      </button>
+                    </>
+                  )}
+                </div>
+              </section>
+            ) : null}
+            {folderCandidate === null && folderNotice === '' ? (
+              <p className="creation-sheet__browser-hint">
+                {remoteServer
+                  ? 'Or create or clone a repository in a workspace root the administrator configured.'
+                  : 'Choosing a folder changes nothing until you review it and choose Use this folder.'}
+              </p>
+            ) : null}
+            <div className="creation-sheet__browser-actions">
+              <button
+                type="button"
+                className="creation-sheet__button"
+                disabled={frozen}
+                onClick={() => {
+                  setCreateOpen(true);
+                  setFolderNotice('');
+                }}
+              >
+                Create a repository…
+              </button>
+              <button
+                type="button"
+                className="creation-sheet__button"
+                disabled={frozen}
+                onClick={() => {
+                  setCloneOpen(true);
+                  setFolderNotice('');
+                }}
+              >
+                Clone a repository…
+              </button>
+            </div>
+          </section>
+          <fieldset className="creation-sheet__group">
+            <legend className="creation-sheet__group-label">Local source</legend>
+            <div className="creation-sheet__rows">
+              <label className="creation-sheet__row creation-sheet__row--choice">
+                <input
+                  type="radio"
+                  name="branch"
+                  checked={!useCurrentBranch}
+                  disabled={sourceUpdate.phase === 'active'}
+                  onChange={() => setUseCurrentBranch(false)}
+                />
+                <span className="creation-sheet__row-name">Default branches</span>
+              </label>
+              <label className="creation-sheet__row creation-sheet__row--choice">
+                <input
+                  type="radio"
+                  name="branch"
+                  checked={useCurrentBranch}
+                  disabled={sourceUpdate.phase === 'active'}
+                  onChange={() => setUseCurrentBranch(true)}
+                />
+                <span className="creation-sheet__row-name">Current branches</span>
+              </label>
+            </div>
+            {sourceState.phase === 'loading' ? (
+              <p className="creation-sheet__row-hint" role="status">
+                Resolving local sources…
+              </p>
+            ) : sourceState.phase === 'error' ? (
+              <ErrorSurface error={sourceState.error} />
+            ) : null}
+            <details className="creation-sheet__source-help">
+              <summary>How checks and updates work</summary>
+              <p>
+                Selected sources are compared with their origin branches automatically. Checks only
+                fetch from origin — they never change your repositories — and creation always starts
+                from the local source you accept. Update from origin fast-forwards exactly one
+                branch in the original repository on the connected server: an unoccupied branch
+                moves only its ref, while a branch checked out there also advances the repository's
+                files and requires a clean checkout with no untracked files. Incoming files never
+                overwrite ignored content, branches checked out in other linked worktrees must be
+                updated in those worktrees, and ahead or diverged branches are never rewound.
+                Resolve local work outside Agentico before checking again; a valid local commit can
+                still be accepted with a warning after a refused update or a failed check.
+              </p>
+            </details>
+          </fieldset>
+        </>
+      )}
+    </section>
+  );
+  const depthStep = (
+    <section className="creation-sheet__step" aria-labelledby="creation-depth">
+      <h2 tabIndex={-1} id="creation-depth" className="creation-sheet__heading">
+        Set the depth
+      </h2>
+      {depthProfiles}
+    </section>
+  );
   return (
     <div className="sheet-scrim creation-sheet__scrim">
       <div
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
-        aria-label="New feature"
+        aria-labelledby="creation-sheet-title"
         className="sheet creation-sheet"
-        data-width={currentStep === 'Contract' ? 'wide' : 'default'}
+        data-step={STEPS[stepIndex]?.toLowerCase()}
+        data-width={stepIndex === CONTRACT ? 'wide' : 'default'}
+        data-layout={narrow ? 'narrow' : 'wide'}
         tabIndex={-1}
+        onFocus={(event) => {
+          const target = event.target;
+          focusIdRef.current = target instanceof HTMLElement && target.id !== '' ? target.id : null;
+        }}
       >
-        {loadedDefaults === null ? null : (
-          <nav className="creation-sheet__rail" aria-label="Creation steps">
-            {STEPS.map((step, index) => {
-              const railState =
-                index < stepIndex ? 'done' : index === stepIndex ? 'current' : 'upcoming';
-              return (
-                <button
-                  key={step}
-                  type="button"
-                  className="creation-sheet__rail-step"
-                  data-state={railState}
-                  aria-current={index === stepIndex ? 'step' : undefined}
-                  disabled={index > stepIndex}
-                  onClick={() => setStepIndex(index)}
-                >
-                  {railState === 'done' ? (
-                    <span className="creation-sheet__rail-check" aria-hidden="true">
-                      ✓
-                    </span>
-                  ) : null}
-                  <span className="creation-sheet__rail-label">{step}</span>
-                </button>
-              );
-            })}
-          </nav>
-        )}
+        <header className="creation-sheet__head" inert={discardOpen}>
+          <h1 id="creation-sheet-title" className="sr-only">
+            New feature
+          </h1>
+          {loadedDefaults === null ? null : (
+            <nav className="creation-sheet__rail" aria-label="Creation steps">
+              {STEPS.map((step, index) => {
+                const railState =
+                  index < stepIndex ? 'done' : index === stepIndex ? 'current' : 'upcoming';
+                return (
+                  <button
+                    key={step}
+                    type="button"
+                    className="creation-sheet__rail-step"
+                    data-state={railState}
+                    aria-current={index === stepIndex ? 'step' : undefined}
+                    disabled={index >= stepIndex || frozen}
+                    onClick={() => visitStep(index)}
+                  >
+                    <span
+                      className="creation-sheet__rail-check"
+                      data-step={index < stepIndex ? '✓' : index + 1}
+                      aria-hidden="true"
+                    />
+                    <span className="creation-sheet__rail-label">{step}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+        </header>
 
         <form
           className="creation-sheet__form"
           aria-label="Create a feature"
+          // Behind the discard prompt the form takes no focus or input.
+          inert={discardOpen}
           noValidate
           onSubmit={submit}
+          onKeyDown={blockImplicitSubmit}
         >
-          <div className="sheet__body creation-sheet__body">
-            {state.phase === 'loading' ? (
-              <p role="status" className="creation-sheet__status">
-                Loading creation defaults from the runtime…
-              </p>
-            ) : state.phase === 'error' ? (
+          <div
+            ref={bodyRef}
+            className="sheet__body creation-sheet__body"
+            onScroll={(event) => {
+              scrollRef.current = event.currentTarget.scrollTop;
+            }}
+          >
+            {state.phase === 'error' ? (
               <ErrorSurface
                 error={state.error}
                 variant="compact"
@@ -2012,759 +4232,22 @@ export function CreateFeatureForm({
                     rootRef={formErrorRef}
                     rootTabIndex={-1}
                   />
+                ) : checkError !== null ? (
+                  <ErrorSurface
+                    error={checkError}
+                    variant="compact"
+                    caption="The run could not be rechecked before creating"
+                    rootRef={formErrorRef}
+                    rootTabIndex={-1}
+                    localAction={retryAction(() => {
+                      setCheckError(null);
+                      if (submission?.status === 'uncertain') void retryCreation();
+                      else void startSubmit();
+                    })}
+                  />
                 ) : null}
-
-                {currentStep === 'Repositories' ? (
-                  <section className="creation-sheet__step" aria-labelledby="creation-repositories">
-                    <h2 id="creation-repositories" className="creation-sheet__heading">
-                      Choose repositories
-                    </h2>
-                    {catalogRefreshError !== null ? (
-                      <ErrorSurface
-                        error={catalogRefreshError}
-                        variant="compact"
-                        localAction={retryAction(refreshCatalog)}
-                      />
-                    ) : null}
-                    {repositories.length > 0 ? (
-                      <label className="creation-sheet__field">
-                        <span className="creation-sheet__field-label">Search repositories</span>
-                        <input
-                          className="creation-sheet__input"
-                          type="search"
-                          value={repoQuery}
-                          placeholder="Filter by name or path"
-                          onChange={(event) => setRepoQuery(event.target.value)}
-                        />
-                      </label>
-                    ) : null}
-                    <fieldset
-                      ref={repoGroupRef}
-                      tabIndex={-1}
-                      className="creation-sheet__group"
-                      aria-invalid={fieldAriaInvalid(repoError !== null)}
-                      aria-describedby={fieldAriaDescribedBy(
-                        'creation-repositories-error',
-                        repoError !== null,
-                      )}
-                    >
-                      <legend className="creation-sheet__group-label">
-                        {repositories.length === 0
-                          ? 'No repositories yet'
-                          : 'Fresh workspace discovery'}
-                      </legend>
-                      {repositories.length === 0 && unresolvedSelections.length === 0 ? (
-                        <p className="creation-sheet__group-desc">
-                          Point Agentico at a folder below: an existing repository, a folder that
-                          holds several, or an empty folder to start something new.
-                        </p>
-                      ) : (
-                        <ul className="creation-sheet__rows">
-                          {unresolvedSelections.map((selection) => (
-                            <li
-                              key={`unresolved:${selection.key}`}
-                              className="creation-sheet__row-item"
-                            >
-                              <div
-                                className="creation-sheet__row"
-                                data-valid={false}
-                                data-unresolved="true"
-                              >
-                                <span className="creation-sheet__row-body">
-                                  <b className="creation-sheet__row-name">{selection.key}</b>
-                                  <span className="creation-sheet__row-issue">
-                                    Needs reselection — this repository is no longer available on
-                                    the server. Reselect it below, or remove it.
-                                  </span>
-                                </span>
-                                <button
-                                  type="button"
-                                  className="creation-sheet__row-control creation-sheet__button"
-                                  disabled={pending}
-                                  onClick={() => {
-                                    setRepoSelections((current) =>
-                                      current.filter(
-                                        (item) =>
-                                          !sameRepoIdentity(item.identity, selection.identity),
-                                      ),
-                                    );
-                                    setRepositoryFiles((files) =>
-                                      files.filter((file) => file.repoKey !== selection.key),
-                                    );
-                                    setRepoError(null);
-                                  }}
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            </li>
-                          ))}
-                          {filteredRepositories.map((repo) => {
-                            const repoSelected =
-                              repo.identity !== undefined &&
-                              reconciledSelections.some(
-                                (selection) =>
-                                  selection.status === 'selected' &&
-                                  sameRepoIdentity(
-                                    selection.identity,
-                                    repo.identity as NonNullable<RepositoryState['identity']>,
-                                  ),
-                              );
-                            const originRow =
-                              originState.phase === 'loaded' && repoSelected
-                                ? originState.value.repositories.find(
-                                    (row) => row.repoKey === repo.name,
-                                  )
-                                : undefined;
-                            const updateTarget =
-                              originRow === undefined ? null : updateTargetFor(originRow);
-                            const updateBlockedText =
-                              originRow === undefined || updateTarget !== null
-                                ? null
-                                : updateBlockedExplanation(originRow, serverLabel);
-                            // One selected update at a time: the active
-                            // repository's own row and any common-directory
-                            // alias of it (the same git store under another
-                            // catalog entry) cannot start a conflicting
-                            // action through a second row.
-                            const rowUpdateActive =
-                              sourceUpdate.phase === 'active' &&
-                              repo.identity !== undefined &&
-                              (sameRepoIdentity(sourceUpdate.record.identity, repo.identity) ||
-                                sharesCommonDirectory(sourceUpdate.record.identity, repo.identity));
-                            // An uncertain attempt on this row's repository
-                            // (or its common-directory alias) blocks a new
-                            // mutation against expectations the settlement
-                            // has not validated; only its own server's
-                            // records reach this sheet.
-                            const rowIdentity = repo.identity;
-                            const rowUncertain =
-                              rowIdentity !== undefined &&
-                              activeUncertainty.some(
-                                (record) =>
-                                  sameRepoIdentity(record.identity, rowIdentity) ||
-                                  sharesCommonDirectory(record.identity, rowIdentity),
-                              );
-                            const rowUncertainRecord =
-                              repo.identity === undefined
-                                ? undefined
-                                : uncertaintyFor(activeUncertainty, repo.identity);
-                            const updateNotice =
-                              repo.identity === undefined
-                                ? undefined
-                                : noticeFor(updateNotices, repo.identity);
-                            return (
-                              <li
-                                key={repo.name}
-                                className="creation-sheet__row-item"
-                                data-repo-key={repo.name}
-                              >
-                                <label className="creation-sheet__row" data-valid={repo.valid}>
-                                  <span className="creation-sheet__row-body">
-                                    <b className="creation-sheet__row-name">{repo.name}</b>
-                                    <code className="creation-sheet__row-path">{repo.path}</code>
-                                    {!repo.valid || repo.issue !== undefined ? (
-                                      <span className="creation-sheet__row-issue">
-                                        {repo.issue?.summary ?? 'Unavailable'}
-                                      </span>
-                                    ) : !repo.featureReady ? (
-                                      <span className="creation-sheet__row-issue">
-                                        No commits yet — an initial commit is required before
-                                        feature work can start.
-                                      </span>
-                                    ) : repo.identity === undefined ? (
-                                      <span className="creation-sheet__row-issue">
-                                        The server could not resolve this repository's identity, so
-                                        it cannot be selected.
-                                      </span>
-                                    ) : null}
-                                    {sourceState.phase === 'loaded'
-                                      ? sourceState.value.repositories
-                                          .filter((source) => source.repoKey === repo.name)
-                                          .map((source) => (
-                                            <span
-                                              key={source.observedSha}
-                                              className="creation-sheet__row-hint"
-                                            >
-                                              Source:{' '}
-                                              {source.kind === 'detached'
-                                                ? `detached ${source.observedSha}`
-                                                : source.branch}
-                                            </span>
-                                          ))
-                                      : null}
-                                    {originRow === undefined ? null : (
-                                      <span className="creation-sheet__row-hint creation-sheet__row-origin-hint">
-                                        {originStatusText(originRow)}
-                                      </span>
-                                    )}
-                                  </span>
-                                  <input
-                                    className="creation-sheet__row-control"
-                                    type="checkbox"
-                                    checked={repoSelected}
-                                    disabled={
-                                      !isSelectableRepository(repo) || pending || rowUpdateActive
-                                    }
-                                    onChange={() => {
-                                      if (repo.identity === undefined) return;
-                                      const identity = repo.identity;
-                                      const isSelected = repoSelections.some((selection) =>
-                                        sameRepoIdentity(selection.identity, identity),
-                                      );
-                                      const nextSelections = isSelected
-                                        ? repoSelections.filter(
-                                            (selection) =>
-                                              !sameRepoIdentity(selection.identity, identity),
-                                          )
-                                        : [...repoSelections, { key: repo.name, identity }];
-                                      setRepoSelections(nextSelections);
-                                      // Deselecting a repository retires its
-                                      // row-scoped update notices with it.
-                                      if (isSelected) {
-                                        setUpdateNotices((current) =>
-                                          withoutNoticesFor(current, identity),
-                                        );
-                                      }
-                                      const nextKeys = resolvedSelectionKeys(
-                                        reconcileRepoSelections(nextSelections, repositories),
-                                      );
-                                      setRepositoryFiles((files) =>
-                                        files.filter((file) => nextKeys.includes(file.repoKey)),
-                                      );
-                                      setRepoError(null);
-                                    }}
-                                  />
-                                </label>
-                                {originRow !== undefined && originRow.status !== 'checking' ? (
-                                  <div className="creation-sheet__row-origin-actions">
-                                    {updateTarget !== null ? (
-                                      <span className="creation-sheet__row-update-copy">
-                                        {updateImpactText(updateTarget, serverLabel)}
-                                      </span>
-                                    ) : updateBlockedText !== null ? (
-                                      <span className="creation-sheet__row-update-copy creation-sheet__row-update-copy--blocked">
-                                        {updateBlockedText}
-                                      </span>
-                                    ) : null}
-                                    <button
-                                      type="button"
-                                      className="creation-sheet__button"
-                                      disabled={pending || rowUpdateActive}
-                                      onClick={() => {
-                                        requestOriginRecheck(repo.name);
-                                        // On an uncertain row, Check again also
-                                        // re-triggers the settlement read.
-                                        if (rowUncertain) {
-                                          setReconcileRevision((revision) => revision + 1);
-                                        }
-                                      }}
-                                    >
-                                      Check again
-                                    </button>
-                                    {updateTarget !== null ? (
-                                      <button
-                                        type="button"
-                                        className="creation-sheet__button"
-                                        disabled={pending || rowUpdateActive || rowUncertain}
-                                        onClick={() => requestSourceUpdate(originRow)}
-                                      >
-                                        {rowUpdateActive ? 'Updating…' : 'Update from origin'}
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                ) : null}
-                                {rowUncertainRecord !== undefined ? (
-                                  <p
-                                    className="creation-sheet__row-update-notice"
-                                    role="status"
-                                    data-tone="warning"
-                                  >
-                                    {updateUncertainText(rowUncertainRecord, serverLabel)}
-                                  </p>
-                                ) : updateNotice === undefined ? null : (
-                                  <p
-                                    className="creation-sheet__row-update-notice"
-                                    role="status"
-                                    data-tone={updateNotice.tone}
-                                  >
-                                    {updateNotice.text}
-                                  </p>
-                                )}
-                                {repo.valid && !repo.featureReady && repo.identity !== undefined ? (
-                                  <div className="creation-sheet__row-initialize">
-                                    <button
-                                      type="button"
-                                      className="creation-sheet__button"
-                                      aria-expanded={initializeExpandedKey === repo.name}
-                                      aria-controls={`repo-${encodeURIComponent(repo.name)}-initialize-copy`}
-                                      disabled={initializeSuppressed(repo) || pending}
-                                      onClick={() =>
-                                        setInitializeExpandedKey((current) =>
-                                          current === repo.name ? null : repo.name,
-                                        )
-                                      }
-                                    >
-                                      Create initial commit…
-                                    </button>
-                                    {initializeExpandedKey === repo.name ? (
-                                      <InitializeOffer
-                                        idPrefix={`repo-${encodeURIComponent(repo.name)}`}
-                                        controller={{
-                                          pending: initializeSuppressed(repo),
-                                          error: initializeError,
-                                          onInitialize: () => {
-                                            const identity = repo.identity;
-                                            if (identity === undefined) return;
-                                            // The rejection is already surfaced as the scoped
-                                            // offer error; this catch only keeps the discarded
-                                            // promise quiet.
-                                            void handleInitialize({
-                                              repoKey: repo.name,
-                                              identity,
-                                              path: repo.path,
-                                            }).catch(() => undefined);
-                                          },
-                                          onDecline: () => setInitializeExpandedKey(null),
-                                        }}
-                                      />
-                                    ) : null}
-                                  </div>
-                                ) : null}
-                              </li>
-                            );
-                          })}
-                          {filteredRepositories.length === 0 &&
-                          unresolvedSelections.length === 0 ? (
-                            <li className="creation-sheet__row-item creation-sheet__row-empty">
-                              No repositories match “{repoQuery.trim()}”.
-                            </li>
-                          ) : null}
-                        </ul>
-                      )}
-                      <FieldError id="creation-repositories-error" message={repoError} />
-                    </fieldset>
-                    <section
-                      className="creation-sheet__browser"
-                      aria-label="Add a repository to the workspace"
-                      {...(repositories.length === 0 ? { 'data-primary': 'true' } : {})}
-                    >
-                      {remoteServer ? null : (
-                        <div className="creation-sheet__browser-head">
-                          <h3 className="creation-sheet__browser-title">
-                            {repositories.length === 0
-                              ? 'Add your first repository'
-                              : 'Bring in another folder'}
-                          </h3>
-                          <button
-                            type="button"
-                            className="creation-sheet__button"
-                            disabled={folderPending}
-                            onClick={() => void browseDirectory()}
-                          >
-                            Browse for folder
-                          </button>
-                        </div>
-                      )}
-                      {remoteServer ? (
-                        <div className="creation-sheet__path-entry">
-                          <label className="creation-sheet__field">
-                            <span className="creation-sheet__field-label">
-                              Folder path on the server
-                            </span>
-                            <input
-                              className="creation-sheet__input"
-                              type="text"
-                              value={folderDraft}
-                              placeholder="/srv/work/my-repo"
-                              spellCheck={false}
-                              autoComplete="off"
-                              disabled={folderPending}
-                              aria-invalid={fieldAriaInvalid(folderError !== null)}
-                              aria-describedby={fieldAriaDescribedBy(
-                                'creation-folder-path-error',
-                                folderError !== null,
-                              )}
-                              onChange={(event) => {
-                                setFolderDraft(event.target.value);
-                                setFolderError(null);
-                              }}
-                              onKeyDown={(event) => {
-                                if (event.key === 'Enter') {
-                                  event.preventDefault();
-                                  checkTypedFolder();
-                                }
-                              }}
-                            />
-                          </label>
-                          <div className="creation-sheet__browser-actions">
-                            <button
-                              type="button"
-                              className="creation-sheet__button"
-                              disabled={folderPending || folderDraft.trim() === ''}
-                              onClick={checkTypedFolder}
-                            >
-                              Use this path
-                            </button>
-                          </div>
-                          <FieldError id="creation-folder-path-error" message={folderError} />
-                        </div>
-                      ) : null}
-                      <p
-                        className="creation-sheet__browser-notice"
-                        role="status"
-                        aria-live="polite"
-                      >
-                        {folderNotice}
-                      </p>
-                      {folderCandidate !== null ? (
-                        <>
-                          <code className="creation-sheet__browser-path">{folderCandidate}</code>
-                          <div className="creation-sheet__browser-actions">
-                            {folderHoldsNoRepository ? (
-                              <button
-                                type="button"
-                                className="creation-sheet__button"
-                                disabled={folderPending}
-                                onClick={() => setConsentOpen(true)}
-                              >
-                                Initialize it as a repository…
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="creation-sheet__button"
-                                disabled={folderPending}
-                                onClick={() => void useFolder()}
-                              >
-                                {folderPending ? 'Adding…' : 'Use this folder'}
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      ) : (
-                        <p className="creation-sheet__browser-hint">
-                          {'Choose deliberately; no folder is changed until you confirm an action.'}
-                        </p>
-                      )}
-                      <div className="creation-sheet__browser-actions">
-                        <button
-                          type="button"
-                          className="creation-sheet__button"
-                          onClick={() => {
-                            setCreateOpen(true);
-                            setFolderNotice('');
-                          }}
-                        >
-                          Create a repository…
-                        </button>
-                        <button
-                          type="button"
-                          className="creation-sheet__button"
-                          onClick={() => {
-                            setCloneOpen(true);
-                            setFolderNotice('');
-                          }}
-                        >
-                          Clone a repository…
-                        </button>
-                      </div>
-                    </section>
-                    <fieldset className="creation-sheet__group">
-                      <legend className="creation-sheet__group-label">Local source</legend>
-                      <div className="creation-sheet__rows">
-                        <label className="creation-sheet__row creation-sheet__row--choice">
-                          <input
-                            type="radio"
-                            name="branch"
-                            checked={!useCurrentBranch}
-                            disabled={sourceUpdate.phase === 'active'}
-                            onChange={() => setUseCurrentBranch(false)}
-                          />
-                          <span className="creation-sheet__row-name">Default branches</span>
-                        </label>
-                        <label className="creation-sheet__row creation-sheet__row--choice">
-                          <input
-                            type="radio"
-                            name="branch"
-                            checked={useCurrentBranch}
-                            disabled={sourceUpdate.phase === 'active'}
-                            onChange={() => setUseCurrentBranch(true)}
-                          />
-                          <span className="creation-sheet__row-name">Current branches</span>
-                        </label>
-                      </div>
-                      {sourceState.phase === 'loading' ? (
-                        <p className="creation-sheet__row-hint" role="status">
-                          Resolving local sources…
-                        </p>
-                      ) : sourceState.phase === 'error' ? (
-                        <ErrorSurface error={sourceState.error} />
-                      ) : null}
-                      <p className="creation-sheet__row-hint">
-                        Selected sources are compared with their origin branches automatically.
-                        Checks only fetch from origin — they never change your repositories — and
-                        creation always starts from the local source you accept. Update from origin
-                        fast-forwards exactly one branch in the original repository on the connected
-                        server: an unoccupied branch moves only its ref, while a branch checked out
-                        there also advances the repository's files and requires a clean checkout
-                        with no untracked files. Incoming files never overwrite ignored content,
-                        branches checked out in other linked worktrees must be updated in those
-                        worktrees, and ahead or diverged branches are never rewound. Resolve local
-                        work outside Agentico before checking again; a valid local commit can still
-                        be accepted with a warning after a refused update or a failed check.
-                      </p>
-                    </fieldset>
-                  </section>
-                ) : null}
-
-                {currentStep === 'Describe' ? (
-                  <section className="creation-sheet__step" aria-labelledby="creation-describe">
-                    <h2 id="creation-describe" className="creation-sheet__heading">
-                      Define the work
-                    </h2>
-                    <DescriptionComposer
-                      id="feature-description"
-                      label="Description"
-                      placeholder="Describe the work. Type @ to reference files in the selected repositories; paste or drop images and files to attach them."
-                      value={description}
-                      searchRepositories={searchRepositories}
-                      images={images}
-                      attachments={attachments}
-                      imageUploads={imageUploads}
-                      attachmentUploads={attachmentUploads}
-                      repositoryFiles={repositoryFiles}
-                      onValueChange={setDescription}
-                      onImagesChange={setImages}
-                      onAttachmentsChange={setAttachments}
-                      onImageUploadsChange={setImageUploads}
-                      onAttachmentUploadsChange={setAttachmentUploads}
-                      onRepositoryFilesChange={setRepositoryFiles}
-                      onError={setFormError}
-                    />
-                    <label className="creation-sheet__field">
-                      <span className="creation-sheet__field-label">Name</span>
-                      <input
-                        ref={nameRef}
-                        id="feature-name"
-                        className="creation-sheet__input"
-                        value={name}
-                        maxLength={200}
-                        aria-invalid={fieldAriaInvalid(nameError !== null)}
-                        aria-describedby={fieldAriaDescribedBy(
-                          'feature-name-error',
-                          nameError !== null,
-                        )}
-                        onChange={(event) => {
-                          setName(event.target.value);
-                          setNameError(null);
-                        }}
-                      />
-                      <FieldError id="feature-name-error" message={nameError} />
-                    </label>
-                  </section>
-                ) : null}
-
-                {currentStep === 'Depth' ? (
-                  <section className="creation-sheet__step" aria-labelledby="creation-depth">
-                    <h2 id="creation-depth" className="creation-sheet__heading">
-                      Set the depth
-                    </h2>
-                    {depthProfiles('full')}
-                  </section>
-                ) : null}
-
-                {currentStep === 'Contract' ? (
-                  <section className="creation-sheet__step" aria-labelledby="creation-contract">
-                    <h2 id="creation-contract" className="creation-sheet__heading">
-                      Review the run contract
-                    </h2>
-                    {/* The chosen depth stays adjustable while the contract it
-                        shapes is confirmed, as in the mock's Contract screen. */}
-                    {depthProfiles('compact')}
-                    <fieldset className="creation-sheet__group">
-                      <legend className="creation-sheet__group-label">
-                        Where the run stops for you
-                      </legend>
-                      <p className="creation-sheet__group-desc">
-                        Checkpoints pause the pipeline for your review before continuing. The{' '}
-                        {pipeline} pipeline supports the checkpoints below.
-                      </p>
-                      <div className="creation-sheet__rows">
-                        {visibleGates.map((gate) => (
-                          <label key={gate.key} className="creation-sheet__row">
-                            <span className="creation-sheet__row-body">
-                              <b className="creation-sheet__row-name">{gate.label}</b>
-                              <span className="creation-sheet__row-hint">{gate.hint}</span>
-                            </span>
-                            <input
-                              className="creation-sheet__row-control"
-                              type="checkbox"
-                              checked={checkpoints[gate.key]}
-                              onChange={(event) =>
-                                setCheckpoints((current) => {
-                                  const nextState = {
-                                    ...current,
-                                    [gate.key]: event.target.checked,
-                                  };
-                                  // Roadmap review implies phase plan review.
-                                  if (gate.key === 'roadmapReview')
-                                    nextState.phasePlanReview = event.target.checked;
-                                  return nextState;
-                                })
-                              }
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </fieldset>
-                    <fieldset className="creation-sheet__group">
-                      <legend className="creation-sheet__group-label">Models</legend>
-                      <p className="creation-sheet__group-desc">
-                        Only models available from provider discovery can be selected. Default uses
-                        the workspace model for that phase.
-                      </p>
-                      <div className="config-editor__phase-rows">
-                        {applicablePhaseFields(pipeline, false).map((field) => (
-                          <ModelEffortRow
-                            key={field.key}
-                            field={field}
-                            modelValue={modelChoices[field.key] ?? ''}
-                            defaultModel={modelDefaults[field.key] ?? ''}
-                            effortValue={effortChoices[field.key]}
-                            defaultEffort={effortDefaults[field.key]}
-                            catalogue={catalogue}
-                            pipeline={pipeline}
-                            onModelChange={(model, resetEffort) => {
-                              setModelChoices((choices) => ({ ...choices, [field.key]: model }));
-                              if (resetEffort !== undefined) {
-                                setEffortChoices((choices) => ({
-                                  ...choices,
-                                  [field.key]: resetEffort,
-                                }));
-                              }
-                            }}
-                            onEffortChange={(effort) =>
-                              setEffortChoices((choices) => ({ ...choices, [field.key]: effort }))
-                            }
-                          />
-                        ))}
-                      </div>
-                    </fieldset>
-                    <div className="creation-sheet__knobs">
-                      <div className="creation-sheet__knob-pair">
-                        <label className="creation-sheet__field">
-                          <span className="creation-sheet__field-label">Risk</span>
-                          <select
-                            className="creation-sheet__select"
-                            value={riskLevel}
-                            onChange={(e) => setRiskLevel(e.target.value as typeof riskLevel)}
-                          >
-                            <option value="low">Low</option>
-                            <option value="medium">Medium</option>
-                            <option value="high">High</option>
-                          </select>
-                        </label>
-                        <label className="creation-sheet__field">
-                          <span className="creation-sheet__field-label">Inquireness</span>
-                          <select
-                            className="creation-sheet__select"
-                            value={inquireness}
-                            onChange={(e) => setInquireness(e.target.value as typeof inquireness)}
-                          >
-                            <option value="none">None</option>
-                            <option value="medium">Medium</option>
-                            <option value="high">High</option>
-                          </select>
-                        </label>
-                      </div>
-                      <label className="creation-sheet__field">
-                        <span className="creation-sheet__field-label">Exit criteria</span>
-                        <textarea
-                          className="creation-sheet__input creation-sheet__input--multiline"
-                          value={exitCriteria}
-                          maxLength={4000}
-                          rows={3}
-                          placeholder="What must be true for this run to be considered done?"
-                          onChange={(event) => setExitCriteria(event.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <div className="creation-sheet__rows creation-sheet__rows--standalone">
-                      <label className="creation-sheet__row">
-                        <span className="creation-sheet__row-body">
-                          <b className="creation-sheet__row-name">Start immediately</b>
-                          <span className="creation-sheet__row-hint">
-                            Run setup and begin the first phase as soon as the feature is created.
-                          </span>
-                        </span>
-                        <input
-                          className="creation-sheet__row-control"
-                          type="checkbox"
-                          checked={autoStart}
-                          onChange={(event) => setAutoStart(event.target.checked)}
-                        />
-                      </label>
-                    </div>
-                    <dl className="creation-sheet__summary">
-                      <div>
-                        <dt>Repositories</dt>
-                        <dd>{selectedKeys.join(', ')}</dd>
-                      </div>
-                      <div>
-                        <dt>Local sources</dt>
-                        <dd>
-                          {sourceState.phase === 'loaded'
-                            ? sourceState.value.repositories
-                                .map((source) =>
-                                  source.kind === 'detached'
-                                    ? `${source.repoKey}: detached ${source.observedSha}`
-                                    : `${source.repoKey}: ${source.branch ?? ''}`,
-                                )
-                                .join(', ')
-                            : 'Not resolved'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Origin checks</dt>
-                        <dd>
-                          {originState.phase === 'loaded'
-                            ? originState.value.repositories
-                                .map((row) => originReviewText(row))
-                                .join(' ')
-                            : 'Not checked yet'}
-                        </dd>
-                      </div>
-                      {updateNotices.length > 0 || activeUncertainty.length > 0 ? (
-                        <div>
-                          <dt>Source updates</dt>
-                          <dd>
-                            {[
-                              ...updateNotices.map((notice) => notice.text),
-                              ...activeUncertainty.map((record) =>
-                                updateUncertainText(record, serverLabel),
-                              ),
-                            ].join(' ')}
-                          </dd>
-                        </div>
-                      ) : null}
-                      <div>
-                        <dt>Describe</dt>
-                        <dd>{name}</dd>
-                      </div>
-                      <div>
-                        <dt>Depth</dt>
-                        <dd>{pipeline}</dd>
-                      </div>
-                      <div>
-                        <dt>Contract</dt>
-                        <dd>
-                          {riskLevel} risk · {checkpointSummary(pipeline, checkpoints)}
-                        </dd>
-                      </div>
-                    </dl>
-                  </section>
-                ) : null}
+                {stepIndex !== 0 && revealKey !== null && !frozen && repositoryNotice}
+                {[repositoryStep, describeStep, depthStep, confirmStep][stepIndex]}
               </>
             )}
           </div>
@@ -2773,74 +4256,58 @@ export function CreateFeatureForm({
             <button type="button" className="sheet__footer-secondary" onClick={requestCancel}>
               Cancel
             </button>
-            {currentStep === 'Contract' && loadedDefaults !== null ? (
-              <span className="sheet__footer-note">
-                {plural(checkedCheckpoints, 'checkpoint', 'checkpoints')} ·{' '}
-                {plural(selectedKeys.length, 'repository', 'repositories')}
-              </span>
-            ) : null}
+            <span className="sheet__footer-note" id="creation-footer-note">
+              {footerNote}
+            </span>
             {loadedDefaults === null ? null : (
               <div className="creation-sheet__footer-trailing">
-                {stepIndex > 0 ? (
+                {stepIndex > 0 && !frozen ? (
                   <button
                     type="button"
                     className="sheet__footer-secondary"
-                    onClick={() => setStepIndex((current) => current - 1)}
+                    onClick={() => visitStep(stepIndex - 1)}
                   >
                     Back
                   </button>
                 ) : null}
-                {stepIndex < 3 ? (
+                {stepIndex < CONTRACT ? (
                   <button
-                    key="next-step"
+                    key={stepIndex}
                     type="button"
                     className="sheet__footer-primary"
-                    disabled={
-                      stepIndex === 0 && selectedKeys.length > 0 && sourceState.phase === 'loading'
-                    }
+                    disabled={!frozen && selectedKeys.length > 0 && sourceState.phase === 'loading'}
                     onClick={(event) => {
-                      // React can reuse this DOM node as the submit button when
-                      // the click advances to Contract. Cancel the original
-                      // button's browser default before that type transition.
+                      // React can reuse this DOM node for the final action
+                      // when the click advances; the browser default must
+                      // never become a submission.
                       event.preventDefault();
-                      next();
+                      visitStep(stepIndex + 1);
                     }}
                   >
                     Next: {STEPS[stepIndex + 1]}
                   </button>
-                ) : (
-                  <>
-                    {uploadsBlocking ? (
-                      <span className="sheet__footer-note" role="status">
-                        {STAGED_ITEMS_BLOCK_SUBMIT}
-                      </span>
-                    ) : null}
-                    <button
-                      key="create-feature"
-                      type="submit"
-                      className="sheet__footer-primary"
-                      disabled={
-                        pending ||
-                        uploadsBlocking ||
-                        sourceUpdate.phase === 'active' ||
-                        uncertainBlocked
-                      }
-                    >
-                      {pending
-                        ? 'Creating…'
-                        : sourceUpdate.phase === 'active'
-                          ? 'Updating source…'
-                          : uncertainBlocked
-                            ? 'Resolving source update…'
-                            : autoStart
-                              ? 'Create and start'
-                              : 'Create'}
-                    </button>
-                  </>
-                )}
+                ) : submission === null ? (
+                  <button
+                    key="create-feature"
+                    ref={createButtonRef}
+                    type="submit"
+                    className="sheet__footer-primary"
+                    aria-describedby="creation-footer-note"
+                    disabled={checking || blockedReason !== null}
+                    onKeyDown={(event) => {
+                      // A held key never repeats a creation.
+                      if (event.repeat) event.preventDefault();
+                    }}
+                  >
+                    {autoStart ? 'Create and start' : 'Create feature'}
+                  </button>
+                ) : null}
               </div>
             )}
           </footer>
+          <p className="visually-hidden" role="status" aria-live="polite">
+            {announcement}
+          </p>
         </form>
 
         {cloneOpen ? (
@@ -2863,6 +4330,17 @@ export function CreateFeatureForm({
             workspaceRoots={cloneableRoots}
             onCreate={handleCreate}
             onReadinessChanged={applyCatalogSnapshot}
+            repositories={repositories}
+            onPossibleMatch={(repo) => {
+              // A deliberate choice by the author; identity was not proved.
+              if (selectDiscovered(repo)) {
+                setFolderScope(null);
+                setRepoQuery('');
+                setFocusRepoKey(repo.name);
+                setCreateOpen(false);
+                setFolderNotice(`Selected ${repo.name}.`);
+              }
+            }}
             onClose={() => setCreateOpen(false)}
           />
         ) : null}
@@ -2874,6 +4352,11 @@ export function CreateFeatureForm({
         {consentOpen && folderCandidate !== null ? (
           <ConsentDialog
             path={folderCandidate}
+            computer={computer}
+            temporaryParent={(() => {
+              const plan = planInitialization(folderCandidate, workspaceRoots);
+              return plan.kind === 'temporary-parent' ? plan.parent : null;
+            })()}
             busy={folderPending}
             onConfirm={() => void initializeFolder()}
             onCancel={() => setConsentOpen(false)}
@@ -2890,19 +4373,43 @@ export function CreateFeatureForm({
  * Focus lands on the safe action first.
  */
 function DiscardDialog({ onKeepEditing, onDiscard }: { onKeepEditing(): void; onDiscard(): void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const keepRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     keepRef.current?.focus();
+    // Tab and Shift+Tab cycle the dialog's own actions, wherever focus is:
+    // the sheet's focus trap yields to a nested dialog, so this one owns it.
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Tab') return;
+      const node = dialogRef.current;
+      if (node === null) return;
+      const items = Array.from(node.querySelectorAll<HTMLElement>('button:not([disabled])'));
+      event.preventDefault();
+      if (items.length === 0) return;
+      const index =
+        document.activeElement instanceof HTMLElement ? items.indexOf(document.activeElement) : -1;
+      const next = event.shiftKey
+        ? index <= 0
+          ? items.length - 1
+          : index - 1
+        : index === -1 || index === items.length - 1
+          ? 0
+          : index + 1;
+      items[next]?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
     <div className="impact-dialog__backdrop">
       <div
+        ref={dialogRef}
         className="impact-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="Discard feature draft"
         onKeyDown={(event) => {
-          if (event.key === 'Escape') {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
             event.stopPropagation();
             onKeepEditing();
           }
@@ -2925,4 +4432,83 @@ function DiscardDialog({ onKeepEditing, onDiscard }: { onKeepEditing(): void; on
 
 function normalizeInquireness(value: string | undefined): 'none' | 'medium' | 'high' {
   return value === 'none' || value === 'high' ? value : 'medium';
+}
+
+/** The accepted source, as the branch or detached revision plus its commit. */
+function sourceSpec(source: RepositorySourceExpectation): string {
+  return source.kind === 'detached'
+    ? `detached @ ${shortSha(source.observedSha)}`
+    : `${source.branch ?? ''} @ ${shortSha(source.observedSha)}`;
+}
+
+function sourceText(source: RepositorySourceExpectation): string {
+  return `Source: ${sourceSpec(source)}`;
+}
+
+function sourceChangeText(change: { before: string; after: string | null }): string {
+  return change.after === null
+    ? `Source changed since you reviewed it: was ${shortSha(change.before)}, now unavailable.`
+    : `Source changed since you reviewed it: was ${shortSha(change.before)}, now ${shortSha(
+        change.after,
+      )}. Review it, then continue to Contract again.`;
+}
+
+function capitalize(value: string): string {
+  return value === '' ? value : `${value[0]?.toUpperCase() ?? ''}${value.slice(1)}`;
+}
+
+function baseName(path: string): string {
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return cut < 0 ? path : path.slice(cut + 1);
+}
+
+function formatClock(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'at an unknown time';
+  return date.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+/**
+ * Long text folds its remainder into a native disclosure, so the summary
+ * stays compact while every word remains available in place.
+ */
+function FoldedText({ text, label }: { text: string; label: string }) {
+  if (text.length <= SUMMARY_PREVIEW_CHARS) {
+    return <span className="creation-sheet__ledger-text creation-sheet__prose">{text}</span>;
+  }
+  return (
+    <details className="creation-sheet__fold">
+      <summary>
+        <span className="creation-sheet__ledger-text creation-sheet__prose">
+          {text.slice(0, SUMMARY_PREVIEW_CHARS).trimEnd()}…
+        </span>{' '}
+        <span className="creation-sheet__link">{label}</span>
+      </summary>
+      <span className="creation-sheet__ledger-text creation-sheet__prose">{text}</span>
+    </details>
+  );
+}
+
+/** Tracks whether the sheet is narrow enough to stack and compact. */
+function useNarrowSheet(ref: RefObject<HTMLElement | null>): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (node === null || typeof ResizeObserver === 'undefined') return;
+    const measure = (width: number) => setNarrow(width > 0 && width < NARROW_SHEET_PX);
+    measure(node.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry !== undefined) measure(entry.contentRect.width);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref]);
+  return narrow;
 }

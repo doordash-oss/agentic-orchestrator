@@ -46,6 +46,10 @@ export const E_CONNECTION_STRING_HOST_INVALID = 'E_CONNECTION_STRING_HOST_INVALI
 export const E_CONNECTION_STRING_WILDCARD = 'E_CONNECTION_STRING_WILDCARD';
 export const E_CONNECTION_STRING_PORT = 'E_CONNECTION_STRING_PORT';
 export const E_CONNECTION_STRING_PORT_RANGE = 'E_CONNECTION_STRING_PORT_RANGE';
+export const E_CONNECTION_STRING_TOO_LONG = 'E_CONNECTION_STRING_TOO_LONG';
+
+/** The longest connection string accepted anywhere (paste, link or IPC). */
+export const MAX_CONNECTION_STRING_LENGTH = 2048;
 
 interface ParsedConnectionString {
   /** Canonical dialable base URL, e.g. http://10.1.2.3:8080 or http://[fe80::1]:8080. */
@@ -81,6 +85,9 @@ const INVALID_HOST_CHARS_RE = /[\s@/?#]/;
  * with a distinct catalog code per failure mode.
  */
 export function parseConnectionString(raw: string): ParsedConnectionString {
+  if (raw.length > MAX_CONNECTION_STRING_LENGTH) {
+    fail(E_CONNECTION_STRING_TOO_LONG, { limit: MAX_CONNECTION_STRING_LENGTH });
+  }
   const schemeMatch = SCHEME_RE.exec(raw);
   const scheme = schemeMatch?.[1];
   if (scheme === undefined || scheme.toLowerCase() !== 'agentico') {

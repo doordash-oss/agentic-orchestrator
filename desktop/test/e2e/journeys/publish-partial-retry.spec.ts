@@ -17,15 +17,18 @@ limitations under the License.
 /**
  * Packaged publish partial retry journey: exercises the real publish mutation
  * against hermetic fixture repositories, pushes to local bare origins while a
- * journey-owned fake GitHub API rejects the first pull-request creation, and
- * verifies the repository-owned failure card, the inspector's indication and
- * link into the publish modal, and a repo-scoped retry that publishes the
- * failed repository without republishing confirmed successes.
+ * journey-owned fake GitHub API rejects publish-web's first pull-request
+ * creation, and verifies — mostly from the keyboard — the delivery summary,
+ * the Publish review (selection subtotal, narrative, commit consent), a mixed
+ * result (one pull request opened, one branch pushed without a pull request),
+ * the repository-owned failure on the summary and in the inspector, and a
+ * single-repository "Retry publish <repo>" review that publishes only the
+ * failed repository without republishing the confirmed success.
  */
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
   closeApp,
@@ -63,22 +66,33 @@ interface PublishFixture extends CompletionWorktrees {
   origins: Record<string, string>;
 }
 
+interface FakePublishGitHubApi {
+  server: http.Server;
+  /** Pull-request creations the fake API received, per repository. */
+  creations: Map<string, number>;
+}
+
+/** The repository whose first pull-request creation the fake API rejects. */
+const FAILING_REPO = 'publish-web';
+
 /**
  * Starts the journey-owned fake GitHub API the publish flow talks to through
  * AGENTICO_GITHUB_API_BASE. It answers each repository's default-branch
- * lookup, rejects the first pull-request creation with a 502 and accepts every
- * later one with a fixture URL. No git traffic reaches it: each repository's
- * remote is split per worktree (see seedPublishFixture) so pushes and remote
- * inspection stay on the local bare origin.
+ * lookup, rejects publish-web's first pull-request creation with a 502 and
+ * accepts every other one with a fixture URL. No git traffic reaches it: each
+ * repository's remote is split per worktree (see seedPublishFixture) so
+ * pushes and remote inspection stay on the local bare origin.
  */
-function startFakePublishGitHubApi(): Promise<http.Server> {
-  let pullRequestsCreated = 0;
+function startFakePublishGitHubApi(): Promise<FakePublishGitHubApi> {
+  const creations = new Map<string, number>();
   const server = http.createServer((req, res) => {
     const url = (req.url ?? '').split('?')[0]!;
     const create = /^\/repos\/([^/]+)\/([^/]+)\/pulls$/.exec(url);
     if (req.method === 'POST' && create !== null) {
-      pullRequestsCreated += 1;
-      if (pullRequestsCreated === 1) {
+      const repo = create[2]!;
+      const count = (creations.get(repo) ?? 0) + 1;
+      creations.set(repo, count);
+      if (repo === FAILING_REPO && count === 1) {
         res.writeHead(502, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -90,7 +104,7 @@ function startFakePublishGitHubApi(): Promise<http.Server> {
       res.writeHead(201, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          html_url: `https://github.example/${create[1]}/${create[2]}/pull/9`,
+          html_url: `https://github.example/${create[1]}/${repo}/pull/9`,
           number: 9,
         }),
       );
@@ -106,7 +120,7 @@ function startFakePublishGitHubApi(): Promise<http.Server> {
     res.end(JSON.stringify({ message: `unexpected path: ${url}` }));
   });
   return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve(server));
+    server.listen(0, '127.0.0.1', () => resolve({ server, creations }));
   });
 }
 
@@ -118,7 +132,7 @@ function serverBaseUrl(server: http.Server): string {
   return `http://127.0.0.1:${addr.port}`;
 }
 
-test('packaged publish partial retry: repository-owned failure card, inspector link, and repo-scoped retry', async ({}, testInfo) => {
+test('packaged publish partial retry: mixed result, repository-owned failure, and one-repository retry', async ({}, testInfo) => {
   test.setTimeout(300_000);
   const transcript = new Transcript('publish-partial-retry', 'Publish partial retry journey');
   const world = createWorld('publish-partial-retry', {
@@ -132,7 +146,7 @@ test('packaged publish partial retry: repository-owned failure card, inspector l
   const featureName = `PublishRetry ${Math.random().toString(16).slice(2, 8)}`;
   let handle: AppHandle | null = null;
   let seeded: PublishFixture | null = null;
-  let fakeGitHub: http.Server | null = null;
+  let fakeGitHub: FakePublishGitHubApi | null = null;
 
   try {
     transcript.section('Create feature through packaged UI');
@@ -162,160 +176,232 @@ test('packaged publish partial retry: repository-owned failure card, inspector l
 
     transcript.section('Seed publish fixture, start the fake GitHub API, and relaunch against it');
     fakeGitHub = await startFakePublishGitHubApi();
-    const apiBase = serverBaseUrl(fakeGitHub);
+    const creations = fakeGitHub.creations;
+    const apiBase = serverBaseUrl(fakeGitHub.server);
     transcript.step(`fake GitHub API listening at \`${apiBase}\``);
-    seeded = seedPublishFixture(world, featureId, apiBase);
+    seeded = seedPublishFixture(world, featureId);
     transcript.json('seeded worktrees', seeded.worktrees);
 
-    transcript.section('Relaunch and open feature cockpit');
+    transcript.section('Relaunch and read the delivery summary');
     handle = await launchApp(world, testInfo, {
       traceName: 'publish-partial-retry',
       env: { AGENTICO_GITHUB_API_BASE: apiBase },
     });
+    const page = handle.page;
     const cockpit = await openCompletion(handle, featureName);
-    // Publish is offered only from the aftercare runway; the toolbar no longer carries delivery verbs.
-    const aftercareRunway = handle.page.getByRole('region', { name: 'Feature aftercare' });
-    const publishRow = aftercareRunway.getByRole('button', { name: /Publish this feature/ });
-    await expect(publishRow).toBeVisible({ timeout: 30_000 });
-    await expect(handle.page.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
+    const summary = page.getByRole('region', { name: 'Feature aftercare' });
+    await expect(
+      summary.getByRole('heading', { level: 2, name: 'The work is ready to go out' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(summary.getByText(/^Run #\d+ /)).toContainText('2 repositories still to deliver');
+    const verbs = summary.getByRole('group', { name: 'Delivery actions' });
+    const publishVerb = verbs.getByRole('button', { name: 'Publish', exact: true });
+    await expect(publishVerb).toBeEnabled({ timeout: 30_000 });
+    // A publishable feature cannot merge locally; the reason is visible text
+    // linked to the native-disabled control.
+    const mergeVerb = verbs.getByRole('button', { name: 'Merge', exact: true });
+    await expect(mergeVerb).toBeDisabled();
+    await expect(mergeVerb).toHaveAccessibleDescription(/only available for local-only features/);
+    await expect(verbs.getByText(/only available for local-only features/)).toBeVisible();
+    await expect(verbs.getByRole('button', { name: 'Clean up', exact: true })).toBeEnabled();
+    // Wide window during aftercare: delivery verbs live on the summary, not in the toolbar.
+    const toolbar = page.getByRole('group', { name: 'Feature actions' });
+    await expect(toolbar.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
+    await expect(toolbar.getByLabel('Delivery', { exact: true })).toHaveCount(0);
+    const firstDelivery = summary.getByRole('list', { name: 'First delivery' });
+    await expect(firstDelivery.getByText('publish-api', { exact: true })).toBeVisible();
+    await expect(firstDelivery.getByText('publish-web', { exact: true })).toBeVisible();
+    const followUps = summary.getByRole('region', { name: 'Follow-up actions' });
+    await expect(followUps.getByRole('button', { name: /Start rebase pass/ })).toBeVisible();
+    transcript.step('summary leads with the outstanding repositories and one primary Publish');
 
     transcript.section('Inspect repository scope and diffs');
     await cockpit.getByRole('button', { name: 'View changes', exact: true }).click();
-    const changesModal = handle.page.getByRole('dialog', { name: 'Feature changes' });
-    const changes = changesModal.getByRole('region', { name: 'Changes' });
+    const changesModal = page.getByRole('dialog', { name: 'Feature changes' });
+    const changes = changesModal.getByRole('region', { name: 'Changes', exact: true });
     await expect(changes).toBeVisible({ timeout: 15_000 });
     await expect(changes.getByRole('tab', { name: /publish-api/ })).toBeVisible();
     await expect(changes.getByRole('tab', { name: /publish-web/ })).toBeVisible();
     await expect(changes.getByRole('tab', { name: /local-only/ })).toBeVisible();
 
-    const preflightSnapshot = await handle.page.evaluate(
+    const preflightSnapshot = await page.evaluate(
       (id) => window.agentico.preflightCompletion({ featureId: id }),
       featureId,
     );
     transcript.json('preflightCompletion response', preflightSnapshot);
-
-    await changes.getByRole('tab', { name: /publish-api/ }).click();
-
-    const publishApiDiff = await handle.page.evaluate(
-      (id) => window.agentico.getRepositoryDiff({ featureId: id, repo: 'publish-api' }),
-      featureId,
-    );
-    transcript.json('getRepositoryDiff(publish-api) response', publishApiDiff);
-
-    transcript.step('publish-api repository status loaded lazily');
     await changesModal.getByRole('button', { name: 'Close' }).click();
+    await expect(changesModal).toHaveCount(0);
 
-    transcript.section('Open publish sheet and generate a PR narrative');
-    await publishRow.click();
-    const publishModal = handle.page.getByRole('dialog', { name: 'Publish reviewed changes' });
-    await expect(publishModal.locator('.completion-workspace__publish')).toBeVisible();
-    // publish-api is pre-seeded as already published — only publish-web is in the publish set.
-    await expect(publishModal.getByRole('checkbox', { name: 'publish-api' })).toHaveCount(0);
-    await expect(publishModal.getByRole('checkbox', { name: 'publish-web' })).toBeChecked();
+    transcript.section('Open Publish from the keyboard and review the scope');
+    await activate(page, publishVerb);
+    const publishModal = page.getByRole('dialog', { name: 'Publish reviewed changes' });
+    await expect(publishModal).toBeVisible();
+    await expect(publishModal.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const newPullRequests = publishModal.getByRole('region', { name: 'New pull requests' });
+    const apiBox = newPullRequests.getByRole('checkbox', { name: 'publish-api' });
+    const webBox = newPullRequests.getByRole('checkbox', { name: 'publish-web' });
+    await expect(apiBox).toBeChecked({ timeout: 15_000 });
+    await expect(webBox).toBeChecked();
+    const notIncluded = publishModal.getByRole('region', { name: 'Not in this publish' });
+    await expect(notIncluded.getByText('local-only', { exact: true })).toBeVisible();
+    await expect(notIncluded.getByText('No changes from this feature')).toBeVisible();
     await expect(publishModal.getByRole('checkbox', { name: 'local-only' })).toHaveCount(0);
-    await expect(publishModal.getByText('Already published')).toBeVisible({ timeout: 10_000 });
-    await expect(publishModal.getByText('Required')).toBeVisible();
-    await expect(publishModal.getByText('Optional')).toBeVisible();
-    await publishModal.getByRole('button', { name: 'Generate narrative' }).click();
-    await expect(publishModal.getByPlaceholder('Enter PR title')).not.toHaveValue('');
-    await expect(publishModal.getByPlaceholder('Enter PR description')).not.toHaveValue('');
-    transcript.step(
-      'publish modal preselected only the eligible unpublished repo and generated PR text',
-    );
+    await expect(publishModal.getByText('2 selected · 2 new pull requests')).toBeVisible();
 
-    transcript.section('Execute publish and observe the repository-owned failure card');
-    const publishButton = publishModal.getByRole('button', { name: 'Publish', exact: true });
-    await expect(publishButton).toBeEnabled();
-    await publishButton.click();
-    const webRow = publishModal.locator('.completion-workspace__publish-repo').filter({
-      hasText: 'publish-web',
+    // A partial selection recomputes the subtotal and the narrative's scope.
+    await apiBox.focus();
+    await page.keyboard.press('Space');
+    await expect(apiBox).not.toBeChecked();
+    await expect(publishModal.getByText('1 selected · 1 new pull request')).toBeVisible();
+    await expect(publishModal.getByText('Used for publish-web.')).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(apiBox).toBeChecked();
+    await expect(publishModal.getByText('2 selected · 2 new pull requests')).toBeVisible();
+    transcript.step('a partial selection showed its own subtotal; both repositories reselected');
+
+    const narrative = publishModal.getByRole('region', { name: 'Pull request text' });
+    await activate(page, narrative.getByRole('button', { name: 'Generate narrative' }));
+    await expect(narrative.getByRole('textbox', { name: 'PR title' })).not.toHaveValue('', {
+      timeout: 30_000,
     });
-    const card = webRow.locator('.error-surface');
-    await expect(card).toBeVisible({ timeout: 60_000 });
-    await expect(card.getByText('Needs your action')).toBeVisible();
-    await expect(card.locator('.error-surface__code')).toHaveText('publish_pull_request_failed');
-    await expect(card.getByText('Pull-request creation failed')).toBeVisible();
-    // The raw server error (the fake API's 502) stays behind the Diagnostics disclosure.
-    await card.getByText('Diagnostics').click();
-    await expect(card.locator('.error-surface__diagnostics-pre')).toContainText('502');
-    assertPublishedBranch(seeded, 'publish-web');
-    transcript.step('publish failed on pull-request creation; the repository row owns the card');
+    await expect(narrative.getByPlaceholder('Enter PR description')).not.toHaveValue('');
+    transcript.step('generated the pull-request narrative for the selected new pull requests');
 
-    transcript.section('The IPC snapshot carries the repository record, not a run failure');
-    const failedSnapshot = await handle.page.evaluate(
-      (id) => window.agentico.getFeature(id),
-      featureId,
-    );
-    transcript.json('getFeature response after failed publish', failedSnapshot);
+    // The server omits a clean worktree's `pending_dirty: false` (and cannot
+    // measure one before the first push), so Publish asks for consent first
+    // and moves focus to it.
+    const dirty = publishModal.getByRole('region', { name: 'Uncommitted changes' });
+    const consent = dirty.getByRole('checkbox', { name: 'Commit uncommitted files' });
+    await expect(consent).not.toBeChecked();
+    const publishButton = publishModal.getByRole('button', { name: 'Publish', exact: true });
+    await activate(page, publishButton);
+    await expect(consent).toBeFocused();
+    await expect(dirty.getByText('Confirm committing these files to publish.')).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(consent).toBeChecked();
+    expect(creations.size).toBe(0);
+    transcript.step('Publish asked for consent before committing unverified files');
+
+    transcript.section('Publish and read the mixed result');
+    await activate(page, publishButton);
+    const results = publishModal.getByRole('region', { name: 'Publish results' });
+    await expect(results).toBeVisible({ timeout: 60_000 });
+    const apiResult = results.getByRole('listitem').filter({ hasText: 'publish-api' });
+    const webResult = results.getByRole('listitem').filter({ hasText: 'publish-web' });
+    await expect(apiResult.getByText('Pull request opened')).toBeVisible();
+    await expect(
+      apiResult.getByRole('button', { name: 'Open pull request for publish-api' }),
+    ).toBeVisible();
+    await expect(webResult.getByText('Branch pushed, pull request not created')).toBeVisible();
+    await expect(webResult.getByText('Needs your action')).toBeVisible();
+    await expect(webResult.getByText('publish_pull_request_failed')).toBeVisible();
+    await expect(webResult.getByText('Pull-request creation failed').first()).toBeVisible();
+    // The raw server error (the fake API's 502) stays behind the Diagnostics disclosure.
+    await webResult.getByText('Diagnostics').click();
+    await expect(webResult).toContainText('502');
+    await expect(publishModal.getByRole('button', { name: 'Close' })).toBeVisible();
+    await expect(publishModal.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+    await expect(publishModal.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
+    assertPublishedBranch(seeded, 'publish-api');
+    assertPublishedBranch(seeded, 'publish-web');
+    expect(Object.fromEntries(creations)).toEqual({ 'publish-api': 1, 'publish-web': 1 });
+    transcript.step('publish-api opened its pull request; publish-web pushed without one');
+
+    transcript.section('Retry publish-web opens a single-repository review');
+    await activate(page, webResult.getByRole('button', { name: 'Retry publish publish-web' }));
+    const retryModal = page.getByRole('dialog', { name: 'Retry publish publish-web' });
+    await expect(retryModal).toBeVisible();
+    await expect(publishModal).toHaveCount(0);
+    const retryScope = retryModal.getByRole('region', { name: 'Repository to retry' });
+    await expect(retryScope.getByText('publish-web', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(
+      retryScope.getByText('Last attempt failed: Pull-request creation failed'),
+    ).toBeVisible();
+    await expect(retryModal.getByText('publish-api', { exact: true })).toHaveCount(0);
+    await expect(
+      retryModal.getByRole('button', { name: 'Retry publish', exact: true }),
+    ).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(retryModal).toHaveCount(0);
+    expect(Object.fromEntries(creations)).toEqual({ 'publish-api': 1, 'publish-web': 1 });
+    transcript.step('the single-repository review cancelled with Escape; nothing was sent');
+
+    transcript.section('The summary and the IPC snapshot carry the repository-owned failure');
+    await expect(
+      summary.getByRole('heading', { level: 2, name: 'Publishing publish-web failed' }),
+    ).toBeVisible({ timeout: 30_000 });
+    const attention = summary.getByRole('list', { name: 'Needs attention' });
+    await expect(attention.getByRole('code').filter({ hasText: 'publish-web' })).toBeVisible();
+    await expect(attention.getByText('Publishing publish-web failed')).toBeVisible();
+    await expect(attention.getByRole('button', { name: 'Retry publish' })).toBeEnabled();
+    await summary.getByText('1 delivered', { exact: true }).click();
+    await expect(
+      summary.getByRole('list', { name: 'Delivered' }).getByText('publish-api', { exact: true }),
+    ).toBeVisible();
+    const failedSnapshot = await page.evaluate((id) => window.agentico.getFeature(id), featureId);
+    transcript.json('getFeature response after the mixed publish', failedSnapshot);
     const failedRepo = failedSnapshot.repoStatus?.find((repo) => repo.name === 'publish-web');
     expect(failedRepo?.error?.code).toBe('publish_pull_request_failed');
     expect(failedRepo?.error?.class).toBe('needs_action');
     expect(failedSnapshot.status).not.toBe('Failed');
+    transcript.step('the failed repository leads the summary with its own Retry publish');
 
-    transcript.section('Repository instrument indicates the failure and links to the modal');
-    await publishModal.getByRole('button', { name: 'Cancel' }).click();
-    await expect(publishModal).toHaveCount(0);
-    await handle.page.getByRole('button', { name: 'Toggle inspector' }).click();
-    const instrument = handle.page.getByRole('region', { name: 'Repository status' });
+    transcript.section('The repository instrument links to the same single-repository review');
+    await page.getByRole('button', { name: 'Toggle inspector' }).click();
+    const instrument = page.getByRole('region', { name: 'Repository status' });
     await expect(instrument).toBeVisible();
     await expect(instrument.getByText('Pull-request creation failed')).toBeVisible();
     await expect(instrument.getByRole('alert')).toHaveCount(0);
-    const openPublish = instrument.getByRole('button', { name: 'Open publish' });
-    await expect(openPublish).toBeVisible();
-    await openPublish.click();
-    await expect(publishModal.locator('.completion-workspace__publish')).toBeVisible();
-    transcript.step('the repository instrument linked back into the publish modal');
+    await instrument.getByRole('button', { name: 'Open publish' }).click();
+    await expect(retryModal).toBeVisible();
+    await expect(retryModal.getByRole('button', { name: 'Cancel' })).toBeFocused();
 
-    transcript.section('Verify retry scope defaults to failed/unpublished repositories');
-    // publish-api was pre-seeded as already published — it must NOT appear in the retry checkbox set.
-    await expect(publishModal.getByRole('checkbox', { name: 'publish-api' })).toHaveCount(0);
-    // publish-web failed PR creation — it remains eligible and must be preselected for retry.
-    const webCheckbox = publishModal.getByRole('checkbox', { name: 'publish-web' });
-    await expect(webCheckbox).toBeVisible({ timeout: 10_000 });
-    await expect(webCheckbox).toBeChecked();
-    // local-only is untouched — it must be excluded from the retry scope entirely.
-    await expect(publishModal.getByRole('checkbox', { name: 'local-only' })).toHaveCount(0);
-    // The already-published repo must appear in the "Already published" group, not as a retry candidate.
-    await expect(publishModal.getByText('Already published')).toBeVisible({ timeout: 10_000 });
-    transcript.step('retry scope defaults only to failed or still-unpublished repositories');
-
-    transcript.section('Retry the failed repository from its owned card');
-    await publishModal.getByPlaceholder('Enter PR title').fill('Publish retry journey');
-    await publishModal
+    transcript.section('Retry publishes only the failed repository');
+    const retryText = retryModal.getByRole('region', { name: 'Pull request text' });
+    const retryTitle = retryText.getByRole('textbox', { name: 'PR title' });
+    await expect(retryTitle).toBeVisible({ timeout: 15_000 });
+    await retryTitle.fill('Publish retry journey');
+    await retryText
       .getByPlaceholder('Enter PR description')
-      .fill('Repo-scoped retry after the owned failure card.');
-    const retryButton = webRow.getByRole('button', { name: 'Retry publish' });
-    await expect(retryButton).toBeEnabled();
-    await retryButton.click();
-    await expect(publishModal.getByRole('status')).toContainText(/published/i, {
-      timeout: 60_000,
-    });
-    // The pull-request link appears on the published row, the card is gone,
-    // and the repository carries no stored record any more.
-    await expect(publishModal.getByRole('checkbox', { name: 'publish-web' })).toHaveCount(0);
-    const publishedGroup = publishModal.locator('.completion-workspace__published-repos');
-    await expect(publishedGroup.getByText('publish-web')).toBeVisible();
-    const webPublishedRow = publishedGroup
-      .locator('.completion-workspace__published-repo-row')
-      .filter({ hasText: 'publish-web' });
-    await expect(webPublishedRow.getByRole('button', { name: 'PR ↗' })).toBeVisible();
-    await expect(publishModal.locator('.error-surface')).toHaveCount(0);
+      .fill('Single-repository retry after the owned failure.');
+    const retryButton = retryModal.getByRole('button', { name: 'Retry publish', exact: true });
+    // The pushed branch's clean worktree is not reported either (see above),
+    // so the retry asks for the same consent before sending.
+    const retryConsent = retryModal
+      .getByRole('region', { name: 'Uncommitted changes' })
+      .getByRole('checkbox', { name: 'Commit uncommitted files' });
+    await activate(page, retryButton);
+    await expect(retryConsent).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(retryConsent).toBeChecked();
+    expect(Object.fromEntries(creations)).toEqual({ 'publish-api': 1, 'publish-web': 1 });
+    await activate(page, retryButton);
+    await expect(retryModal).toHaveCount(0, { timeout: 60_000 });
+    await expectAnnounced(page, 'Opened a pull request for publish-web.');
+    const record = summary.locator('#delivery-step-0');
+    await expect(record).toBeFocused({ timeout: 15_000 });
+    await expect(record.getByRole('heading', { name: 'Published — record' })).toBeVisible();
+    await expect(record.getByText('Opened a pull request.')).toBeVisible();
+    await expect(record.getByText('publish-api', { exact: true })).toHaveCount(0);
+    expect(Object.fromEntries(creations)).toEqual({ 'publish-api': 1, 'publish-web': 2 });
     assertPublishedBranch(seeded, 'publish-web');
-    const retrySnapshot = await handle.page.evaluate(
-      (id) => window.agentico.getFeature(id),
-      featureId,
-    );
-    transcript.json('getFeature response after repo-scoped retry', retrySnapshot);
+    const retrySnapshot = await page.evaluate((id) => window.agentico.getFeature(id), featureId);
+    transcript.json('getFeature response after the single-repository retry', retrySnapshot);
     const retryRepo = retrySnapshot.repoStatus?.find((repo) => repo.name === 'publish-web');
     expect(retryRepo?.error).toBeUndefined();
     expect(retryRepo?.prUrl).toBe('https://github.example/e2e/publish-web/pull/9');
-    transcript.step('the repo-scoped retry published the failed repository');
+    const apiRepo = retrySnapshot.repoStatus?.find((repo) => repo.name === 'publish-api');
+    expect(apiRepo?.prUrl).toBe('https://github.example/e2e/publish-api/pull/9');
+    await expect(summary.getByRole('list', { name: 'Needs attention' })).toHaveCount(0);
+    transcript.step('the retry published publish-web alone; publish-api was not republished');
 
     persistAppLogs(handle, 'publish-partial-retry-app-server');
     transcript.write(testInfo);
   } finally {
     if (handle !== null) await closeApp(handle).catch(() => {});
-    fakeGitHub?.close();
+    fakeGitHub?.server.close();
     assertNoLeakedProcesses(world);
     destroyWorld(world);
   }
@@ -368,24 +454,59 @@ test('packaged publish existing pull-request updates omit title and narrative fi
 
     transcript.section('Publish the existing pull-request update through the packaged app');
     handle = await launchApp(world, testInfo, { traceName: 'publish-existing-pr-update' });
+    const page = handle.page;
     await openCompletion(handle, featureName);
-    const aftercareRunway = handle.page.getByRole('region', { name: 'Feature aftercare' });
-    const publishRow = aftercareRunway.getByRole('button', { name: /Publish new commits/ });
-    await expect(publishRow).toBeVisible({ timeout: 30_000 });
-    await publishRow.click();
+    const summary = page.getByRole('region', { name: 'Feature aftercare' });
+    await expect(
+      summary.getByRole('heading', { level: 2, name: 'New work is waiting to be delivered' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      summary.getByRole('list', { name: 'Later work' }).getByText(existingPrRepo, { exact: true }),
+    ).toBeVisible();
+    const publishUpdates = summary
+      .getByRole('group', { name: 'Delivery actions' })
+      .getByRole('button', { name: 'Publish updates', exact: true });
+    await expect(publishUpdates).toBeEnabled({ timeout: 30_000 });
+    await activate(page, publishUpdates);
 
-    const publishModal = handle.page.getByRole('dialog', { name: 'Publish reviewed changes' });
-    await expect(publishModal.getByText('Unpublished changes')).toBeVisible();
-    await expect(publishModal.getByRole('checkbox', { name: existingPrRepo })).toBeChecked();
+    const publishModal = page.getByRole('dialog', { name: 'Publish reviewed changes' });
+    await expect(publishModal.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const updates = publishModal.getByRole('region', { name: 'Updates to open pull requests' });
+    await expect(updates.getByRole('checkbox', { name: existingPrRepo })).toBeChecked({
+      timeout: 15_000,
+    });
+    await expect(updates.getByText('1 commit', { exact: true })).toBeVisible();
+    await expect(publishModal.getByText('1 selected · 1 update · 1 commit')).toBeVisible();
+    await expect(publishModal.getByRole('region', { name: 'New pull requests' })).toHaveCount(0);
+    await expect(publishModal.getByRole('region', { name: 'Pull request text' })).toHaveCount(0);
     await expect(publishModal.getByLabel('PR title')).toHaveCount(0);
     await expect(publishModal.getByLabel('PR body')).toHaveCount(0);
-    await expect(publishModal.getByRole('button', { name: 'Generate PR narrative' })).toHaveCount(
-      0,
-    );
     await expect(publishModal.getByRole('button', { name: 'Generate narrative' })).toHaveCount(0);
-    await publishModal.getByRole('button', { name: 'Publish updates' }).click();
-    await expect(publishModal.getByRole('status')).toContainText(/published/i);
+    // The server omits a clean worktree's `pending_dirty: false`, so the sheet
+    // cannot rule out uncommitted files and asks for consent.
+    const consent = publishModal
+      .getByRole('region', { name: 'Uncommitted changes' })
+      .getByRole('checkbox', { name: 'Commit uncommitted files' });
+    await expect(consent).not.toBeChecked();
+    await consent.focus();
+    await page.keyboard.press('Space');
+    await expect(consent).toBeChecked();
+    const confirm = publishModal.getByRole('button', { name: 'Publish updates', exact: true });
+    await expect(confirm).toBeEnabled();
+    await activate(page, confirm);
+
+    // Full success closes the dialog, announces once and lands on the step record.
+    await expect(publishModal).toHaveCount(0, { timeout: 60_000 });
+    await expectAnnounced(page, `Updated ${existingPrRepo}.`);
+    const record = summary.locator('#delivery-step-0');
+    await expect(record).toBeFocused({ timeout: 15_000 });
+    await expect(record.getByRole('heading', { name: 'Published updates — record' })).toBeVisible();
+    await expect(record.getByText('Pushed updates to its pull request.')).toBeVisible();
+    await expect(record.getByText(`Updated ${existingPrRepo}.`)).toBeVisible();
     assertPublishedBranch(seeded, existingPrRepo);
+    await expect(summary.getByRole('list', { name: 'Later work' })).toHaveCount(0, {
+      timeout: 30_000,
+    });
     transcript.step(
       'existing pull-request branch was updated without PR title or narrative controls',
     );
@@ -409,11 +530,27 @@ async function openCompletion(handle: AppHandle, featureName: string): Promise<L
   return cockpit;
 }
 
-function seedPublishFixture(
-  world: JourneyWorld,
-  featureId: string,
-  _apiBase: string,
-): PublishFixture {
+/**
+ * Activates a control from the keyboard: waits until it can act (a fresh
+ * re-read briefly holds a sheet's primary button), focuses it and presses Enter.
+ */
+async function activate(page: Page, control: Locator): Promise<void> {
+  await expect(async () => {
+    await expect(control).toBeEnabled({ timeout: 1_000 });
+    await control.focus();
+    await expect(control).toBeFocused({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+  await page.keyboard.press('Enter');
+}
+
+/** The cockpit's one polite line carries a confirmed delivery's result. */
+async function expectAnnounced(page: Page, message: string): Promise<void> {
+  const line = page.getByRole('status').filter({ hasText: message });
+  await expect(line).toHaveCount(1, { timeout: 15_000 });
+  await expect(line).toHaveAttribute('aria-live', 'polite');
+}
+
+function seedPublishFixture(world: JourneyWorld, featureId: string): PublishFixture {
   const featurePath = featureYamlPath(world, featureId);
   let featureYaml = fs.readFileSync(featurePath, 'utf8');
   const repos = parseFeatureRepos(featureYaml);
@@ -444,7 +581,6 @@ function seedPublishFixture(
     'repo_states:',
     '  publish-api:',
     '    touched: true',
-    '    pr_url: https://github.example/local-bare/publish-api/pull/1',
     '  publish-web:',
     '    touched: true',
     '  local-only:',

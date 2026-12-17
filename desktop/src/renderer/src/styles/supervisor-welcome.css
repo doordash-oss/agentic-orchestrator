@@ -1,0 +1,232 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+.supervisor-page {
+  container: supervisor / inline-size;
+}
+.supervisor-page[data-welcome='true'] {
+  justify-content: center;
+}
+.supervisor-page[data-welcome='true'] .supervisor-page__transcript {
+  flex: 0 1 188px;
+  padding-block: 0;
+  overflow: hidden;
+}
+.supervisor-page[data-welcome='true'] .supervisor-page__dock {
+  padding-top: 0;
+  padding-bottom: min(9vh, 90px);
+}
+.supervisor-page__welcome {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  padding: 0 4px;
+  gap: 12px;
+}
+.supervisor-page__welcome-greeting {
+  margin: 0;
+  font: 600 clamp(28px, 5.3cqi, 43px)/1.12 var(--bench-font-text);
+  letter-spacing: -0.045em;
+}
+.supervisor-page__welcome-line {
+  margin: 0;
+  font: 15px/1.5 var(--bench-font-text);
+  color: var(--muted);
+  max-width: 48%;
+}
+.horizon {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  right: -3%;
+  width: min(65%, 490px);
+  aspect-ratio: 3;
+  bottom: 0;
+  clip-path: inset(1px 2px 0);
+  mask-image:
+    linear-gradient(to right, transparent 9%, black 46%, black 71%, transparent 93%),
+    linear-gradient(transparent, black 20%);
+  mask-composite: intersect;
+  --sky: #35385e;
+  --sun: #ffcd98;
+  --haze: #8b6891;
+  --ridge-0: #816a9d;
+  --ridge-1: #67569b;
+  --ridge-2: #5654a0;
+  --ridge-3: #404388;
+  --ridge-4: #313867;
+  --ridge-5: #2c3255;
+  --forest: #21263f;
+}
+:root[data-theme='light'] .horizon {
+  --sky: #e2ebff;
+  --sun: #ff9265;
+  --haze: #ffdfc3;
+  --ridge-0: #dbcae2;
+  --ridge-1: #b5b9eb;
+  --ridge-2: #929ff0;
+  --ridge-3: #697de4;
+  --ridge-4: #485ec7;
+  --ridge-5: #3049a8;
+  --forest: #20317a;
+}
+.welcome-jump {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  align-self: flex-start;
+  max-width: 45%;
+  color: var(--muted);
+  font: 14px/1.45 var(--bench-font-text);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.welcome-jump span {
+  flex-basis: 100%;
+  text-align: left;
+}
+.welcome-jump strong {
+  color: var(--accent);
+  font-weight: 560;
+  max-width: calc(100% - 22px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.welcome-jump svg {
+  color: var(--accent);
+}
+.welcome-jump:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.starters {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 10px;
+}
+.starter {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  padding: 14px;
+  color: var(--muted);
+  font: 510 13px/1.4 var(--bench-font-text);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--surface);
+  cursor: pointer;
+}
+.starter svg:first-child {
+  color: var(--accent);
+  width: 18px;
+  height: 18px;
+}
+.starter:nth-child(2) svg:first-child {
+  color: var(--ok);
+}
+.starter:nth-child(3) svg:first-child {
+  color: var(--attention);
+}
+.starter svg:last-child {
+  margin-left: auto;
+  opacity: 0.68;
+}
+.starter:hover:not(:disabled) {
+  border-color: var(--control-edge);
+  color: var(--text);
+  box-shadow: var(--lift);
+}
+.starter:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@container supervisor (max-width:690px) {
+  .starter svg:last-child {
+    display: none;
+  }
+  .starter {
+    gap: 6px;
+    padding: 10px;
+    font-size: 12px;
+  }
+  .starters {
+    gap: 6px;
+  }
+}
+@container supervisor (max-width:540px) {
+  .starters {
+    grid-template-columns: 1fr;
+  }
+  .starter {
+    padding: 6px 10px;
+    gap: 10px;
+  }
+  .starter svg:last-child {
+    display: block;
+  }
+  .supervisor-page__welcome-line,
+  .welcome-jump {
+    font-size: 13px;
+    max-width: 62%;
+  }
+  .horizon {
+    width: 54%;
+  }
+}
+@media (max-height: 680px) {
+  .supervisor-page[data-welcome='true'] .supervisor-page__dock {
+    padding-bottom: 14px;
+  }
+  .supervisor-page[data-welcome='true'] .supervisor-page__transcript {
+    flex-basis: 140px;
+  }
+}
+@media (max-height: 540px) {
+  .starters {
+    display: none;
+  }
+  .supervisor-page__welcome {
+    gap: 5px;
+  }
+  .supervisor-page__welcome-greeting {
+    font-size: 26px;
+  }
+}
+
+.supervisor-page[data-welcome='true'] .supervisor-page__welcome {
+  min-height: 100%;
+}
+.supervisor-page__welcome[data-daypart='morning'] .horizon {
+  --sun: #ffbd70;
+}
+.supervisor-page__welcome[data-daypart='afternoon'] .horizon {
+  --sun: #ffce70;
+}
+@media (forced-colors: active) {
+  .horizon {
+    display: none;
+  }
+}

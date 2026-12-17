@@ -15,17 +15,39 @@ limitations under the License.
 */
 
 /**
- * Main-process bulk resume/retry service. Composes a fresh authoritative
- * preview from per-feature action catalogues (no server-side bulk endpoint
- * needed — the preview is derived from the existing feature detail surface).
- * The renderer owns the sequential dispatch queue for direct UI state
- * updates; this service provides only the fresh server-authored preview.
+ * Main-process bulk resume/retry preview. Composes a fresh preview from each
+ * feature's current server action catalogue (there is no server-side bulk
+ * endpoint). Bulk work is feature-level and only ever proposes Resume or
+ * Retry: an enabled Resume wins, then an enabled Retry; anything else is an
+ * exclusion carrying the first applicable reason — the offered action's own
+ * first disabled reason, the fact that neither is offered, or why the
+ * feature's detail could not be read. The renderer combines this with an
+ * orphan scan and owns selection and the sequential queue.
  */
-import { type BulkPreview, type BulkPreviewRow, type FeatureSnapshot } from '../shared/ipc';
+import { toCanonicalError } from '../shared/errors';
+import type {
+  BulkPreview,
+  BulkPreviewRow,
+  FeatureActionView,
+  FeatureSnapshot,
+} from '../shared/ipc';
 import type { FeatureService } from './features';
 
+type BulkFeatures = Pick<FeatureService, 'listFeatures' | 'getFeature'>;
+
+const NOT_OFFERED = 'Resume and Retry are not available for this feature.';
+
+function firstReason(action: FeatureActionView | undefined): string | undefined {
+  return action?.disabledReasons?.[0]?.message;
+}
+
+function readFailureReason(error: unknown): string {
+  // Only the catalog title crosses: never diagnostics or a raw message.
+  return `Couldn't read this feature: ${toCanonicalError(error, 'E_INTERNAL').title}`;
+}
+
 export class BulkService {
-  constructor(private readonly featureService: FeatureService) {}
+  constructor(private readonly featureService: BulkFeatures) {}
 
   async preview(): Promise<BulkPreview> {
     const list = await this.featureService.listFeatures();
@@ -33,52 +55,39 @@ export class BulkService {
     const excluded: BulkPreviewRow[] = [];
 
     for (const summary of list.features) {
-      let snapshot: FeatureSnapshot | null = null;
+      const base = { featureId: summary.id, featureName: summary.name, repos: summary.repos };
+      let snapshot: FeatureSnapshot;
       try {
         snapshot = await this.featureService.getFeature(summary.id);
-      } catch {
+      } catch (error) {
         excluded.push({
-          featureId: summary.id,
-          featureName: summary.name,
+          ...base,
           action: 'resume',
           enabled: false,
-          disabledReason: 'Could not load feature detail from server.',
+          disabledReason: readFailureReason(error),
         });
         continue;
       }
-
-      const resumeAction = snapshot.actions.find((a) => a.id === 'resume');
-      const retryAction = snapshot.actions.find((a) => a.id === 'retry');
-
-      if (resumeAction?.enabled === true) {
-        eligible.push({
-          featureId: summary.id,
-          featureName: summary.name,
-          action: 'resume',
-          enabled: true,
-          repos: summary.repos,
-        });
-      } else if (retryAction?.enabled === true) {
-        eligible.push({
-          featureId: summary.id,
-          featureName: summary.name,
-          action: 'retry',
-          enabled: true,
-          repos: summary.repos,
-        });
+      const resume = snapshot.actions.find((a) => a.id === 'resume');
+      const retry = snapshot.actions.find((a) => a.id === 'retry');
+      const run = snapshot.activeRun;
+      if (resume?.enabled === true) {
+        eligible.push({ ...base, action: 'resume', enabled: true, run });
+      } else if (retry?.enabled === true) {
+        eligible.push({ ...base, action: 'retry', enabled: true, run });
       } else {
-        const reason =
-          resumeAction?.disabledReasons?.[0]?.message ??
-          retryAction?.disabledReasons?.[0]?.message ??
-          'No resume or retry action available.';
-        const action = retryAction !== undefined ? 'retry' : 'resume';
+        // The first offered action names the reason; Resume outranks Retry.
+        const offered = resume ?? retry;
         excluded.push({
-          featureId: summary.id,
-          featureName: summary.name,
-          action,
+          ...base,
+          action: offered === retry && retry !== undefined ? 'retry' : 'resume',
           enabled: false,
-          disabledReason: reason,
-          repos: summary.repos,
+          disabledReason:
+            offered === undefined
+              ? NOT_OFFERED
+              : (firstReason(offered) ??
+                `${offered.id === 'retry' ? 'Retry' : 'Resume'} is not available right now.`),
+          run,
         });
       }
     }

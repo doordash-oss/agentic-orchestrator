@@ -39,7 +39,8 @@ import { alwaysLocal, assertLocalConnection, type LocalitySource } from './local
 import { defined } from '../shared/defined';
 
 export interface CreationFilesServiceDeps {
-  pickFiles(kind: CreationFileKind): Promise<string[]>;
+  /** Native picker, parented to the window whose renderer is `ownerId` when given. */
+  pickFiles(kind: CreationFileKind, ownerId?: number): Promise<string[]>;
   readReadiness(): Promise<ReadinessSnapshot>;
   /** Gateway-owned locality; remotely connected the local walks refuse. */
   locality?: LocalitySource;
@@ -53,12 +54,12 @@ export class CreationFilesService {
     this.locality = deps.locality ?? alwaysLocal;
   }
 
-  async pickFiles(kind: CreationFileKind): Promise<{ paths: string[] }> {
+  async pickFiles(kind: CreationFileKind, ownerId?: number): Promise<{ paths: string[] }> {
     // The native dialog runs under every connection kind: locally the paths
     // are submitted as-is; remotely the renderer stages them through the
     // upload channel. Only the repository walks below stay local-only.
     const limit = kind === 'image' ? CREATION_IMAGE_LIMIT : CREATION_ATTACHMENT_LIMIT;
-    const picked = await this.deps.pickFiles(kind);
+    const picked = await this.deps.pickFiles(kind, ownerId);
     return {
       paths: picked
         .slice(0, limit)

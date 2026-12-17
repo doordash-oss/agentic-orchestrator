@@ -151,6 +151,12 @@ test('supervisor long conversation: earlier pages load anchored, and a cut turn 
     await expect(messageRows(page).filter({ hasText: resumedReply })).toHaveCount(1);
     await expect(messageRows(page).filter({ hasText: 'Resumed with' })).toHaveCount(1);
     await expectNoDuplicateRows(page);
+    // Sending after a restart returns a reader of earlier pages to the latest reply.
+    await expect
+      .poll(() =>
+        conversation(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
+      )
+      .toBeLessThanOrEqual(40);
     await evidenceShot(handle, 'supervisor-long-conversation-resumed');
     transcript.json('provider log', readProviderLog(world).split('\n'));
     transcript.write(testInfo);

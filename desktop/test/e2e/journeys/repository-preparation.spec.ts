@@ -425,9 +425,17 @@ test('picker create: choose a root, create with consent, adopt into the same dra
     });
     await expect(dialog.getByRole('button', { name: 'Create repository' })).toBeDisabled();
 
-    transcript.section('Choose a folder: the root persists before preparation begins');
+    transcript.section('Choose a folder: reviewed, then saved before preparation begins');
     await mockDirectoryPicker(ctx.handle, world.workspaceRoot);
     await dialog.getByRole('button', { name: /choose folder/i }).click();
+    const createReview = dialog.getByRole('region', { name: 'Add this folder to the workspace?' });
+    await expect(createReview).toContainText(world.workspaceRoot);
+    await expect(createReview).toContainText('this computer');
+    // Picking alone saves nothing.
+    expect((await page.evaluate(() => window.agentico.getReadiness())).workspaceRoots).toHaveLength(
+      0,
+    );
+    await createReview.getByRole('button', { name: 'Add this folder' }).click();
     await expect(dialog.getByLabel('Destination root')).toHaveValue(world.workspaceRoot, {
       timeout: 30_000,
     });
@@ -489,6 +497,12 @@ test('settings create: chooser-added root persists across relaunch and survives 
     auth: { loggedIn: true, authMethod: 'oauth', email: 'e2e@example.invalid' },
     presetWorkspaceRoot: true,
   });
+  // A closed port may silently drop packets for longer than the test timeout.
+  // Give the real git client a deterministic repository-not-found response.
+  const missingRemote = http.createServer((_request, response) => {
+    response.writeHead(404);
+    response.end('not found');
+  });
   const secondRoot = path.join(world.root, 'second-root');
   fs.mkdirSync(secondRoot, { recursive: true });
   const ctx: WorldHandle = { world, handle: null };
@@ -505,6 +519,7 @@ test('settings create: chooser-added root persists across relaunch and survives 
 
     await mockDirectoryPicker(ctx.handle, secondRoot);
     await createForm.getByRole('button', { name: /choose folder/i }).click();
+    await createForm.getByRole('button', { name: 'Add this folder' }).click();
     await expect(createForm.getByLabel('Destination root')).toHaveValue(secondRoot, {
       timeout: 30_000,
     });
@@ -532,7 +547,13 @@ test('settings create: chooser-added root persists across relaunch and survives 
       timeout: 30_000,
     });
     await cloneForm.getByLabel('Destination root').selectOption(secondRoot);
-    await cloneForm.getByLabel('Repository URL').fill('http://127.0.0.1:9/dead.git');
+    await new Promise<void>((resolve, reject) => {
+      missingRemote.once('error', reject);
+      missingRemote.listen(0, '127.0.0.1', resolve);
+    });
+    const address = missingRemote.address();
+    if (address === null || typeof address === 'string') throw new Error('No HTTP port');
+    await cloneForm.getByLabel('Repository URL').fill(`http://127.0.0.1:${address.port}/dead.git`);
     await cloneForm.getByLabel('Folder name').fill('never-made');
     await cloneForm.getByRole('button', { name: 'Clone repository' }).click();
     const failedCard = settings.locator('.settings-panel__clone-operation', {
@@ -571,6 +592,7 @@ test('settings create: chooser-added root persists across relaunch and survives 
     await closeApp(ctx.handle);
     ctx.handle = null;
   } finally {
+    missingRemote.close();
     if (ctx.handle !== null) {
       await closeApp(ctx.handle).catch(() => undefined);
     }

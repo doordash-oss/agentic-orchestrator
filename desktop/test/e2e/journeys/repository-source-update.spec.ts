@@ -172,7 +172,7 @@ test('the per-row Update from origin advances an unoccupied source through the r
     ).toBeVisible();
     await expect(sheet.getByText(/Updated main to origin\/main on /)).toBeVisible();
     await sheet.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
-    await sheet.getByRole('button', { name: 'Create', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Create feature', exact: true }).click();
 
     const cockpit = app.page.getByLabel('Feature Repository source update');
     await expect(cockpit).toBeVisible({ timeout: 30_000 });

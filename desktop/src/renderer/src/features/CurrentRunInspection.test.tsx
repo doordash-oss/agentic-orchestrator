@@ -275,24 +275,26 @@ describe('CurrentRunInspection', () => {
     // Opening an artifact floats it in a modal so it stays visible regardless of scroll.
     await user.click(screen.getByRole('button', { name: 'Open artifact phase-plan' }));
     const artifactDialog = await screen.findByRole('dialog', { name: 'Run artifact phase-plan' });
-    const artifact = within(artifactDialog).getByLabelText('Current run artifact content');
-    expect(
-      within(artifact).getByRole('heading', { level: 1, name: 'Artifact phase-plan' }),
-    ).toBeVisible();
-    expect(artifact).toHaveTextContent(`First ${64 * 1024} bytes`);
-    await user.click(within(artifactDialog).getByRole('button', { name: 'Close file' }));
+    const artifactViewer = within(artifactDialog).getByRole('region', {
+      name: 'Artifact viewer: phase-plan',
+    });
+    // Markdown stays inert text in the named, paged viewer.
+    expect(await within(artifactViewer).findByText(/# Artifact phase-plan/)).toBeVisible();
+    expect(artifactViewer).toHaveTextContent(`First ${64 * 1024} bytes`);
+    expect(within(artifactViewer).queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    await user.click(within(artifactDialog).getByRole('button', { name: 'Close' }));
     expect(
       screen.queryByRole('dialog', { name: 'Run artifact phase-plan' }),
     ).not.toBeInTheDocument();
 
-    // The lone log channel opens by default; its file opens in the same modal.
+    // The lone log channel opens by default; its file opens in the same modal at its tail.
     await user.click(screen.getByRole('button', { name: 'Open log research/output.txt' }));
     const logDialog = await screen.findByRole('dialog', { name: 'Run log research/output.txt' });
-    expect(within(logDialog).getByText('Latest 64 KB')).toBeVisible();
-    const log = within(logDialog).getByLabelText('Current run log content');
     // The 128 KB log is read as its last 64 KB window, with ANSI escapes stripped.
-    expect(log).toHaveTextContent(`log-research bytes ${64 * 1024}+${64 * 1024}`);
-    expect(log).not.toHaveTextContent('\u001b');
+    await waitFor(() =>
+      expect(logDialog).toHaveTextContent(`log-research bytes ${64 * 1024}+${64 * 1024}`),
+    );
+    expect(logDialog).not.toHaveTextContent('\u001b');
 
     rerender(
       <CurrentRunInspection
@@ -304,8 +306,7 @@ describe('CurrentRunInspection', () => {
       />,
     );
     // Switching runs clears the opened file so the prior run's content can't leak.
-    expect(screen.queryByLabelText('Current run log content')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Current run artifact content')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Run files' })).toBeInTheDocument();
   });
 
@@ -833,7 +834,7 @@ describe('CurrentRunInspection', () => {
   it('shows the working indicator while a running agent is selected', async () => {
     renderCohort();
     expect(await screen.findByText('Security review underway.')).toBeVisible();
-    expect(screen.getByText('Working')).toBeVisible();
+    expect(screen.getByText('Thinking through the next step')).toBeVisible();
   });
 
   it('renders created and updated files as readable inline diffs', async () => {
@@ -1019,6 +1020,65 @@ describe('CurrentRunInspection', () => {
     expect(mock.sessionOutputListenerCount()).toBe(0);
   });
 
+  it('keeps a chosen agent readable after it leaves the group, with a way to the live group', async () => {
+    const user = userEvent.setup();
+    const mock = installAgenticoMock();
+    const planner = (id: string, label: string, status: SessionSummary['status']) =>
+      validator({ id, label, phase: 'Plan', kind: 'phase', status });
+    mock.api.getLivePreview.mockResolvedValue({
+      featureId: 'abcd1234ef567890',
+      activity: 'Planning',
+      transcript: [],
+    });
+    mock.api.listRunArtifacts.mockResolvedValue({ artifacts: [] });
+    mock.api.listRunSessions.mockResolvedValue({
+      runNumber: 8,
+      sessions: [
+        planner('plan-1', 'Planner one', 'running'),
+        planner('plan-2', 'Planner two', 'running'),
+      ],
+    });
+    mock.api.getSessionTranscript.mockImplementation(({ sessionId }: { sessionId: string }) =>
+      Promise.resolve({
+        sessionId,
+        cursor: { total: 1, start: 0, end: 1 },
+        messages: [{ index: 0, role: 'assistant', type: 'text', text: `Passage of ${sessionId}.` }],
+      }),
+    );
+    const view = (phase: string) => (
+      <CurrentRunInspection
+        featureId="abcd1234ef567890"
+        runNumber={8}
+        currentPhase={phase}
+        reviewGate={REVIEW_GATE}
+      />
+    );
+    const { rerender } = render(view('Plan'));
+    await user.click(await screen.findByRole('tab', { name: /Planner two/ }));
+    expect(await screen.findByText('Passage of plan-2.')).toBeVisible();
+
+    mock.api.listRunSessions.mockResolvedValue({
+      runNumber: 8,
+      sessions: [
+        planner('plan-1', 'Planner one', 'completed'),
+        planner('plan-2', 'Planner two', 'completed'),
+        validator({ id: 'impl-1', label: 'Implementer', phase: 'Implement', kind: 'repo-impl' }),
+      ],
+    });
+    rerender(view('Implement'));
+    await user.click(screen.getByRole('button', { name: 'Refresh current run inspection' }));
+
+    const follow = await screen.findByRole('button', { name: 'Go to the live group' });
+    expect(screen.getByText(/Planner two left the active group/)).toBeVisible();
+    expect(screen.getByText('Passage of plan-2.')).toBeVisible();
+    // The roster is the new group; the departed session is not placed in it.
+    expect(screen.queryByRole('tab', { name: /Planner two/ })).toBeNull();
+
+    await user.click(follow);
+    expect(await screen.findByText('Passage of impl-1.')).toBeVisible();
+    expect(screen.queryByText(/left the active group/)).toBeNull();
+  });
+
   it('opens the full-screen overlay and closes it on Escape', async () => {
     const user = userEvent.setup();
     renderCohort();
@@ -1039,11 +1099,12 @@ describe('CurrentRunInspection', () => {
     await screen.findByText('Security review underway.');
 
     await user.click(screen.getByRole('button', { name: 'Signal trace' }));
-    const inspector = screen.getByRole('complementary', { name: 'Raw record inspector' });
-    expect(inspector).toBeVisible();
+    expect(screen.getByRole('generic', { name: 'Semantic timeline' })).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Inspect raw record 0' }));
-    expect(inspector).toHaveTextContent('"index": 0');
+    expect(screen.getByRole('complementary', { name: 'Validated source' })).toHaveTextContent(
+      'Record0',
+    );
   });
 
   it('keeps the review summary in sealed record presentation', async () => {
@@ -1186,7 +1247,7 @@ describe('CurrentRunInspection error surfaces', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
-  it('renders one compact ErrorSurface with Refresh when a file open rejects', async () => {
+  it('keeps a failed file read inside its viewer with a Retry of the same range', async () => {
     const user = userEvent.setup();
     const mock = installAgenticoMock();
     resolveBase(mock);
@@ -1206,12 +1267,15 @@ describe('CurrentRunInspection error surfaces', () => {
     renderInspection();
 
     await user.click(await screen.findByRole('button', { name: 'Open artifact design' }));
-    const surface = await screen.findByRole('alert');
+    const dialog = await screen.findByRole('dialog', { name: 'Run artifact design' });
+    const surface = await within(dialog).findByRole('alert');
     expect(within(surface).getByText('E_INTERNAL')).toBeInTheDocument();
-    expect(within(surface).getByText('artifact content unavailable')).toBeInTheDocument();
-    await user.click(within(surface).getByRole('button', { name: 'Refresh' }));
-    // The retried open succeeds and floats the recovered content.
-    expect(await screen.findByRole('dialog', { name: 'Run artifact design' })).toBeVisible();
+    await user.click(within(surface).getByRole('button', { name: 'Retry' }));
+    expect(await within(dialog).findByText('recovered artifact')).toBeVisible();
+    const offsets = mock.api.getRunArtifactContent.mock.calls.map(
+      ([request]) => (request as { offset?: number; limit?: number }).limit,
+    );
+    expect(offsets).toEqual([64 * 1024, 64 * 1024]);
   });
 
   it('renders one compact ErrorSurface with Refresh when the log-list refresh rejects', async () => {

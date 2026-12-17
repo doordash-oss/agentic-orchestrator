@@ -131,45 +131,247 @@ describe('describeActiveWork', () => {
   });
 });
 
+const EXPECTED = { serverKey: 'default-runtime', generation: 0, version: '2.0.0' };
+
+function methods(calls: Array<{ path: string; init: unknown }>): string[] {
+  return calls.map((call) =>
+    call.init === undefined ? 'GET' : (call.init as { method: string }).method,
+  );
+}
+
+describe('projectServerUpdate structured fields', () => {
+  it('projects unsupported installs, retry deadlines, counts, receipts and rollbacks', () => {
+    const state = projectServerUpdate(
+      snapshot({
+        status: 'unsupported',
+        remediation: 'Update with Homebrew.',
+        retry_not_before: '2026-09-17T01:00:00Z',
+        last_success_at: '2026-09-16T01:00:00Z',
+        receipt: { outcome: 'rolled_back', from_version: '1.0.0', to_version: '2.0.0' },
+        error: {
+          code: 'update_rolled_back',
+          class: 'warning',
+          title: 'Rolled back',
+          summary: '2.0.0 failed its health check.',
+        },
+        active_work_summary: { ...IDLE_SUMMARY, clone_count: 1, upload_count: 1 },
+      }),
+      { serverKey: 'a', generation: 3 },
+    );
+    expect(state).toMatchObject({
+      status: 'unsupported',
+      binding: { serverKey: 'a', generation: 3 },
+      remediation: 'Update with Homebrew.',
+      retryNotBefore: '2026-09-17T01:00:00Z',
+      lastSuccessAt: '2026-09-16T01:00:00Z',
+      rolledBack: true,
+      receipt: { outcome: 'rolled_back', fromVersion: '1.0.0', toVersion: '2.0.0' },
+      activity: { repository: 2, features: 0, detectionFailed: false },
+    });
+  });
+});
+
 describe('ServerUpdateService', () => {
-  it('drives the four endpoints with the trusted mutation bodies', async () => {
-    const client = transport(() => ({ status: 200, body: snapshot() }));
+  it('reads fresh state, then installs the reviewed version through the version option', async () => {
+    const client = transport(() => ({ status: 200, body: snapshot({ policy: 'notify' }) }));
     const service = new ServerUpdateService(client);
-    await service.get();
     await service.check();
-    await service.install({ when: 'idle' });
-    await service.install({ when: 'now', stopActiveWork: true });
-    await service.cancel();
+    await service.install({ when: 'idle', expected: EXPECTED });
+    await service.install({ when: 'now', stopActiveWork: true, expected: EXPECTED });
     expect(client.calls).toEqual([
-      { path: '/api/v1/update', init: undefined },
       { path: '/api/v1/update/check', init: { method: 'POST', body: {} } },
+      { path: '/api/v1/update', init: undefined },
       {
         path: '/api/v1/update/install',
-        init: { method: 'POST', body: { consent: true, when: 'idle' } },
+        init: { method: 'POST', body: { consent: true, when: 'idle', version: '2.0.0' } },
       },
+      { path: '/api/v1/update', init: undefined },
       {
         path: '/api/v1/update/install',
-        init: { method: 'POST', body: { consent: true, when: 'now', stop_active_work: true } },
+        init: {
+          method: 'POST',
+          body: { consent: true, when: 'now', version: '2.0.0', stop_active_work: true },
+        },
       },
-      { path: '/api/v1/update/install', init: { method: 'DELETE', body: {} } },
     ]);
   });
 
-  it('cancels a scheduled idle wait before promoting it to install now', async () => {
-    const client = transport((_, init) => ({
+  it('rejects a choice made on another server, connection or release without requesting it', async () => {
+    let key = 'a';
+    let generation = 1;
+    const client = transport(() => ({ status: 200, body: snapshot() }));
+    const service = new ServerUpdateService(client, {
+      serverKey: () => key,
+      generation: () => generation,
+    });
+    const expected = { serverKey: 'a', generation: 1, version: '2.0.0' };
+    key = 'b';
+    await expect(service.install({ when: 'idle', expected })).rejects.toMatchObject({
+      canonical: { code: 'E_UPDATE_CHOICE_STALE' },
+    });
+    key = 'a';
+    generation = 2;
+    await expect(service.cancel({ expected })).rejects.toMatchObject({
+      canonical: { code: 'E_UPDATE_CHOICE_STALE' },
+    });
+    generation = 1;
+    await expect(
+      service.install({ when: 'idle', expected: { ...expected, version: '3.0.0' } }),
+    ).rejects.toMatchObject({ canonical: { code: 'E_UPDATE_CHOICE_STALE' } });
+    expect(methods(client.calls)).toEqual(['GET']);
+  });
+
+  it('refuses an immediate install without stop permission once fresh activity is busy, and any choice without a reading', async () => {
+    let summary = { ...IDLE_SUMMARY, feature_count: 1 };
+    const client = transport(() => ({
       status: 200,
-      body:
-        init === undefined
-          ? snapshot({ status: 'scheduled', method: 'idle', target_version: '2.0.0' })
-          : snapshot(),
+      body: snapshot({ active_work_summary: summary }),
     }));
     const service = new ServerUpdateService(client);
+    await expect(service.install({ when: 'now', expected: EXPECTED })).rejects.toMatchObject({
+      canonical: { code: 'E_UPDATE_CHOICE_STALE' },
+    });
+    // Install when idle may wait for busy work.
+    await service.install({ when: 'idle', expected: EXPECTED });
+    summary = { ...IDLE_SUMMARY, detection_failed: true };
+    await expect(service.install({ when: 'idle', expected: EXPECTED })).rejects.toMatchObject({
+      canonical: { code: 'E_UPDATE_CHOICE_STALE' },
+    });
+    expect(methods(client.calls)).toEqual(['GET', 'GET', 'POST', 'GET']);
+  });
+
+  it('never offers a suppressed rollback as installable', async () => {
+    const client = transport(() => ({
+      status: 200,
+      body: snapshot({
+        error: { code: 'update_rolled_back', class: 'warning', title: 'x', summary: 'y' },
+      }),
+    }));
+    const service = new ServerUpdateService(client);
+    await expect(service.install({ when: 'idle', expected: EXPECTED })).rejects.toMatchObject({
+      canonical: { code: 'E_UPDATE_CHOICE_STALE' },
+    });
     await service.get();
-    await service.install({ when: 'now' });
-    expect(client.calls.slice(1).map((call) => (call.init as { method: string }).method)).toEqual([
-      'DELETE',
-      'POST',
-    ]);
+    expect(service.switcherBadge()).toEqual({ available: false, latest: '2.0.0' });
+  });
+
+  it('moves a scheduled idle wait to now by cancelling, re-reading, then requesting the same version', async () => {
+    let scheduled = true;
+    const client = transport((_, init) => {
+      if ((init as { method?: string } | undefined)?.method === 'DELETE') scheduled = false;
+      return {
+        status: 200,
+        body: scheduled
+          ? snapshot({ status: 'scheduled', method: 'idle', target_version: '2.0.0' })
+          : snapshot(),
+      };
+    });
+    const service = new ServerUpdateService(client);
+    await service.install({ when: 'now', expected: EXPECTED });
+    expect(methods(client.calls)).toEqual(['GET', 'DELETE', 'GET', 'POST']);
+  });
+
+  it('never proceeds to now after an uncertain cancellation', async () => {
+    const client = transport((_, init) => {
+      if ((init as { method?: string } | undefined)?.method === 'DELETE') {
+        return { status: 504, body: { api_version: 'v1' } };
+      }
+      return {
+        status: 200,
+        body: snapshot({ status: 'scheduled', method: 'idle', target_version: '2.0.0' }),
+      };
+    });
+    const service = new ServerUpdateService(client);
+    await expect(service.install({ when: 'now', expected: EXPECTED })).rejects.toMatchObject({
+      canonical: { code: 'E_UPDATE_CANCEL_UNCERTAIN' },
+    });
+    expect(methods(client.calls)).toEqual(['GET', 'DELETE', 'GET']);
+  });
+
+  it('reconciles a cancellation from a fresh reading, including a lost response', async () => {
+    let active = true;
+    const client = transport((_, init) => {
+      if ((init as { method?: string } | undefined)?.method === 'DELETE') {
+        active = false;
+        return { status: 502, body: { api_version: 'v1' } };
+      }
+      return {
+        status: 200,
+        body: active
+          ? snapshot({ status: 'verified', method: 'now', target_version: '2.0.0' })
+          : snapshot(),
+      };
+    });
+    const service = new ServerUpdateService(client);
+    await expect(service.cancel({ expected: EXPECTED })).resolves.toMatchObject({
+      status: 'available',
+    });
+    expect(methods(client.calls)).toEqual(['GET', 'DELETE', 'GET']);
+  });
+
+  it('keeps the server refusal when draining already began', async () => {
+    const refusal = {
+      status: 409,
+      body: {
+        api_version: 'v1',
+        error: { code: 'update_in_progress', class: 'warning', title: 'x', summary: 'Draining.' },
+      },
+    };
+    let draining = false;
+    const client = transport((_, init) => {
+      if ((init as { method?: string } | undefined)?.method === 'DELETE') {
+        draining = true;
+        return refusal;
+      }
+      return {
+        status: 200,
+        body: snapshot({
+          status: draining ? 'draining' : 'scheduled',
+          method: 'idle',
+          target_version: '2.0.0',
+        }),
+      };
+    });
+    const service = new ServerUpdateService(client);
+    await expect(service.cancel({ expected: EXPECTED })).rejects.toMatchObject({
+      canonical: { code: 'update_in_progress' },
+    });
+  });
+
+  it('rejects duplicate activation while a mutation is in flight', async () => {
+    let open: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const client: ServerTransport = {
+      apiRequest: async () => {
+        await gate;
+        return { status: 200, body: snapshot() };
+      },
+    };
+    const service = new ServerUpdateService(client);
+    const first = service.install({ when: 'idle', expected: EXPECTED });
+    await expect(service.install({ when: 'idle', expected: EXPECTED })).rejects.toMatchObject({
+      canonical: { code: 'E_UPDATE_ACTION_IN_FLIGHT' },
+    });
+    open!();
+    await expect(first).resolves.toMatchObject({ status: 'available' });
+  });
+
+  it('discards a reply that arrives after a server switch and hides the old badge', async () => {
+    let key = 'a';
+    const client: ServerTransport = {
+      apiRequest: () => {
+        key = 'b';
+        return Promise.resolve({ status: 200, body: snapshot() });
+      },
+    };
+    const service = new ServerUpdateService(client, {
+      serverKey: () => key,
+      generation: () => 0,
+    });
+    await expect(service.get()).rejects.toMatchObject({ canonical: { code: 'E_SERVER_SWITCHED' } });
+    expect(service.switcherBadge()).toBeUndefined();
   });
 
   it('exposes the switcher badge after reading update state', async () => {
@@ -194,6 +396,6 @@ describe('ServerUpdateService', () => {
         },
       })),
     );
-    await expect(service.install({ when: 'now' })).rejects.toBeInstanceOf(CanonicalErrorException);
+    await expect(service.get()).rejects.toBeInstanceOf(CanonicalErrorException);
   });
 });

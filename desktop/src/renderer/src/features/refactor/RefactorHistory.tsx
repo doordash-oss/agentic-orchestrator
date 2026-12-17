@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CanonicalError, RelationshipChildView } from '../../../../shared/ipc';
 import { ErrorSurface } from '../../components/ErrorSurface';
 import { retryAction } from '../../hooks';
@@ -35,8 +35,14 @@ export function RefactorHistory({
   total,
   truncated = false,
   onLoadFullHistory,
+  receiptFor,
+  focusEntryId = null,
 }: {
   entries: readonly RelationshipChildView[];
+  /** The session's launch receipt for a pass, when this session launched it. */
+  receiptFor?: (childId: string) => string | undefined;
+  /** Opens the history and focuses this entry once (a closure result's link). */
+  focusEntryId?: string | null;
   /** Closed-pass count before the projection's cap, when the server reports one. */
   total?: number;
   truncated?: boolean;
@@ -62,12 +68,21 @@ export function RefactorHistory({
     );
   }, [loading, onLoadFullHistory]);
 
-  const shown = loaded ?? entries;
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (focusEntryId === null) return;
+    const details = detailsRef.current;
+    if (details === null) return;
+    details.open = true;
+    details.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(focusEntryId)}"]`)?.focus();
+  }, [focusEntryId]);
+
+  const shown = newestFirst(loaded ?? entries);
   if (shown.length === 0) return null;
   const shortfall = loaded === null && truncated && total !== undefined && total > shown.length;
   const loadable = onLoadFullHistory !== undefined;
   return (
-    <details className="refactor-history">
+    <details className="refactor-history" ref={detailsRef}>
       <summary>
         <span className="refactor-history__summary-label">Pass history</span>
         <span className="refactor-history__count">
@@ -91,7 +106,15 @@ export function RefactorHistory({
       ) : null}
       <ol className="refactor-history__entries">
         {shown.map((entry) => (
-          <li key={entry.id} data-outcome={entry.outcome ?? 'closed'} data-kind={entry.kind}>
+          <li
+            key={entry.id}
+            id={`pass-history-${entry.id}`}
+            data-entry-id={entry.id}
+            data-outcome={entry.outcome ?? 'closed'}
+            data-kind={entry.kind}
+            tabIndex={-1}
+            aria-label={`${entry.name}, ${outcomeLabel(entry)}`}
+          >
             <div className="refactor-history__row">
               <span className="refactor-history__glyph" aria-hidden="true">
                 {entry.outcome === 'discarded' ? '✕' : '✓'}
@@ -103,7 +126,9 @@ export function RefactorHistory({
                     {kindLabel(entry.kind)}
                   </span>
                 </div>
-                <span className="refactor-history__state">{entry.displayState}</span>
+                <span className="refactor-history__state">
+                  <b>{outcomeLabel(entry)}</b> · {entry.displayState}
+                </span>
               </div>
               <dl className="refactor-history__facts">
                 <div>
@@ -144,12 +169,35 @@ export function RefactorHistory({
                   {loading ? 'Loading diff…' : 'Load diff'}
                 </button>
               </details>
-            ) : null}
+            ) : entry.hasDiffSummary === true ? (
+              <p className="refactor-history__note">
+                A preserved diff exists but isn’t loaded here.
+              </p>
+            ) : (
+              <p className="refactor-history__note">No preserved diff was kept for this pass.</p>
+            )}
+            {receiptFor?.(entry.id) === undefined ? null : (
+              <p className="refactor-history__note">
+                <b>Launch receipt</b> · {receiptFor(entry.id)}
+              </p>
+            )}
           </li>
         ))}
       </ol>
     </details>
   );
+}
+
+function outcomeLabel(entry: RelationshipChildView): string {
+  if (entry.outcome === 'discarded') return 'Discarded';
+  if (entry.outcome === 'completed') return 'Completed';
+  return 'Closed';
+}
+
+/** Newest settled pass first; entries without a close time keep their order. */
+function newestFirst(entries: readonly RelationshipChildView[]): RelationshipChildView[] {
+  const at = (entry: RelationshipChildView) => Date.parse(entry.closedAt ?? entry.startedAt) || 0;
+  return [...entries].sort((a, b) => at(b) - at(a));
 }
 
 function kindLabel(kind: string): string {

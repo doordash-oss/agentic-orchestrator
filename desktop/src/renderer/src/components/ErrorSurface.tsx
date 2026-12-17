@@ -23,15 +23,22 @@ limitations under the License.
  *
  * The `full` variant spreads the last two over two native disclosures; the
  * `compact` variant folds both behind one and tightens spacing for inline
- * use. Class drives the whole treatment at once — left rule, icon, label
+ * use. Class drives the whole treatment at once — border, icon, label
  * word — so the surface never signals by color alone.
  */
-import { useEffect, useRef, type MouseEvent, type Ref } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type Ref } from 'react';
 import type { CanonicalError } from '../../../shared/api/parse';
 import { ERROR_CLASS_LABELS, type ErrorReference } from '../../../shared/ipc';
 import { useExplainChat } from '../explainChat';
 import { errorCardKey, registerErrorCard } from './errorCardRegistry';
-import { CircleAlertIcon, TriangleAlertIcon, WrenchIcon } from './icons';
+import {
+  CopyIcon,
+  ChevronDownIcon,
+  SupervisorIcon,
+  CircleAlertIcon,
+  TriangleAlertIcon,
+  WrenchIcon,
+} from './icons';
 
 export interface ErrorSurfaceAction {
   /** Enabled actions render as the primary button. */
@@ -39,6 +46,8 @@ export interface ErrorSurfaceAction {
   label: string;
   /** Shown as text instead of a button when the action is disabled. */
   disabledReason?: string;
+  /** The action's consequence beside an enabled button, e.g. what a retry adds. */
+  detail?: string;
 }
 
 /**
@@ -238,6 +247,34 @@ function StructuredDetails({ context }: { context: ErrorContext }) {
   );
 }
 
+function Diagnostics({ text, open }: { text: string; open: boolean }) {
+  const [feedback, setFeedback] = useState('');
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(''), 2000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+  const copy = async () => {
+    try {
+      const result = await window.agentico.writeClipboardText(text);
+      setFeedback(result.ok ? 'Copied' : 'Copy failed');
+    } catch {
+      setFeedback('Copy failed');
+    }
+  };
+  return (
+    <div className="error-surface__log">
+      <pre className="error-surface__diagnostics-pre">{text}</pre>
+      {open && (
+        <button className="error-surface__copy" type="button" onClick={() => void copy()}>
+          <CopyIcon />
+          <span aria-live="polite">{feedback || 'Copy diagnostics'}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ErrorSurface({
   error,
   variant = 'full',
@@ -252,6 +289,7 @@ export function ErrorSurface({
   explain,
 }: ErrorSurfaceProps) {
   const compact = variant === 'compact';
+  const [logOpen, setLogOpen] = useState(!compact && expandDiagnostics);
   const explainRequest = useExplainChat();
   const cardReference = explain?.reference;
   const rootElementRef = useRef<HTMLDivElement | null>(null);
@@ -311,9 +349,18 @@ export function ErrorSurface({
     );
   const resolvedActionSlot =
     resolvedAction != null && actionId != null && resolvedAction.enabled ? (
-      <button type="button" className="error-surface__action" onClick={() => onAction?.(actionId)}>
-        {resolvedAction.label}
-      </button>
+      <>
+        <button
+          type="button"
+          className="error-surface__action"
+          onClick={() => onAction?.(actionId)}
+        >
+          {resolvedAction.label}
+        </button>
+        {resolvedAction.detail !== undefined ? (
+          <span className="error-surface__action-detail">{resolvedAction.detail}</span>
+        ) : null}
+      </>
     ) : resolvedAction != null && resolvedAction.disabledReason != null ? (
       <span className="error-surface__action-reason">{resolvedAction.disabledReason}</span>
     ) : null;
@@ -337,7 +384,8 @@ export function ErrorSurface({
   const remediationHasContent =
     (remediationHint != null && remediationHint !== '') ||
     actionSlot != null ||
-    secondaryActionSlot != null;
+    secondaryActionSlot != null ||
+    explainRequest != null;
   const diagnostics =
     error.diagnostics != null && error.diagnostics !== '' ? error.diagnostics : null;
   const hasDetails = contextHasContent(error.context);
@@ -368,57 +416,69 @@ export function ErrorSurface({
           {remediationHint != null && (
             <p className="error-surface__remediation-hint">{remediationHint}</p>
           )}
-          {actionSlot != null || secondaryActionSlot != null ? (
+          {actionSlot != null || secondaryActionSlot != null || explainRequest != null ? (
             <div className="error-surface__action-row">
               {actionSlot}
               {secondaryActionSlot}
+              {explainRequest != null ? (
+                <button
+                  type="button"
+                  className="error-surface__explain"
+                  onClick={() => {
+                    const featureClause =
+                      explain?.featureName != null ? ` on ${explain.featureName}` : '';
+                    // Drafts into the Supervisor composer unsent: the person reads,
+                    // edits, and sends it; the reference rides hidden with the send.
+                    explainRequest({
+                      target: 'supervisor',
+                      draft: `Explain the "${error.title}" error (${error.code})${featureClause} and what I should do next.`,
+                      ...(explain?.reference != null ? { errorReference: explain.reference } : {}),
+                    });
+                  }}
+                >
+                  <SupervisorIcon /> Explain in chat
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>
       )}
-      {/* The explain-in-chat follow-up rides after the remediation block so
-       * the primary action stays first when one renders. Without a mounted
-       * provider (isolated renders) the slot stays empty. */}
-      {explainRequest != null ? (
-        <button
-          type="button"
-          className="error-surface__explain"
-          onClick={() => {
-            const featureClause = explain?.featureName != null ? ` on ${explain.featureName}` : '';
-            // Drafts into the Supervisor composer unsent: the person reads,
-            // edits, and sends it; the reference rides hidden with the send.
-            explainRequest({
-              target: 'supervisor',
-              draft: `Explain the "${error.title}" error (${error.code})${featureClause} and what I should do next.`,
-              ...(explain?.reference != null ? { errorReference: explain.reference } : {}),
-            });
-          }}
-        >
-          Explain in chat
-        </button>
-      ) : null}
       {compact ? (
         (detailsBody != null || diagnostics != null) && (
-          <details className="error-surface__details error-surface__details--compact">
-            <summary>More detail</summary>
+          <details
+            className="error-surface__details error-surface__details--compact"
+            onToggle={(event) => setLogOpen(event.currentTarget.open)}
+          >
+            <summary>
+              <ChevronDownIcon />
+              More detail
+            </summary>
             {detailsBody}
-            {diagnostics != null && (
-              <pre className="error-surface__diagnostics-pre">{diagnostics}</pre>
-            )}
+            {diagnostics != null && <Diagnostics text={diagnostics} open={logOpen} />}
           </details>
         )
       ) : (
         <>
           {detailsBody != null && (
             <details className="error-surface__details">
-              <summary>Details</summary>
+              <summary>
+                <ChevronDownIcon />
+                Details
+              </summary>
               {detailsBody}
             </details>
           )}
           {diagnostics != null && (
-            <details className="error-surface__diagnostics" open={expandDiagnostics}>
-              <summary>Diagnostics</summary>
-              <pre className="error-surface__diagnostics-pre">{diagnostics}</pre>
+            <details
+              className="error-surface__diagnostics"
+              open={expandDiagnostics}
+              onToggle={(event) => setLogOpen(event.currentTarget.open)}
+            >
+              <summary>
+                <ChevronDownIcon />
+                Diagnostics
+              </summary>
+              <Diagnostics text={diagnostics} open={logOpen} />
             </details>
           )}
         </>

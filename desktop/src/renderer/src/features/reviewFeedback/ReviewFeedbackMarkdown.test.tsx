@@ -127,6 +127,47 @@ describe('adversarial content', () => {
   });
 });
 
+describe('hostile media and autolinks', () => {
+  it('never loads media from raw HTML or data: images, and keeps event handlers inert', () => {
+    const { container } = render(
+      <ReviewFeedbackMarkdown
+        text={[
+          '<img src="https://tracker.example.com/p.gif" onerror="alert(1)">',
+          '',
+          '![pixel](data:image/png;base64,AAAA)',
+          '',
+          '<video src="https://media.example.com/v.mp4" autoplay></video>',
+          '',
+          '<a href="javascript:alert(1)">raw anchor</a>',
+        ].join('\n')}
+      />,
+    );
+    for (const tag of ['img', 'video', 'audio', 'source', 'iframe', 'object', 'embed', 'a']) {
+      expect(container.querySelector(tag)).toBeNull();
+    }
+    expect(container.querySelector('[onerror]')).toBeNull();
+    expect(screen.getByRole('img', { name: 'Image blocked' })).toBeInTheDocument();
+    expect(screen.getByText(/onerror/)).toBeInTheDocument();
+  });
+
+  it('discloses an autolink host before opening it through the external boundary', async () => {
+    render(<ReviewFeedbackMarkdown text={'See https://docs.example.com/guide for details'} />);
+    const link = screen.getByRole('button', {
+      name: 'Open link externally: https://docs.example.com/guide (docs.example.com)',
+    });
+    expect(link).toHaveTextContent('docs.example.com');
+    expect(openExternal).not.toHaveBeenCalled();
+    await userEvent.setup().click(link);
+    expect(openExternal).toHaveBeenCalledWith({ url: 'https://docs.example.com/guide' });
+  });
+
+  it('blocks a javascript: autolink', () => {
+    render(<ReviewFeedbackMarkdown text={'<javascript:alert(1)>'} />);
+    expect(screen.queryByRole('button', { name: /Open link externally/ })).toBeNull();
+    expect(document.querySelector('a')).toBeNull();
+  });
+});
+
 describe('fenced code', () => {
   it('highlights keyword tokens in curated languages', () => {
     render(<ReviewFeedbackMarkdown text={'```go\nfunc main() { return }\n```'} />);

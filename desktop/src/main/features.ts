@@ -24,6 +24,7 @@ limitations under the License.
  * separate, explicitly allowlisted operations dispatched through
  * `dispatchAction`.
  */
+import type { z } from 'zod';
 import { isRequestTimeout, redactText, redactedCanonicalError } from '../shared/errors';
 import {
   FeatureActionResponseSchema,
@@ -165,6 +166,9 @@ const PUBLISH_DESCRIPTION_TIMEOUT_MS = 6 * 60_000;
 // legitimately takes minutes. The 30-second default would abort a request whose
 // server-side work is still progressing, so these carry their own bound.
 const LONG_MUTATION_TIMEOUT_MS = 10 * 60_000;
+/** Publish, Merge, Mark done and Clean up: fenced to the server they were reviewed on. */
+const DELIVERY_ACTIONS: ReadonlySet<string> = new Set(['publish', 'merge', 'mark-done', 'cleanup']);
+
 const LONG_MUTATION_ACTIONS: ReadonlySet<string> = new Set(['publish', 'merge']);
 
 // Source acceptance and setup serialize with in-flight origin checks on the
@@ -235,6 +239,9 @@ export class FeatureService {
         effort,
         // The creation contract's server default: a new feature branch.
         useCurrentBranch: false,
+        ...(config.feature_defaults.checkpoints === undefined
+          ? {}
+          : { checkpoints: workspaceCheckpoints(config.feature_defaults.checkpoints) }),
       },
     };
   }
@@ -798,9 +805,10 @@ export class FeatureService {
     request: DeleteFeatureCascadeRequest,
   ): Promise<DeleteFeatureCascadeResult> {
     const input = validateWithSchema(request, DeleteFeatureCascadeRequestSchema);
+    // The optional guard rejects a delete whose reviewed worktree state moved.
     const body = await this.api(`/api/v1/features/${input.featureId}/actions/delete`, {
       method: 'POST',
-      body: {},
+      body: input.sourceRevision === undefined ? {} : { source_revision: input.sourceRevision },
     });
     const response = validateWithSchema(body, DeleteFeatureResponseSchema);
     return {
@@ -839,14 +847,24 @@ export class FeatureService {
 
   private async runOperationalAction(input: FeatureActionRequest): Promise<FeatureActionResult> {
     try {
-      const body = await this.api(`/api/v1/features/${input.featureId}/actions/${input.action}`, {
-        method: 'POST',
-        body: 'body' in input ? input.body : {},
-        ...(LONG_MUTATION_ACTIONS.has(input.action) ? { timeoutMs: LONG_MUTATION_TIMEOUT_MS } : {}),
-        ...(COORDINATED_MUTATION_ACTIONS.has(input.action)
-          ? { timeoutMs: COORDINATED_MUTATION_TIMEOUT_MS }
-          : {}),
-      });
+      // Delivery commands are fenced by server identity and connection
+      // generation: a reply that crosses a switch or reconnect is reported as
+      // an unknown outcome, never attributed to the server now attached.
+      const call = DELIVERY_ACTIONS.has(input.action) ? this.fencedCall : this.api;
+      const body = await call.call(
+        this,
+        `/api/v1/features/${input.featureId}/actions/${input.action}`,
+        {
+          method: 'POST',
+          body: 'body' in input ? input.body : {},
+          ...(LONG_MUTATION_ACTIONS.has(input.action)
+            ? { timeoutMs: LONG_MUTATION_TIMEOUT_MS }
+            : {}),
+          ...(COORDINATED_MUTATION_ACTIONS.has(input.action)
+            ? { timeoutMs: COORDINATED_MUTATION_TIMEOUT_MS }
+            : {}),
+        },
+      );
       const response = validateWithSchema(body, ServerFeatureOperationalActionResponseSchema);
       return {
         featureId: validateWithSchema(response.feature_id, FeatureIdSchema),
@@ -1312,5 +1330,22 @@ function toSetupView(setup: ServerSetup | undefined): FeatureSetupView | null {
     status: status.data,
     attempt: setup.attempt ?? 0,
     tasks: taskViews,
+  };
+}
+
+/** Workspace checkpoints as the server reads them: an omitted flag is off. */
+function workspaceCheckpoints(
+  checkpoints: NonNullable<
+    z.output<typeof RuntimeConfigResponseSchema>['feature_defaults']['checkpoints']
+  >,
+): NonNullable<CreationDefaults['defaults']['checkpoints']> {
+  return {
+    inquiryReview: checkpoints.inquiry_review ?? false,
+    researchReview: checkpoints.research_review ?? false,
+    designReview: checkpoints.design_review ?? false,
+    roadmapReview: checkpoints.roadmap_review ?? false,
+    phasePlanReview: checkpoints.phase_plan_review ?? false,
+    manualPublish: checkpoints.manual_publish ?? false,
+    draftPublish: checkpoints.draft_publish ?? false,
   };
 }

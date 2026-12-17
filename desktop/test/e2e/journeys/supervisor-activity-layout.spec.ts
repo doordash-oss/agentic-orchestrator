@@ -104,35 +104,42 @@ test('expanded supervisor activity keeps messages separate and the composer clea
     handle = await launchApp(world, testInfo, { traceName: 'supervisor-activity-layout' });
     const page = handle.page;
     const feed = page.getByRole('region', { name: 'Supervisor conversation' });
-    const history = feed
-      .locator('.conversation__activity-history:visible')
-      .filter({ hasText: '5 activity steps' });
-    await expect(history).toBeVisible({ timeout: 60_000 });
-    await expect(feed.locator('.conversation__activity-copy:visible')).toHaveText([
-      'Worked',
-      'Worked',
-    ]);
+    // Each run of tools folds to one line in the reading column: a recap of
+    // the kinds of work and the step count, opened by a single control.
+    const toggle = (count: string) =>
+      feed.getByRole('button', { name: new RegExp(`^Ran commands ${count}$`) });
+    const five = toggle('5 steps');
+    await expect(five).toBeVisible({ timeout: 60_000 });
+    await expect(five).toHaveAttribute('aria-expanded', 'false');
+    await expect(feed.getByRole('button', { name: /^Ran commands \d+ steps?$/ })).toHaveCount(2);
+    const group = feed.locator('.conversation__activity').filter({
+      has: page.getByRole('button', { name: /^Ran commands 5 steps$/ }),
+    });
 
     for (const width of [1000, 620]) {
       await page.setViewportSize({ width, height: 650 });
-      const summary = history.locator('summary');
-      await summary.scrollIntoViewIfNeeded();
-      const before = await summary.boundingBox();
-      await summary.click();
-      await expect(history).toHaveAttribute('open', '');
-      const after = await summary.boundingBox();
+      await five.scrollIntoViewIfNeeded();
+      const before = await five.boundingBox();
+      await five.click();
+      await expect(five).toHaveAttribute('aria-expanded', 'true');
+      await expect(five).toBeFocused();
+      const after = await five.boundingBox();
       expect(Math.abs(after!.y - before!.y)).toBeLessThan(2);
-      const layout = await history.evaluate((details) => {
-        const row = details.closest('.conversation__activity')!;
+      const steps = group.getByRole('list', { name: 'Steps' });
+      await expect(steps.getByRole('listitem')).toHaveCount(5);
+      const layout = await group.evaluate((row) => {
         const next = row.nextElementSibling!;
-        const list = details.querySelector('ol')!;
+        const list = row.querySelector('ol')!;
         return {
           rowBottom: row.getBoundingClientRect().bottom,
           listBottom: list.getBoundingClientRect().bottom,
           nextTop: next.getBoundingClientRect().top,
+          listRight: list.getBoundingClientRect().right,
+          rowRight: row.getBoundingClientRect().right,
         };
       });
       expect(layout.listBottom).toBeLessThanOrEqual(layout.rowBottom + 1);
+      expect(layout.listRight).toBeLessThanOrEqual(layout.rowRight + 1);
       expect(layout.nextTop - layout.rowBottom).toBeGreaterThanOrEqual(15);
       await feed.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
@@ -146,14 +153,21 @@ test('expanded supervisor activity keeps messages separate and the composer clea
       });
       expect(clearance).toBeGreaterThanOrEqual(32);
       await evidenceShot(handle, `supervisor-activity-layout-${width}`);
-      await summary.click();
-      await expect(history).not.toHaveAttribute('open');
+      await five.focus();
+      await page.keyboard.press('Enter');
+      await expect(five).toHaveAttribute('aria-expanded', 'false');
+      await expect(group.getByRole('list', { name: 'Steps', includeHidden: true })).toBeHidden();
     }
-    const single = feed
-      .locator('.conversation__activity-history:visible')
-      .filter({ hasText: '1 activity step' });
-    await single.locator('summary').click();
-    await expect(single.locator('li')).toContainText('verify-layout');
+    const single = toggle('1 step');
+    await single.focus();
+    await page.keyboard.press('Space');
+    await expect(single).toHaveAttribute('aria-expanded', 'true');
+    await expect(
+      feed
+        .locator('.conversation__activity')
+        .filter({ has: page.getByRole('button', { name: /^Ran commands 1 step$/ }) })
+        .getByRole('listitem'),
+    ).toContainText('verify-layout');
   } finally {
     if (handle !== null) await closeApp(handle);
     await assertNoLeakedProcesses(world);

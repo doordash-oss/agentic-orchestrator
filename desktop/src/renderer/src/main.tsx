@@ -18,13 +18,41 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import SettingsWindow from './SettingsWindow';
+import { applyBootTheme } from './hooks';
 
 import './styles/tokens.css';
 import './styles/app.css';
+// Settings rules follow app.css so the shared control families below override them as before.
+import './styles/settings.css';
+import './styles/sidebar.css';
+import './styles/controls.css';
+import './styles/connection.css';
+import './styles/supervisor-welcome.css';
+import './styles/supervisor-margin.css';
+import './styles/conversation-reading.css';
+import './styles/phase-handoff.css';
+import './styles/supervisor-direct.css';
+import './styles/repository-preparation.css';
+import './styles/run-evidence.css';
+import './styles/evidence-viewer.css';
+import './styles/recorded-session.css';
+import './styles/review-document.css';
+import './styles/changes.css';
+import './styles/review-feedback.css';
+import './styles/operations.css';
+import './styles/delivery.css';
+import './styles/delivery-summary.css';
+import './styles/delivery-publish.css';
+import './styles/delivery-sheets.css';
+import './styles/passes.css';
+import './styles/recovery.css';
+import './styles/config-editor.css';
 
 // Set before first paint so platform-conditional CSS (Bench material,
 // traffic-light drag region) never flashes the wrong variant.
 document.documentElement.dataset['platform'] = window.agentico.platform;
+// Likewise the appearance, so the document agrees with the native background.
+applyBootTheme();
 
 const container = document.getElementById('root');
 if (container === null) {

@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import { useEffect, useRef, useState } from 'react';
+import { SIDEBAR_DEFAULT_WIDTH } from './sidebar/sidebarWidth';
 
 interface Gesture {
   pointerId: number;
@@ -33,28 +34,43 @@ interface Gesture {
  * sidebar exactly where it started. Moves and the release are read from the
  * window for as long as the gesture is active, so the drag survives losing
  * capture, and a window blur commits the width the pointer had reached.
+ *
+ * The shell owns the bounds (`sidebarWidth.dockBounds`) and the displayed
+ * width; the handle only reports deliberate changes. Keys step from the
+ * displayed width, Home and End reach the bounds, and Enter or a double
+ * click resets to 260 px — the tooltip says so.
  */
 export function SidebarResizeHandle({
   width,
+  minimum,
+  maximum,
   onPreview,
   onCommit,
 }: {
+  /** The displayed width: the preference fitted to the window. */
   width: number;
+  minimum: number;
+  maximum: number;
   onPreview(width: number | null): void;
   onCommit(width: number): void;
 }) {
-  const [maximum, setMaximum] = useState(() => Math.min(520, Math.floor(window.innerWidth / 2)));
   const [resizing, setResizing] = useState(false);
   const gesture = useRef<Gesture | null>(null);
-  useEffect(() => {
-    const resize = () => setMaximum(Math.min(520, Math.floor(window.innerWidth / 2)));
-    window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
-  }, []);
   // An unmount mid-drag (the sidebar collapsing, a shell remount) must not
   // leave window listeners driving a component that is gone.
-  useEffect(() => () => gesture.current?.release(), []);
-  const clamp = (value: number) => Math.max(200, Math.min(maximum, Math.round(value)));
+  // The preview is dropped too, so the list falls back to its saved width.
+  const onPreviewRef = useRef(onPreview);
+  onPreviewRef.current = onPreview;
+  useEffect(
+    () => () => {
+      if (gesture.current === null) return;
+      gesture.current.release();
+      onPreviewRef.current(null);
+    },
+    [],
+  );
+  const clamp = (value: number) => Math.max(minimum, Math.min(maximum, Math.round(value)));
+  const reset = () => onCommit(clamp(SIDEBAR_DEFAULT_WIDTH));
   return (
     <div
       className="sidebar__resize-handle"
@@ -62,7 +78,8 @@ export function SidebarResizeHandle({
       aria-label="Resize sidebar"
       aria-controls="feature-sidebar"
       aria-orientation="vertical"
-      aria-valuemin={200}
+      title="Drag to resize. Double-click or press Enter to reset."
+      aria-valuemin={minimum}
       aria-valuemax={maximum}
       aria-valuenow={clamp(gesture.current?.next ?? width)}
       tabIndex={0}
@@ -111,8 +128,13 @@ export function SidebarResizeHandle({
         gesture.current = active;
         setResizing(true);
       }}
-      onDoubleClick={() => onCommit(260)}
+      onDoubleClick={reset}
       onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          reset();
+          return;
+        }
         const current = clamp(width);
         const next =
           event.key === 'ArrowLeft'
@@ -120,7 +142,7 @@ export function SidebarResizeHandle({
             : event.key === 'ArrowRight'
               ? current + 10
               : event.key === 'Home'
-                ? 200
+                ? minimum
                 : event.key === 'End'
                   ? maximum
                   : null;

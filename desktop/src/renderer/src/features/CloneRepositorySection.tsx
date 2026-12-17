@@ -36,16 +36,30 @@ import {
   type CloneStartInput,
   type InitializeOfferController,
 } from './cloneViews';
+import { catalogueConfirmation, catalogueNote } from './folderPreparation';
 
 export function CloneRepositorySection({
   readiness,
   connection,
   onReadinessChanged,
+  ownerKey,
+  readGeneration = null,
+  writable = true,
 }: {
   readiness: ReadinessSnapshot | null;
   connection: ConnectionState;
   /** Applies an authoritative readiness snapshot (e.g. after a root addition). */
   onReadinessChanged?(snapshot: ReadinessSnapshot): void;
+  /**
+   * The server whose work is shown. Defaults to the ready connection's key;
+   * a Settings pane passes its target's key so a disconnect keeps the
+   * last-known list instead of clearing it.
+   */
+  ownerKey?: string | null;
+  /** Changes when the owner is ready again after a drop: the list is re-read. */
+  readGeneration?: number | null;
+  /** False while the owner's data is stale: start and recovery actions pause. */
+  writable?: boolean;
 }) {
   const workspaceRoots = readiness?.workspaceRoots ?? [];
 
@@ -104,7 +118,8 @@ export function CloneRepositorySection({
 
   // Switching servers replaces the entire view: the old server's work is
   // not this server's work. The initial mount is not a switch.
-  const serverKey = connection.status === 'ready' ? connection.serverKey : null;
+  const serverKey =
+    ownerKey !== undefined ? ownerKey : connection.status === 'ready' ? connection.serverKey : null;
   const previousServerKey = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (previousServerKey.current === undefined) {
@@ -124,6 +139,15 @@ export function CloneRepositorySection({
     refreshOperations();
   }, [serverKey, refreshOperations]);
 
+  // Background work continues while the pane is closed or the connection
+  // drops; coming back to a ready owner re-reads its list.
+  const previousGeneration = useRef(readGeneration);
+  useEffect(() => {
+    if (readGeneration === previousGeneration.current) return;
+    previousGeneration.current = readGeneration;
+    if (readGeneration !== null) refreshOperations();
+  }, [readGeneration, refreshOperations]);
+
   const handleStart = (input: CloneStartInput): Promise<void> =>
     window.agentico.startClone(input).then(() => {
       setAnnouncement(
@@ -136,7 +160,7 @@ export function CloneRepositorySection({
     action: 'cancel' | 'cleanup' | 'retry',
     operation: CloneOperation,
   ): void => {
-    if (actionPending !== null) return;
+    if (actionPending !== null || !writable) return;
     setActionPending(operation.id);
     const call =
       action === 'cancel'
@@ -170,7 +194,7 @@ export function CloneRepositorySection({
    * never opens a feature or selects into any creation draft.
    */
   const handleInitialize = (operation: CloneOperation): void => {
-    if (initializePending !== null) return;
+    if (initializePending !== null || !writable) return;
     const published = operation.published;
     if (published === undefined || published.identity === undefined) return;
     setInitializePending(operation.id);
@@ -184,16 +208,21 @@ export function CloneRepositorySection({
       })
       .then((result) => {
         setInitializePending(null);
-        setAnnouncement(
+        const done =
           result.result === 'initialized'
             ? `Initialized ${result.repoKey} at ${result.path} on ${serverDescriptor(connection)}. It has one empty initial commit; nothing was pushed.`
-            : `${result.repoKey} already had an initial commit on ${serverDescriptor(connection)}; it is ready for feature work.`,
-        );
-        // Current status comes from the refreshed repository, never from
-        // the historical clone record.
+            : `${result.repoKey} already had an initial commit on ${serverDescriptor(connection)}; it is ready for feature work.`;
+        setAnnouncement(done);
+        // Current status comes from the refreshed repository, confirmed by
+        // identity, never from the historical clone record.
         void window.agentico
           .getReadiness()
-          .then(onReadinessChanged)
+          .then((snapshot) => {
+            onReadinessChanged?.(snapshot);
+            setAnnouncement(
+              `${done} ${catalogueNote(catalogueConfirmation(snapshot.repositories, result.path, result.identity), result.path)}`,
+            );
+          })
           .catch(() => undefined);
       })
       .catch((e: unknown) => {
@@ -220,6 +249,7 @@ export function CloneRepositorySection({
     }
     return {
       pending: initializePending === operation.id,
+      paused: !writable,
       error: initializeError?.operationId === operation.id ? initializeError.error : null,
       onInitialize: () => handleInitialize(operation),
       onDecline: () => setDeclinedOperations((current) => new Set([...current, operation.id])),
@@ -240,6 +270,7 @@ export function CloneRepositorySection({
         idPrefix="clone"
         onStart={handleStart}
         onReadinessChanged={onReadinessChanged}
+        disabled={!writable}
       />
 
       <h3 className="settings-panel__section-subtitle">Clone operations</h3>
@@ -270,6 +301,7 @@ export function CloneRepositorySection({
                 operation={operation}
                 serverLabel={serverDescriptor(connection)}
                 actionPending={actionPending}
+                actionsPaused={!writable}
                 onAction={handleAction}
                 initialize={initializeController(operation)}
               />

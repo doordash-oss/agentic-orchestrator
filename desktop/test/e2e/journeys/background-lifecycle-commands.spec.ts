@@ -125,12 +125,18 @@ test('packaged command palette, native menu routes, and active close policy stay
       );
     } else {
       const closeResult = await triggerQuitDecision(handle, [0], 'window-close');
-      expect(closeResult.visible).toBe(false);
+      // Keep Running puts the window away: hidden behind the tray, or
+      // minimized to the taskbar when no tray could be installed.
+      const tray = await nativeCommandState(handle);
+      // (Xvfb has no window manager to minimize, so the call is observed.)
+      if (tray?.trayFallbackActive === true) expect(closeResult.minimizeCalls).toBe(1);
+      else expect(closeResult.visible).toBe(false);
       expect(JSON.stringify(closeResult.captured[0])).toContain('Keep Running');
       expect(JSON.stringify(closeResult.captured[0])).toContain('Stop Work and Quit');
       expect(JSON.stringify(closeResult.captured[0])).toContain('Cancel');
       await handle.app.evaluate(({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0];
+        if (window?.isMinimized() === true) window.restore();
         window?.show();
         window?.focus();
       });
@@ -423,6 +429,9 @@ async function assertEditorShortcutSuppression(handle: AppHandle): Promise<void>
   await handle.page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
   await expect(handle.page.getByRole('dialog', { name: 'Command palette' })).not.toBeVisible();
   await expect(textbox).toBeFocused();
+  // Leave no unsent message behind: this journey is about work decisions,
+  // and an unsent draft would (rightly) ask about itself first on quit.
+  await textbox.fill('');
 }
 
 async function assertZoomMenu(handle: AppHandle): Promise<void> {
@@ -566,13 +575,19 @@ async function triggerQuitDecision(
   handle: AppHandle,
   responses: Array<0 | 1 | 2>,
   trigger: 'window-close' | 'native-quit',
-): Promise<{ visible: boolean; captured: unknown[] }> {
+): Promise<{ visible: boolean; minimizeCalls: number; captured: unknown[] }> {
   return handle.app.evaluate(
     async ({ BrowserWindow, Menu, dialog }, options) => {
       const window = BrowserWindow.getAllWindows()[0];
       if (window === undefined) throw new Error('main window missing');
       const original = dialog.showMessageBox;
       const captured: unknown[] = [];
+      let minimizeCalls = 0;
+      const minimize = window.minimize.bind(window);
+      window.minimize = () => {
+        minimizeCalls += 1;
+        minimize();
+      };
       let resolveDone!: () => void;
       const done = new Promise<void>((resolve) => {
         resolveDone = resolve;
@@ -604,13 +619,20 @@ async function triggerQuitDecision(
       ]);
       if (options.responses[0] === 0) {
         const deadline = Date.now() + 2_000;
-        while (!window.isDestroyed() && window.isVisible() && Date.now() < deadline) {
+        while (
+          !window.isDestroyed() &&
+          window.isVisible() &&
+          !window.isMinimized() &&
+          minimizeCalls === 0 &&
+          Date.now() < deadline
+        ) {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
       }
-      const visible = !window.isDestroyed() && window.isVisible();
+      const visible = !window.isDestroyed() && window.isVisible() && !window.isMinimized();
       dialog.showMessageBox = original;
-      return { visible, captured };
+      if (!window.isDestroyed()) window.minimize = minimize;
+      return { visible, minimizeCalls, captured };
     },
     { responses, trigger },
   );

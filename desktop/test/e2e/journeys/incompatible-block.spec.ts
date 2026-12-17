@@ -129,9 +129,14 @@ async function runIncompatibleJourney(testInfo: TestInfo, contract: StubContract
     await expect(shell).toContainText('External runtime');
     await expect(shell).toContainText('E_INCOMPATIBLE_SERVER');
     await expect(shell).toContainText('This app never shuts down a runtime it does not own');
-    // Recovery offers retry or another server, without a disconnected chat action.
+    // Recovery offers a discovery retry or another server, without a
+    // disconnected chat action and without any way to stop the process.
     const buttons = await shell.getByRole('button').allTextContents();
-    expect(buttons).toEqual(['Retry', 'Choose another server']);
+    expect(buttons).toEqual(['Retry discovery', 'Choose another server', '▸ Connection steps']);
+    await expect(shell).toContainText('Managed outside Agentico. Agentico never stops it.');
+    await expect(shell).toContainText(
+      'It may connect to a different server or start the bundled runtime.',
+    );
     await evidenceShot(handle, `${contract.slug}-blocked`);
     const connection = await handle.page.evaluate(() => window.agentico.getConnectionStatus());
     transcript.json('connection state (via IPC): blocked, external ownership', connection);

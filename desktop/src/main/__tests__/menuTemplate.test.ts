@@ -30,6 +30,7 @@ import {
 import {
   COMMAND_CATALOGUE,
   FEATURE_COMMAND_IDS,
+  commandAccelerator,
   commandById,
   featureCommandEnablement,
   type FeatureCommandId,
@@ -58,6 +59,11 @@ function deps(
     setZoom: () => {},
     ...overrides,
   };
+}
+
+/** The Feature menu's verbs, without its group separators. */
+function featureVerbs(template: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] {
+  return submenuOf(template, 'Feature').filter((item) => item.type !== 'separator');
 }
 
 function submenuOf(
@@ -115,16 +121,58 @@ describe('application menu structure', () => {
     ]);
   });
 
-  it('gives every catalogue entry a menu command bound to its catalogue accelerator', () => {
-    const template = buildApplicationMenuTemplate(deps(disabledMainWindowUiState()));
+  it.each([true, false])('binds every catalogue accelerator (isMac=%s)', (isMac) => {
+    const template = buildApplicationMenuTemplate(deps(disabledMainWindowUiState(), { isMac }));
     for (const command of COMMAND_CATALOGUE) {
       const item = itemById(template, command.id);
       expect(item, `${command.id} is missing from the menu bar`).not.toBe(undefined);
       // A platform role (Close Window) brings its own native binding.
       if (item?.role === undefined) {
-        expect(item?.accelerator, command.id).toBe(command.accelerator);
+        expect(item?.accelerator, command.id).toBe(commandAccelerator(command, isMac));
       }
     }
+  });
+
+  it('shows Back and Forward with platform bindings, enabled only with a stop in that direction', () => {
+    const ready = { ...disabledMainWindowUiState(), runtimeReady: true };
+    const mac = buildApplicationMenuTemplate(deps({ ...ready, canGoBack: true }, { isMac: true }));
+    expect(itemById(mac, 'global.back')).toMatchObject({
+      label: 'Back',
+      accelerator: 'Command+[',
+      registerAccelerator: false,
+      enabled: true,
+    });
+    expect(itemById(mac, 'global.forward')).toMatchObject({
+      accelerator: 'Command+]',
+      enabled: false,
+    });
+    const linux = buildApplicationMenuTemplate(
+      deps({ ...ready, canGoForward: true }, { isMac: false }),
+    );
+    expect(itemById(linux, 'global.back')).toMatchObject({
+      accelerator: 'Alt+Left',
+      enabled: false,
+    });
+    expect(itemById(linux, 'global.forward')).toMatchObject({
+      accelerator: 'Alt+Right',
+      enabled: true,
+    });
+    // Not ready: both stay dark whatever the history says.
+    const down = buildApplicationMenuTemplate(
+      deps({ ...disabledMainWindowUiState(), canGoBack: true, canGoForward: true }),
+    );
+    expect(itemById(down, 'global.back')?.enabled).toBe(false);
+    expect(itemById(down, 'global.forward')?.enabled).toBe(false);
+  });
+
+  it('routes Back and Forward clicks as their own targets', () => {
+    const route = vi.fn();
+    const template = buildApplicationMenuTemplate(
+      deps({ ...disabledMainWindowUiState(), runtimeReady: true, canGoBack: true }, { route }),
+    );
+    const click = itemById(template, 'global.back')?.click as (() => void) | undefined;
+    click?.();
+    expect(route).toHaveBeenCalledWith({ target: 'back' });
   });
 
   it('carries New Feature above the standard Close Window role in File', () => {
@@ -162,13 +210,18 @@ describe('application menu structure', () => {
     expect(forceReload?.accelerator).toBe('CommandOrControl+Shift+R');
   });
 
-  it('leaves the ⌘⌃S binding displayed but unregistered, so the renderer toggles exactly once', () => {
-    const item = itemById(
-      buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
-      'global.toggle-sidebar',
-    );
-    expect(item?.accelerator).toBe(commandById('global.toggle-sidebar').accelerator);
-    expect(item?.registerAccelerator).toBe(false);
+  it('leaves the sidebar binding displayed but unregistered, so the renderer toggles exactly once', () => {
+    for (const [isMac, accelerator] of [
+      [true, 'Command+Control+S'],
+      [false, 'CommandOrControl+Shift+S'],
+    ] as const) {
+      const item = itemById(
+        buildApplicationMenuTemplate(deps(disabledMainWindowUiState(), { isMac })),
+        'global.toggle-sidebar',
+      );
+      expect(item?.accelerator).toBe(accelerator);
+      expect(item?.registerAccelerator).toBe(false);
+    }
   });
 
   it('lists Recovery in Navigate beside Bulk Resume / Retry', () => {
@@ -223,11 +276,8 @@ describe('application menu structure', () => {
     expect(down.find((entry) => entry.id === 'global.setup')?.enabled).toBe(false);
   });
 
-  it('lists the fifteen feature verbs in catalogue order', () => {
-    const feature = submenuOf(
-      buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
-      'Feature',
-    );
+  it('lists the sixteen feature verbs in catalogue order', () => {
+    const feature = featureVerbs(buildApplicationMenuTemplate(deps(disabledMainWindowUiState())));
     expect(feature.map((item) => item.id)).toEqual([...FEATURE_COMMAND_IDS]);
     expect(feature.map((item) => item.label)).toEqual(
       FEATURE_COMMAND_IDS.map((id) => commandById(id).label),
@@ -237,23 +287,27 @@ describe('application menu structure', () => {
 
 describe('application menu enablement matrix', () => {
   it('disables every feature verb — visible, never hidden — with no selection', () => {
-    const feature = submenuOf(
-      buildApplicationMenuTemplate(deps(disabledMainWindowUiState())),
-      'Feature',
-    );
+    const feature = featureVerbs(buildApplicationMenuTemplate(deps(disabledMainWindowUiState())));
     expect(feature).toHaveLength(FEATURE_COMMAND_IDS.length);
     expect(feature.every((item) => item.enabled === false)).toBe(true);
   });
 
   it('disables every feature verb while the runtime is not ready, even with a selection', () => {
     const uiState = selected(['start', 'delete'], { runtimeReady: false });
-    const feature = submenuOf(buildApplicationMenuTemplate(deps(uiState)), 'Feature');
+    const feature = featureVerbs(buildApplicationMenuTemplate(deps(uiState)));
     expect(feature.every((item) => item.enabled === false)).toBe(true);
+  });
+
+  it('sets the consequential verbs apart as the last group', () => {
+    const feature = submenuOf(buildApplicationMenuTemplate(deps(selected(['start']))), 'Feature');
+    const labels = feature.map((item) => (item.type === 'separator' ? '—' : item.label));
+    expect(labels.slice(-4)).toEqual(['—', 'Restart', 'Rewind', 'Delete']);
+    expect(labels.filter((label) => label === '—')).toHaveLength(1);
   });
 
   it('mirrors the pushed enabled map verb by verb', () => {
     const uiState = selected(['start', 'delete', 'rebase']);
-    const feature = submenuOf(buildApplicationMenuTemplate(deps(uiState)), 'Feature');
+    const feature = featureVerbs(buildApplicationMenuTemplate(deps(uiState)));
     const enabled = new Map(feature.map((item) => [item.id as FeatureCommandId, item.enabled]));
     expect(enabled.get('feature.start')).toBe(true);
     expect(enabled.get('feature.delete')).toBe(true);
@@ -299,13 +353,60 @@ describe('application menu enablement matrix', () => {
 });
 
 describe('application menu dispatch', () => {
-  it('routes a feature click by command identity, never by feature id', () => {
+  it('routes a feature click with the feature it was built for, so a raced click is refused', () => {
     const route = vi.fn<(event: AppRouteEvent) => void>();
     const template = buildApplicationMenuTemplate(deps(selected(['start']), { route }));
     const start = itemById(template, 'feature.start');
     start?.click?.(undefined as never, undefined as never, undefined as never);
-    expect(route).toHaveBeenCalledWith({ target: 'feature-command', command: 'feature.start' });
-    expect(JSON.stringify(route.mock.calls)).not.toContain(FEATURE_ID);
+    expect(route).toHaveBeenCalledWith({
+      target: 'feature-command',
+      command: 'feature.start',
+      featureId: FEATURE_ID,
+    });
+  });
+
+  it('shows the visible owner’s label and carries the effect it promised', () => {
+    const route = vi.fn<(event: AppRouteEvent) => void>();
+    const uiState: MainWindowUiState = {
+      ...selected(['pause-stop']),
+      featureCommandDetails: {
+        'feature.pause-stop': {
+          label: 'Cancel auto-resume',
+          effect: 'pause-stop:cancel-auto-resume',
+        },
+      },
+    };
+    const template = buildApplicationMenuTemplate(deps(uiState, { route }));
+    const stop = itemById(template, 'feature.pause-stop');
+    expect(stop?.label).toBe('Cancel auto-resume');
+    expect(stop?.enabled).toBe(true);
+    stop?.click?.(undefined as never, undefined as never, undefined as never);
+    expect(route).toHaveBeenCalledWith({
+      target: 'feature-command',
+      command: 'feature.pause-stop',
+      featureId: FEATURE_ID,
+      effect: 'pause-stop:cancel-auto-resume',
+    });
+  });
+
+  it('carries the owner context the item was built for', () => {
+    const route = vi.fn<(event: AppRouteEvent) => void>();
+    const uiState: MainWindowUiState = {
+      ...selected(['resume']),
+      featureCommandContext: 'local|feature|run:3|pass:|resume:',
+    };
+    const template = buildApplicationMenuTemplate(deps(uiState, { route }));
+    itemById(template, 'feature.resume')?.click?.(
+      undefined as never,
+      undefined as never,
+      undefined as never,
+    );
+    expect(route).toHaveBeenCalledWith({
+      target: 'feature-command',
+      command: 'feature.resume',
+      featureId: FEATURE_ID,
+      context: 'local|feature|run:3|pass:|resume:',
+    });
   });
 
   it('routes the global items to their catalogue targets and keeps Show and Quit direct', () => {
@@ -388,5 +489,8 @@ describe('sameMainWindowUiState', () => {
     expect(sameMainWindowUiState(base, { ...base, inspectorOpen: true })).toBe(false);
     expect(sameMainWindowUiState(base, { ...base, inspectorAvailable: false })).toBe(false);
     expect(sameMainWindowUiState(base, { ...base, setupIncomplete: true })).toBe(false);
+    expect(sameMainWindowUiState(base, { ...base, featureCommandContext: 'local|f|run:2' })).toBe(
+      false,
+    );
   });
 });

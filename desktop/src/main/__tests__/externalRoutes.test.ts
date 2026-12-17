@@ -209,14 +209,21 @@ describe('addServerFromLink', () => {
     expect(routes).toEqual([{ target: 'settings', settingsSection: 'servers' }]);
   });
 
-  it('still switches on session-only and says nothing was saved', async () => {
-    const { deps, notifications, switched } = makeDeps({
-      addServer: async () => ({ status: 'session-only', serverKey: SERVER_KEY }),
+  it('never switches when the keychain is unavailable: nothing was saved', async () => {
+    const { deps, notifications, switched, routes } = makeDeps({
+      addServer: async () => {
+        throw new CanonicalErrorException(buildCanonicalError('E_REMOTE_KEYCHAIN_UNAVAILABLE'));
+      },
     });
-    await addServerFromLink(CONNECTION_STRING, deps);
-    expect(switched).toEqual([{ serverKey: SERVER_KEY }]);
-    expect(notifications).toEqual([
-      'Server connected for this session only — the OS keychain is unavailable, so it was not saved.',
+    const outcome = await addServerFromLink(CONNECTION_STRING, deps);
+    expect(outcome).toMatchObject({
+      added: false,
+      error: { code: 'E_REMOTE_KEYCHAIN_UNAVAILABLE' },
+    });
+    expect(switched).toEqual([]);
+    expect(notifications.join(' ')).toMatch(/nothing was saved/);
+    expect(routes).toEqual([
+      { target: 'settings', settingsSection: 'servers', settingsFocus: 'add-server' },
     ]);
   });
 

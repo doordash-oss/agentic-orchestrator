@@ -1,0 +1,603 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/* Delivery summary, step records and evidence (Tasks 1–2). */
+
+/* --- Column ---------------------------------------------------------------- */
+
+.delivery-summary__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  width: min(1080px, 100%);
+  min-width: 0;
+  margin: 0 auto;
+  padding: clamp(16px, 2.5vw, 32px) clamp(12px, 3vw, 40px) clamp(32px, 5vw, 56px);
+  color: var(--text);
+  font: var(--type-control);
+}
+
+.delivery-summary__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* The serif is reserved for this one headline. */
+.delivery-summary__headline {
+  margin: 0;
+  color: var(--text);
+  font: 500 26px/1.2 var(--bench-font-text);
+  overflow-wrap: anywhere;
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.delivery-summary__subline,
+.delivery-summary__quiet {
+  margin: 0;
+  max-width: var(--measure-prose, 62ch);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-summary__outcome {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--ok);
+  background: var(--raised);
+  font: var(--type-control);
+}
+
+.delivery-summary__blocker {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--attention);
+  background: var(--raised);
+  color: var(--text);
+  font: var(--type-control);
+  overflow-wrap: anywhere;
+}
+
+.delivery-summary__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.delivery-summary__section-title {
+  margin: 0;
+  color: var(--text);
+  font: 600 15px/1.3 var(--bench-font-text);
+}
+
+.delivery-summary__section--quiet .delivery-summary__section-title,
+.delivery-summary__group-title {
+  margin: 0;
+  color: var(--muted);
+  font: 600 12px/1.3 var(--bench-font-text);
+}
+
+/* --- Verbs ----------------------------------------------------------------- */
+
+.delivery-summary__verbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-3);
+}
+
+.delivery-summary__verb {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 28ch;
+}
+
+.delivery-summary__button {
+  min-height: var(--hit-target-min);
+  padding: 3px var(--space-3);
+  border: 1px solid var(--boundary);
+  border-radius: var(--bench-radius-control);
+  background: var(--raised);
+  color: var(--text);
+  font: var(--type-control);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    border-color: var(--text);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    border-style: dashed;
+    color: var(--muted);
+    cursor: not-allowed;
+  }
+}
+
+/* The one next step carries ink weight; never colour alone. */
+.delivery-summary__button--primary:not(:disabled) {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--raised);
+  font-weight: 600;
+}
+
+.delivery-summary__reason {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-summary__link {
+  min-height: var(--hit-target-min);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* --- Routing slips ---------------------------------------------------------- */
+
+.delivery-summary__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.delivery-summary__slips {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+}
+
+.delivery-slip {
+  --slip-tone: var(--muted);
+
+  display: grid;
+  grid-template-columns: 11ch minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: var(--bench-hairline-width) solid var(--hairline);
+
+  &[data-tone='bad'] {
+    --slip-tone: var(--bad);
+  }
+
+  &[data-tone='attention'] {
+    --slip-tone: var(--attention);
+  }
+
+  &[data-tone='ok'] {
+    --slip-tone: var(--ok);
+  }
+}
+
+/* The margin state column: glyph and word, so colour is never alone. */
+.delivery-slip__mark {
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--slip-tone);
+  color: var(--slip-tone);
+  font: 600 12px/1.5 var(--bench-font-text);
+  white-space: nowrap;
+}
+
+.delivery-slip__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Long branch names wrap inside the slip, never the window: a clipped
+ * route would hide the destination and the pending work behind a scroller. */
+.delivery-slip__route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  font: var(--type-meta-mono);
+}
+
+.delivery-slip__repo {
+  color: var(--text);
+  font: 600 var(--type-control-size) / 1.4 var(--bench-font-mono);
+}
+
+.delivery-slip__path,
+.delivery-slip__work {
+  min-width: 0;
+  color: var(--muted);
+  font: var(--type-meta-mono);
+  overflow-wrap: anywhere;
+}
+
+.delivery-slip__issue,
+.delivery-slip__remedy {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.delivery-slip__remedy {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-summary__delivered {
+  min-width: 0;
+}
+
+.delivery-summary__disclosure {
+  min-height: var(--hit-target-min);
+  color: var(--text);
+  font: 600 var(--type-control-size) / var(--hit-target-min) var(--bench-font-text);
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* --- Completed steps -------------------------------------------------------- */
+
+.delivery-summary__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.delivery-summary__step-toggle {
+  min-height: var(--hit-target-min);
+  padding: 0 var(--space-1);
+  border: none;
+  border-radius: var(--bench-radius-control);
+  background: none;
+  color: var(--text);
+  font: var(--type-control);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--selected);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.delivery-step-record {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--hairline);
+  background: var(--raised);
+  min-width: 0;
+
+  &[data-source='reconstructed'] {
+    border-left-style: dashed;
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.delivery-step-record__title {
+  margin: 0;
+  font: 600 var(--type-control-size) / 1.4 var(--bench-font-text);
+}
+
+.delivery-step-record__summary,
+.delivery-step-record__meta {
+  margin: 0;
+}
+
+.delivery-step-record__meta,
+.delivery-step-record__gaps {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-step-record__repos,
+.delivery-step-record__gaps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.delivery-step-record__repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+
+  &[data-tone='ok'] .delivery-step-record__glyph {
+    color: var(--ok);
+  }
+
+  &[data-tone='bad'] .delivery-step-record__glyph {
+    color: var(--bad);
+  }
+}
+
+.delivery-step-record__name {
+  font: var(--type-meta-mono);
+}
+
+/* --- Evidence --------------------------------------------------------------- */
+
+.delivery-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.delivery-evidence__rows {
+  margin: 0;
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+}
+
+.delivery-evidence__row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: var(--bench-hairline-width) solid var(--hairline);
+}
+
+.delivery-evidence__label {
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-evidence__fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+
+.delivery-evidence__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.delivery-evidence__mono {
+  font: var(--type-meta-mono);
+}
+
+.delivery-evidence__quiet,
+.delivery-evidence__note {
+  margin: 0;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-evidence__changes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.delivery-evidence__repo-notes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.delivery-evidence__pips {
+  display: block;
+  width: clamp(80px, 14vw, 150px);
+
+  & .phase-rail__track {
+    padding: 0;
+  }
+
+  & .phase-rail__label {
+    display: none;
+  }
+}
+
+/* --- Follow-up passes -------------------------------------------------------- */
+
+.delivery-summary__passes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.delivery-summary__pass-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: var(--bench-hairline-width) solid var(--hairline);
+
+  & > li {
+    border-bottom: var(--bench-hairline-width) solid var(--hairline);
+  }
+}
+
+.delivery-summary__pass {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) max-content;
+  align-items: start;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--hit-target-min);
+  padding: var(--space-2) var(--space-1);
+  border: none;
+  border-radius: var(--bench-radius-control);
+  background: transparent;
+  color: var(--text);
+  font: var(--type-control);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--selected);
+  }
+
+  &:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    color: var(--muted);
+  }
+}
+
+.delivery-summary__pass-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  & small {
+    color: var(--muted);
+    font: var(--type-meta);
+  }
+}
+
+.delivery-summary__pass-label {
+  align-self: center;
+  max-width: 28ch;
+  color: var(--muted);
+  font: var(--type-meta);
+  text-align: right;
+}
+
+.delivery-summary__pass:not(:disabled) .delivery-summary__pass-label {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Shared with the pass symbols (AftercareSymbol). */
+.aftercare-workspace__symbol {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+/* --- Narrow windows ---------------------------------------------------------- */
+
+@media (max-width: 620px) {
+  .delivery-slip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .delivery-evidence__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .delivery-summary__pass {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+
+  .delivery-summary__pass-label {
+    grid-column: 2;
+    justify-self: start;
+    text-align: left;
+  }
+
+  .delivery-summary__headline {
+    font-size: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .delivery-summary * {
+    scroll-behavior: auto;
+    transition: none;
+  }
+}
+
+/* Meaning rides on glyph and word; forced colours keep the rules visible. */
+@media (forced-colors: active) {
+  .delivery-slip__mark {
+    border-left-color: CanvasText;
+    color: CanvasText;
+  }
+
+  .delivery-slip[data-tone='bad'] .delivery-slip__mark,
+  .delivery-slip[data-tone='attention'] .delivery-slip__mark {
+    border-left-color: Highlight;
+  }
+
+  .delivery-summary__outcome,
+  .delivery-summary__blocker {
+    border-left-color: Highlight;
+  }
+
+  .delivery-summary__button {
+    border-color: ButtonText;
+    color: ButtonText;
+  }
+
+  .delivery-summary__button:disabled {
+    border-color: GrayText;
+    color: GrayText;
+  }
+
+  .delivery-summary__button--primary:not(:disabled) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

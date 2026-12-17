@@ -404,7 +404,7 @@ test('remote upload: picker/paste staging, server materialization, cleanup, reje
     await handle.page.getByRole('button', { name: 'Next: Contract' }).click();
     await handle.page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
     await handle.page
-      .getByRole('button', { name: 'Create', exact: true })
+      .getByRole('button', { name: 'Create feature', exact: true })
       .click({ timeout: 2_000 })
       .catch(() => undefined);
     const cockpit = handle.page.getByLabel(`Feature ${FEATURE_NAME}`);

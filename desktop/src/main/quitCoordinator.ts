@@ -15,6 +15,16 @@ limitations under the License.
 */
 
 import type { ServerOwnership, SupervisorLifecycle } from '../shared/ipc';
+import { holdKindLabel } from '../shared/updateState';
+import {
+  exitLosses,
+  hasLosses,
+  lossConsentKeys,
+  lossesCoveredBy,
+  windowCloseLosses,
+  type DraftLossReport,
+  type DraftWindow,
+} from './draftCapture';
 
 export interface ActiveWorkCheck {
   featureIds: string[];
@@ -27,6 +37,14 @@ export interface ActiveWorkCheck {
    */
   supervisorWaiting: boolean;
   detectionFailed: boolean;
+  /**
+   * Repository operations the owned server reports (clones, origin checks
+   * and the like). They cannot be stopped from here; an unread count is a
+   * failed detection, never zero.
+   */
+  repositoryOperations?: number;
+  /** Clones the owned server is running and uploads this process is sending. */
+  transfers?: { clones: number; uploads: number };
 }
 
 export interface UnresolvedWorkItem {
@@ -42,6 +60,51 @@ export interface StopWorkResult {
 
 export type ActiveWorkDecision = 'keep-running' | 'stop-and-quit' | 'cancel';
 export type StopFailureDecision = 'retry' | 'quit-anyway' | 'cancel';
+export type DraftLossDecision = 'go-back' | 'retry' | 'accept';
+export type WindowCloseDecision = 'keep-editing' | 'check-again' | 'discard';
+export type BackgroundBundledDecision = 'stay-open' | 'show-switcher' | 'quit-anyway';
+export type InterruptionDecision = 'keep-running' | 'check-again' | 'cancel' | 'quit-anyway';
+
+/** The connected server a stop decision was made against. */
+export interface RuntimeIdentity {
+  serverKey: string | null;
+  generation: number;
+}
+
+/**
+ * What this process owns at quit, independent of the selected connection:
+ * nothing (an external server or no connection, no live bundled child), a
+ * bundled child it cannot inspect (connected elsewhere or not ready), or the
+ * connected bundled server.
+ */
+export type RuntimeAssessment =
+  | { kind: 'external-only' }
+  | { kind: 'background-bundled'; connectedExternal: boolean }
+  | { kind: 'owned'; identity: RuntimeIdentity };
+
+export function assessRuntime(input: {
+  ready: boolean;
+  ownership: ServerOwnership;
+  ownsChild: boolean;
+  serverKey: string | null;
+  generation: number;
+}): RuntimeAssessment {
+  if (input.ready && input.ownership === 'app-owned') {
+    return {
+      kind: 'owned',
+      identity: { serverKey: input.serverKey, generation: input.generation },
+    };
+  }
+  if (input.ownsChild) {
+    return {
+      kind: 'background-bundled',
+      connectedExternal: input.ready && input.ownership === 'external',
+    };
+  }
+  return { kind: 'external-only' };
+}
+
+export type UpdateExitDecision = { approved: true } | { approved: false; reason: string };
 
 export interface QuitDialogOptions {
   type: 'warning' | 'error';
@@ -71,9 +134,39 @@ export interface QuitCoordinatorDeps<TParent> {
     ownership: ServerOwnership,
     parent: TParent | null,
   ): Promise<boolean>;
+  /** Keep Running: put the main window away with its work attached. */
   hide(parent: TParent | null): void;
+  /** Cancel: bring the work back in front. */
   focusMainWindow(): void;
   runtimeOwnership(): ServerOwnership;
+  /**
+   * What this process owns right now. Hosts without it fall back to the
+   * connection's ownership alone.
+   */
+  assessRuntime?(): RuntimeAssessment;
+  /**
+   * Asks every open window to capture its last edit and report unsent work.
+   * Hosts without it have no local drafts to account for.
+   */
+  captureDrafts?(): Promise<DraftLossReport>;
+  showDraftLossDialog?(report: DraftLossReport, parent: TParent | null): Promise<DraftLossDecision>;
+  showWindowCloseDialog?(
+    report: DraftLossReport,
+    parent: TParent | null,
+  ): Promise<WindowCloseDecision>;
+  /** Go Back: the invoking window in front again, shown if hidden, with focus. */
+  restoreInvoker?(parent: TParent | null): void;
+  showBackgroundBundledDialog?(
+    connectedExternal: boolean,
+    parent: TParent | null,
+  ): Promise<BackgroundBundledDecision>;
+  confirmBundledQuitAnyway?(parent: TParent | null): Promise<boolean>;
+  /** The way back to the bundled server; never switches by itself. */
+  showServerSwitcher?(): void;
+  showInterruptionDialog?(
+    active: ActiveWorkCheck,
+    parent: TParent | null,
+  ): Promise<InterruptionDecision>;
   shutdown(options: { quitAnyway: boolean }): Promise<void>;
   quitApplication(): void;
   /**
@@ -112,9 +205,19 @@ interface QuitCoordinatorOptions {
   testMode?: boolean;
 }
 
+const EMPTY_CONSENT: ReadonlySet<string> = new Set();
+
+/**
+ * One quit decision at a time for every entry point (Linux main close,
+ * native Quit, menu, shortcut, tray): unsent local work first, then what
+ * this process owns, then the bounded shutdown. A desktop update restart
+ * has its own stricter path ({@link requestUpdateExit}) that no ordinary
+ * override can approve.
+ */
 export class QuitCoordinator<TParent = unknown> {
-  private quitPromptInFlight = false;
-  private quitInProgress = false;
+  /** The decision in flight; every concurrent ordinary request joins it. */
+  private current: Promise<boolean> | null = null;
+  private closeInFlight: Promise<boolean> | null = null;
   private forceQuit = false;
 
   constructor(
@@ -126,94 +229,311 @@ export class QuitCoordinator<TParent = unknown> {
     return this.forceQuit;
   }
 
+  /** A quit or update decision is being made or shutdown is underway. */
+  isBusy(): boolean {
+    return this.forceQuit || this.current !== null;
+  }
+
   /**
    * Runs the full quit decision flow and reports whether an actual quit was
    * initiated (deps.shutdown ran and deps.quitApplication was called) versus
-   * the app staying open (kept running, cancelled, or a reentrant call while
-   * another decision is already in flight). Callers that need to gate an
-   * irreversible side effect on the user genuinely agreeing to quit — e.g.
-   * applying a staged update — must check this return value rather than
-   * assuming the promise resolving means quit happened.
+   * the app staying open (kept running, cancelled, gone back). A request
+   * made while a decision is already in flight joins it: one decision, one
+   * shutdown, the same answer for every caller.
    */
-  async requestQuitDecision(parent: TParent | null = null): Promise<boolean> {
+  requestQuitDecision(parent: TParent | null = null): Promise<boolean> {
     if (this.forceQuit) {
-      return true;
+      return Promise.resolve(true);
     }
-    if (this.quitPromptInFlight || this.quitInProgress) {
-      return false;
+    if (this.current !== null) {
+      return this.current;
     }
-    this.quitPromptInFlight = true;
-    try {
-      if (this.options.testMode === true) {
-        await this.shutdown({ quitAnyway: true });
-        return true;
-      }
-      if (this.deps.runtimeOwnership() === 'external') {
-        await this.shutdown({ quitAnyway: false });
-        return true;
-      }
-      const active = await this.deps.detectActiveWork();
-      if (!hasActiveWork(active)) {
-        await this.shutdown({ quitAnyway: false });
-        return true;
-      }
+    const decision = this.runQuit(parent).finally(() => {
+      if (this.current === decision) this.current = null;
+    });
+    this.current = decision;
+    return decision;
+  }
 
-      const decision = await this.deps.showActiveWorkDialog(active, parent);
-      if (decision === 'keep-running') {
-        this.deps.hide(parent);
-        return false;
-      }
-      if (decision === 'stop-and-quit') {
-        return await this.stopAndQuit(active, parent);
-      }
-      this.deps.focusMainWindow();
-      return false;
+  /**
+   * The desktop update's own exit: no dialogs and no overrides. It is
+   * approved only when every window answered with nothing to lose, nothing
+   * owned is running or unknown, and no bundled server runs behind another
+   * connection. External work is never queried or touched. An ordinary quit
+   * already deciding or underway supersedes it: the update stays ready and
+   * nothing relaunches.
+   */
+  async requestUpdateExit(): Promise<UpdateExitDecision> {
+    if (this.forceQuit || this.current !== null) {
+      return {
+        approved: false,
+        reason: 'Another quit decision is in progress. The verified update stays ready.',
+      };
+    }
+    const run = this.runUpdateExit();
+    const joined = run.then((decision) => decision.approved);
+    this.current = joined;
+    try {
+      return await run;
     } finally {
-      this.quitPromptInFlight = false;
+      if (this.current === joined) this.current = null;
     }
   }
 
-  private async stopAndQuit(
-    initialActive: ActiveWorkCheck,
-    parent: TParent | null,
-  ): Promise<boolean> {
-    if (this.quitInProgress) {
+  /**
+   * macOS main window close: the app keeps running. Captures the last edit,
+   * then closes silently when everything will be there when the window is
+   * recreated; otherwise Keep Editing is the default and only an explicit
+   * discard of exactly the listed edits lets the window close. Resolves true
+   * when the window may close.
+   */
+  requestMainWindowClose(parent: TParent | null): Promise<boolean> {
+    if (this.forceQuit) return Promise.resolve(true);
+    // A quit decision owns the windows until it ends.
+    if (this.current !== null) return Promise.resolve(false);
+    if (this.closeInFlight !== null) return this.closeInFlight;
+    const decision = this.runMainWindowClose(parent).finally(() => {
+      this.closeInFlight = null;
+    });
+    this.closeInFlight = decision;
+    return decision;
+  }
+
+  private async runMainWindowClose(parent: TParent | null): Promise<boolean> {
+    if (this.deps.captureDrafts === undefined || this.options.testMode === true) return true;
+    for (;;) {
+      const losses = windowCloseLosses(await this.captureDrafts());
+      if (!hasLosses(losses)) return true;
+      const decision = (await this.deps.showWindowCloseDialog?.(losses, parent)) ?? 'keep-editing';
+      if (decision === 'check-again') continue;
+      if (decision === 'discard') {
+        this.log(`window close: ${String(losses.items.length)} edit(s) explicitly discarded`);
+        return true;
+      }
+      this.deps.restoreInvoker?.(parent);
       return false;
     }
-    this.quitInProgress = true;
-    try {
-      let active = initialActive;
-      for (;;) {
-        const result = await this.deps.stopWork(active);
-        if (result.unresolved.length === 0) {
-          await this.shutdown({ quitAnyway: false });
-          return true;
-        }
+  }
 
-        const ownership = this.deps.runtimeOwnership();
-        const decision = await this.deps.showStopFailureDialog(result, ownership, parent);
-        if (decision === 'retry') {
-          active = await this.deps.detectActiveWork();
-          if (!hasActiveWork(active)) {
-            await this.shutdown({ quitAnyway: false });
-            return true;
-          }
-          continue;
+  private async runQuit(parent: TParent | null): Promise<boolean> {
+    if (this.options.testMode === true) {
+      await this.shutdown({ quitAnyway: true });
+      return true;
+    }
+    // Before anything stops: what unsent local work would disappear.
+    const consent = await this.draftConsent(parent, null);
+    if (consent === null) return false;
+    for (;;) {
+      const runtime = this.assess();
+      if (runtime.kind === 'external-only') {
+        // Nothing here is ours to stop: never query or stop that server.
+        return this.exit(parent, consent, { quitAnyway: false });
+      }
+      if (runtime.kind === 'background-bundled') {
+        return this.backgroundBundledDecision(parent, consent, runtime.connectedExternal);
+      }
+      const outcome = await this.ownedDecision(parent, consent, runtime.identity);
+      if (outcome !== 'server-changed') return outcome;
+      this.log('server changed during the quit decision; deciding again');
+    }
+  }
+
+  private async runUpdateExit(): Promise<UpdateExitDecision> {
+    if (this.options.testMode === true) {
+      await this.shutdown({ quitAnyway: false });
+      return { approved: true };
+    }
+    if (this.deps.captureDrafts !== undefined) {
+      const losses = exitLosses(await this.captureDrafts());
+      if (losses.unchecked.length > 0) {
+        return refuse('Agentico could not confirm that no unsent work would be lost.');
+      }
+      if (losses.items.length > 0) {
+        return refuse('Unsent work would be lost by restarting. Send, save or discard it first.');
+      }
+    }
+    const runtime = this.assess();
+    if (runtime.kind === 'background-bundled') {
+      return refuse(
+        'The bundled runtime is still running behind another connection. Switch back to it before installing.',
+      );
+    }
+    if (runtime.kind === 'owned') {
+      const active = await this.detect();
+      if (identityChanged(runtime.identity, this.assess())) {
+        return refuse('The server changed while checking. Choose the install again.');
+      }
+      if (active.detectionFailed) {
+        return refuse('Active work status could not be verified.');
+      }
+      if (hasActiveWork(active)) {
+        return refuse('Work is running again. Choose the install again once it is finished.');
+      }
+    }
+    await this.shutdown({ quitAnyway: false });
+    return { approved: true };
+  }
+
+  /**
+   * Gathers the draft-loss report and asks once when anything would be
+   * lost. Returns the consent (the exact drafts and unchecked windows the
+   * person accepted), or null when they went back. `prior` consent that
+   * already covers every current loss is kept without asking again.
+   */
+  private async draftConsent(
+    parent: TParent | null,
+    prior: ReadonlySet<string> | null,
+  ): Promise<ReadonlySet<string> | null> {
+    if (this.deps.captureDrafts === undefined) return EMPTY_CONSENT;
+    for (;;) {
+      const losses = exitLosses(await this.captureDrafts());
+      if (!hasLosses(losses)) return EMPTY_CONSENT;
+      if (prior !== null && lossesCoveredBy(losses, prior)) return prior;
+      const decision = (await this.deps.showDraftLossDialog?.(losses, parent)) ?? 'go-back';
+      if (decision === 'retry') continue;
+      if (decision === 'go-back') {
+        this.deps.restoreInvoker?.(parent);
+        return null;
+      }
+      this.log(
+        `quit: possible loss accepted (${String(losses.items.length)} item(s), ${String(
+          losses.unchecked.length,
+        )} unchecked window(s))`,
+      );
+      return lossConsentKeys(losses);
+    }
+  }
+
+  /** Rechecks drafts right before exit, renewing consent for new risks, then shuts down. */
+  private async exit(
+    parent: TParent | null,
+    consent: ReadonlySet<string>,
+    options: { quitAnyway: boolean },
+  ): Promise<boolean> {
+    const renewed = await this.draftConsent(parent, consent);
+    if (renewed === null) return false;
+    await this.shutdown(options);
+    return true;
+  }
+
+  private async backgroundBundledDecision(
+    parent: TParent | null,
+    consent: ReadonlySet<string>,
+    connectedExternal: boolean,
+  ): Promise<boolean> {
+    const decision =
+      (await this.deps.showBackgroundBundledDialog?.(connectedExternal, parent)) ?? 'stay-open';
+    if (decision === 'show-switcher') {
+      this.deps.showServerSwitcher?.();
+      return false;
+    }
+    if (decision === 'quit-anyway') {
+      const confirmed = (await this.deps.confirmBundledQuitAnyway?.(parent)) ?? false;
+      if (confirmed) return this.exit(parent, consent, { quitAnyway: true });
+    }
+    this.deps.restoreInvoker?.(parent);
+    return false;
+  }
+
+  /**
+   * The owned server is connected. Each pass reads its work fresh and
+   * against the same server and connection generation. Unknown, clone,
+   * upload or repository work only ever offers Keep Running, Check Again,
+   * Cancel or a separately confirmed Quit Anyway. Stops go out only to work
+   * the person consented to; anything new or replaced asks again first.
+   */
+  private async ownedDecision(
+    parent: TParent | null,
+    consent: ReadonlySet<string>,
+    identity: RuntimeIdentity,
+  ): Promise<boolean | 'server-changed'> {
+    let consented: ActiveWorkCheck | null = null;
+    for (;;) {
+      const active = await this.detect();
+      if (identityChanged(identity, this.assess())) return 'server-changed';
+      if (!hasActiveWork(active)) {
+        return this.exit(parent, consent, { quitAnyway: false });
+      }
+
+      if (!isStoppable(active)) {
+        consented = null;
+        const decision = (await this.deps.showInterruptionDialog?.(active, parent)) ?? 'cancel';
+        if (decision === 'check-again') continue;
+        if (decision === 'keep-running') {
+          this.deps.hide(parent);
+          return false;
         }
         if (decision === 'quit-anyway') {
-          const confirmed = await this.deps.confirmQuitAnyway(result, ownership, parent);
-          if (confirmed) {
-            await this.shutdown({ quitAnyway: true });
-            return true;
-          }
+          const confirmed = await this.deps.confirmQuitAnyway(
+            { unresolved: unresolvedFromActive(active) },
+            'app-owned',
+            parent,
+          );
+          if (confirmed) return this.exit(parent, consent, { quitAnyway: true });
         }
         this.deps.focusMainWindow();
         return false;
       }
-    } finally {
-      if (!this.forceQuit) {
-        this.quitInProgress = false;
+
+      if (consented === null || !withinConsent(active, consented)) {
+        const decision = await this.deps.showActiveWorkDialog(active, parent);
+        if (decision === 'keep-running') {
+          this.deps.hide(parent);
+          return false;
+        }
+        if (decision === 'cancel') {
+          this.deps.focusMainWindow();
+          return false;
+        }
+        // Consent covers this work on this server; revalidate before dispatch.
+        consented = active;
+        continue;
       }
+
+      const result = await this.deps.stopWork(active);
+      if (result.unresolved.length === 0) {
+        return this.exit(parent, consent, { quitAnyway: false });
+      }
+      const ownership = this.deps.runtimeOwnership();
+      const decision = await this.deps.showStopFailureDialog(result, ownership, parent);
+      // Retry loops back: it checks again before sending anything.
+      if (decision === 'retry') continue;
+      if (decision === 'quit-anyway') {
+        const confirmed = await this.deps.confirmQuitAnyway(result, ownership, parent);
+        if (confirmed) return this.exit(parent, consent, { quitAnyway: true });
+      }
+      this.deps.focusMainWindow();
+      return false;
+    }
+  }
+
+  private assess(): RuntimeAssessment {
+    if (this.deps.assessRuntime !== undefined) return this.deps.assessRuntime();
+    return this.deps.runtimeOwnership() === 'external'
+      ? { kind: 'external-only' }
+      : { kind: 'owned', identity: { serverKey: null, generation: 0 } };
+  }
+
+  private async detect(): Promise<ActiveWorkCheck> {
+    try {
+      return await this.deps.detectActiveWork();
+    } catch {
+      return {
+        featureIds: [],
+        supervisorActive: false,
+        supervisorWaiting: false,
+        detectionFailed: true,
+      };
+    }
+  }
+
+  private async captureDrafts(): Promise<DraftLossReport> {
+    try {
+      return await this.deps.captureDrafts!();
+    } catch (error) {
+      this.log(`draft capture failed: ${describeError(error)}`);
+      const unchecked: DraftWindow[] = ['main'];
+      return { items: [], unchecked };
     }
   }
 
@@ -287,12 +607,92 @@ export class QuitCoordinator<TParent = unknown> {
   }
 }
 
+function refuse(reason: string): UpdateExitDecision {
+  return { approved: false, reason };
+}
+
+function identityChanged(identity: RuntimeIdentity, now: RuntimeAssessment): boolean {
+  return (
+    now.kind !== 'owned' ||
+    now.identity.serverKey !== identity.serverKey ||
+    now.identity.generation !== identity.generation
+  );
+}
+
+/** Every remaining item is known and stoppable from here. */
+export function isStoppable(active: ActiveWorkCheck): boolean {
+  return (
+    !active.detectionFailed &&
+    (active.repositoryOperations ?? 0) === 0 &&
+    (active.transfers?.clones ?? 0) === 0 &&
+    (active.transfers?.uploads ?? 0) === 0
+  );
+}
+
+/** Nothing in `active` lies outside the work the person agreed to stop. */
+function withinConsent(active: ActiveWorkCheck, consented: ActiveWorkCheck): boolean {
+  const allowed = new Set(consented.featureIds);
+  return (
+    active.featureIds.every((featureId) => allowed.has(featureId)) &&
+    (!active.supervisorActive || consented.supervisorActive)
+  );
+}
+
+/** The work a Quit Anyway leaves behind, named safely. */
+export function unresolvedFromActive(active: ActiveWorkCheck): UnresolvedWorkItem[] {
+  const items: UnresolvedWorkItem[] = [];
+  if (active.detectionFailed) {
+    items.push({
+      kind: 'detection',
+      id: 'active-work-detection',
+      label: 'Active work check',
+      reason: 'Agentico could not verify all background work.',
+    });
+  }
+  for (const featureId of active.featureIds) {
+    items.push({
+      kind: 'feature',
+      id: featureId,
+      label: `Feature ${featureId}`,
+      reason: 'Running.',
+    });
+  }
+  if (active.supervisorActive) {
+    items.push({
+      kind: 'supervisor',
+      id: SUPERVISOR_UNRESOLVED_ID,
+      label: SUPERVISOR_UNRESOLVED_LABEL,
+      reason: active.supervisorWaiting ? 'Waiting for your answer.' : 'Working.',
+    });
+  }
+  const operations =
+    (active.repositoryOperations ?? 0) +
+    (active.transfers?.clones ?? 0) +
+    (active.transfers?.uploads ?? 0);
+  if (operations > 0) {
+    items.push({
+      kind: 'detection',
+      id: 'repository-operations',
+      label: 'Repository operations',
+      reason: `${String(operations)} clone, upload or repository operation(s) in progress.`,
+    });
+  }
+  return items;
+}
+
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 export function hasActiveWork(active: ActiveWorkCheck): boolean {
-  return active.detectionFailed || active.featureIds.length > 0 || active.supervisorActive;
+  return (
+    active.detectionFailed ||
+    active.featureIds.length > 0 ||
+    active.supervisorActive ||
+    (active.repositoryOperations ?? 0) > 0 ||
+    (active.transfers?.clones ?? 0) > 0 ||
+    (active.transfers?.uploads ?? 0) > 0
+  );
 }
 
 /**
@@ -571,7 +971,10 @@ export function activeWorkDialog(active: ActiveWorkCheck): QuitDialogOptions {
       ? `${active.featureIds.length} feature ${active.featureIds.length === 1 ? 'run is' : 'runs are'} stoppable.`
       : '',
     supervisorActivitySentence(active) ?? '',
-    'Keep Running hides the window and leaves work attached. Stop Work and Quit sends stop requests before shutdown.',
+    active.supervisorWaiting
+      ? 'Stopping ends the Supervisor’s open request and any background work it started.'
+      : '',
+    'Keep Running hides the window and leaves work attached. Stop Work and Quit sends stop requests to exactly this work before shutdown.',
   ].filter((line) => line !== '');
 
   return {
@@ -638,4 +1041,188 @@ function quitAnywayConsequence(ownership: ServerOwnership): string {
     return 'Quit Anyway exits this client only; the external runtime and any remaining work will survive client exit.';
   }
   return 'Quit Anyway exits without confirmed stops; any remaining work state could not be verified.';
+}
+
+const WINDOW_NAMES: Record<DraftWindow, string> = {
+  main: 'Main window',
+  settings: 'Settings window',
+};
+
+/**
+ * Losses grouped by window, then workspace, naming kinds only: one line per
+ * workspace, never a draft's contents. Unchecked windows are named too.
+ */
+export function draftLossLines(report: DraftLossReport, limit = 10): string[] {
+  const groups = new Map<string, string[]>();
+  for (const item of report.items) {
+    const where = `${WINDOW_NAMES[item.window]} · ${item.workspace}`;
+    const kind =
+      item.name === null ? holdKindLabel(item.kind) : `${holdKindLabel(item.kind)} (${item.name})`;
+    const kinds = groups.get(where) ?? [];
+    if (!kinds.includes(kind)) kinds.push(kind);
+    groups.set(where, kinds);
+  }
+  const lines = [...groups.entries()].map(([where, kinds]) => `${where}: ${kinds.join(', ')}`);
+  const shown = lines.slice(0, limit);
+  if (lines.length > shown.length) {
+    shown.push(`${String(lines.length - shown.length)} more workspace(s) with unsent work.`);
+  }
+  for (const window of report.unchecked) {
+    shown.push(`${WINDOW_NAMES[window]}: did not answer in time, so its unsent work is unknown.`);
+  }
+  return shown;
+}
+
+/** Full quit with unsent work: Go Back is the safe default. */
+export function draftLossDialog(report: DraftLossReport): QuitDialogOptions {
+  const incomplete = report.unchecked.length > 0;
+  return {
+    type: 'warning',
+    title: 'Unsent work will be lost',
+    message: incomplete
+      ? 'Agentico could not check every window for unsent work.'
+      : 'Quitting discards edits that have not been sent or saved.',
+    detail: [
+      ...draftLossLines(report),
+      incomplete
+        ? 'Retry checks again. Go Back keeps everything. Discard and Quit accepts that these edits may be lost and continues to quit.'
+        : 'Go Back keeps everything. Discard and Quit accepts losing exactly these edits and continues to quit.',
+    ].join('\n'),
+    buttons: incomplete
+      ? ['Go Back', 'Retry', 'Discard and Quit']
+      : ['Go Back', 'Discard and Quit'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+}
+
+export function draftLossDecision(report: DraftLossReport, response: number): DraftLossDecision {
+  const buttons = draftLossDialog(report).buttons;
+  const label = buttons[response];
+  if (label === 'Retry') return 'retry';
+  if (label === 'Discard and Quit') return 'accept';
+  return 'go-back';
+}
+
+/** macOS main window close with edits a recreated window would not have. */
+export function windowCloseDialog(report: DraftLossReport): QuitDialogOptions {
+  const incomplete = report.unchecked.length > 0;
+  return {
+    type: 'warning',
+    title: 'Close the window and lose edits?',
+    message: incomplete
+      ? 'Agentico could not confirm that your latest edits will be there when the window reopens.'
+      : 'These edits will not be there when the window reopens.',
+    detail: [
+      ...draftLossLines(report),
+      'Agentico keeps running either way. Keep Editing leaves the window open.',
+    ].join('\n'),
+    buttons: incomplete
+      ? ['Keep Editing', 'Check Again', 'Discard Edits and Close']
+      : ['Keep Editing', 'Discard Edits and Close'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+}
+
+export function windowCloseDecision(
+  report: DraftLossReport,
+  response: number,
+): WindowCloseDecision {
+  const label = windowCloseDialog(report).buttons[response];
+  if (label === 'Check Again') return 'check-again';
+  if (label === 'Discard Edits and Close') return 'discard';
+  return 'keep-editing';
+}
+
+/** A bundled server runs behind another connection (or cannot be read). */
+export function backgroundBundledDialog(connectedExternal: boolean): QuitDialogOptions {
+  return {
+    type: 'warning',
+    title: 'The bundled server is still running',
+    message: connectedExternal
+      ? 'Agentico is connected to another server, but its bundled server is still running in the background.'
+      : 'Agentico’s bundled server is still running but cannot be checked right now.',
+    detail: [
+      'Any runs or Supervisor work on the bundled server cannot be checked from here and stop when Agentico quits.',
+      connectedExternal
+        ? 'Work on the connected server continues; quitting only disconnects from it.'
+        : '',
+      'Stay Open keeps everything running. Show Server Switcher lets you switch back to the bundled server to check its work.',
+    ]
+      .filter((line) => line !== '')
+      .join('\n'),
+    buttons: ['Stay Open', 'Show Server Switcher', 'Quit Anyway'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+}
+
+export function backgroundBundledDecision(response: number): BackgroundBundledDecision {
+  if (response === 1) return 'show-switcher';
+  if (response === 2) return 'quit-anyway';
+  return 'stay-open';
+}
+
+export function bundledQuitAnywayDialog(): QuitDialogOptions {
+  return {
+    type: 'warning',
+    title: 'Quit anyway?',
+    message: 'The bundled server and any work on it will stop.',
+    detail:
+      'Quit Anyway terminates the bundled server without checking its work; unfinished runs and Supervisor turns on it are interrupted. Work on another connected server is not affected.',
+    buttons: ['Quit Anyway', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  };
+}
+
+/**
+ * Work that cannot be stopped from here or could not be read: no Stop Work
+ * and Quit, not even a partial one, until all of it is known and stoppable.
+ */
+export function interruptionDialog(active: ActiveWorkCheck): QuitDialogOptions {
+  const clones = active.transfers?.clones ?? 0;
+  const uploads = active.transfers?.uploads ?? 0;
+  const repository = active.repositoryOperations ?? 0;
+  const lines = [
+    active.detectionFailed
+      ? 'Agentico could not read all of the bundled server’s activity, so it is not treated as idle.'
+      : '',
+    clones > 0
+      ? `${String(clones)} repository clone${clones === 1 ? ' is' : 's are'} still running.`
+      : '',
+    uploads > 0
+      ? `${String(uploads)} file upload${uploads === 1 ? ' is' : 's are'} still being sent.`
+      : '',
+    repository > 0
+      ? `${String(repository)} repository operation${repository === 1 ? ' is' : 's are'} still running.`
+      : '',
+    active.featureIds.length > 0
+      ? `${String(active.featureIds.length)} feature ${active.featureIds.length === 1 ? 'run is' : 'runs are'} active.`
+      : '',
+    supervisorActivitySentence(active) ?? '',
+    'Quitting now could interrupt them and leave partial results. Keep Running hides the window and lets them finish. Check Again reads the activity again.',
+  ].filter((line) => line !== '');
+  return {
+    type: 'warning',
+    title: 'Work could be interrupted',
+    message: 'Agentico cannot safely stop all of this work for you.',
+    detail: lines.join('\n'),
+    buttons: ['Keep Running', 'Check Again', 'Cancel', 'Quit Anyway'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  };
+}
+
+export function interruptionDecision(response: number): InterruptionDecision {
+  if (response === 1) return 'check-again';
+  if (response === 2) return 'cancel';
+  if (response === 3) return 'quit-anyway';
+  return 'keep-running';
 }

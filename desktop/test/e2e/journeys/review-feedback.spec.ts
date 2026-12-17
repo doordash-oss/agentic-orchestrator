@@ -345,6 +345,24 @@ test('multi-repo review-feedback triage: sections → filtered bulk clear → re
     await rail.getByRole('button', { name: 'Clear visible (1)' }).click();
     await expect(workspace.getByText('3 of 4 selected').first()).toBeVisible({ timeout: 15_000 });
     await expect(workspace.getByText(/\bsaving\b/)).toHaveCount(0, { timeout: 15_000 });
+    // The ledger beside the launch counts every selection, hidden ones included.
+    const selectionLedger = workspace.getByRole('group', { name: 'Selection' });
+    await expect(selectionLedger).toContainText('1 of 4 comments match');
+    await expect(selectionLedger).toContainText('3 selected across all repositories');
+    await expect(selectionLedger).toContainText('3 selected outside this view');
+    await expect(workspace.getByRole('button', { name: /Address comments \(3\)/ })).toBeVisible();
+    transcript.section('Review selected: every selection, grouped, with stable rows');
+    await selectionLedger.getByRole('button', { name: 'Review selected (3)' }).click();
+    const review = workspace.getByRole('region', { name: 'Selected comments' });
+    await expect(review.getByRole('heading', { name: 'alpha' })).toBeVisible();
+    await expect(review.getByRole('heading', { name: 'beta' })).toBeVisible();
+    await expect(review.getByRole('checkbox', { name: /^Select feedback/ })).toHaveCount(3);
+    await review.getByRole('button', { name: 'Back to feedback' }).click();
+    await expect(rail.getByRole('checkbox', { name: 'alice' })).toBeChecked();
+    await expect(
+      selectionLedger.getByRole('button', { name: 'Review selected (3)' }),
+    ).toBeFocused();
+    transcript.step('selection review listed hidden selections and returned to the filtered view');
     await feed.getByRole('button', { name: 'Clear all filters' }).first().click();
     await expect(feed.getByText('4 of 4 comments visible').first()).toBeVisible();
     // The hidden selections survived the filtered bulk action untouched.
@@ -421,6 +439,10 @@ test('multi-repo review-feedback triage: sections → filtered bulk clear → re
       name: /Pause for Roadmap and Phase plan review/,
     });
     await gateToggle.check();
+    // Launching changes the review pause on both records when it differs
+    // from the parent's setting; that change needs explicit consent.
+    const gateAck = workspace.getByRole('checkbox', { name: /changes on both records/ });
+    if ((await gateAck.count()) > 0) await gateAck.check();
     transcript.step('toggled the Roadmap/Plan gate');
 
     const launchButton = workspace.getByRole('button', { name: /Address comments \(3\)/ });
@@ -591,6 +613,10 @@ test('review-feedback recovery: failed-save Retry/Reload → conflict convergenc
     await expect(comment101).toBeChecked();
     fs.chmodSync(draftDir, 0o755);
     await workspace.getByRole('button', { name: 'Reload saved selections' }).click();
+    // Reloading first confirms what it discards, starting on the safe option.
+    await expect(workspace.getByText('Discard 1 unsaved choice?')).toBeVisible();
+    await expect(workspace.getByRole('button', { name: 'Keep my choices' })).toBeFocused();
+    await workspace.getByRole('button', { name: 'Discard and reload' }).click();
     await expect(workspace.getByRole('alert')).toHaveCount(0, { timeout: 15_000 });
     await expect(comment101).not.toBeChecked();
     await expect(workspace.getByText('Unsaved choice', { exact: true })).toHaveCount(0);
@@ -657,6 +683,10 @@ test('review-feedback recovery: failed-save Retry/Reload → conflict convergenc
       name: /Pause for Roadmap and Phase plan review/,
     });
     await gateToggle.check();
+    // Launching changes the review pause on both records when it differs
+    // from the parent's setting; that change needs explicit consent.
+    const gateAck = workspace.getByRole('checkbox', { name: /changes on both records/ });
+    if ((await gateAck.count()) > 0) await gateAck.check();
     const originalLaunch = await handle.page.evaluate(
       ([id, revision]) => {
         const api = window.agentico as unknown as {
@@ -700,8 +730,12 @@ test('review-feedback recovery: failed-save Retry/Reload → conflict convergenc
     expect(replayLaunch.changed).toBe(originalLaunch.changed);
     transcript.step('transport-level replay returned the same child and counts');
 
-    const replayClick = workspace.getByRole('button', { name: /Address comments \(2\)/ });
-    await expect(replayClick).toBeEnabled();
+    // The parent now has an active feedback pass: the dispatch-time recheck
+    // sends nothing, and recovering the identical launch is a separate
+    // deliberate act.
+    await workspace.getByRole('button', { name: /Address comments \(2\)/ }).click();
+    const replayClick = workspace.getByRole('button', { name: 'Recover the earlier launch' });
+    await expect(replayClick).toBeEnabled({ timeout: 30_000 });
     await replayClick.click();
     // Replay transitions like the original dispatch: the workspace leaves,
     // the SAME child workspace opens, and the durable banner carries the
@@ -709,7 +743,9 @@ test('review-feedback recovery: failed-save Retry/Reload → conflict convergenc
     await expect(workspace).toHaveCount(0, { timeout: 30_000 });
     const pass = seededCockpit.getByRole('region', { name: 'Review feedback pass' });
     await expect(pass).toBeVisible({ timeout: 60_000 });
-    await expect(handle.page.getByText('1 changed since review')).toBeVisible({ timeout: 30_000 });
+    await expect(
+      handle.page.getByText('Recovered the earlier launch · 1 changed since review'),
+    ).toBeVisible({ timeout: 30_000 });
     transcript.step('replay transitioned to the child with the original reconciliation banner');
 
     // Exactly one child exists, carried on the parent's activeChild slot.

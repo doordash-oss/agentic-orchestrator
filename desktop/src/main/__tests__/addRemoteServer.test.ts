@@ -18,7 +18,11 @@ import { describe, expect, it } from 'vitest';
 import { CanonicalErrorException } from '../../shared/errors';
 import { applyServersPatch, type ServersPrefs } from '../../shared/ipc';
 import { serverKeyForBaseUrl } from '../connectionString';
-import { addRemoteServer, type AddRemoteServerDeps } from '../gateway/addRemoteServer';
+import {
+  addRemoteServer,
+  renewRemoteServer,
+  type AddRemoteServerDeps,
+} from '../gateway/addRemoteServer';
 import { REMOTE_HEALTH_PROBE_MS } from '../gateway/attachProfiles';
 import type { HttpResult } from '../gateway/runtimeGateway';
 import { DESKTOP_SCHEMA_VERSION } from '../gateway/compatibility';
@@ -280,17 +284,182 @@ describe('addRemoteServer', () => {
     expect(harness.blobs.size).toBe(0);
   });
 
-  it('session-only: keystore unavailable → connects but persists nothing', async () => {
+  it('keychain unavailable: fails with a distinct code and persists nothing', async () => {
     const harness = makeHarness();
     scriptHappyPath(harness);
     harness.encryptionAvailable = false;
 
-    const result = await harness.run();
+    const error = await harness.run().catch((e: unknown) => e);
 
-    expect(result).toEqual({ status: 'session-only', serverKey: SERVER_KEY });
+    expect(error).toBeInstanceOf(CanonicalErrorException);
+    expect((error as CanonicalErrorException).canonical.code).toBe('E_REMOTE_KEYCHAIN_UNAVAILABLE');
     expect(harness.prefs.known).toEqual([]);
     expect(harness.blobs.size).toBe(0);
-    // The token was still registered for log redaction on receipt.
+    // The token was still registered for log redaction on receipt, and no
+    // log line or error text carries it.
     expect(harness.secrets).toContain(TOKEN);
+    expect(harness.logs.join('\n')).not.toContain(TOKEN);
+    expect(JSON.stringify((error as CanonicalErrorException).canonical)).not.toContain(TOKEN);
+  });
+
+  it('rejects a paste longer than 2,048 characters before any probe', async () => {
+    const harness = makeHarness();
+    scriptHappyPath(harness);
+    const probed: string[] = [];
+    const fetchJson = harness.deps.fetchJson;
+    harness.deps.fetchJson = (url, options) => {
+      probed.push(url);
+      return fetchJson(url, options);
+    };
+
+    const error = await harness
+      .run(`agentico://${'t'.repeat(2100)}@10.1.2.3:8080`)
+      .catch((e: unknown) => e);
+
+    expect((error as CanonicalErrorException).canonical.code).toBe('E_CONNECTION_STRING_TOO_LONG');
+    expect(probed).toEqual([]);
+    expect(harness.blobs.size).toBe(0);
+  });
+
+  it('a re-add of a saved remote keeps its nickname', async () => {
+    const harness = makeHarness();
+    scriptHappyPath(harness);
+    harness.prefs = applyServersPatch(harness.prefs, {
+      upsertKnown: {
+        serverKey: SERVER_KEY,
+        kind: 'remote',
+        name: 'old',
+        nickname: 'rack',
+        baseUrl: BASE_URL,
+        lastSeenAt: '2026-08-01T00:00:00.000Z',
+      },
+    });
+
+    await harness.run();
+
+    expect(harness.prefs.known[0]).toMatchObject({ serverKey: SERVER_KEY, nickname: 'rack' });
+  });
+});
+
+describe('renewRemoteServer', () => {
+  const NEW_TOKEN = 'tok-renewed-synthetic-777';
+  const SAVED = {
+    serverKey: SERVER_KEY,
+    kind: 'remote' as const,
+    name: 'far-box',
+    nickname: 'rack mount',
+    baseUrl: BASE_URL,
+    lastSeenAt: '2026-08-01T00:00:00.000Z',
+  };
+
+  function renewHarness(): Harness {
+    const harness = makeHarness();
+    harness.prefs = { known: [SAVED], lastUsed: null };
+    harness.blobs.set(SERVER_KEY, 'tok-old');
+    harness.answers.set(`${BASE_URL}/api/v1/health`, () => ({ status: 200, body: healthyBody() }));
+    harness.answers.set(`${BASE_URL}/api/v1/readiness/runtime`, ({ token }) => ({
+      status: token === NEW_TOKEN ? 200 : 401,
+      body: {},
+    }));
+    return harness;
+  }
+
+  it('stores the verified credential, keeps the nickname and returns renewed', async () => {
+    const harness = renewHarness();
+
+    const result = await renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: `agentico://${NEW_TOKEN}@10.1.2.3:8080?name=x` },
+      harness.deps,
+    );
+
+    expect(result).toEqual({ status: 'renewed', serverKey: SERVER_KEY });
+    expect(harness.blobs.get(SERVER_KEY)).toBe(NEW_TOKEN);
+    expect(harness.prefs.known).toEqual([{ ...SAVED, lastSeenAt: '2026-08-10T12:00:00.000Z' }]);
+    expect(harness.logs.join('\n')).not.toContain(NEW_TOKEN);
+  });
+
+  it('keeps a nickname changed during verification', async () => {
+    const harness = renewHarness();
+    const renewal = renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: `agentico://${NEW_TOKEN}@10.1.2.3:8080` },
+      harness.deps,
+    );
+    harness.prefs.known = [{ ...SAVED, nickname: 'new nickname' }];
+    await expect(renewal).resolves.toMatchObject({ status: 'renewed' });
+    expect(harness.prefs.known[0]?.nickname).toBe('new nickname');
+    expect(harness.blobs.get(SERVER_KEY)).toBe(NEW_TOKEN);
+  });
+
+  it('does not restore a server removed during verification', async () => {
+    const harness = renewHarness();
+    const renewal = renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: `agentico://${NEW_TOKEN}@10.1.2.3:8080` },
+      harness.deps,
+    );
+    harness.prefs.known = [];
+    harness.blobs.delete(SERVER_KEY);
+    await expect(renewal).rejects.toMatchObject({ canonical: { code: 'E_SERVER_UNKNOWN' } });
+    expect(harness.prefs.known).toEqual([]);
+    expect(harness.blobs.has(SERVER_KEY)).toBe(false);
+  });
+
+  it('rejects a different server identity before probing or storing anything', async () => {
+    const harness = renewHarness();
+    const probed: string[] = [];
+    const fetchJson = harness.deps.fetchJson;
+    harness.deps.fetchJson = (url, options) => {
+      probed.push(url);
+      return fetchJson(url, options);
+    };
+
+    const error = await renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: `agentico://${NEW_TOKEN}@10.9.9.9:8080` },
+      harness.deps,
+    ).catch((e: unknown) => e);
+
+    expect((error as CanonicalErrorException).canonical.code).toBe('E_REMOTE_RENEW_MISMATCH');
+    expect(probed).toEqual([]);
+    expect(harness.blobs.get(SERVER_KEY)).toBe('tok-old');
+    expect(harness.prefs.known).toEqual([SAVED]);
+    expect(harness.secrets).not.toContain(NEW_TOKEN);
+  });
+
+  it('keeps the old credential when the new token is rejected', async () => {
+    const harness = renewHarness();
+
+    const error = await renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: 'agentico://tok-wrong@10.1.2.3:8080' },
+      harness.deps,
+    ).catch((e: unknown) => e);
+
+    expect((error as CanonicalErrorException).canonical.code).toBe('E_REMOTE_AUTH_REJECTED');
+    expect(harness.blobs.get(SERVER_KEY)).toBe('tok-old');
+    expect(harness.prefs.known).toEqual([SAVED]);
+  });
+
+  it('saves nothing when the keychain is unavailable', async () => {
+    const harness = renewHarness();
+    harness.encryptionAvailable = false;
+
+    const error = await renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: `agentico://${NEW_TOKEN}@10.1.2.3:8080` },
+      harness.deps,
+    ).catch((e: unknown) => e);
+
+    expect((error as CanonicalErrorException).canonical.code).toBe('E_REMOTE_KEYCHAIN_UNAVAILABLE');
+    expect(harness.blobs.get(SERVER_KEY)).toBe('tok-old');
+    expect(harness.prefs.known).toEqual([SAVED]);
+  });
+
+  it('refuses a server that is not a saved remote', async () => {
+    const harness = renewHarness();
+    harness.prefs = { known: [], lastUsed: null };
+
+    const error = await renewRemoteServer(
+      { serverKey: SERVER_KEY, connectionString: `agentico://${NEW_TOKEN}@10.1.2.3:8080` },
+      harness.deps,
+    ).catch((e: unknown) => e);
+
+    expect((error as CanonicalErrorException).canonical.code).toBe('E_SERVER_UNKNOWN');
   });
 });

@@ -34,7 +34,9 @@ import { defined } from '../../../../shared/defined';
 type PassStateId =
   | 'setup'
   | 'setup-failed'
+  | 'created'
   | 'ready'
+  | 'waiting'
   | 'working'
   | 'review'
   | 'interrupted'
@@ -57,7 +59,13 @@ interface PassState {
 const ACTIVE_TRANSACTION_PHASES = new Set(['preparing', 'prepared', 'applying']);
 const PARKED_TRANSACTION_PHASES = new Set(['attention', 'rolling_back', 'rolled_back']);
 
-export function passState(child: FeatureSnapshot): PassState {
+/**
+ * The pass's state from server evidence alone. `openRequests` counts the
+ * actionable requests this child owns (questions, help, errors — not the
+ * review gate, which its status already names) so a waiting pass never reads
+ * as running.
+ */
+export function passState(child: FeatureSnapshot, openRequests = 0): PassState {
   const transaction = child.transaction;
   const transactionPhase = transaction?.phase;
   if (transactionPhase === 'merged' || child.closeOutcome === 'completed') {
@@ -134,6 +142,16 @@ export function passState(child: FeatureSnapshot): PassState {
       tone: 'attention',
     };
   }
+  if (openRequests > 0) {
+    return {
+      id: 'waiting',
+      sentence:
+        openRequests === 1
+          ? 'The pass is waiting for your answer to 1 request.'
+          : `The pass is waiting for your answers to ${openRequests} requests.`,
+      tone: 'attention',
+    };
+  }
   if (child.status === 'FinalReviewing') {
     return {
       id: 'final-reviewing',
@@ -160,6 +178,14 @@ export function passState(child: FeatureSnapshot): PassState {
       tone: 'quiet',
     };
   }
+  // A created pass that is not startable yet is still not running.
+  if (child.status === 'Created') {
+    return {
+      id: 'created',
+      sentence: 'Created and not started. Start becomes available when the server allows it.',
+      tone: 'quiet',
+    };
+  }
   return { id: 'working', sentence: `${displayStatusLabel(child.status)}.`, tone: 'live' };
 }
 
@@ -182,6 +208,10 @@ function passStationDetail(state: PassState, child: FeatureSnapshot): string {
       return 'Setup failed';
     case 'ready':
       return 'Ready to start';
+    case 'created':
+      return 'Not started';
+    case 'waiting':
+      return 'Waiting for you';
     case 'review':
       return 'Review waiting';
     case 'interrupted':
@@ -237,8 +267,9 @@ export function custodyStations(
   parent: FeatureSnapshot,
   child: FeatureSnapshot | null,
   view: RelationshipChildView,
+  openRequests = 0,
 ): [CustodyStation, CustodyStation, CustodyStation] {
-  const state = child === null ? null : passState(child);
+  const state = child === null ? null : passState(child, openRequests);
   const attention =
     view.attention != null || state?.tone === 'attention' || state?.tone === 'danger';
   return [
@@ -311,6 +342,48 @@ function passActionLabel(id: PassAction['id'], child: FeatureSnapshot): string {
       return 'Stop';
     case 'restart':
       return 'Restart';
+  }
+}
+
+/**
+ * Why a loaded child cannot be trusted as the parent's current pass, or null
+ * when both records agree in both directions. A mismatch withholds every pass
+ * command until a fresh read agrees again.
+ */
+export function relationshipMismatch(
+  parent: Pick<FeatureSnapshot, 'id' | 'name' | 'activeChild'>,
+  child: Pick<FeatureSnapshot, 'id' | 'name' | 'parentId'>,
+): string | null {
+  if (child.parentId !== parent.id) {
+    return `${child.name} is not recorded as a pass of ${parent.name}.`;
+  }
+  if (parent.activeChild?.id !== child.id) {
+    return parent.activeChild === undefined
+      ? `${parent.name} no longer lists ${child.name} as its active pass.`
+      : `${parent.name} now lists a different pass, ${parent.activeChild.name}.`;
+  }
+  return null;
+}
+
+/** What the reader can do next, in words, for the pass's current state. */
+export function passNextStep(state: PassState, actions: readonly PassAction[]): string {
+  const primary = actions.find((action) => action.kind === 'primary');
+  switch (state.id) {
+    case 'setup':
+      return 'Wait for setup to finish';
+    case 'setup-failed':
+      return primary === undefined ? 'Repair the setup failure' : `Repair, then ${primary.label}`;
+    case 'review':
+      return 'Review the document';
+    case 'waiting':
+      return 'Answer the request';
+    case 'integration-attention':
+      return 'Resolve the integration problem';
+    case 'merged':
+    case 'closed':
+      return 'Return to the parent';
+    default:
+      return primary === undefined ? 'Nothing needed now' : primary.label;
   }
 }
 

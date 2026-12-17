@@ -17,23 +17,48 @@ limitations under the License.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FeatureSnapshot } from '../../../../shared/ipc';
 import {
   featureConfigSnapshot,
   featureSnapshot,
   installAgenticoMock,
 } from '../../test/agenticoMock';
+import { resetOperationLedgerForTests } from '../operations/operationLedger';
 import { RefactorLauncher } from './RefactorLauncher';
+import { resetRefactorDraftsForTests } from './refactorDraft';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetRefactorDraftsForTests();
+  resetOperationLedgerForTests();
+});
 
 const PARENT_ID = 'abcd1234ef567890';
+const CHILD_ID = 'child1234ef567890';
+
+function parentSnapshot(overrides: Partial<FeatureSnapshot> = {}): FeatureSnapshot {
+  return featureSnapshot({
+    id: PARENT_ID,
+    repos: ['repo-a', 'repo-b'],
+    actions: [{ id: 'refactor', enabled: true, disabledReasons: [] }],
+    ...overrides,
+  });
+}
 
 async function renderLauncher({
   mock = installAgenticoMock(),
-  snapshot = featureSnapshot({ repos: ['repo-a', 'repo-b'] }),
+  snapshot = parentSnapshot(),
   onCancel = vi.fn(),
   onDispatched = vi.fn(),
 } = {}) {
+  // Launch rereads the parent and validates the created child against it.
+  mock.api.getFeature.mockImplementation((id: string) =>
+    Promise.resolve(
+      id === CHILD_ID
+        ? featureSnapshot({ id: CHILD_ID, name: 'Refactor Search revamp', parentId: PARENT_ID })
+        : snapshot,
+    ),
+  );
   mock.api.getFeatureConfig.mockResolvedValue(
     featureConfigSnapshot({
       current: {
@@ -69,14 +94,13 @@ async function renderLauncher({
 describe('RefactorLauncher', () => {
   it('seeds every review axis from the parent and submits the full run contract', async () => {
     const { mock, onDispatched, onCancel, user } = await renderLauncher({
-      snapshot: featureSnapshot({
-        repos: ['repo-a', 'repo-b'],
+      snapshot: parentSnapshot({
         riskLevel: 'high',
         exitCriteria: 'No behavior change.',
       }),
     });
     mock.api.launchRefactorChild.mockResolvedValue({
-      childId: 'child1234ef567890',
+      childId: CHILD_ID,
       parentId: PARENT_ID,
       result: 'created',
     });
@@ -101,7 +125,7 @@ describe('RefactorLauncher', () => {
     expect(screen.getByRole('checkbox', { name: /Start immediately/ })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Launch and start' }));
     await waitFor(() => expect(onDispatched).toHaveBeenCalledOnce());
-    expect(onDispatched).toHaveBeenCalledWith({ childId: 'child1234ef567890', autoStart: true });
+    expect(onDispatched).toHaveBeenCalledWith({ childId: CHILD_ID, autoStart: true });
     expect(mock.api.launchRefactorChild).toHaveBeenCalledWith({
       parentId: PARENT_ID,
       name: 'Refactor Search revamp',
@@ -198,7 +222,7 @@ describe('RefactorLauncher', () => {
         ),
       )
       .mockResolvedValueOnce({
-        childId: 'child1234ef567890',
+        childId: CHILD_ID,
         parentId: PARENT_ID,
         result: 'created',
       });
@@ -207,6 +231,9 @@ describe('RefactorLauncher', () => {
     await user.click(screen.getByRole('button', { name: 'Next: Pipeline' }));
     await user.click(screen.getByRole('button', { name: 'Next: Review' }));
     await user.selectOptions(screen.getByLabelText('Risk'), 'high');
+    // Risk is shared: launching changes the parent, so consent comes first.
+    expect(screen.getByRole('button', { name: 'Launch and start' })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: /stays on Search revamp/ }));
     await user.click(screen.getByRole('button', { name: 'Launch and start' }));
 
     // The canonical needs-action surface carries the class label and hint, and
@@ -238,7 +265,7 @@ describe('RefactorLauncher', () => {
   it('launches without auto-start when Start immediately is unchecked', async () => {
     const { mock, onDispatched, user } = await renderLauncher();
     mock.api.launchRefactorChild.mockResolvedValue({
-      childId: 'child1234ef567890',
+      childId: CHILD_ID,
       parentId: PARENT_ID,
       result: 'created',
     });
@@ -249,7 +276,111 @@ describe('RefactorLauncher', () => {
 
     await user.click(screen.getByRole('button', { name: 'Launch child' }));
     await waitFor(() => expect(onDispatched).toHaveBeenCalledOnce());
-    expect(onDispatched).toHaveBeenCalledWith({ childId: 'child1234ef567890', autoStart: false });
+    expect(onDispatched).toHaveBeenCalledWith({ childId: CHILD_ID, autoStart: false });
+  });
+
+  it('restores an unfinished form for this parent and run, and Discard draft retires it', async () => {
+    const first = await renderLauncher();
+    await first.user.clear(screen.getByLabelText('Child name'));
+    await first.user.type(screen.getByLabelText('Child name'), 'Split the engine');
+    await first.user.click(screen.getByRole('button', { name: 'Next: Pipeline' }));
+    await first.user.click(screen.getByRole('radio', { name: /Medium/ }));
+    cleanup();
+
+    render(
+      <RefactorLauncher
+        featureId={PARENT_ID}
+        snapshot={parentSnapshot()}
+        onCancel={vi.fn()}
+        onDispatched={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(/unfinished refactor is restored/)).toBeVisible();
+    expect(screen.getByRole('radio', { name: /Medium/ })).toBeChecked();
+    await first.user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByLabelText('Child name')).toHaveValue('Split the engine');
+    await first.user.click(screen.getByRole('button', { name: 'Discard draft' }));
+    cleanup();
+
+    // After Discard draft the next form starts fresh.
+    await renderLauncher();
+    expect(screen.getByLabelText('Child name')).toHaveValue('Refactor Search revamp');
+    expect(screen.queryByText(/unfinished refactor is restored/)).not.toBeInTheDocument();
+  });
+
+  it('blocks launch while another pass is active and keeps the entries', async () => {
+    const onOpenPass = vi.fn();
+    const mock = installAgenticoMock();
+    const busy = parentSnapshot({
+      activeChild: {
+        id: 'other1234ef567890',
+        name: 'Rebase onto main',
+        kind: 'rebase',
+        displayToken: 'rebase:x',
+        displayState: 'Active',
+        pipeline: 'medium',
+        status: 'Implementing',
+        startedAt: '2026-12-15T10:00:00Z',
+        cost: { totalUsd: 0, byPhase: {} },
+        integrationState: 'pending',
+        warnings: [],
+      },
+    });
+    mock.api.getFeatureConfig.mockResolvedValue(featureConfigSnapshot());
+    render(
+      <RefactorLauncher
+        featureId={PARENT_ID}
+        snapshot={busy}
+        onCancel={vi.fn()}
+        onDispatched={vi.fn()}
+        onOpenPass={onOpenPass}
+      />,
+    );
+    const user = userEvent.setup();
+    expect(await screen.findByText(/is now active on Search revamp/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Next: Pipeline' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Review' }));
+    expect(screen.getByRole('button', { name: 'Launch and start' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Open pass' }));
+    expect(onOpenPass).toHaveBeenCalledOnce();
+    expect(mock.api.launchRefactorChild).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the parent before sending and asks about differing overlaps', async () => {
+    const { mock, user } = await renderLauncher();
+    await user.click(screen.getByRole('button', { name: 'Next: Pipeline' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Review' }));
+    await user.selectOptions(screen.getByLabelText('Inquireness'), 'none');
+    await user.click(screen.getByRole('checkbox', { name: /stays on Search revamp/ }));
+
+    // Someone else changed the same setting differently in the meantime.
+    mock.api.getFeatureConfig.mockResolvedValue(
+      featureConfigSnapshot({
+        current: {
+          pipeline: 'large',
+          inquireness: 'medium',
+          models: { planning: 'model-plan-parent' },
+          effort: { planning: 'high' },
+          checkpoints: {
+            inquiryReview: true,
+            researchReview: false,
+            designReview: false,
+            roadmapReview: true,
+            phasePlanReview: true,
+            manualPublish: true,
+            draftPublish: false,
+          },
+        },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Launch and start' }));
+    expect(await screen.findByText(/settings changed since you reviewed them/)).toBeVisible();
+    expect(mock.api.launchRefactorChild).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Launch and start' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Keep mine' }));
+    // Consent was invalidated by the recheck and must be given again.
+    expect(screen.getByRole('checkbox', { name: /stays on Search revamp/ })).not.toBeChecked();
   });
 
   it('requires a child name before leaving the What step', async () => {

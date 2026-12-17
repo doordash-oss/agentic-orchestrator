@@ -37,9 +37,52 @@ import {
 } from '../shared/ipc';
 import { isTrustedSender, type SenderLikeEvent, type TrustedSender } from './security';
 
+/**
+ * Channels whose service needs to know which window asked: the session
+ * handoff and notification clicks belong to the main window alone, so their
+ * services receive the sender's webContents id ahead of the validated
+ * arguments.
+ */
+type SenderScopedMethod =
+  | 'getSessionHandoff'
+  | 'replaceSessionHandoff'
+  | 'setAttentionClickReadiness'
+  | 'acknowledgeAttentionClick'
+  | 'checkAttentionClick'
+  | 'publishSettingsBlocking'
+  | 'reportDraftHolds'
+  | 'completeDraftCapture'
+  | 'takeSettingsWindowRequest'
+  | 'pickWorkspaceDirectory'
+  | 'pickCreationFiles';
+const SENDER_SCOPED_METHODS: ReadonlySet<IpcMethod> = new Set<SenderScopedMethod>([
+  'getSessionHandoff',
+  'replaceSessionHandoff',
+  // A notification click belongs to the main window's renderer alone, and
+  // Settings' blocking state to the Settings window alone.
+  'setAttentionClickReadiness',
+  'acknowledgeAttentionClick',
+  'checkAttentionClick',
+  'publishSettingsBlocking',
+  'reportDraftHolds',
+  // A capture answer is only trusted from the window it was asked of.
+  'completeDraftCapture',
+  'takeSettingsWindowRequest',
+  // A native picker is parented to the window that asked for it.
+  'pickWorkspaceDirectory',
+  'pickCreationFiles',
+]);
+
 /** Service signatures derive from the validated request and response schemas. */
 export type IpcServices = {
-  [Method in Exclude<IpcMethod, 'openSessionOutput'>]: (
+  [Method in Exclude<IpcMethod, 'openSessionOutput' | SenderScopedMethod>]: (
+    ...args: z.output<(typeof ipcContracts)[Method]['request']>
+  ) =>
+    | z.input<(typeof ipcContracts)[Method]['response']>
+    | Promise<z.input<(typeof ipcContracts)[Method]['response']>>;
+} & {
+  [Method in SenderScopedMethod]: (
+    senderId: number,
     ...args: z.output<(typeof ipcContracts)[Method]['request']>
   ) =>
     | z.input<(typeof ipcContracts)[Method]['response']>
@@ -113,6 +156,12 @@ export function registerIpcHandlers(
             }
           }),
         };
+      }
+      if (SENDER_SCOPED_METHODS.has(method)) {
+        return (services[method] as (senderId: number, ...parsedArgs: unknown[]) => unknown)(
+          event.sender.id,
+          ...args,
+        );
       }
       // The contract validates args before this call; the mapped type validates each service.
       return (services[method] as (...parsedArgs: unknown[]) => unknown)(...args);

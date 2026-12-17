@@ -66,13 +66,48 @@ export const SUPERVISOR_COPY = {
   retryNeedsText: 'Type a message to retry.',
   dismiss: 'Dismiss',
   loadingEarlier: 'Loading earlier messages…',
+  loadingHistory: 'Loading the conversation…',
+  historyStale: 'Showing the last loaded messages. Newer ones could not be loaded.',
+  historyBlocksSend:
+    "Sending is paused until this conversation's history loads. Retry above to continue.",
   earlierFailed: "Couldn't load earlier messages",
   interruptedFooter: 'Interrupted',
   interruptedMarker: 'Interrupted before restart',
   launchFailedMarker: 'Supervisor failed to start',
   errorMarker: 'Supervisor error',
   send: 'Send',
+  queue: 'Queue',
   stop: 'Stop',
+  blockedSetup: 'Choose a harness and model to send.',
+  blockedDecision: 'Answer the pending request first. Your draft is kept.',
+  queueFull:
+    'The queue is full (50 messages). Remove or edit a queued message to make room; this draft is kept.',
+  queueTooLarge:
+    'This message is too large to keep in the queue with the others. Remove a queued message or shorten this one; it is kept here.',
+  askToStopNotRunning:
+    'The supervisor is not running. Its background work reports when it restarts.',
+  goToRequest: 'Go to request',
+  goToRequests: 'Go to requests',
+  requestArriving: 'The request details are still arriving. Try again in a moment.',
+  backToReading: 'Back to where you were',
+  stopFailed: "Couldn't stop the turn. Your draft and queue are kept.",
+  queuePaused: 'Queued messages wait while the confirmation is open.',
+  queueHeldFailure:
+    "Queued messages wait until the supervisor starts. Retry, or use Send now on one when it's ready.",
+  queueMissed:
+    'A turn may have ended while this window was disconnected, so the queue is waiting. Use Send now to continue.',
+  queueHeldStopped:
+    "The last turn didn't finish, so the queue is held. Send a message, or use Send now on a queued one.",
+  waitingPermission: 'Waiting for your permission',
+  waitingAnswer: 'Waiting for your answer',
+  alternateLabel: 'Unsent message',
+  alternateFailed: 'Not sent',
+  alternateHeld: 'Other draft',
+  swapDrafts: 'Swap drafts',
+  discardAlternate: 'Discard',
+  jumpToLatest: 'Jump to latest',
+  newActivity: 'New activity below',
+  skipToEnd: 'Skip to the end of the conversation',
 } as const;
 
 /** "Rebuilding history for <Harness>…" while a launch rebuilds the native session. */
@@ -395,6 +430,8 @@ interface CommittedConversation {
   items: readonly ConversationItem[];
   itemTurns?: readonly string[];
   itemGenerations?: readonly number[];
+  /** The seq of the first record each item was built from, index-aligned with `items`. */
+  itemSeqs?: readonly number[];
   /** `streamKey(generation, streamMessageId)` of every committed assistant record. */
   committedStreams: ReadonlySet<string>;
 }
@@ -423,11 +460,17 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
   // The turn each item belongs to, index-aligned with `items`.
   const itemTurns: string[] = [];
   const itemGenerations: number[] = [];
+  const itemSeqs: number[] = [];
   let segmentGeneration = 0;
+  let segmentSeq = 0;
   // Permission verdicts split transcript segments. Keep one task group across
   // those seams, updating its original row when the task reports again.
   const tasks = new Map<string, Extract<ConversationItem, { kind: 'tasks' }>['tasks'][number]>();
-  const push = (turnId: string, produced: readonly ConversationItem[]): void => {
+  const push = (
+    turnId: string,
+    produced: readonly ConversationItem[],
+    seq: number = segmentSeq,
+  ): void => {
     for (const item of produced) {
       if (item.kind === 'tasks') {
         item.tasks = item.tasks.filter((task) => {
@@ -445,6 +488,7 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
       items.push(item);
       itemTurns.push(turnId);
       itemGenerations.push(segmentGeneration);
+      itemSeqs.push(seq);
     }
   };
   let segment: TranscriptMessage[] = [];
@@ -452,13 +496,21 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
   // A user message row's key -> its record's attachment chips. The record's
   // text is the visible text only; the chips stand for the attachments.
   const attachmentsByKey = new Map<string, readonly ConversationAttachment[]>();
+  // An assistant reply row's key -> the stream identity its record committed.
+  const streamByKey = new Map<string, string>();
   const flush = (): void => {
     if (segment.length === 0) return;
     push(
       segmentTurn,
       buildConversation(segment, { mode: 'chat' }).map((item) => {
-        const attachments = item.kind === 'message' ? attachmentsByKey.get(item.key) : undefined;
-        return attachments === undefined ? item : { ...item, attachments };
+        if (item.kind !== 'message') return item;
+        const attachments = attachmentsByKey.get(item.key);
+        const stream = streamByKey.get(item.key);
+        return {
+          ...item,
+          ...(attachments === undefined ? {} : { attachments }),
+          ...(stream === undefined ? {} : { streamKey: stream }),
+        };
       }),
     );
     segment = [];
@@ -482,17 +534,23 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
       if (marker.marker === 'interrupted') footInterrupted(record.turnId);
       const text = markerNoticeText(marker);
       if (text === '') continue;
-      push(record.turnId, [
-        {
-          kind: 'notice',
-          key: `notice-${record.seq}`,
-          tone: marker.code === 'checkpoint_unavailable' ? 'caveat' : NOTICE_TONES[marker.marker],
-          text,
-          ...(marker.marker === 'compacted' && marker.summary !== undefined && marker.summary !== ''
-            ? { summary: marker.summary, summaryTruncated: marker.truncated }
-            : {}),
-        },
-      ]);
+      push(
+        record.turnId,
+        [
+          {
+            kind: 'notice',
+            key: `notice-${record.seq}`,
+            tone: marker.code === 'checkpoint_unavailable' ? 'caveat' : NOTICE_TONES[marker.marker],
+            text,
+            ...(marker.marker === 'compacted' &&
+            marker.summary !== undefined &&
+            marker.summary !== ''
+              ? { summary: marker.summary, summaryTruncated: marker.truncated }
+              : {}),
+          },
+        ],
+        record.seq,
+      );
       continue;
     }
     if (!isRequestRecord(record)) {
@@ -505,20 +563,37 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
         if (visible === undefined) {
           // An attachments-only message: its row is the chips alone.
           flush();
-          push(record.turnId, [
-            {
-              kind: 'message',
-              key: `message-attachments-${String(record.seq)}`,
-              role: 'user',
-              text: '',
-              attachments: chips,
-            },
-          ]);
+          push(
+            record.turnId,
+            [
+              {
+                kind: 'message',
+                key: `message-attachments-${String(record.seq)}`,
+                role: 'user',
+                text: '',
+                attachments: chips,
+              },
+            ],
+            record.seq,
+          );
           continue;
         }
         attachmentsByKey.set(`message-${messageKey(visible)}`, chips);
       }
+      if (record.streamMessageId !== undefined) {
+        const reply = record.messages.find(
+          (message) =>
+            message.role.toLocaleLowerCase() === 'assistant' && (message.text?.trim() ?? '') !== '',
+        );
+        if (reply !== undefined) {
+          streamByKey.set(
+            `message-${messageKey(reply)}`,
+            streamKey(record.generation, record.streamMessageId),
+          );
+        }
+      }
       if (record.turnId !== segmentTurn || record.generation !== segmentGeneration) flush();
+      if (segment.length === 0) segmentSeq = record.seq;
       segmentGeneration = record.generation;
       segmentTurn = record.turnId;
       segment.push(...record.messages);
@@ -527,14 +602,18 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
     const request = record.request;
     if (request === undefined || request.stage !== 'resolved') continue;
     flush();
-    push(record.turnId, [
-      {
-        kind: 'verdict',
-        key: `verdict-${record.seq}`,
-        outcome: verdictOutcome(record),
-        text: verdictText(record, requestedSummaries.get(request.requestId)),
-      },
-    ]);
+    push(
+      record.turnId,
+      [
+        {
+          kind: 'verdict',
+          key: `verdict-${record.seq}`,
+          outcome: verdictOutcome(record),
+          text: verdictText(record, requestedSummaries.get(request.requestId)),
+        },
+      ],
+      record.seq,
+    );
   }
   flush();
 
@@ -545,7 +624,7 @@ function buildCommittedConversation(records: readonly SupervisorRecord[]): Commi
         : [streamKey(record.generation, record.streamMessageId)],
     ),
   );
-  return { items, itemTurns, itemGenerations, committedStreams };
+  return { items, itemTurns, itemGenerations, itemSeqs, committedStreams };
 }
 
 /**
@@ -615,6 +694,7 @@ export function supervisorConversationTail(
       key: `provisional-${String(reply.generation)}-${reply.streamMessageId}`,
       role: 'assistant',
       text,
+      streamKey: streamKey(reply.generation, reply.streamMessageId),
     });
   }
 

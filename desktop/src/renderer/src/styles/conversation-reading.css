@@ -1,0 +1,325 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * Reading a moving conversation (ConversationTranscript.tsx,
+ * SupervisorPage.tsx): a run of tools folds to one line in the reading
+ * column, wide tables and code scroll in place, and a reader who has
+ * stepped back from the newest line keeps a compact way back at the
+ * composer's top edge. Everything here speaks in the meta voice; the prose
+ * column stays the loudest thing on the page.
+ */
+
+/* --- one run of tools ---------------------------------------------------- */
+
+/* The line: mark, plain-language action or recap, step count, then the
+ * turn's clock while it is live. The steps open beneath it, in order. */
+.conversation__activity {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  align-self: stretch;
+  gap: var(--space-1);
+  width: 100%;
+  max-width: min(100%, 760px);
+  color: var(--muted);
+  font: var(--type-meta);
+}
+
+.conversation__activity-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+  min-width: 0;
+  min-height: var(--hit-target-min);
+}
+
+.conversation__activity-mark {
+  flex: none;
+  width: 16px;
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* The disclosure is the line's text itself: no chrome until it is reached
+ * for, a 24 px target, and a chevron that turns as it opens. */
+.conversation__activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--hit-target-min);
+  margin-inline-start: calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--bench-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-control, 120ms) ease;
+}
+
+.conversation__activity-toggle:hover {
+  background: var(--control-hover-fill);
+  color: var(--text);
+}
+
+.conversation__activity-summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation__activity[data-active='false'] .conversation__activity-summary {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.conversation__activity-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation__activity-count::before,
+.conversation__activity-time::before {
+  /* A visual separator only: kept out of the control's accessible name. */
+  content: '·' / '';
+  margin-inline-end: var(--space-2);
+}
+
+.conversation__activity-chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  transition: transform var(--motion-control, 120ms) ease;
+}
+
+.conversation__activity-toggle[aria-expanded='true'] .conversation__activity-chevron {
+  transform: rotate(90deg);
+}
+
+/* Labelled turn time, in tabular figures so the line never shimmers. */
+.conversation__activity-time {
+  flex: none;
+  font: var(--type-meta-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation__activity-time-label {
+  font: var(--type-meta);
+}
+
+/* The steps: an ordered list whose numbers are the order work happened in.
+ * Labels wrap rather than clip, so paths and commands stay readable at
+ * 400 px; the list hangs from the same column as the line's text. */
+.conversation__activity-steps {
+  margin: 0;
+  padding: 0 0 0 calc(16px + var(--space-2));
+  list-style: none;
+  counter-reset: activity-step;
+}
+
+.conversation--margin .conversation__activity-steps {
+  padding-inline-start: calc(var(--margin-gutter) + var(--margin-gap));
+}
+
+.conversation__activity-steps li {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: 2px 0;
+  counter-increment: activity-step;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.conversation__activity-steps li::before {
+  content: counter(activity-step);
+  color: var(--muted);
+  font: var(--type-meta-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* The live mark keeps its gutter beside the column. */
+.conversation--margin .conversation__activity-line > .agentico-activity-mark {
+  flex-basis: var(--margin-gutter);
+  width: var(--margin-gutter);
+  height: var(--margin-gutter);
+  margin-inline-end: calc(var(--margin-gap) - var(--space-2));
+}
+
+.conversation--margin .conversation__activity-line > .conversation__activity-mark {
+  width: var(--margin-gutter);
+  margin-inline-end: calc(var(--margin-gap) - var(--space-2));
+}
+
+/* --- wide Markdown ------------------------------------------------------- */
+
+/* A table or code block wider than the column scrolls in its own frame,
+ * reachable by Tab and arrow keys, never widening the window. */
+.conversation__wide {
+  max-width: 100%;
+  margin: 0 0 var(--space-3);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-radius: var(--bench-radius-card);
+}
+
+.conversation__wide > table,
+.conversation__wide > pre {
+  margin: 0;
+}
+
+.conversation__wide > table {
+  min-width: max-content;
+}
+
+.conversation__wide > pre {
+  width: max-content;
+  min-width: 100%;
+  overflow: visible;
+  white-space: pre;
+}
+
+/* --- copy feedback ------------------------------------------------------- */
+
+.conversation__message-copy[data-feedback='failed'] {
+  opacity: 1;
+  color: var(--bad);
+}
+
+.conversation__message-copy[data-feedback='copied'] {
+  opacity: 1;
+}
+
+/* --- a changed file ------------------------------------------------------ */
+
+/* The diff scrolls in both axes inside its card; focus rings it from inside
+ * so the card's clipped corners never cut it. */
+.conversation__diff:focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.conversation__diff[data-expanded='true'] {
+  max-height: min(60vh, 520px);
+}
+
+/* --- leaving history by keyboard ----------------------------------------- */
+
+/* Off-screen until reached; then it sits at the top of the visible
+ * history, so following the link never scrolls the reading position. */
+.conversation__skip {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  align-self: flex-start;
+  min-height: var(--hit-target-min);
+  /* Takes no room in the column, gap included, so nothing below moves. */
+  margin-block-end: calc(-1 * (var(--hit-target-min) + var(--space-4)));
+  padding: 0 var(--space-3);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--bench-radius-control);
+  background: var(--content);
+  color: var(--text);
+  font: var(--type-control);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.conversation__skip:not(:focus-visible) {
+  clip-path: inset(50%);
+  width: 1px;
+  min-height: 1px;
+  height: 1px;
+  margin-block-end: calc(-1px - var(--space-4));
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* --- back to the newest line --------------------------------------------- */
+
+/* Reserved at the composer's top edge whenever the reader has stepped back,
+ * whether or not anything new has arrived: one compact line that never
+ * covers history and never moves the composer's text. */
+.supervisor-jump {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--hit-target);
+  margin-block: calc(-1 * var(--space-2)) 0;
+}
+
+.supervisor-jump .supervisor-jump__button {
+  --control-height: var(--hit-target);
+  padding-inline: var(--space-3);
+  border-radius: 999px;
+  box-shadow: var(--menu-shadow);
+}
+
+.supervisor-jump .supervisor-jump__button svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* New work below: a cobalt dot inside the button and a word beside it,
+ * never colour alone. It does not pulse; it waits to be noticed. */
+.supervisor-jump__cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.supervisor-jump__cue::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation__activity-toggle,
+  .conversation__activity-chevron {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .supervisor-jump__cue::before {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .conversation__activity-toggle:hover {
+    outline: 1px solid CanvasText;
+  }
+}

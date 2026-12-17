@@ -169,6 +169,8 @@ describe('Settings: explicit initialization after an unborn clone success', () =
       ),
     ).toBeVisible();
     await waitFor(() => expect(onReadinessChanged).toHaveBeenCalledWith(refreshed));
+    // The refreshed catalogue confirms the same repository by identity.
+    expect(await within(region).findByText(/The workspace list now shows it\./)).toBeVisible();
   });
 
   it('announces a refresh-only success without another commit claim', async () => {
@@ -354,6 +356,7 @@ describe('Settings: later opt-in on the repository catalog row', () => {
       await within(region).findByText(/Initialized empty-clone at \/work\/space\/empty-clone/),
     ).toBeVisible();
     await waitFor(() => expect(onReadinessChanged).toHaveBeenCalledWith(refreshed));
+    expect(await within(region).findByText(/The workspace list now shows it\./)).toBeVisible();
   });
 
   it('reconciles a rejected attempt and does not carry its error to another row', async () => {

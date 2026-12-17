@@ -14,20 +14,26 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import type { CSSProperties } from 'react';
+import { useId, type CSSProperties } from 'react';
 import type { SupervisorState } from '../../../../shared/ipc';
 
+/**
+ * The context gauge: unknown is its own state (never a measured zero), 80 %
+ * and above is named in words, and the token counts are reachable by
+ * keyboard as the gauge's description and focus tip.
+ */
 export function SupervisorContextRing({ usage }: { usage: SupervisorState['contextUsage'] }) {
+  const descriptionId = useId();
   const percent = usage?.percent ?? 0;
   const warning = usage !== null && percent >= 80;
   const label =
     usage === null
       ? 'Context usage unknown'
       : `Context usage ${percent}%${warning ? ', near the limit' : ''}`;
-  const title =
+  const detail =
     usage === null
-      ? label
-      : `${usage.usedTokens.toLocaleString()} of ${usage.windowTokens.toLocaleString()} context tokens used`;
+      ? 'Usage is reported after the next turn.'
+      : `${usage.usedTokens.toLocaleString()} of ${usage.windowTokens.toLocaleString()} context tokens used, ${Math.max(0, usage.windowTokens - usage.usedTokens).toLocaleString()} available`;
   return (
     <span
       className="supervisor-context-ring"
@@ -35,9 +41,15 @@ export function SupervisorContextRing({ usage }: { usage: SupervisorState['conte
       data-tone={warning ? 'warning' : 'neutral'}
       data-known={usage !== null}
       role="img"
+      tabIndex={0}
       aria-label={label}
-      title={title}
+      aria-describedby={descriptionId}
+      title={detail}
       style={{ '--context-fill': `${percent}%` } as CSSProperties}
-    />
+    >
+      <span id={descriptionId} className="sr-only">
+        {detail}
+      </span>
+    </span>
   );
 }

@@ -81,7 +81,10 @@ describe('CloneRepositorySection form', () => {
     await user.type(remote, 'https://github.com/acme/other.git');
     expect(screen.getByLabelText('Folder name')).toHaveValue('custom-name');
     // Destination preview names the final path.
-    expect(screen.getByText(/Will clone into/)).toHaveTextContent('/work/space/custom-name');
+    const preview = screen.getByText(/published into the workspace/);
+    expect(preview).toHaveTextContent('/work/space/custom-name');
+    expect(preview).toHaveTextContent('Clones https://github.com/acme/other.git into');
+    expect(preview).toHaveTextContent('nothing is pushed');
   });
 
   it('refuses an empty or malformed remote with a field error and no request', async () => {
@@ -160,7 +163,7 @@ describe('CloneRepositorySection operations list', () => {
   }> = [
     { state: 'accepted', label: 'Starting', action: 'Cancel clone' },
     { state: 'running', label: 'Cloning', action: 'Cancel clone' },
-    { state: 'finalizing', label: 'Publishing', action: 'Cancel clone' },
+    { state: 'finalizing', label: 'Publishing into the workspace', action: 'Cancel clone' },
     {
       state: 'cancelling',
       label: 'Cancelling',
@@ -333,6 +336,58 @@ describe('CloneRepositorySection operations list', () => {
   });
 });
 
+describe('CloneRepositorySection in a Settings pane', () => {
+  const lost = {
+    status: 'crashed',
+    stage: 'connect',
+    detail: 'The server stopped.',
+    ownership: 'none',
+  } as unknown as ConnectionState;
+
+  it('keeps the owner’s last list through a drop, pauses actions and re-reads when ready', async () => {
+    mock.api.listCloneOperations.mockResolvedValue({
+      operations: [cloneOperation({ state: 'running', destination: 'widget' })],
+    });
+    const readiness = readinessWithRoots(eligibleRoots);
+    const { rerender } = render(
+      <CloneRepositorySection
+        readiness={readiness}
+        connection={readyConnection('local-1')}
+        ownerKey="local-1"
+        readGeneration={1}
+      />,
+    );
+    expect(await screen.findByText('widget')).toBeInTheDocument();
+    expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CloneRepositorySection
+        readiness={readiness}
+        connection={lost}
+        ownerKey="local-1"
+        readGeneration={null}
+        writable={false}
+      />,
+    );
+    // Last-known work stays listed for its owner; nothing can be changed.
+    expect(screen.getByText('widget')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel clone' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Clone repository' })).toBeDisabled();
+    expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CloneRepositorySection
+        readiness={readiness}
+        connection={readyConnection('local-1')}
+        ownerKey="local-1"
+        readGeneration={3}
+      />,
+    );
+    await waitFor(() => expect(mock.api.listCloneOperations).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: 'Cancel clone' })).toBeEnabled();
+  });
+});
+
 describe('CloneRepositorySection local root selection', () => {
   function rootEntry(
     path: string,
@@ -374,6 +429,14 @@ describe('CloneRepositorySection local root selection', () => {
 
     await user.click(screen.getByRole('button', { name: /choose folder/i }));
 
+    // Picking never saves: the review names the server and the full path.
+    const review = await screen.findByRole('region', { name: 'Add this folder to the workspace?' });
+    expect(review).toHaveTextContent('/work/new');
+    expect(review).toHaveTextContent('this computer (local server)');
+    expect(review).toHaveTextContent(/stays saved even if you cancel/);
+    expect(mock.api.addWorkspaceRoot).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Add this folder' }));
+
     // Root persistence completes and the authoritative snapshot reaches
     // the owning surface; the new root becomes the selection.
     await waitFor(() => expect(mock.api.addWorkspaceRoot).toHaveBeenCalledWith('/work/new'));
@@ -413,8 +476,11 @@ describe('CloneRepositorySection local root selection', () => {
     await user.type(screen.getByLabelText('Folder name'), 'kept');
 
     await user.click(screen.getByRole('button', { name: /choose folder/i }));
+    await user.click(await screen.findByRole('button', { name: 'Add this folder' }));
 
+    // The failure is rechecked against fresh readiness before it is shown.
     expect(await screen.findByText('Some workspace roots do not resolve.')).toBeInTheDocument();
+    expect(mock.api.getReadiness).toHaveBeenCalled();
     // The form (and every input) is retained for a retry.
     expect(screen.getByLabelText('Folder name')).toHaveValue('kept');
     const select = screen.getByLabelText('Destination root') as HTMLSelectElement;
@@ -424,7 +490,7 @@ describe('CloneRepositorySection local root selection', () => {
     mock.api.addWorkspaceRoot.mockResolvedValue(
       readinessWithRoots([rootEntry('/work/space'), rootEntry('/work/new')]),
     );
-    await user.click(screen.getByRole('button', { name: /choose folder/i }));
+    await user.click(screen.getByRole('button', { name: 'Add this folder' }));
     await waitFor(() => expect(mock.api.addWorkspaceRoot).toHaveBeenCalledTimes(2));
   });
 
@@ -438,6 +504,7 @@ describe('CloneRepositorySection local root selection', () => {
     await screen.findByLabelText('Repository URL');
 
     await user.click(screen.getByRole('button', { name: /choose folder/i }));
+    await user.click(await screen.findByRole('button', { name: 'Add this folder' }));
 
     await waitFor(() => expect(mock.api.addWorkspaceRoot).toHaveBeenCalledWith('/work/space'));
     const select = await screen.findByLabelText('Destination root');
@@ -470,6 +537,7 @@ describe('CloneRepositorySection local root selection', () => {
     await screen.findByLabelText('Repository URL');
 
     await user.click(screen.getByRole('button', { name: /choose folder/i }));
+    await user.click(await screen.findByRole('button', { name: 'Add this folder' }));
 
     expect(
       await screen.findByText('This workspace root is itself a git repository.'),
@@ -499,6 +567,7 @@ describe('CloneRepositorySection local root selection', () => {
     await screen.findByLabelText('Repository URL');
 
     await user.click(screen.getByRole('button', { name: /choose folder/i }));
+    await user.click(await screen.findByRole('button', { name: 'Add this folder' }));
     await waitFor(() => expect(mock.api.addWorkspaceRoot).toHaveBeenCalled());
     // The connection flips to another server while the save is in flight.
     view.rerender(

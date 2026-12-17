@@ -79,9 +79,9 @@ test('packaged real-server start, semantic watch, history, and authoritative sto
     // durably ready, unstarted feature sits At rest with its status as the
     // sub-line.
     const featureRow = handle.page
-      .getByRole('group', { name: 'At rest' })
+      .getByRole('group', { name: 'Ready & past' })
       .getByRole('option', { name: /Packaged Signal Journey/ });
-    await expect(featureRow.locator('.sidebar__row-subline')).toHaveText('Created', {
+    await expect(featureRow.locator('.sidebar__row-state')).toHaveText('Created', {
       timeout: 30_000,
     });
     await evidenceShot(handle, 'cockpit-intervention-dashboard-light-wide');
@@ -214,10 +214,18 @@ test('packaged real-server start, semantic watch, history, and authoritative sto
     transcript.section('Stop confirmation and authoritative terminal state');
     await handle.page.getByRole('button', { name: 'Stop' }).click();
     const dialog = handle.page.getByRole('dialog', { name: 'Stop Packaged Signal Journey?' });
-    await expect(dialog).toContainText(/currently affects 1 live session/);
-    await expect(dialog).toContainText(/Existing validated transcript content remains available/);
+    // The sheet reads the live sessions it interrupts, names each one and
+    // starts on the safe choice.
+    const interrupts = dialog.getByRole('region', { name: 'Interrupts 1 live session' });
+    await expect(interrupts).toBeVisible({ timeout: 30_000 });
+    await expect(interrupts.getByRole('listitem')).toHaveCount(1);
+    await expect(dialog).toContainText(/Their transcripts stay available to read/);
+    await expect(dialog.getByRole('button', { name: 'Keep running' })).toBeFocused();
     await evidenceShot(handle, 'cockpit-stop-impact-confirmation');
-    await dialog.getByRole('button', { name: 'Confirm stop' }).click();
+    // Keyboard only: Shift+Tab reaches the explicit destructive verb.
+    await handle.page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('button', { name: 'Stop feature' })).toBeFocused();
+    await handle.page.keyboard.press('Enter');
     await expect(dialog).toHaveCount(0);
     expect(providerInvocationCount(world.providerInvocationLog)).toBe(1);
 

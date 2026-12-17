@@ -24,10 +24,14 @@ import {
   AttentionInbox,
   OwnerAwareAttention,
   emptyAttentionDrafts,
+  runAttentionSubmit,
   type AttentionDrafts,
 } from './AttentionInbox';
+import { attentionOccurrenceKey } from './attention/attentionModel';
+import { parseIpcError } from '../wizard/ipcError';
 import { installAgenticoMock } from '../test/agenticoMock';
 import { ErrorSurface } from '../components/ErrorSurface';
+import { currentResult as current } from './attention/attentionRead';
 
 afterEach(cleanup);
 
@@ -114,19 +118,22 @@ const helpWaitingItem: Extract<AttentionItem, { kind: 'help' }> = {
 function Harness({
   items,
   onJump,
+  onOpenRecovery,
 }: {
   items: AttentionItem[];
   onJump: ComponentProps<typeof AttentionInbox>['onJump'];
+  onOpenRecovery?: () => void;
 }) {
   const [drafts, setDrafts] = useState<AttentionDrafts>(emptyAttentionDrafts);
   return (
     <AttentionInbox
       items={items}
-      refresh={async () => items}
+      refresh={async () => current(items)}
       featureLabel={() => 'Search revamp'}
       drafts={drafts}
       setDrafts={setDrafts}
       onJump={onJump}
+      {...(onOpenRecovery === undefined ? {} : { onOpenRecovery })}
     />
   );
 }
@@ -181,15 +188,42 @@ function PermissionDetailHarness({
   );
 }
 
-describe('permission auto mode split button', () => {
+describe('permission auto mode choice', () => {
+  it('shows a simple command once and keeps raw input available without granting access', async () => {
+    const mock = installAgenticoMock();
+    const user = userEvent.setup();
+    render(<PermissionDetailHarness item={{ ...permissionItem, summary: 'printf attention' }} />);
+    expect(screen.getAllByText('printf attention')).toHaveLength(1);
+    expect(screen.getByLabelText('Command')).toHaveTextContent('printf attention');
+    expect(screen.queryByRole('button', { name: 'More options' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'View raw input' }));
+    expect(screen.getByLabelText('Structured tool input')).toHaveTextContent(
+      '"command": "printf attention"',
+    );
+    expect(mock.api.answerPermission).not.toHaveBeenCalled();
+  });
+
+  it('shows all fields immediately when there are additional tool arguments', () => {
+    render(
+      <PermissionDetailHarness
+        item={{ ...permissionItem, input: { command: 'npm test', cwd: '/project' } }}
+      />,
+    );
+    const input = screen.getByLabelText('Structured tool input');
+    expect(input).toHaveTextContent('npm test');
+    expect(input).toHaveTextContent('/project');
+    expect(screen.queryByRole('button', { name: 'View raw input' })).toBeNull();
+  });
+
   it('stays hidden when the server made no offer', () => {
     installAgenticoMock();
     render(<PermissionDetailHarness item={permissionItem} />);
-    expect(screen.queryByRole('group', { name: 'Enable auto mode' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Also turn on auto mode' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible();
   });
 
-  it('allows and turns auto mode on for this feature, with all features behind the chevron', async () => {
+  it('starts unselected and grants only through the separate labeled action', async () => {
     const mock = installAgenticoMock();
     const user = userEvent.setup();
     render(
@@ -197,13 +231,21 @@ describe('permission auto mode split button', () => {
         item={{ ...permissionItem, autoApprove: { wouldFastPath: true } }}
       />,
     );
-    const split = screen.getByRole('group', { name: 'Enable auto mode' });
-    const main = within(split).getByRole('button', {
-      name: 'Enable auto mode (this feature only)',
-    });
-    expect(main).toHaveAttribute('title', expect.stringContaining('safe build and test fast path'));
+    expect(screen.queryByRole('group', { name: 'Also turn on auto mode' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'More options' }));
+    const choice = screen.getByRole('group', { name: 'Also turn on auto mode' });
+    expect(choice).toHaveTextContent('safe build and test commands');
+    const allow = within(choice).getByRole('button', { name: 'Allow and turn on auto mode' });
+    const feature = within(choice).getByRole('radio', { name: /This feature only/ });
+    const all = within(choice).getByRole('radio', { name: /All features/ });
+    expect(feature).not.toBeChecked();
+    expect(all).not.toBeChecked();
+    expect(allow).toBeDisabled();
 
-    await user.click(main);
+    // Choosing a scope grants nothing on its own.
+    await user.click(feature);
+    expect(mock.api.answerPermission).not.toHaveBeenCalled();
+    await user.click(allow);
     expect(mock.api.answerPermission).toHaveBeenLastCalledWith({
       requestId: 'perm-1',
       sessionId: 'session-1',
@@ -211,11 +253,8 @@ describe('permission auto mode split button', () => {
       autoApproveScope: 'feature',
     });
 
-    const all = within(split).getByRole('menuitem', { name: /Enable auto mode \(all features\)/ });
-    expect(all).not.toBeVisible();
-    await user.click(within(split).getByLabelText('More auto mode options'));
-    expect(all).toBeVisible();
     await user.click(all);
+    await user.click(allow);
     expect(mock.api.answerPermission).toHaveBeenLastCalledWith({
       requestId: 'perm-1',
       sessionId: 'session-1',
@@ -224,7 +263,7 @@ describe('permission auto mode split button', () => {
     });
   });
 
-  it('offers only the all-features choice for a request without a feature', () => {
+  it('offers only the all-features scope for a request without a feature, still unselected', async () => {
     installAgenticoMock();
     const { featureId: _omit, ...ownerless } = permissionItem as Extract<
       AttentionItem,
@@ -233,13 +272,16 @@ describe('permission auto mode split button', () => {
     render(
       <PermissionDetailHarness item={{ ...ownerless, autoApprove: { wouldFastPath: false } }} />,
     );
-    const split = screen.getByRole('group', { name: 'Enable auto mode' });
-    const main = within(split).getByRole('button', { name: 'Enable auto mode (all features)' });
-    expect(main).toHaveAttribute(
-      'title',
-      expect.stringContaining('sent this command to a reviewer model'),
-    );
-    expect(within(split).queryByLabelText('More auto mode options')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Also turn on auto mode' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'More options' }));
+    const choice = screen.getByRole('group', { name: 'Also turn on auto mode' });
+    expect(choice).toHaveTextContent('reviewer model');
+    const radios = within(choice).getAllByRole('radio');
+    expect(radios).toHaveLength(1);
+    expect(radios[0]).not.toBeChecked();
+    expect(
+      within(choice).getByRole('button', { name: 'Allow and turn on auto mode' }),
+    ).toBeDisabled();
   });
 });
 
@@ -284,7 +326,7 @@ describe('AttentionInbox popover presentation', () => {
     const { rerender } = render(
       <AttentionInbox
         items={[permissionItem, reviewItem, recoveryItem]}
-        refresh={async () => []}
+        refresh={async () => current([])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -302,7 +344,7 @@ describe('AttentionInbox popover presentation', () => {
     rerender(
       <AttentionInbox
         items={[]}
-        refresh={async () => []}
+        refresh={async () => current([])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -320,7 +362,7 @@ describe('AttentionInbox popover presentation', () => {
     const view = render(
       <AttentionInbox
         items={[permissionItem]}
-        refresh={async () => [permissionItem]}
+        refresh={async () => current([permissionItem])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -337,7 +379,7 @@ describe('AttentionInbox popover presentation', () => {
     view.rerender(
       <AttentionInbox
         items={[permissionItem]}
-        refresh={async () => [permissionItem]}
+        refresh={async () => current([permissionItem])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -349,20 +391,27 @@ describe('AttentionInbox popover presentation', () => {
     expect(popover()).not.toBeInTheDocument();
   });
 
-  it('expands an ownerless item inline and jumps for a recovery item', async () => {
+  it('expands an ownerless item inline and offers recovery as a separate uncounted link', async () => {
     const onJump = vi.fn();
+    const onOpenRecovery = vi.fn();
     const ownerless: AttentionItem = { ...helpQuestionItem, featureId: undefined };
-    render(<Harness items={[ownerless, recoveryItem]} onJump={onJump} />);
+    render(
+      <Harness items={[ownerless, recoveryItem]} onJump={onJump} onOpenRecovery={onOpenRecovery} />,
+    );
     const user = userEvent.setup();
 
     await user.click(bell());
+    // Recovery is never a request row.
+    const list = screen.getByRole('list', { name: 'Requests, oldest first' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
     const row = screen.getByRole('button', { name: /Help request/ });
     await user.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByLabelText('Help reply')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: /Recovery/ }));
-    expect(onJump).toHaveBeenCalledWith('__recovery__');
+    await user.click(screen.getByRole('button', { name: 'Open Recovery' }));
+    expect(onOpenRecovery).toHaveBeenCalledTimes(1);
+    expect(onJump).not.toHaveBeenCalled();
     expect(popover()).not.toBeInTheDocument();
   });
 
@@ -408,7 +457,7 @@ describe('AttentionInbox popover presentation', () => {
     expect(row).not.toHaveAttribute('aria-expanded');
 
     await user.click(row);
-    expect(onJump).toHaveBeenCalledWith('__supervisor__', 'supervisor-perm-1');
+    expect(onJump).toHaveBeenCalledWith('__supervisor__', 'supervisor-perm-1', 'permission');
     expect(popover()).not.toBeInTheDocument();
   });
 
@@ -449,18 +498,20 @@ describe('AttentionInbox popover presentation', () => {
     await user.click(screen.getByRole('button', { name: /Help request/ }));
     await user.type(screen.getByLabelText('Help reply'), 'carry on');
     await user.click(screen.getByRole('button', { name: 'Send reply' }));
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/Waiting for the server snapshot/),
-    );
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Reply sent/));
 
+    // Escape closes the innermost surface first: the expanded request, then the inbox.
+    await user.keyboard('{Escape}');
+    expect(popover()).toBeVisible();
+    expect(screen.getByRole('button', { name: /Help request/ })).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(popover()).not.toBeInTheDocument();
     const announcement = screen.getByRole('status');
     expect(announcement).toHaveClass('sr-only');
-    expect(announcement).toHaveTextContent(/Waiting for the server snapshot/);
+    expect(announcement).toHaveTextContent(/Reply sent/);
   });
 
-  it('notices an already-resolved item and moves focus to its neighbour', async () => {
+  it('focuses a routed row without expanding it, and its neighbour once it resolves', async () => {
     const ownerless: AttentionItem = { ...helpQuestionItem, featureId: undefined };
     const neighbour: AttentionItem = {
       ...helpQuestionItem,
@@ -471,7 +522,7 @@ describe('AttentionInbox popover presentation', () => {
     const view = render(
       <AttentionInbox
         items={[ownerless, neighbour]}
-        refresh={async () => [neighbour]}
+        refresh={async () => current([neighbour])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -479,11 +530,15 @@ describe('AttentionInbox popover presentation', () => {
         openRequest={{ id: 3, attentionId: ownerless.id }}
       />,
     );
+
+    const routed = screen.getByRole('button', { name: /Help request: Where should the config/ });
+    await waitFor(() => expect(routed).toHaveFocus());
+    expect(routed).toHaveAttribute('aria-expanded', 'false');
 
     view.rerender(
       <AttentionInbox
         items={[neighbour]}
-        refresh={async () => [neighbour]}
+        refresh={async () => current([neighbour])}
         featureLabel={() => 'Search revamp'}
         drafts={emptyAttentionDrafts()}
         setDrafts={vi.fn()}
@@ -492,11 +547,6 @@ describe('AttentionInbox popover presentation', () => {
       />,
     );
 
-    await waitFor(() =>
-      expect(
-        screen.getByText('This item was already resolved. The inbox has been refreshed.'),
-      ).toBeVisible(),
-    );
     const rows = screen.getAllByRole('button', { name: /Help request/ });
     expect(rows).toHaveLength(1);
     await waitFor(() => expect(rows[0]).toHaveFocus());
@@ -513,7 +563,7 @@ describe('AttentionInbox navigation', () => {
     const inbox = screen.getByRole('complementary', { name: 'Attention inbox' });
     await user.click(within(inbox).getByRole('button', { name: /Permission/ }));
 
-    expect(onJump).toHaveBeenCalledWith('feature-1', 'perm-1');
+    expect(onJump).toHaveBeenCalledWith('feature-1', 'perm-1', 'permission');
     expect(
       screen.queryByRole('complementary', { name: 'Attention inbox' }),
     ).not.toBeInTheDocument();
@@ -527,7 +577,8 @@ describe('AttentionInbox navigation', () => {
     await user.click(screen.getByRole('button', { name: /Attention inbox, 1 pending/ }));
     await user.click(screen.getByRole('button', { name: /Review/ }));
 
-    expect(onJump).toHaveBeenCalledWith('feature-1', undefined);
+    // The exact checkpoint rides along so the owner can reject a replaced one.
+    await waitFor(() => expect(onJump).toHaveBeenCalledWith('feature-1', reviewItem.id, 'review'));
     expect(
       screen.queryByRole('complementary', { name: 'Attention inbox' }),
     ).not.toBeInTheDocument();
@@ -537,7 +588,7 @@ describe('AttentionInbox navigation', () => {
     const onJump = vi.fn();
     const props = {
       items: [reviewItem],
-      refresh: async () => [reviewItem],
+      refresh: async () => current([reviewItem]),
       featureLabel: () => 'Search revamp',
       drafts: emptyAttentionDrafts(),
       setDrafts: vi.fn(),
@@ -661,11 +712,82 @@ describe('AttentionInbox question detail', () => {
     expect(recommended).toHaveAccessibleName(expect.stringContaining('Recommended'));
     expect(recommended).not.toHaveAccessibleName(expect.stringContaining('(Recommended)'));
     expect(screen.getAllByText('Recommended')).toHaveLength(1);
-    expect(screen.queryByText('86%')).not.toBeInTheDocument();
+    // Supplied confidences show as compact percentages with an accessible reading.
+    expect(screen.getByText('86%')).toBeVisible();
+    expect(screen.getByText('62%')).toBeVisible();
+    expect(screen.getByText('45%')).toBeVisible();
+    expect(recommended).toHaveAccessibleName(expect.stringContaining('86 percent confidence'));
     expect(screen.getByText('1')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByPlaceholderText('Type your own answer here')).toBeVisible();
     expect(screen.getByText('4')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+  });
+
+  it('shows a zero confidence, omits a missing one, and recommends nothing for multi-select', () => {
+    installAgenticoMock();
+    render(
+      <QuestionDetailHarness
+        item={{
+          ...questionsItem,
+          questions: [
+            {
+              ...questionsItem.questions[0]!,
+              options: [{ label: 'Zero', confidence: 0 }, { label: 'Unscored' }],
+            },
+            {
+              index: 2,
+              question: 'Which areas?',
+              header: 'Areas',
+              multiSelect: true,
+              options: [
+                { label: 'Docs', confidence: 0.9 },
+                { label: 'Tests', confidence: 0.4 },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText('0%')).toBeVisible();
+    expect(screen.getByRole('radio', { name: /^Unscored/ })).not.toHaveAccessibleName(
+      expect.stringContaining('percent'),
+    );
+    // Only the single-choice question carries a recommendation.
+    expect(screen.getAllByText('Recommended')).toHaveLength(1);
+    expect(screen.getByRole('radio', { name: /^Zero/ })).toHaveAccessibleName(
+      expect.stringContaining('Recommended'),
+    );
+  });
+
+  it('sends on Enter only after an edit here, never from a restored draft or a repeat', async () => {
+    const mock = installAgenticoMock();
+    const user = userEvent.setup();
+    function Restored() {
+      const [drafts, setDrafts] = useState<AttentionDrafts>({
+        questions: { [`questions:${questionsItem.id}`]: { 1: { selected: [2], freeText: '' } } },
+        help: {},
+      });
+      return (
+        <AttentionDetail
+          item={questionsItem}
+          busy={false}
+          submit={(action) => void action()}
+          drafts={drafts}
+          setDrafts={setDrafts}
+        />
+      );
+    }
+    render(<Restored />);
+    const restored = screen.getByRole('radio', { name: /^Build user-facing features/ });
+    expect(restored).toBeChecked();
+    restored.focus();
+    await user.keyboard('{Enter}');
+    expect(mock.api.answerQuestions).not.toHaveBeenCalled();
+
+    // A held Enter's repeats never send.
+    await user.click(screen.getByRole('radio', { name: /^Improve documentation/ }));
+    await user.keyboard('{Enter>3/}');
+    expect(mock.api.answerQuestions).toHaveBeenCalledTimes(1);
   });
 
   it('preserves single-select and free-text answer payload behavior', async () => {
@@ -895,5 +1017,66 @@ describe('automatic review recovery', () => {
       decision: 'retry_auto_review',
     });
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible();
+  });
+});
+
+describe('one submission path', () => {
+  it('rechecks the exact occurrence before dispatch and sends nothing when it is gone', async () => {
+    const action = vi.fn(async () => ({ result: 'submitted' as const }));
+    await expect(
+      runAttentionSubmit('permission:perm-1', action, async () => current([])),
+    ).rejects.toSatisfy((error) => parseIpcError(error).code === 'E_ATTENTION_REQUEST_CHANGED');
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('sends once a current read confirms the occurrence still waits', async () => {
+    const action = vi.fn(async () => ({ result: 'submitted' as const }));
+    await runAttentionSubmit(attentionOccurrenceKey(permissionItem), action, async () =>
+      current([permissionItem]),
+    );
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a replaced help prompt at the same address with a clean draft', async () => {
+    installAgenticoMock();
+    const user = userEvent.setup();
+    function Replaced({ item }: { item: Extract<AttentionItem, { kind: 'help' }> }) {
+      const [drafts, setDrafts] = useState<AttentionDrafts>(emptyAttentionDrafts);
+      return (
+        <AttentionDetail
+          item={item}
+          busy={false}
+          submit={(action) => void action()}
+          drafts={drafts}
+          setDrafts={setDrafts}
+        />
+      );
+    }
+    function Host() {
+      const [item, setItem] = useState(helpQuestionItem);
+      return (
+        <>
+          <Replaced item={item} />
+          <button
+            type="button"
+            onClick={() =>
+              setItem({
+                ...helpQuestionItem,
+                prompt: 'Which database should we use?',
+                waitingSince: '2026-07-15T11:00:00.000Z',
+              })
+            }
+          >
+            replace
+          </button>
+        </>
+      );
+    }
+    render(<Host />);
+    await user.type(screen.getByLabelText('Help reply'), 'In config/app.toml');
+    expect(screen.getByLabelText('Help reply')).toHaveValue('In config/app.toml');
+    await user.click(screen.getByRole('button', { name: 'replace' }));
+    expect(screen.getByText('Which database should we use?')).toBeVisible();
+    expect(screen.getByLabelText('Help reply')).toHaveValue('');
   });
 });

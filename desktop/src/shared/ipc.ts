@@ -19,6 +19,14 @@ limitations under the License.
  * has a zod request/response contract here and a fixed channel name in
  * ipcChannels.ts; there is no generic invoke passthrough.
  */
+import {
+  AttentionClickCheckSchema,
+  AttentionClickReadinessSchema,
+  AttentionClickRefSchema,
+  SettingsBlockingSchema,
+  type AttentionClickCheck,
+  type AttentionClickEvent,
+} from './attentionClick';
 import { z } from 'zod';
 import { CanonicalErrorSchema, type CanonicalError } from './api/parse';
 import type { IpcMethod } from './ipcChannels';
@@ -124,8 +132,46 @@ const ServerBuildInfoSchema = z.strictObject({
   revision: z.string().optional(),
 });
 
+/**
+ * Whether a server is a locally spawned or registry-discovered runtime
+ * (`local`, identified by its runtime dir) or a remotely reachable plain-http
+ * endpoint (`remote`, identified by URL). Persisted local entries must carry
+ * `runtimeDir`; remote entries must not.
+ */
+const ServerKindSchema = z.enum(['local', 'remote']);
+
+const SERVER_ROW_HEALTH = ['healthy', 'unreachable', 'probing'] as const;
+const ServerRowHealthSchema = z.enum(SERVER_ROW_HEALTH);
+
+/**
+ * A registry candidate offered in the picker. Strictly renderer-safe: the
+ * opaque identity key, the display name, and the runtime dir that
+ * disambiguates duplicate names — never a token. Remote candidates resolve
+ * from the persisted known-servers list instead of the registry: they have
+ * no runtime dir, and they carry the health verdict of the bounded
+ * auth-exempt probe run while the picker snapshot was assembled.
+ */
+const ServerChoiceCandidateSchema = z.strictObject({
+  serverKey: z.string().min(1).max(64),
+  kind: ServerKindSchema,
+  name: z.string().max(64).nullable(),
+  /** Absent on remote candidates (no co-located runtime exists). */
+  runtimeDir: z.string().max(4096).optional(),
+  /** Present on remote candidates: the one-shot verdict of the picker's probe. */
+  health: ServerRowHealthSchema.optional(),
+});
+export type ServerChoiceCandidate = z.output<typeof ServerChoiceCandidateSchema>;
+
 /** Fields every connection-state variant shares apart from its lifecycle stage. */
 const connectionStateBase = {
+  /**
+   * The server the current attempt is reaching, as soon as main knows it:
+   * the registry candidate, discovery record, remote entry or bundled
+   * runtime being attached or launched. Renderer-safe identity only.
+   * Absent before discovery decides and on ready states, which carry the
+   * connected identity instead.
+   */
+  target: ServerChoiceCandidateSchema.optional(),
   detail: z.string(),
   serverBuild: ServerBuildInfoSchema.optional(),
   /**
@@ -202,14 +248,6 @@ const ConnectionAuthenticatingStateSchema = z.strictObject({
 });
 
 /**
- * Whether a server is a locally spawned or registry-discovered runtime
- * (`local`, identified by its runtime dir) or a remotely reachable plain-http
- * endpoint (`remote`, identified by URL). Persisted local entries must carry
- * `runtimeDir`; remote entries must not.
- */
-const ServerKindSchema = z.enum(['local', 'remote']);
-
-/**
  * Connected: always names who owns the server, never carries an error, and
  * always stamps the connection's locality (`kind`) — the single authoritative
  * signal for whether the app talks to a co-located runtime or a remote
@@ -223,28 +261,6 @@ const ConnectionReadyStateSchema = z.strictObject({
   ownership: z.enum(['external', 'app-owned']),
   kind: ServerKindSchema,
 });
-
-const SERVER_ROW_HEALTH = ['healthy', 'unreachable', 'probing'] as const;
-const ServerRowHealthSchema = z.enum(SERVER_ROW_HEALTH);
-
-/**
- * A registry candidate offered in the picker. Strictly renderer-safe: the
- * opaque identity key, the display name, and the runtime dir that
- * disambiguates duplicate names — never a token. Remote candidates resolve
- * from the persisted known-servers list instead of the registry: they have
- * no runtime dir, and they carry the health verdict of the bounded
- * auth-exempt probe run while the picker snapshot was assembled.
- */
-const ServerChoiceCandidateSchema = z.strictObject({
-  serverKey: z.string().min(1).max(64),
-  kind: ServerKindSchema,
-  name: z.string().max(64).nullable(),
-  /** Absent on remote candidates (no co-located runtime exists). */
-  runtimeDir: z.string().max(4096).optional(),
-  /** Present on remote candidates: the one-shot verdict of the picker's probe. */
-  health: ServerRowHealthSchema.optional(),
-});
-export type ServerChoiceCandidate = z.output<typeof ServerChoiceCandidateSchema>;
 
 /** Hard bound on the picker snapshot; the registry scanner already sorts. */
 export const MAX_SERVER_CHOICE_CANDIDATES = 32;
@@ -282,6 +298,41 @@ const ConnectionAwaitingServerChoiceStateSchema = z.strictObject({
 });
 
 /**
+ * What a plain Retry of a failure without a switch or link context does:
+ * `remote` re-attaches the remembered remote server directly, `discovery`
+ * reruns ordinary local discovery, which may attach to another running
+ * server or start the bundled runtime. Stamped by main, which alone knows
+ * the last-used pointer.
+ */
+const ConnectionRetryScopeSchema = z.enum(['remote', 'discovery']);
+export type ConnectionRetryScope = z.output<typeof ConnectionRetryScopeSchema>;
+
+/**
+ * Main's actual automatic recovery for a lost connection: the app-managed
+ * child's bounded crash restarts or the bounded background re-probe of a
+ * lost remote. `scheduled` means another attempt will run on its own;
+ * `exhausted` means the budget ran out; `unavailable` means the attempt
+ * could not be scheduled. Only manual recovery remains in the last two.
+ */
+const ConnectionRecoverySchema = z.strictObject({
+  owner: z.enum(['app-managed', 'remote']),
+  state: z.enum(['scheduled', 'exhausted', 'unavailable']),
+  /** Automatic attempts started so far, including a scheduled one. */
+  attempt: z.number().int().min(0).max(1000),
+  /** The attempt budget when it is counted in attempts. */
+  limit: z.number().int().min(1).max(1000).optional(),
+});
+export type ConnectionRecovery = z.output<typeof ConnectionRecoverySchema>;
+
+/** Fields every terminal failure shares beside its canonical error. */
+const connectionFailureBase = {
+  ownership: ServerOwnershipSchema,
+  error: CanonicalErrorSchema,
+  retryScope: ConnectionRetryScopeSchema.optional(),
+  recovery: ConnectionRecoverySchema.optional(),
+} as const;
+
+/**
  * Terminal failures always carry a canonical error. For failures of the
  * app-owned child, the canonical error's `diagnostics` string folds the
  * bounded, redacted launch command context and log tail (last 20 lines,
@@ -291,36 +342,31 @@ const ConnectionIncompatibleStateSchema = z.strictObject({
   status: z.literal('incompatible'),
   stage: connectionStage('connect'),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
 });
 const ConnectionResourcesMissingStateSchema = z.strictObject({
   status: z.literal('resources-missing'),
   stage: connectionStage('connect'),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
 });
 const ConnectionLaunchFailedStateSchema = z.strictObject({
   status: z.literal('launch-failed'),
   stage: z.enum(['connect', 'wait-health', 'authenticate']),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
 });
 const ConnectionCrashedStateSchema = z.strictObject({
   status: z.literal('crashed'),
   stage: connectionStage('connect'),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
 });
 const ConnectionUnexpectedErrorStateSchema = z.strictObject({
   status: z.literal('error'),
   stage: z.enum(['resolve-runtime', 'discover', 'connect', 'wait-health', 'authenticate']),
   ...connectionStateBase,
-  ownership: ServerOwnershipSchema,
-  error: CanonicalErrorSchema,
+  ...connectionFailureBase,
   /** Present when this failure interrupted a server switch. */
   switchContext: SwitchContextSchema.optional(),
   /**
@@ -449,16 +495,133 @@ const RemoteServerAddKeySchema = z.string().regex(/^[0-9a-f]{32}$/);
  * { ok: false, error: CanonicalError } envelope instead, so no failure
  * variant exists here. `duplicate-local` means the probed server IS a known
  * local server (matched on runtime identity); the UI can offer to switch to
- * `serverKey`. `session-only` means the OS keystore was unavailable: the
- * server connected but nothing was persisted and it will require a re-paste
- * next launch.
+ * `serverKey`. An unavailable OS keychain is a failure
+ * (E_REMOTE_KEYCHAIN_UNAVAILABLE): nothing is saved and nothing switches.
  */
 export const RemoteServerAddResultSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('added'), serverKey: RemoteServerAddKeySchema }),
   z.strictObject({ status: z.literal('duplicate-local'), serverKey: RemoteServerAddKeySchema }),
-  z.strictObject({ status: z.literal('session-only'), serverKey: RemoteServerAddKeySchema }),
 ]);
 export type RemoteServerAddResult = z.output<typeof RemoteServerAddResultSchema>;
+
+/**
+ * Renews the saved credential of one known remote. Like add, the connection
+ * string crosses exactly once and is never echoed; the server must be the
+ * one `serverKey` names, or nothing is stored.
+ */
+export const RemoteServerRenewRequestSchema = z.strictObject({
+  serverKey: RemoteServerAddKeySchema,
+  connectionString: z.string().min(1).max(2048),
+});
+export type RemoteServerRenewRequest = z.output<typeof RemoteServerRenewRequestSchema>;
+
+export const RemoteServerRenewResultSchema = z.strictObject({
+  status: z.literal('renewed'),
+  serverKey: RemoteServerAddKeySchema,
+});
+export type RemoteServerRenewResult = z.output<typeof RemoteServerRenewResultSchema>;
+
+// --- Bundled runtime folder (Settings › Advanced) ----------------------------
+// Paths are compared canonically in main (realpath + normalize). A change is
+// pending only while the app-owned bundled runtime runs from a folder other
+// than the configured one; which server is connected never creates one.
+
+const RuntimeFolderPathSchema = z.string().max(4096);
+
+export const RuntimeFolderStatusSchema = z.strictObject({
+  /** The persisted preference (null = default) and the folder it resolves to. */
+  configured: z.strictObject({
+    selection: z.string().max(200).nullable(),
+    runtimeDir: RuntimeFolderPathSchema,
+  }),
+  /** The bundled runtime: the folder its app-owned process runs from, if any. */
+  bundled: z.strictObject({
+    serverKey: z.string().min(1).max(64),
+    runningRuntimeDir: RuntimeFolderPathSchema.nullable(),
+    appOwned: z.boolean(),
+  }),
+  /** The connected server, when one is ready. */
+  connected: z
+    .strictObject({
+      serverKey: z.string().min(1).max(64).nullable(),
+      kind: z.enum(['local', 'remote']),
+      runtimeDir: RuntimeFolderPathSchema.nullable(),
+      ownership: z.enum(['app-owned', 'external', 'none']),
+      isBundled: z.boolean(),
+    })
+    .nullable(),
+  /** The configured folder the next restart of the bundled runtime will use. */
+  pendingRuntimeDir: RuntimeFolderPathSchema.nullable(),
+  /** A restart cycle started from Advanced is in flight. */
+  restarting: z.boolean(),
+});
+export type RuntimeFolderStatus = z.output<typeof RuntimeFolderStatusSchema>;
+
+export const RuntimeFolderSetRequestSchema = z.strictObject({
+  path: z.string().min(1).max(200),
+});
+export type RuntimeFolderSetRequest = z.output<typeof RuntimeFolderSetRequestSchema>;
+
+export const RuntimeFolderSetResultSchema = z.strictObject({
+  /** False when the picked folder is canonically the configured one: nothing was written. */
+  changed: z.boolean(),
+  status: RuntimeFolderStatusSchema,
+});
+export type RuntimeFolderSetResult = z.output<typeof RuntimeFolderSetResultSchema>;
+
+/** Binds a check or restart to the pending folder the person was shown. */
+export const RuntimeRestartRequestSchema = z.strictObject({
+  runtimeDir: RuntimeFolderPathSchema.min(1),
+});
+export type RuntimeRestartRequest = z.output<typeof RuntimeRestartRequestSchema>;
+
+/**
+ * Why a restart cannot run now. `busy`: sessions are working; `waiting`: the
+ * Supervisor (or a session) waits for input; `unknown`: work could not be
+ * read; `connected-elsewhere`: the bundled runtime is not the connected
+ * server; `not-owned`: the runtime was not started by this app;
+ * `path-changed`/`not-pending`: the prompt no longer matches the state;
+ * `restarting`: a restart is already in flight.
+ */
+export const RuntimeRestartBlockSchema = z.enum([
+  'busy',
+  'waiting',
+  'unknown',
+  'connected-elsewhere',
+  'not-connected',
+  'not-owned',
+  'path-changed',
+  'not-pending',
+  'restarting',
+]);
+export type RuntimeRestartBlock = z.output<typeof RuntimeRestartBlockSchema>;
+
+export const RuntimeRestartCheckSchema = z.discriminatedUnion('eligible', [
+  z.strictObject({ eligible: z.literal(true), runtimeDir: RuntimeFolderPathSchema }),
+  z.strictObject({
+    eligible: z.literal(false),
+    reason: RuntimeRestartBlockSchema,
+    /** Counts behind `busy`/`waiting`, for a specific reason line. */
+    activeSessions: z.number().int().nonnegative().optional(),
+    supervisor: z.enum(['working', 'waiting']).optional(),
+  }),
+]);
+export type RuntimeRestartCheck = z.output<typeof RuntimeRestartCheckSchema>;
+
+export const RuntimeRestartResultSchema = z.discriminatedUnion('status', [
+  /** Reconnected and the connected bundled runtime runs from the requested folder. */
+  z.strictObject({ status: z.literal('applied'), runtimeDir: RuntimeFolderPathSchema }),
+  /** Not started: the activation-time recheck blocked it. */
+  z.strictObject({ status: z.literal('blocked'), check: RuntimeRestartCheckSchema }),
+  /** Restarted, but the connection ended up elsewhere (or not at all). */
+  z.strictObject({
+    status: z.literal('different-destination'),
+    connectedRuntimeDir: RuntimeFolderPathSchema.nullable(),
+  }),
+  /** The restart cycle failed; the connection surface carries the reason. */
+  z.strictObject({ status: z.literal('failed') }),
+]);
+export type RuntimeRestartResult = z.output<typeof RuntimeRestartResultSchema>;
 
 // --- Remove-server flow / stored-token status --------------------------------
 // Removal is main-side orchestrated: the dedicated channel deletes the token
@@ -688,6 +851,15 @@ export const AppEventSchema = z.discriminatedUnion('type', [
     preference: ThemePreferenceSchema,
     resolved: z.enum(['light', 'dark']),
   }),
+  /**
+   * The stored native-notification preview preference after any window
+   * changed it, so every window shows the value the notification producer
+   * now reads. Carries the flag only, never notification content.
+   */
+  z.strictObject({
+    type: z.literal('notifications'),
+    previewEnabled: z.boolean(),
+  }),
 ]);
 
 export type AppEvent = z.output<typeof AppEventSchema>;
@@ -821,6 +993,9 @@ export const AppRouteEventSchema = z
       'palette',
       'help',
       'home',
+      // One step through the current server's session history.
+      'back',
+      'forward',
       'settings',
       'attention',
       // Selects the Supervisor page and focuses its composer, optionally
@@ -838,8 +1013,9 @@ export const AppRouteEventSchema = z
       'new-feature',
       'toggle-sidebar',
       'toggle-inspector',
-      // Carries a feature command's identity — never a feature id, so a menu
-      // click that raced a selection change cannot act on a stale target.
+      // Carries a feature command's identity, plus the feature and effect the
+      // menu displayed: the renderer runs it only if both still hold, so a
+      // click that raced a selection or availability change is a no-op.
       'feature-command',
       // Selects the feature named by `featureId` in the sidebar.
       'select-feature',
@@ -851,8 +1027,19 @@ export const AppRouteEventSchema = z
     settingsSection: SettingsSectionSchema.optional(),
     /** Within-pane focus intent (e.g. the Servers pane's add-server form). */
     settingsFocus: SettingsFocusSchema.optional(),
+    /**
+     * Main's number for a Settings request, so the Settings window applies
+     * each request once whether it arrives as a route or a cold-open take.
+     */
+    settingsRequest: z.number().int().positive().optional(),
     /** The `feature.*` command id a 'feature-command' route asks the renderer to run. */
     command: z.string().min(1).max(64).optional(),
+    /** The effect the invoking menu item displayed, checked again before dispatch. */
+    effect: z.string().min(1).max(64).optional(),
+    /** The owner context (server, feature, run, pass, schedule) the item was built for. */
+    context: z.string().min(1).max(600).optional(),
+    /** Opens the palette at one group (“Why unavailable?” opens it at Feature). */
+    paletteGroup: z.literal('feature').optional(),
     /** Text drafted into the Supervisor composer unsent; 'supervisor' routes only. */
     draft: z.string().min(1).max(2000).optional(),
     /** Error-home reference the drafted message carries hidden; 'supervisor' routes only. */
@@ -907,6 +1094,91 @@ const UpdateProgressSchema = z.strictObject({
   totalBytes: z.number().int().positive().optional(),
 });
 
+/**
+ * Which runtime a desktop restart would touch. `external`: only an attached
+ * or remote server, whose work continues. `background-bundled`: the bundled
+ * child still runs behind an external connection, so installing waits for an
+ * explicit switch back. `unknown`: ownership could not be established.
+ */
+const UpdateRuntimeSchema = z.enum(['app-owned', 'external', 'background-bundled', 'unknown']);
+export type UpdateRuntime = z.output<typeof UpdateRuntimeSchema>;
+
+/** Main's latest account of what a desktop restart would interrupt. */
+const UpdateImpactSchema = z.strictObject({
+  runtime: UpdateRuntimeSchema,
+  workflows: z.number().int().nonnegative().max(100_000),
+  /** `busy`: starting or running; `waiting`: on a permission or question. */
+  supervisor: z.enum(['none', 'busy', 'waiting']),
+  /** Clones, uploads, origin checks and other operations that must finish. */
+  protectedOperations: z.number().int().nonnegative().max(100_000),
+  /** False when ownership or activity could not be read; never inferred idle. */
+  verified: z.boolean(),
+});
+export type UpdateImpact = z.output<typeof UpdateImpactSchema>;
+
+const UpdateDraftHoldKindSchema = z.enum([
+  'supervisor-message',
+  'supervisor-queue',
+  'attention-answer',
+  'creation-form',
+  'configuration-form',
+  'review-edit',
+]);
+export type UpdateDraftHoldKind = z.output<typeof UpdateDraftHoldKindSchema>;
+
+/**
+ * One piece of unsent local work holding a desktop restart. Names the
+ * workspace and the kind of draft only — never its contents.
+ */
+const UpdateDraftHoldSchema = z.strictObject({
+  id: z.string().min(1).max(300),
+  kind: UpdateDraftHoldKindSchema,
+  workspace: z.string().min(1).max(200),
+  window: z.enum(['main', 'settings']),
+  /**
+   * Its owner can show it now: the Settings window, or the main window on
+   * the connected server. Otherwise only Copy and Discard apply.
+   */
+  reachable: z.boolean().optional(),
+  /** Text exists that Copy can put on the clipboard. */
+  copyable: z.boolean().optional(),
+  /** Fingerprint of the draft as listed; a newer edit no longer matches. */
+  revision: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+});
+export type UpdateDraftHold = z.output<typeof UpdateDraftHoldSchema>;
+
+/** One action on a listed hold; `revision` is the fingerprint the person saw. */
+export const UpdateDraftHoldActionRequestSchema = z.strictObject({
+  holdId: z.string().min(1).max(300),
+  action: z.enum(['return', 'copy', 'discard']),
+  revision: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+});
+export type UpdateDraftHoldActionRequest = z.output<typeof UpdateDraftHoldActionRequestSchema>;
+
+export type UpdateHoldResolution = {
+  outcome: 'returned' | 'copied' | 'copy-failed' | 'discarded' | 'changed' | 'gone' | 'unavailable';
+  state: UpdateState;
+};
+
+/** The Settings window's own unsaved configuration forms, by workspace. */
+export const DraftHoldReportSchema = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(300),
+        workspace: z.string().min(1).max(200),
+      }),
+    )
+    .max(64),
+});
+export type DraftHoldReport = z.output<typeof DraftHoldReportSchema>;
+
 export const UpdateStateSchema = z
   .strictObject({
     status: UpdateStatusSchema,
@@ -921,6 +1193,11 @@ export const UpdateStateSchema = z
     guidance: z.array(z.string().max(240)).max(6).optional(),
     progress: UpdateProgressSchema.optional(),
     activeWorkSummary: z.string().max(240).optional(),
+    impact: UpdateImpactSchema.optional(),
+    /** Unsent local work that held the last install attempt. */
+    holds: z.array(UpdateDraftHoldSchema).max(64).optional(),
+    /** Why an Install when idle choice was withdrawn; cleared by a fresh choice. */
+    withdrawn: z.string().max(300).optional(),
     // Present exactly when status is 'failed': the canonical error the
     // coordinator authored from the desktop catalog for that failure.
     error: CanonicalErrorSchema.optional(),
@@ -967,14 +1244,36 @@ const ServerUpdateStatusSchema = z.enum([
   'restarting',
   'confirmed',
   'failed',
+  'unsupported',
   'disabled',
 ]);
 
 const ServerUpdatePolicySchema = z.enum(['off', 'notify', 'auto']);
 
+/** Structured live-work counts from the same snapshot; advisory, never reservations. */
+const ServerUpdateActivitySchema = z.strictObject({
+  features: z.number().int().nonnegative(),
+  supervisorActive: z.boolean(),
+  supervisorWaiting: z.boolean(),
+  /** Clones, uploads and origin checks: they block an immediate install. */
+  repository: z.number().int().nonnegative(),
+  /** Held admission reservations (protected or unknown work). */
+  pendingAdmissions: z.number().int().nonnegative(),
+  detectionFailed: z.boolean(),
+});
+export type ServerUpdateActivity = z.output<typeof ServerUpdateActivitySchema>;
+
+/** The server and connection a reading came from; every mutation repeats it. */
+const ServerUpdateBindingSchema = z.strictObject({
+  serverKey: z.string().min(1).max(200),
+  generation: z.number().int().nonnegative(),
+});
+export type ServerUpdateBinding = z.output<typeof ServerUpdateBindingSchema>;
+
 export const ServerUpdateStateSchema = z.strictObject({
   status: ServerUpdateStatusSchema,
   policy: ServerUpdatePolicySchema,
+  binding: ServerUpdateBindingSchema.optional(),
   currentVersion: z.string().min(1).max(80),
   latestVersion: z.string().max(80).optional(),
   targetVersion: z.string().max(80).optional(),
@@ -988,18 +1287,45 @@ export const ServerUpdateStateSchema = z.strictObject({
   /** Next maintenance-window opening an automatic install waits for. */
   scheduledFor: z.string().datetime().optional(),
   lastCheckAt: z.string().datetime().optional(),
+  lastSuccessAt: z.string().datetime().optional(),
   nextCheckAt: z.string().datetime().optional(),
+  /** Server-imposed floor before another explicit check is accepted. */
+  retryNotBefore: z.string().datetime().optional(),
   /** Prose summary of live work on the server; absent when idle. */
   activeWorkSummary: z.string().max(240).optional(),
+  activity: ServerUpdateActivitySchema.optional(),
+  /** The latest release was rolled back or suppressed; it is not installable. */
+  rolledBack: z.boolean().optional(),
+  /** The last settled installation, from the server's public receipt. */
+  receipt: z
+    .strictObject({
+      outcome: z.enum(['pending', 'confirmed', 'rolled_back']),
+      fromVersion: z.string().max(80),
+      toVersion: z.string().max(80),
+      completedAt: z.string().datetime().optional(),
+    })
+    .optional(),
   error: CanonicalErrorSchema.optional(),
 });
 export type ServerUpdateState = z.output<typeof ServerUpdateStateSchema>;
 
+/** The reading a choice was made from: same server, connection and version. */
+const ServerUpdateExpectationSchema = ServerUpdateBindingSchema.extend({
+  version: z.string().min(1).max(80),
+});
+export type ServerUpdateExpectation = z.output<typeof ServerUpdateExpectationSchema>;
+
 const ServerUpdateInstallRequestSchema = z.strictObject({
   when: z.enum(['now', 'idle']),
   stopActiveWork: z.boolean().optional(),
+  expected: ServerUpdateExpectationSchema,
 });
 export type ServerUpdateInstallRequest = z.output<typeof ServerUpdateInstallRequestSchema>;
+
+const ServerUpdateCancelRequestSchema = z.strictObject({
+  expected: ServerUpdateExpectationSchema,
+});
+export type ServerUpdateCancelRequest = z.output<typeof ServerUpdateCancelRequestSchema>;
 
 // --- Local diagnostics ------------------------------------------------------
 // Diagnostics payloads contain already-redacted bounded records only. They do
@@ -1019,6 +1345,11 @@ const DiagnosticEntrySchema = z.strictObject({
   level: DiagnosticLevelSchema,
   message: z.string().min(1).max(700),
   detail: z.string().max(1200).optional(),
+  /**
+   * `local` records are kept on this desktop and removed by Clear; `live`
+   * entries are read from the running server's current output and survive it.
+   */
+  origin: z.enum(['local', 'live']).optional(),
 });
 export type DiagnosticEntry = z.output<typeof DiagnosticEntrySchema>;
 
@@ -1042,6 +1373,10 @@ const DiagnosticsRetentionSchema = z.strictObject({
   currentBytes: z.number().int().nonnegative(),
   entryCount: z.number().int().nonnegative(),
   crashCount: z.number().int().nonnegative(),
+  /** Records kept on this desktop (Clear removes them). */
+  localEntryCount: z.number().int().nonnegative().optional(),
+  /** Entries read live from the running server's output (Clear leaves them). */
+  liveEntryCount: z.number().int().nonnegative().optional(),
 });
 export type DiagnosticsRetention = z.output<typeof DiagnosticsRetentionSchema>;
 
@@ -1051,6 +1386,17 @@ const DiagnosticsSnapshotSchema = z.strictObject({
   crashes: z.array(CrashMetadataSchema).max(10),
 });
 export type DiagnosticsSnapshot = z.output<typeof DiagnosticsSnapshotSchema>;
+
+/**
+ * Reveal Folder's outcome. The OS can refuse without throwing (an empty
+ * `openPath` result is success), so a failure is typed rather than thrown and
+ * never carries the folder path or the OS message.
+ */
+const DiagnosticsRevealResultSchema = z.strictObject({
+  ok: z.boolean(),
+  failure: z.enum(['open-failed', 'unavailable']).optional(),
+});
+export type DiagnosticsRevealResult = z.output<typeof DiagnosticsRevealResultSchema>;
 
 // --- Workspace/setup operations ----------------------------------------------
 
@@ -1819,7 +2165,15 @@ export type LaunchReviewFeedbackChildResult = z.output<
   typeof LaunchReviewFeedbackChildResultSchema
 >;
 
-export const DeleteFeatureCascadeRequestSchema = z.strictObject({ featureId: FeatureIdSchema });
+export const DeleteFeatureCascadeRequestSchema = z.strictObject({
+  featureId: FeatureIdSchema,
+  /**
+   * The worktree revision the confirmation reviewed (completion preflight
+   * `sourceRevision`), sent as the server's `source_revision` guard when
+   * known. It covers worktree state only.
+   */
+  sourceRevision: CompletionSourceRevisionSchema.optional(),
+});
 export type DeleteFeatureCascadeRequest = z.output<typeof DeleteFeatureCascadeRequestSchema>;
 const DeleteFeatureCascadeResultSchema = z.strictObject({
   featureId: FeatureIdSchema,
@@ -1830,6 +2184,122 @@ const DeleteFeatureCascadeResultSchema = z.strictObject({
   ),
 });
 export type DeleteFeatureCascadeResult = z.output<typeof DeleteFeatureCascadeResultSchema>;
+
+// --- Operation checks ---------------------------------------------------------
+
+/**
+ * The consequential feature operations whose outcome the desktop must be
+ * able to determine after a lost reply, a reload or a relaunch.
+ */
+export const OperationCheckEffectSchema = z.enum([
+  'stop',
+  'restart',
+  'restart-extend',
+  'delete',
+  'rewind',
+  'publish',
+  'merge',
+  'mark-done',
+  'cleanup',
+  'launch-rebase',
+  'launch-refactor',
+  'launch-feedback',
+  'discard-pass',
+]);
+export type OperationCheckEffect = z.output<typeof OperationCheckEffectSchema>;
+
+/** The exact rewind choices that were sent, so a later check can match the successor. */
+const OperationCheckRewindSchema = z.strictObject({
+  targetPhase: z.string().min(1).max(200),
+  roadmapPhase: z.number().int().positive().optional(),
+  upgradePipeline: z.string().min(1).max(200).optional(),
+});
+
+/** The canonical error that made the outcome uncertain, without diagnostics. */
+const OperationCheckErrorSchema = z.strictObject({
+  code: z.string().min(1).max(200),
+  title: z.string().min(1).max(500),
+  summary: z.string().min(1).max(2000),
+});
+
+const OperationCheckIdSchema = z.string().uuid();
+
+/**
+ * One repository a delivery command was sent for and what it was asked to
+ * do there: open a new pull request, update an existing one, or merge
+ * locally. Names only — never paths, text or file lists.
+ */
+const OperationCheckDeliveryTargetSchema = z.strictObject({
+  repo: CompletionRepoNameSchema,
+  kind: z.enum(['publish-new', 'publish-update', 'merge']),
+});
+export type OperationCheckDeliveryTarget = z.output<typeof OperationCheckDeliveryTargetSchema>;
+
+/**
+ * Written before a consequential command is sent. Deliberately minimal: the
+ * server identity, the feature or pass, the run it acted on, the operation
+ * identity and the requested effect. Consent, typed text, session lists,
+ * paths, drafts and diagnostics are never part of it.
+ */
+export const OperationCheckRecordRequestSchema = z.strictObject({
+  id: OperationCheckIdSchema,
+  serverKey: z.string().min(1).max(500),
+  featureId: FeatureIdSchema,
+  passId: FeatureIdSchema.optional(),
+  sourceRun: z.number().int().nonnegative(),
+  effect: OperationCheckEffectSchema,
+  rewind: OperationCheckRewindSchema.optional(),
+  /** Publish and Merge only: the repositories the command named. */
+  targets: z.array(OperationCheckDeliveryTargetSchema).max(200).optional(),
+});
+export type OperationCheckRecordRequest = z.output<typeof OperationCheckRecordRequestSchema>;
+
+/**
+ * `pending` — recorded, the command may be in flight; `uncertain` — the reply
+ * was lost or ambiguous and a read-only check is due; `incomplete` — the
+ * server reported a known unfinished deletion.
+ */
+export const OperationCheckStatusSchema = z.enum(['pending', 'uncertain', 'incomplete']);
+export type OperationCheckStatus = z.output<typeof OperationCheckStatusSchema>;
+
+export const OperationCheckSchema = OperationCheckRecordRequestSchema.extend({
+  recordedAt: z.string().min(1).max(100),
+  status: OperationCheckStatusSchema,
+  error: OperationCheckErrorSchema.optional(),
+  /** The server's own identity for a known unfinished deletion. */
+  serverOperationId: z.string().min(1).max(200).optional(),
+  deletionStatus: z.enum(['cleanup_pending', 'attention_required']).optional(),
+});
+export type OperationCheck = z.output<typeof OperationCheckSchema>;
+
+export const OperationCheckUpdateRequestSchema = z.strictObject({
+  id: OperationCheckIdSchema,
+  serverKey: z.string().min(1).max(500),
+  status: OperationCheckStatusSchema,
+  error: OperationCheckErrorSchema.optional(),
+  serverOperationId: z.string().min(1).max(200).optional(),
+  deletionStatus: z.enum(['cleanup_pending', 'attention_required']).optional(),
+});
+export type OperationCheckUpdateRequest = z.output<typeof OperationCheckUpdateRequestSchema>;
+
+export const OperationCheckClearRequestSchema = z.strictObject({
+  id: OperationCheckIdSchema,
+  serverKey: z.string().min(1).max(500),
+});
+export type OperationCheckClearRequest = z.output<typeof OperationCheckClearRequestSchema>;
+
+/** A Publish whose reply timed out: publishing stays locked until the app quits. */
+export const PublishLockRequestSchema = z.strictObject({
+  serverKey: z.string().min(1).max(500),
+  featureId: FeatureIdSchema,
+});
+export type PublishLockRequest = z.output<typeof PublishLockRequestSchema>;
+
+export const MAX_OPERATION_CHECKS = 50;
+export const OperationCheckStoreSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  checks: z.array(OperationCheckSchema).max(MAX_OPERATION_CHECKS),
+});
 
 // --- Recovery ---------------------------------------------------------------
 
@@ -1899,6 +2369,8 @@ const BulkPreviewRowSchema = z.strictObject({
   enabled: z.boolean(),
   disabledReason: z.string().optional(),
   repos: z.array(z.string()).optional(),
+  /** The feature's active run when previewed; the queue skips a row whose run moved on. */
+  run: z.number().int().nonnegative().optional(),
 });
 export type BulkPreviewRow = z.output<typeof BulkPreviewRowSchema>;
 
@@ -2205,6 +2677,10 @@ const AttentionReviewSchema = z.strictObject({
   kind: z.literal('review'),
   id: AttentionIDSchema,
   featureId: FeatureIdSchema,
+  /** Set for an active child pass's review: the parent tab owns it. */
+  parentFeatureId: FeatureIdSchema.optional(),
+  /** The active child pass's name, set alongside parentFeatureId. */
+  passName: z.string().max(500).optional(),
   waitingSince: z.string().max(100),
   reviewKind: z.string().max(200),
   phase: z.string().max(200),
@@ -2294,6 +2770,12 @@ export function actionableAttentionCount(items: readonly AttentionItem[]): numbe
 
 export const AttentionSnapshotSchema = z.strictObject({
   items: z.array(AttentionItemSchema).max(4000),
+  /**
+   * Active child passes whose review could not be confirmed on this read
+   * (their detail read failed): absence of their review is inconclusive,
+   * never proof that it resolved.
+   */
+  unverifiedFeatureIds: z.array(FeatureIdSchema).max(4000).optional(),
 });
 export type AttentionSnapshot = z.output<typeof AttentionSnapshotSchema>;
 export const PermissionDecisionRequestSchema = z.strictObject({
@@ -2848,13 +3330,19 @@ export type SupervisorPendingChangeCancelRequest = z.output<
 /**
  * The renderer supplies the text and, for an explain draft, the error-home
  * reference whose context reaches the harness hidden; the main process mints
- * `client_message_id`.
+ * `client_message_id` unless the renderer supplies the key of an earlier
+ * attempt of the same message, so a retry of a delivery that did land is
+ * deduplicated by the server instead of repeated.
  */
 export const SupervisorMessageRequestSchema = z
   .strictObject({
     /** The visible text; may be blank when the message carries an attachment. */
     text: z.string().max(SUPERVISOR_MESSAGE_MAX_CHARS),
     errorReference: ErrorReferenceSchema.optional(),
+    clientMessageId: z
+      .string()
+      .regex(/^[A-Za-z0-9._-]{1,128}$/)
+      .optional(),
     /**
      * Native-picker approved local paths (local connections) and
      * server-staged upload references (remote connections), with the
@@ -3002,7 +3490,7 @@ export type RepositoryFileRef = z.output<typeof RepositoryFileRefSchema>;
 const EffortLevelSchema = z.enum(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 export type EffortLevel = z.output<typeof EffortLevelSchema>;
 
-const RepositorySourceExpectationSchema = z.strictObject({
+export const RepositorySourceExpectationSchema = z.strictObject({
   repoKey: z.string().min(1).max(512),
   identity: RepositoryIdentitySchema,
   mode: z.enum(['default', 'current']),
@@ -3010,6 +3498,7 @@ const RepositorySourceExpectationSchema = z.strictObject({
   branch: z.string().min(1).optional(),
   observedSha: z.string().regex(/^[0-9a-f]{40,64}$/),
 });
+export type RepositorySourceExpectation = z.output<typeof RepositorySourceExpectationSchema>;
 
 /** The narrow creation input, validated at both IPC boundaries. */
 export const CreateFeatureInputSchema = z.strictObject({
@@ -3142,6 +3631,22 @@ const CreationDefaultsSchema = z.strictObject({
     effort: z.array(z.strictObject({ phase: z.string(), effort: EffortLevelSchema })),
     /** Server default branch choice: false ⇒ new feature branch. */
     useCurrentBranch: z.boolean(),
+    /**
+     * The workspace checkpoint and publishing values the server applies when
+     * a request names none, with an omitted flag read as off. Absent when the
+     * runtime exposes no checkpoint block; the depth presets stand in then.
+     */
+    checkpoints: z
+      .strictObject({
+        inquiryReview: z.boolean(),
+        researchReview: z.boolean(),
+        designReview: z.boolean(),
+        roadmapReview: z.boolean(),
+        phasePlanReview: z.boolean(),
+        manualPublish: z.boolean(),
+        draftPublish: z.boolean(),
+      })
+      .optional(),
   }),
 });
 
@@ -3663,7 +4168,9 @@ export function defaultNotificationPrefs(): NotificationPrefs {
  * Shell presentation preferences ONLY: which feature is active per server and
  * whether the sidebar is collapsed. `featureByServer` maps the connected
  * server's identity key (the known-servers key) to the active feature id, so
- * switching servers restores each server's own selection. The map is ordered
+ * switching servers restores each server's own selection. It is session
+ * state: the main process holds it for the life of the app process and never
+ * writes it to disk, so a fresh launch opens on Supervisor. The map is ordered
  * most-recent-first and bounded to MAX_KNOWN_SERVERS entries — the same LRU
  * discipline as the known-servers list — via applyShellPatch. The active id
  * is strictly identity — feature state, setup progress, and any other
@@ -3761,6 +4268,676 @@ export function applyShellPatch(current: ShellPrefs, patch: ShellPatch): ShellPr
  * presentation-only: no feature names, statuses, or other server-domain data
  * cross this channel.
  */
+/** One session-history stop: the Supervisor page or one feature. */
+const SessionDestinationSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('supervisor') }),
+  z.strictObject({ kind: z.literal('feature'), featureId: FeatureIdSchema }),
+]);
+
+/**
+ * A destination's last pane focus: an element id and, for a text control,
+ * its selection and internal scroll. Positions only — never text.
+ */
+const PaneFocusSnapshotSchema = z.strictObject({
+  key: z.string().min(1).max(200),
+  selection: z
+    .strictObject({
+      start: z.number().int().nonnegative().max(1_000_000),
+      end: z.number().int().nonnegative().max(1_000_000),
+      direction: z.enum(['forward', 'backward', 'none']),
+    })
+    .optional(),
+  scrollTop: z.number().nonnegative().max(10_000_000).optional(),
+});
+
+const EditorPositionSchema = z.number().int().positive().max(10_000_000);
+
+/**
+ * Where a review document was being read and edited, for one review of one
+ * feature or child at one draft revision: Edit, Preview or Split, the
+ * editor's selection (anchor and caret, so its direction survives), the
+ * first visible editor line and pixel scroll, and the preview's first
+ * visible block and offset. Identities and positions only — never draft text.
+ */
+export const ReviewViewSnapshotSchema = z.strictObject({
+  featureId: FeatureIdSchema,
+  reviewId: z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(/^[a-z0-9._-]+$/i),
+  draftRevision: z.string().min(1).max(512),
+  view: z.enum(['edit', 'preview', 'split']),
+  selection: z
+    .strictObject({
+      anchorLine: EditorPositionSchema,
+      anchorColumn: EditorPositionSchema,
+      headLine: EditorPositionSchema,
+      headColumn: EditorPositionSchema,
+    })
+    .optional(),
+  editorTopLine: EditorPositionSchema.optional(),
+  editorScrollTop: z.number().nonnegative().max(100_000_000).optional(),
+  previewAnchor: z.number().int().nonnegative().max(100_000).optional(),
+  previewOffset: z.number().min(-1_000_000).max(1_000_000).optional(),
+  previewScrollTop: z.number().nonnegative().max(100_000_000).optional(),
+});
+export type ReviewViewSnapshot = z.output<typeof ReviewViewSnapshotSchema>;
+
+/** A transcript row identity: the conversation item key, never its text. */
+const TranscriptItemKeySchema = z.string().min(1).max(200);
+
+/**
+ * Where the Supervisor transcript was being read, for one conversation and
+ * process generation: following the newest row, or the first visible row
+ * (its item key, the seq of the record it starts at, whether it was a live
+ * streamed row) and its offset from the viewport top, plus the disclosures
+ * the reader opened or closed. Identities and positions only.
+ */
+export const SupervisorReadingViewSchema = z.strictObject({
+  conversationId: z.string().min(1).max(200),
+  generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  follow: z.boolean(),
+  anchor: z
+    .strictObject({
+      key: TranscriptItemKeySchema,
+      seq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      live: z.boolean(),
+      offset: z.number().min(-1_000_000).max(1_000_000),
+      /** The step, task or block inside the row where reading stood, and its offset. */
+      part: TranscriptItemKeySchema.optional(),
+      partOffset: z.number().min(-1_000_000).max(1_000_000).optional(),
+    })
+    .optional(),
+  disclosures: z.array(z.tuple([TranscriptItemKeySchema, z.boolean()])).max(100),
+  /** Scrolled tables, code blocks and diffs: row key, order in the row, offsets. */
+  local: z
+    .array(
+      z.strictObject({
+        key: TranscriptItemKeySchema,
+        index: z.number().int().nonnegative().max(500),
+        left: z.number().nonnegative().max(10_000_000),
+        top: z.number().nonnegative().max(10_000_000),
+      }),
+    )
+    .max(20)
+    .optional(),
+  /** New work had arrived below the paused reader, unseen. */
+  newActivity: z.boolean().optional(),
+  /** The newest committed record the reader had loaded when they left. */
+  seenSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+});
+export type SupervisorReadingView = z.output<typeof SupervisorReadingViewSchema>;
+
+const ScrollOffsetSchema = z.number().nonnegative().max(10_000_000);
+
+/**
+ * One scroll region of a feature's run view: its offset and, when the region
+ * renders identified rows, the first visible row's key and its offset from
+ * the region's top.
+ */
+/** A rendered row's identity (e.g. a timeline record), never its text. */
+const RunAnchorKeySchema = z
+  .string()
+  .min(1)
+  .max(80)
+  .regex(/^[\w:.-]+$/);
+
+const RunReadingPositionSchema = z.strictObject({
+  region: z.enum(['archive', 'surface', 'timeline']),
+  top: ScrollOffsetSchema,
+  anchor: z
+    .strictObject({
+      key: RunAnchorKeySchema,
+      offset: z.number().min(-1_000_000).max(1_000_000),
+    })
+    .optional(),
+});
+
+/**
+ * A feature's last run view: the sealed run deliberately selected (null for
+ * the current run), the current run number it was read against, the stage,
+ * the docked inspector, the cohort session, the preview's view and expansion,
+ * the reading positions and opened details. Identities and positions only.
+ */
+/** Most sealed runs whose places one feature remembers in a session. */
+export const MAX_REMEMBERED_RUN_PLACES = 12;
+
+/**
+ * Where the reader was inside one sealed run's evidence: the section, the
+ * session and its view and record anchor, or the open file. Identifiers and
+ * positions only, never record or file bodies.
+ */
+export const RunPlaceSchema = z.strictObject({
+  run: z.number().int().positive().max(1_000_000),
+  section: z.enum(['sessions', 'artifacts', 'logs']).optional(),
+  sessionId: z.string().min(1).max(200).optional(),
+  view: z.enum(['timeline', 'conversation']).optional(),
+  anchorIndex: z.number().int().nonnegative().max(100_000_000).optional(),
+  source: z
+    .strictObject({
+      kind: z.enum(['artifact', 'log']),
+      id: z.string().min(1).max(500),
+    })
+    .optional(),
+});
+export type RunPlace = z.output<typeof RunPlaceSchema>;
+
+export const FeatureRunViewSchema = z.strictObject({
+  run: z.number().int().positive().max(1_000_000).nullable(),
+  liveRun: z.number().int().nonnegative().max(1_000_000).optional(),
+  surface: z.enum(['live', 'changes', 'document', 'files']).optional(),
+  inspectorOpen: z.boolean().optional(),
+  sessionId: z.string().min(1).max(200).optional(),
+  previewView: z.enum(['conversation', 'trace', 'files']).optional(),
+  expanded: z.boolean().optional(),
+  reading: z.array(RunReadingPositionSchema).max(4).optional(),
+  /** Rows whose details the reader opened. */
+  openDetails: z.array(RunAnchorKeySchema).max(50).optional(),
+  /** Each sealed run's own place, most recent first. */
+  runPlaces: z.array(RunPlaceSchema).max(MAX_REMEMBERED_RUN_PLACES).optional(),
+});
+export type FeatureRunView = z.output<typeof FeatureRunViewSchema>;
+
+/**
+ * A feature's last comparison: the repository, the file's identity (path,
+ * rename source and fingerprint) and the revision it was read at, the
+ * explicitly chosen diff mode, the file list's and diff's offsets, the hunk
+ * at the top of the diff (by ordinal and start lines) and the focused part.
+ */
+const ChangesFileIdentitySchema = z.strictObject({
+  repo: z.string().min(1).max(128),
+  path: z.string().min(1).max(512),
+  oldPath: z.string().max(512).optional(),
+});
+
+const ChangesHunkSchema = z.strictObject({
+  ordinal: z.number().int().nonnegative().max(100_000),
+  oldStart: z.number().int().nonnegative().max(100_000_000),
+  newStart: z.number().int().nonnegative().max(100_000_000),
+});
+
+/** The first numbered line in view: which side's number and the number itself. */
+const ChangesLineAnchorSchema = z.strictObject({
+  side: z.enum(['old', 'new']),
+  number: z.number().int().positive().max(100_000_000),
+});
+
+const ChangesFocusSchema = z.enum(['repository', 'file', 'layout', 'diff']);
+
+/** Bound on remembered per-file reading positions; mirrors MAX_REMEMBERED_FILES. */
+const MAX_CHANGES_FILE_POSITIONS = 20;
+
+/** One visited file's reading position, kept so a revisit lands on its passage. */
+const ChangesFilePositionSchema = ChangesFileIdentitySchema.extend({
+  fingerprint: z.string().max(128).optional(),
+  sourceRevision: z.string().max(512).optional(),
+  /** The mode the offsets were measured in. */
+  mode: z.enum(['unified', 'side-by-side']).optional(),
+  listTop: ScrollOffsetSchema.optional(),
+  diffTop: ScrollOffsetSchema.optional(),
+  diffLeft: ScrollOffsetSchema.optional(),
+  hunk: ChangesHunkSchema.optional(),
+  line: ChangesLineAnchorSchema.optional(),
+  focus: ChangesFocusSchema.optional(),
+});
+
+export const FeatureChangesViewSchema = z.strictObject({
+  /** The run the comparison belongs to; another run's memory never applies. */
+  runNumber: z.number().int().nonnegative().max(1_000_000).optional(),
+  /** The last file read in each repository, most recent first. */
+  repoFiles: z.array(ChangesFileIdentitySchema).max(50).optional(),
+  /** Visited files' reading positions, most recent first. */
+  positions: z.array(ChangesFilePositionSchema).max(MAX_CHANGES_FILE_POSITIONS).optional(),
+  /** The mode the current offsets were measured in (layout is the preference). */
+  mode: z.enum(['unified', 'side-by-side']).optional(),
+  line: ChangesLineAnchorSchema.optional(),
+  repo: z.string().min(1).max(128),
+  file: z
+    .strictObject({
+      path: z.string().min(1).max(512),
+      oldPath: z.string().max(512).optional(),
+      fingerprint: z.string().max(128).optional(),
+    })
+    .optional(),
+  sourceRevision: z.string().max(512).optional(),
+  layout: z.enum(['unified', 'side-by-side']).optional(),
+  listTop: ScrollOffsetSchema.optional(),
+  diffTop: ScrollOffsetSchema.optional(),
+  diffLeft: ScrollOffsetSchema.optional(),
+  hunk: ChangesHunkSchema.optional(),
+  focus: ChangesFocusSchema.optional(),
+});
+export type ChangesFilePosition = z.output<typeof ChangesFilePositionSchema>;
+export type FeatureChangesView = z.output<typeof FeatureChangesViewSchema>;
+
+/** Session history bound per server; mirrors the renderer's MAX_SESSION_HISTORY. */
+export const SESSION_HISTORY_LIMIT = 50;
+
+/**
+ * The remembered-view slots a reload hands off, one typed, bounded,
+ * text-free schema per slot. A surface that remembers part of a destination's
+ * view registers its slot here; the renderer's navigation store hands off
+ * exactly these keys and drops a value that does not validate. Slots never
+ * carry transcript pages, draft text or other content — only identities and
+ * positions.
+ */
+export const SESSION_VIEW_SLOT_SCHEMAS = {
+  paneFocus: PaneFocusSnapshotSchema,
+  supervisorReading: SupervisorReadingViewSchema,
+  featureRun: FeatureRunViewSchema,
+  featureChanges: FeatureChangesViewSchema,
+  reviewView: ReviewViewSnapshotSchema,
+} as const;
+export type SessionViewSlot = keyof typeof SESSION_VIEW_SLOT_SCHEMAS;
+
+const SessionViewSchema = z.strictObject({
+  destination: SessionDestinationSchema,
+  ...(Object.fromEntries(
+    Object.entries(SESSION_VIEW_SLOT_SCHEMAS).map(([slot, schema]) => [slot, schema.optional()]),
+  ) as {
+    [Slot in SessionViewSlot]: z.ZodOptional<(typeof SESSION_VIEW_SLOT_SCHEMAS)[Slot]>;
+  }),
+});
+
+const SessionServerHistorySchema = z
+  .strictObject({
+    serverKey: z.string().min(1).max(200),
+    entries: z.array(SessionDestinationSchema).min(1).max(SESSION_HISTORY_LIMIT),
+    index: z.number().int().nonnegative(),
+    views: z.array(SessionViewSchema).max(SESSION_HISTORY_LIMIT * 2),
+  })
+  .refine((history) => history.index < history.entries.length, {
+    message: 'index must point at an entry',
+  });
+
+// --- Draft sessions handed off across a reload -------------------------------
+
+/** Generous bounds on unsent text: above every send cap, so no draft is dropped for length. */
+const SESSION_DRAFT_TEXT_MAX = 200_000;
+const SESSION_DRAFT_NOTE_MAX = 4000;
+/** Queued and orphaned messages each server hands off, at most. */
+export const SESSION_DRAFT_QUEUE_LIMIT = 50;
+/** Each handed-off server's drafts serialize to at most this many characters. */
+const SESSION_DRAFT_ENTRY_CHARS_MAX = 1_000_000;
+
+const ClientMessageIdSchema = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
+const SessionServerKeySchema = z.string().min(1).max(200);
+const DraftPathSchema = z.string().min(1).max(4096);
+/** A canonical error kept with a draft (a held failure); bounded as a whole. */
+const SessionCheckpointsSchema = z.strictObject({
+  inquiryReview: z.boolean(),
+  researchReview: z.boolean(),
+  designReview: z.boolean(),
+  roadmapReview: z.boolean(),
+  phasePlanReview: z.boolean(),
+  manualPublish: z.boolean(),
+  draftPublish: z.boolean(),
+});
+
+const SessionDraftErrorSchema = CanonicalErrorSchema.refine(
+  (error) => JSON.stringify(error).length <= 16_384,
+  { message: 'A handed-off error is too large.' },
+);
+
+function boundedEntry<T extends z.ZodType>(schema: T) {
+  return schema.refine((entry) => JSON.stringify(entry).length <= SESSION_DRAFT_ENTRY_CHARS_MAX, {
+    message: 'A handed-off draft is too large.',
+  });
+}
+
+function uniqueServers<T extends { serverKey: string }>(entries: readonly T[]): boolean {
+  return new Set(entries.map((entry) => entry.serverKey)).size === entries.length;
+}
+
+/**
+ * A composer attachment chip: its renderer identity, the local source path a
+ * retry re-reads, and the opaque staged reference once ready. File bytes
+ * never travel; a chip that was uploading is restored failed and retryable.
+ */
+const SessionDraftUploadSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  kind: CreationFileKindSchema,
+  name: z.string().max(4096),
+  sourcePath: DraftPathSchema,
+  state: z.enum(['uploading', 'ready', 'failed']),
+  upload: StagedUploadSchema.optional(),
+  message: z.string().max(SESSION_DRAFT_NOTE_MAX).optional(),
+});
+
+const SessionDraftItemsSchema = z.strictObject({
+  images: z.array(DraftPathSchema).max(CREATION_IMAGE_LIMIT * 4),
+  attachments: z.array(DraftPathSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
+  imageUploads: z.array(SessionDraftUploadSchema).max(CREATION_IMAGE_LIMIT * 4),
+  attachmentUploads: z.array(SessionDraftUploadSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
+});
+
+/**
+ * Why a queued message waits for an explicit action: a stop-first Send now
+ * whose stop failed, or a stop request whose background task identity no
+ * longer checks out.
+ */
+const SessionQueueHoldSchema = z.strictObject({
+  reason: z.enum(['stop-failed', 'task-review']),
+  detail: z.string().max(SESSION_DRAFT_NOTE_MAX).optional(),
+});
+
+/** The background task a queued "Ask to stop" request was written for. */
+const SessionQueuedTaskSchema = z.strictObject({
+  conversationId: SupervisorIdentifierSchema,
+  generation: z.number().int().nonnegative(),
+  taskId: z.string().max(500),
+  providerId: z.string().max(200),
+  title: z.string().max(500),
+});
+
+const SessionQueuedMessageSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  text: z.string().max(SESSION_DRAFT_TEXT_MAX),
+  items: SessionDraftItemsSchema,
+  errorReference: ErrorReferenceSchema.nullable(),
+  next: z.boolean().optional(),
+  clientMessageId: ClientMessageIdSchema.optional(),
+  failure: SessionDraftErrorSchema.optional(),
+  /** The harness the message was queued for; another committed harness holds it. */
+  destination: z.string().max(100).optional(),
+  hold: SessionQueueHoldSchema.optional(),
+  task: SessionQueuedTaskSchema.optional(),
+});
+
+const SessionSendFailureSchema = z.strictObject({
+  error: SessionDraftErrorSchema,
+  uncertain: z.boolean(),
+  conversationId: SupervisorIdentifierSchema.nullable(),
+  sentText: z.string().max(SESSION_DRAFT_TEXT_MAX),
+  clientMessageId: ClientMessageIdSchema.optional(),
+});
+
+/**
+ * One server's Supervisor composer: both drafts with their error references,
+ * attachments and send failures, the queue in order with priority and held
+ * failures, the delivery whose outcome is unresolved (restored unconfirmed:
+ * a reload never resends it) and the queue of a replaced conversation.
+ */
+export const SessionSupervisorDraftSchema = boundedEntry(
+  z.strictObject({
+    serverKey: SessionServerKeySchema,
+    conversationId: SupervisorIdentifierSchema.nullable(),
+    text: z.string().max(SESSION_DRAFT_TEXT_MAX),
+    errorReference: ErrorReferenceSchema.nullable(),
+    items: SessionDraftItemsSchema,
+    queue: z.array(SessionQueuedMessageSchema).max(SESSION_DRAFT_QUEUE_LIMIT),
+    inFlight: z
+      .strictObject({
+        message: SessionQueuedMessageSchema.extend({ clientMessageId: ClientMessageIdSchema }),
+        conversationId: SupervisorIdentifierSchema.nullable(),
+        origin: z.enum(['composer', 'queue']),
+      })
+      .nullable(),
+    orphaned: z
+      .array(SessionQueuedMessageSchema.extend({ conversationId: SupervisorIdentifierSchema }))
+      .max(SESSION_DRAFT_QUEUE_LIMIT),
+    failure: SessionSendFailureSchema.nullable(),
+    alternate: z
+      .strictObject({
+        text: z.string().max(SESSION_DRAFT_TEXT_MAX),
+        items: SessionDraftItemsSchema,
+        errorReference: ErrorReferenceSchema.nullable(),
+        failure: SessionSendFailureSchema.nullable(),
+      })
+      .nullable(),
+    handoffConversation: SupervisorIdentifierSchema.nullable(),
+  }),
+);
+export type SessionSupervisorDraft = z.output<typeof SessionSupervisorDraftSchema>;
+
+/** The unsent answers of one server's attention requests, keyed by request. */
+export const SessionAttentionDraftsSchema = boundedEntry(
+  z.strictObject({
+    serverKey: SessionServerKeySchema,
+    questions: z
+      .array(
+        z.strictObject({
+          requestKey: z.string().min(1).max(400),
+          answers: z
+            .array(
+              z.strictObject({
+                index: z.number().int().positive().max(1000),
+                selected: z.array(z.number().int().nonnegative().max(1000)).max(100),
+                freeText: z.string().max(SESSION_DRAFT_TEXT_MAX),
+              }),
+            )
+            .max(100),
+        }),
+      )
+      .max(200),
+    help: z
+      .array(
+        z.strictObject({
+          requestKey: z.string().min(1).max(400),
+          text: z.string().max(SESSION_DRAFT_TEXT_MAX),
+        }),
+      )
+      .max(200),
+  }),
+);
+export type SessionAttentionDrafts = z.output<typeof SessionAttentionDraftsSchema>;
+
+const SessionPhaseKeySchema = z.enum([
+  'inquiry',
+  'research',
+  'planning',
+  'implementation',
+  'review',
+  'utilities',
+  'automaticReview',
+]);
+const SessionRepositoryKeySchema = z.string().min(1).max(512);
+
+/**
+ * One server's open creation form with its nested work. The catalog itself
+ * stays behind (the restored sheet re-reads it); in-flight submissions,
+ * creations and initializations are dropped and clone starts marked settled
+ * before handoff, so a restore never replays one.
+ */
+export const SessionCreationDraftSchema = boundedEntry(
+  z.strictObject({
+    serverKey: SessionServerKeySchema,
+    state: z.strictObject({
+      restored: z.boolean(),
+      creationKey: z.string().min(1).max(128),
+      defaultsState: z.discriminatedUnion('phase', [
+        z.strictObject({ phase: z.literal('loading') }),
+        z.strictObject({ phase: z.literal('error'), error: SessionDraftErrorSchema }),
+        z.strictObject({
+          phase: z.literal('loaded'),
+          defaults: z.strictObject({
+            pipeline: z.string().max(64).optional(),
+            inquireness: z.string().max(64).optional(),
+            models: z
+              .array(z.strictObject({ phase: z.string().max(64), model: z.string().max(200) }))
+              .max(32),
+            effort: z
+              .array(z.strictObject({ phase: z.string().max(64), effort: EffortLevelSchema }))
+              .max(32),
+            useCurrentBranch: z.boolean(),
+            checkpoints: SessionCheckpointsSchema.optional(),
+          }),
+        }),
+      ]),
+      stepIndex: z.number().int().nonnegative().max(32),
+      name: z.string().max(SESSION_DRAFT_NOTE_MAX),
+      description: z.string().max(SESSION_DRAFT_TEXT_MAX),
+      repoSelections: z
+        .array(
+          z.strictObject({ key: SessionRepositoryKeySchema, identity: RepositoryIdentitySchema }),
+        )
+        .max(100),
+      repoQuery: z.string().max(SESSION_DRAFT_NOTE_MAX),
+      useCurrentBranch: z.boolean(),
+      pipeline: z.enum(['medium', 'large', 'moonshot']),
+      /** Explicit checkpoint changes; an absent key inherits. */
+      checkpointOverrides: SessionCheckpointsSchema.partial(),
+      /** Present in older two-step drafts only. */
+      settingsExpanded: z.boolean().optional(),
+      modelChoices: z.partialRecord(SessionPhaseKeySchema, z.string().max(200)),
+      effortChoices: z.partialRecord(SessionPhaseKeySchema, EffortLevelSchema),
+      riskLevel: z.enum(['low', 'medium', 'high']),
+      inquireness: z.enum(['none', 'medium', 'high']),
+      exitCriteria: z.string().max(SESSION_DRAFT_TEXT_MAX),
+      images: z.array(DraftPathSchema).max(CREATION_IMAGE_LIMIT * 4),
+      attachments: z.array(DraftPathSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
+      imageUploads: z.array(SessionDraftUploadSchema).max(CREATION_IMAGE_LIMIT * 4),
+      attachmentUploads: z.array(SessionDraftUploadSchema).max(CREATION_ATTACHMENT_LIMIT * 4),
+      repositoryFiles: z.array(RepositoryFileRefSchema).max(CREATION_REPOSITORY_FILE_LIMIT * 4),
+      autoStart: z.boolean(),
+      folderCandidate: DraftPathSchema.nullable(),
+      folderHoldsNoRepository: z.boolean(),
+      folderNotice: z.string().max(SESSION_DRAFT_NOTE_MAX),
+      folderScope: DraftPathSchema.nullable(),
+      cleanupParent: DraftPathSchema.nullable(),
+      declinedInitializeOperations: z.array(z.string().min(1).max(128)).max(64),
+      workspaceRoots: z.array(DraftPathSchema).max(64),
+      consentOpen: z.boolean(),
+      discardOpen: z.boolean(),
+      folderDraft: z.string().max(4096),
+      folderError: z.string().max(SESSION_DRAFT_NOTE_MAX).nullable(),
+      nameError: z.string().max(SESSION_DRAFT_NOTE_MAX).nullable(),
+      repoError: z.string().max(SESSION_DRAFT_NOTE_MAX).nullable(),
+      formError: SessionDraftErrorSchema.nullable(),
+      catalogRefreshError: SessionDraftErrorSchema.nullable(),
+      cloneOpen: z.boolean(),
+      cloneableRoots: z.array(WorkspaceRootStateSchema).max(64),
+      cloneAssociation: z
+        .strictObject({
+          idempotencyKey: z.string().min(1).max(128),
+          operationId: z.string().min(1).max(128).nullable(),
+          adopted: z.boolean(),
+          leftOut: z.boolean().optional(),
+          cancelRequested: z.boolean().optional(),
+          history: z.array(z.string().min(1).max(128)).max(16).optional(),
+          startInFlight: z.literal(false),
+        })
+        .nullable(),
+      createOpen: z.boolean(),
+      pendingCreate: z
+        .strictObject({
+          idempotencyKey: z.string().min(1).max(128),
+          identity: RepositoryIdentitySchema,
+        })
+        .nullable(),
+      pendingInitialize: z
+        .strictObject({ repoKey: SessionRepositoryKeySchema, identity: RepositoryIdentitySchema })
+        .nullable(),
+      sourceUpdateUncertainty: z
+        .array(
+          z.strictObject({
+            serverKey: SessionServerKeySchema.nullable(),
+            repoKey: SessionRepositoryKeySchema,
+            identity: RepositoryIdentitySchema,
+            mode: z.enum(['default', 'current']),
+            branch: z.string().max(1000),
+            originBranch: z.string().max(1000),
+            expectedLocalSha: z.string().max(128),
+            expectedOriginSha: z.string().max(128),
+            checkoutHeadRef: z.string().max(1000),
+            checkoutHeadSha: z.string().max(128),
+            attempt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+          }),
+        )
+        .max(100),
+      /** The sources the user last reviewed on Confirm. */
+      reviewedSources: z.array(RepositorySourceExpectationSchema).max(32).nullable(),
+      /** Sources that moved since review, shown on their Describe rows. */
+      sourceChanges: z
+        .array(
+          z.strictObject({
+            repoKey: SessionRepositoryKeySchema,
+            before: z.string().max(128),
+            after: z.string().max(128).nullable(),
+          }),
+        )
+        .max(32),
+      /** Inherited values that changed while confirming, shown old and new. */
+      defaultsChanges: z
+        .array(
+          z.strictObject({
+            label: z.string().max(200),
+            before: z.string().max(400),
+            after: z.string().max(400),
+          }),
+        )
+        .max(64),
+      /** A sent creation whose reply has not definitively arrived. */
+      submission: z
+        .strictObject({
+          status: z.literal('uncertain'),
+          submitted: z.strictObject({
+            request: CreateFeatureInputSchema,
+            autoStart: z.boolean(),
+            sentAt: z.string().max(64),
+            serverKey: SessionServerKeySchema.nullable(),
+          }),
+          continuity: z.literal('unknown'),
+          error: SessionDraftErrorSchema,
+          noneMatch: z.literal(false),
+        })
+        .nullable(),
+      creationKeyUsed: z.boolean(),
+      /** Narrow layouts: whether the repository picker is open for editing. */
+      repoEditing: z.boolean(),
+      scrollTop: z.number().nonnegative().max(1_000_000),
+      /** The element id that held focus, restored when it still exists. */
+      focusId: z.string().max(200).nullable(),
+    }),
+  }),
+);
+export type SessionCreationDraft = z.output<typeof SessionCreationDraftSchema>;
+
+/**
+ * The person's unsent work per server: Supervisor composers, attention
+ * answers and creation forms. Unlike history and positions this carries
+ * draft text, so it lives only in main-process memory beside them and is
+ * never logged, written to disk or put in Settings or menu state.
+ */
+const SessionDraftsSchema = z.strictObject({
+  supervisor: z.array(SessionSupervisorDraftSchema).max(32).refine(uniqueServers),
+  attention: z.array(SessionAttentionDraftsSchema).max(32).refine(uniqueServers),
+  creation: z.array(SessionCreationDraftSchema).max(32).refine(uniqueServers),
+  /** Review editors' latest in-memory text; omitted when it would not fit. */
+  reviewEdits: z.lazy(() => ReviewEditsHandoffSchema).optional(),
+});
+export type SessionDrafts = z.output<typeof SessionDraftsSchema>;
+
+/**
+ * How one server's feature-list groups were left: the person's own open or
+ * closed choices, and whether unfinished work has ever reached Ready & past
+ * (which keeps that group open once it has). Session memory only.
+ */
+const SessionSidebarDisclosureSchema = z.strictObject({
+  serverKey: SessionServerKeySchema,
+  manual: z
+    .array(z.strictObject({ group: z.enum(['needs-you', 'running', 'ready']), open: z.boolean() }))
+    .max(3),
+  readyUnfinishedSeen: z.boolean(),
+});
+export type SessionSidebarDisclosure = z.output<typeof SessionSidebarDisclosureSchema>;
+
+/**
+ * The main window's session state handed to the main process so a reload or
+ * a recreated window resumes it: per server, the history with its position
+ * and the destinations' last pane positions, and the draft sessions. In
+ * memory only, for the life of the app process. `generation` orders writes:
+ * a stale window's late write carrying an older generation is rejected.
+ */
+export const SessionHandoffSchema = z.strictObject({
+  generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  servers: z.array(SessionServerHistorySchema).max(32),
+  drafts: SessionDraftsSchema.optional(),
+  sidebar: z.array(SessionSidebarDisclosureSchema).max(32).refine(uniqueServers).optional(),
+});
+export type SessionHandoff = z.output<typeof SessionHandoffSchema>;
+
 const MainWindowUiStateSchema = z.strictObject({
   activeFeatureId: FeatureIdSchema.nullable(),
   runtimeReady: z.boolean(),
@@ -3773,8 +4950,24 @@ const MainWindowUiStateSchema = z.strictObject({
    * incomplete setup — the only time the Navigate menu's Setup… item is live.
    */
   setupIncomplete: z.boolean(),
+  /** Whether the session history has a Back or Forward stop on this server. */
+  canGoBack: z.boolean(),
+  canGoForward: z.boolean(),
   /** `feature.*` command id → enabled, from the same catalogue the palette reads. */
   featureCommands: z.record(z.string().min(1).max(64), z.boolean()),
+  /**
+   * `feature.*` command id → the label the visible owner gives it and the
+   * effect that label promises. A menu click carries the effect back, so a
+   * verb whose effect changed in between is refused rather than retargeted.
+   */
+  featureCommandDetails: z
+    .record(
+      z.string().min(1).max(64),
+      z.strictObject({ label: z.string().min(1).max(80), effect: z.string().min(1).max(64) }),
+    )
+    .optional(),
+  /** The visible owner's context; a Feature menu click hands it back unchanged. */
+  featureCommandContext: z.string().min(1).max(600).optional(),
 });
 
 export type MainWindowUiState = z.output<typeof MainWindowUiStateSchema>;
@@ -3791,13 +4984,25 @@ export function sameMainWindowUiState(a: MainWindowUiState, b: MainWindowUiState
     a.sidebarCollapsed !== b.sidebarCollapsed ||
     a.inspectorOpen !== b.inspectorOpen ||
     a.inspectorAvailable !== b.inspectorAvailable ||
-    a.setupIncomplete !== b.setupIncomplete
+    a.setupIncomplete !== b.setupIncomplete ||
+    a.canGoBack !== b.canGoBack ||
+    a.canGoForward !== b.canGoForward ||
+    a.featureCommandContext !== b.featureCommandContext
   ) {
     return false;
   }
   const keys = new Set([...Object.keys(a.featureCommands), ...Object.keys(b.featureCommands)]);
   for (const key of keys) {
     if (a.featureCommands[key] !== b.featureCommands[key]) return false;
+  }
+  const details = new Set([
+    ...Object.keys(a.featureCommandDetails ?? {}),
+    ...Object.keys(b.featureCommandDetails ?? {}),
+  ]);
+  for (const key of details) {
+    const left = a.featureCommandDetails?.[key];
+    const right = b.featureCommandDetails?.[key];
+    if (left?.label !== right?.label || left?.effect !== right?.effect) return false;
   }
   return true;
 }
@@ -3814,6 +5019,8 @@ export function disabledMainWindowUiState(): MainWindowUiState {
     inspectorOpen: false,
     inspectorAvailable: false,
     setupIncomplete: false,
+    canGoBack: false,
+    canGoForward: false,
     featureCommands: {},
   };
 }
@@ -3888,6 +5095,18 @@ type SettingsOpenRequest = z.output<typeof SettingsOpenRequestSchema>;
 const SettingsOpenResultSchema = z.strictObject({ opened: z.boolean() });
 
 type SettingsOpenResult = z.output<typeof SettingsOpenResultSchema>;
+
+/**
+ * The newest Settings request (pane and one-shot focus intent) main holds
+ * for a Settings renderer that has not taken one yet. Numbered so the window
+ * applies each request once, whether it arrives here or as a route.
+ */
+const SettingsWindowRequestSchema = z.strictObject({
+  seq: z.number().int().positive(),
+  pane: SettingsSectionSchema.nullable(),
+  focus: SettingsFocusSchema.optional(),
+});
+export type SettingsWindowRequest = z.output<typeof SettingsWindowRequestSchema>;
 
 export const SettingsSchema = z.strictObject({
   schemaVersion: z.literal(SETTINGS_SCHEMA_VERSION),
@@ -3975,6 +5194,95 @@ const ReviewDraftKeySchema = z.strictObject({
   baseDraftRevision: DraftRevisionSchema,
 });
 export type ReviewDraftKey = z.output<typeof ReviewDraftKeySchema>;
+
+/** How many unsaved review edits the renderer keeps in session memory. */
+export const MAX_REVIEW_EDITS = 32;
+
+/**
+ * The renderer's in-memory review edits handed across a window reload in the
+ * same process (never persisted by this channel; disk recovery stays with the
+ * owner-only local draft store). Each edit is the latest text under its exact
+ * key, the review name, the destination it is reached from, the caret as
+ * text offsets, why it was left behind (closed elsewhere or deleted) and
+ * whether its text is known to be on disk. `pendingDiscards` are retired
+ * keys whose removal from disk has not succeeded yet.
+ */
+export const ReviewEditsHandoffSchema = z.strictObject({
+  edits: z
+    .array(
+      z.strictObject({
+        key: ReviewDraftKeySchema,
+        text: z.string().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),
+        label: z.string().min(1).max(500),
+        destinationFeatureId: FeatureIdSchema,
+        selection: z
+          .strictObject({
+            start: z.number().int().nonnegative().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),
+            end: z.number().int().nonnegative().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),
+          })
+          .nullable(),
+        orphan: z.enum(['closed', 'deleted']).nullable(),
+        onDisk: z.boolean(),
+        /** Keep mine: the newer server revision this text is kept against. */
+        keptAgainst: DraftRevisionSchema.optional(),
+      }),
+    )
+    .max(MAX_REVIEW_EDITS),
+  pendingDiscards: z
+    .array(
+      z.strictObject({
+        key: ReviewDraftKeySchema,
+        label: z.string().min(1).max(500),
+        destinationFeatureId: FeatureIdSchema,
+      }),
+    )
+    .max(MAX_REVIEW_EDITS),
+});
+export type ReviewEditsHandoff = z.output<typeof ReviewEditsHandoffSchema>;
+
+const DraftDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * Main asks a window to capture its last edit now: the main window flushes
+ * pending review recovery writes and pushes its session handoff, Settings
+ * re-reports its unsaved forms. `discard` instead asks the main window to
+ * drop exactly one listed draft if it still matches `revision`.
+ */
+export const DraftCaptureRequestSchema = z.strictObject({
+  requestId: z.string().min(1).max(100),
+  discard: z
+    .strictObject({ itemId: z.string().min(1).max(300), revision: DraftDigestSchema })
+    .optional(),
+});
+export type DraftCaptureRequest = z.output<typeof DraftCaptureRequestSchema>;
+
+/**
+ * One piece of unsent local work, without its contents: kind, the server
+ * (main window) or name (Settings) it belongs to, whether the session
+ * handoff a recreated main window resumes carries it, and a fingerprint.
+ * A review edit also names its exact key so main can verify its disk copy.
+ */
+const DraftCaptureItemSchema = z.strictObject({
+  id: z.string().min(1).max(300),
+  kind: UpdateDraftHoldKindSchema,
+  serverKey: z.string().min(1).max(300).nullable(),
+  label: z.string().min(1).max(200).nullable(),
+  carried: z.boolean(),
+  revision: DraftDigestSchema,
+  /** A review edit the person can no longer return to in place. */
+  orphan: z.boolean().optional(),
+  destinationFeatureId: FeatureIdSchema.optional(),
+  review: z.strictObject({ key: ReviewDraftKeySchema }).optional(),
+});
+export type DraftCaptureItem = z.output<typeof DraftCaptureItemSchema>;
+
+export const DraftCaptureReportSchema = z.strictObject({
+  requestId: z.string().min(1).max(100),
+  items: z.array(DraftCaptureItemSchema).max(256),
+  /** Answer to a discard request: whether that one draft was dropped. */
+  discarded: z.boolean().optional(),
+});
+export type DraftCaptureReport = z.output<typeof DraftCaptureReportSchema>;
 
 const LocalReviewDraftSchema = ReviewDraftKeySchema.extend({
   text: z.string().max(MAX_LOCAL_REVIEW_DRAFT_BYTES),
@@ -4117,8 +5425,14 @@ const FeatureConfigSnapshotSchema = z.strictObject({
   featureId: z.string().min(1).max(200),
   current: FeatureConfigSchema,
   defaults: FeatureConfigSchema,
-  /** Whether the Manual Publish gate applies to this feature. */
+  /**
+   * Whether every repository can be published from here, so Manual publish
+   * is a real choice. Derived from repository publishability, never from the
+   * gate's checked value; when false the server keeps Manual publish on.
+   */
   manualPublishAvailable: z.boolean(),
+  /** Repositories that cannot be published, when any (why Manual publish is forced). */
+  unpublishableRepos: z.array(z.string().max(500)).max(200).optional(),
 });
 export type FeatureConfigSnapshot = z.output<typeof FeatureConfigSnapshotSchema>;
 
@@ -4141,6 +5455,120 @@ const WorkspaceDefaultsSchema = z.strictObject({
   dangerouslySkipPermissions: z.boolean().optional(),
 });
 export type WorkspaceDefaults = z.output<typeof WorkspaceDefaultsSchema>;
+
+// --- Verified configuration saves -------------------------------------------
+// The server cannot compare-and-set configuration, so main binds every
+// verified read and save to the connected server and connection generation it
+// read from: a save first rechecks that nothing changed since the editor's
+// baseline, then writes, then reads back and accepts only a matching result.
+
+/** The connected server and main-process connection generation a read came from. */
+const ConfigBindingSchema = z.strictObject({
+  serverKey: z.string().max(500).nullable(),
+  generation: z.number().int().nonnegative(),
+});
+export type ConfigBinding = z.output<typeof ConfigBindingSchema>;
+
+/** The other record of a parent and active child that share configuration. */
+const FeatureConfigPairSchema = z.strictObject({
+  parentId: FeatureIdSchema,
+  parentName: z.string().max(500),
+  childId: FeatureIdSchema,
+  childName: z.string().max(500),
+  /** The record the editor did not open from, with its own pipeline. */
+  other: FeatureConfigSnapshotSchema,
+});
+export type FeatureConfigPair = z.output<typeof FeatureConfigPairSchema>;
+
+const FeatureConfigTargetSchema = z.strictObject({
+  binding: ConfigBindingSchema,
+  featureId: FeatureIdSchema,
+  featureName: z.string().max(500),
+  /** The run the live record is on; a draft for another run never resumes here. */
+  activeRun: z.number().int().nonnegative(),
+  snapshot: FeatureConfigSnapshotSchema,
+  /** Current workspace values, for inherited alerts and Auto mode. */
+  workspace: WorkspaceDefaultsSchema,
+  pair: FeatureConfigPairSchema.optional(),
+  /** The record has an active child whose discard is pending: no save until it settles. */
+  pairBlocked: z.enum(['discard-pending']).optional(),
+  readAt: z.number().int().nonnegative(),
+});
+export type FeatureConfigTarget = z.output<typeof FeatureConfigTargetSchema>;
+
+const WorkspaceDefaultsTargetSchema = z.strictObject({
+  binding: ConfigBindingSchema,
+  defaults: WorkspaceDefaultsSchema,
+  readAt: z.number().int().nonnegative(),
+});
+export type WorkspaceDefaultsTarget = z.output<typeof WorkspaceDefaultsTargetSchema>;
+
+export const FeatureConfigTargetRequestSchema = z.strictObject({ featureId: FeatureIdSchema });
+export type FeatureConfigTargetRequest = z.output<typeof FeatureConfigTargetRequestSchema>;
+
+export const FeatureConfigSaveRequestSchema = z.strictObject({
+  expectedWorkspaceSkip: z.boolean().optional(),
+  activeRun: z.number().int().nonnegative(),
+  featureId: FeatureIdSchema,
+  binding: ConfigBindingSchema,
+  /** The verified values the draft was edited against. */
+  expected: FeatureConfigSchema,
+  config: FeatureConfigSchema,
+  /**
+   * Optional groups left out of the write. A paired save never sends both:
+   * the server can fail when one request carries checkpoints and Auto mode.
+   */
+  omit: z.strictObject({ checkpoints: z.boolean(), automaticReviewMode: z.boolean() }).optional(),
+  /** For a paired editor: the pair it was opened on and the other record's verified values. */
+  pair: z
+    .strictObject({
+      parentId: FeatureIdSchema,
+      childId: FeatureIdSchema,
+      otherExpected: FeatureConfigSchema,
+    })
+    .optional(),
+});
+export type FeatureConfigSaveRequest = z.output<typeof FeatureConfigSaveRequestSchema>;
+
+export const WorkspaceDefaultsSaveRequestSchema = z.strictObject({
+  binding: ConfigBindingSchema,
+  expected: WorkspaceDefaultsSchema,
+  defaults: WorkspaceDefaultsSchema,
+});
+export type WorkspaceDefaultsSaveRequest = z.output<typeof WorkspaceDefaultsSaveRequestSchema>;
+
+/**
+ * What a verified save established. Nothing was sent for `target-changed`,
+ * `changed`, `pair-changed` and `rejected`; `saved` and `mismatch` carry the
+ * values read back; `uncertain` means the write may have landed and must be
+ * verified before any further write.
+ */
+function configSaveOutcomeSchema<T extends z.ZodTypeAny>(target: T) {
+  return z.discriminatedUnion('outcome', [
+    z.strictObject({ outcome: z.literal('saved'), target }),
+    z.strictObject({ outcome: z.literal('changed'), target }),
+    z.strictObject({ outcome: z.literal('pair-changed'), target: target.nullable() }),
+    z.strictObject({ outcome: z.literal('mismatch'), target }),
+    z.strictObject({ outcome: z.literal('target-changed') }),
+    z.strictObject({ outcome: z.literal('rejected'), error: CanonicalErrorSchema }),
+    z.strictObject({
+      outcome: z.literal('uncertain'),
+      stage: z.enum(['write', 'readback']),
+      error: CanonicalErrorSchema,
+    }),
+  ]);
+}
+const FeatureConfigSaveOutcomeSchema = configSaveOutcomeSchema(FeatureConfigTargetSchema);
+export type FeatureConfigSaveOutcome = z.output<typeof FeatureConfigSaveOutcomeSchema>;
+const WorkspaceDefaultsSaveOutcomeSchema = configSaveOutcomeSchema(WorkspaceDefaultsTargetSchema);
+export type WorkspaceDefaultsSaveOutcome = z.output<typeof WorkspaceDefaultsSaveOutcomeSchema>;
+
+/**
+ * Main asks the Settings window to account for unsaved drafts after its
+ * `beforeunload` held a close that was not part of quitting.
+ */
+export const SettingsCloseRequestSchema = z.strictObject({ reason: z.literal('close') });
+export type SettingsCloseRequest = z.output<typeof SettingsCloseRequestSchema>;
 
 const CatalogueModelSchema = z.strictObject({
   id: z.string().min(1).max(200),
@@ -4219,6 +5647,23 @@ export const ipcContracts = {
     response: RemoteServerAddResultSchema,
   },
   removeServer: { request: z.tuple([ServerRemoveRequestSchema]), response: ConnectionStateSchema },
+  renewRemoteServer: {
+    request: z.tuple([RemoteServerRenewRequestSchema]),
+    response: RemoteServerRenewResultSchema,
+  },
+  getRuntimeFolderStatus: { request: z.tuple([]), response: RuntimeFolderStatusSchema },
+  setRuntimeFolder: {
+    request: z.tuple([RuntimeFolderSetRequestSchema]),
+    response: RuntimeFolderSetResultSchema,
+  },
+  checkRuntimeRestart: {
+    request: z.tuple([RuntimeRestartRequestSchema]),
+    response: RuntimeRestartCheckSchema,
+  },
+  applyRuntimeRestart: {
+    request: z.tuple([RuntimeRestartRequestSchema]),
+    response: RuntimeRestartResultSchema,
+  },
   getServerTokenStatus: {
     request: z.tuple([ServerTokenStatusRequestSchema]),
     response: ServerTokenStatusResultSchema,
@@ -4378,6 +5823,30 @@ export const ipcContracts = {
     request: z.tuple([LocalReviewDraftDiscardRequestSchema]),
     response: z.boolean(),
   },
+  listOperationChecks: {
+    request: z.tuple([z.string().min(1).max(500)]),
+    response: z.array(OperationCheckSchema).max(MAX_OPERATION_CHECKS),
+  },
+  recordOperationCheck: {
+    request: z.tuple([OperationCheckRecordRequestSchema]),
+    response: OperationCheckSchema,
+  },
+  updateOperationCheck: {
+    request: z.tuple([OperationCheckUpdateRequestSchema]),
+    response: OperationCheckSchema.nullable(),
+  },
+  clearOperationCheck: {
+    request: z.tuple([OperationCheckClearRequestSchema]),
+    response: z.boolean(),
+  },
+  listPublishLocks: {
+    request: z.tuple([z.string().min(1).max(500)]),
+    response: z.array(FeatureIdSchema).max(500),
+  },
+  lockPublish: {
+    request: z.tuple([PublishLockRequestSchema]),
+    response: z.boolean(),
+  },
   readReview: { request: z.tuple([ReviewReadRequestSchema]), response: ReviewSessionSchema },
   openReview: { request: z.tuple([ReviewReadRequestSchema]), response: ReviewSessionSchema },
   saveReview: { request: z.tuple([ReviewSaveRequestSchema]), response: ReviewSaveResultSchema },
@@ -4403,6 +5872,19 @@ export const ipcContracts = {
     response: WorkspaceDefaultsSchema,
   },
   getModelCatalogue: { request: z.tuple([]), response: ModelCatalogueSchema },
+  readFeatureConfigTarget: {
+    request: z.tuple([FeatureConfigTargetRequestSchema]),
+    response: FeatureConfigTargetSchema,
+  },
+  saveFeatureConfigTarget: {
+    request: z.tuple([FeatureConfigSaveRequestSchema]),
+    response: FeatureConfigSaveOutcomeSchema,
+  },
+  readWorkspaceDefaultsTarget: { request: z.tuple([]), response: WorkspaceDefaultsTargetSchema },
+  saveWorkspaceDefaultsTarget: {
+    request: z.tuple([WorkspaceDefaultsSaveRequestSchema]),
+    response: WorkspaceDefaultsSaveOutcomeSchema,
+  },
   refreshProviderModels: {
     request: z.tuple([ProviderNameSchema]),
     response: ProviderModelRefreshResultSchema,
@@ -4463,6 +5945,34 @@ export const ipcContracts = {
     request: z.tuple([MainWindowUiStateSchema]),
     response: z.strictObject({ accepted: z.boolean() }),
   },
+  getSessionHandoff: {
+    request: z.tuple([]),
+    response: z.strictObject({ handoff: SessionHandoffSchema.nullable() }),
+  },
+  replaceSessionHandoff: {
+    request: z.tuple([SessionHandoffSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
+  setAttentionClickReadiness: {
+    request: z.tuple([AttentionClickReadinessSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
+  acknowledgeAttentionClick: {
+    request: z.tuple([AttentionClickRefSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
+  checkAttentionClick: {
+    request: z.tuple([AttentionClickRefSchema]),
+    response: AttentionClickCheckSchema,
+  },
+  publishSettingsBlocking: {
+    request: z.tuple([SettingsBlockingSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
+  takeSettingsWindowRequest: {
+    request: z.tuple([]),
+    response: z.strictObject({ request: SettingsWindowRequestSchema.nullable() }),
+  },
   launchRebaseChild: {
     request: z.tuple([LaunchRebaseChildRequestSchema]),
     response: LaunchRebaseChildResultSchema,
@@ -4509,15 +6019,42 @@ export const ipcContracts = {
     response: UpdateStateSchema,
   },
   restartToUpdate: { request: z.tuple([]), response: UpdateStateSchema },
+  cancelScheduledUpdate: { request: z.tuple([]), response: UpdateStateSchema },
+  reportDraftHolds: {
+    request: z.tuple([DraftHoldReportSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
+  resolveUpdateDraftHold: {
+    request: z.tuple([UpdateDraftHoldActionRequestSchema]),
+    response: z.strictObject({
+      outcome: z.enum([
+        'returned',
+        'copied',
+        'copy-failed',
+        'discarded',
+        'changed',
+        'gone',
+        'unavailable',
+      ]),
+      state: UpdateStateSchema,
+    }),
+  },
+  completeDraftCapture: {
+    request: z.tuple([DraftCaptureReportSchema]),
+    response: z.strictObject({ accepted: z.boolean() }),
+  },
   getServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
   checkServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
   installServerUpdate: {
     request: z.tuple([ServerUpdateInstallRequestSchema]),
     response: ServerUpdateStateSchema,
   },
-  cancelServerUpdate: { request: z.tuple([]), response: ServerUpdateStateSchema },
+  cancelServerUpdate: {
+    request: z.tuple([ServerUpdateCancelRequestSchema]),
+    response: ServerUpdateStateSchema,
+  },
   getDiagnostics: { request: z.tuple([]), response: DiagnosticsSnapshotSchema },
-  revealDiagnostics: { request: z.tuple([]), response: z.strictObject({ ok: z.boolean() }) },
+  revealDiagnostics: { request: z.tuple([]), response: DiagnosticsRevealResultSchema },
   clearDiagnostics: { request: z.tuple([]), response: DiagnosticsSnapshotSchema },
 } satisfies Record<IpcMethod, IpcContract>;
 
@@ -4579,6 +6116,16 @@ export interface AgenticoApi {
   removeServer(request: ServerRemoveRequest): Promise<ConnectionState>;
   /** Stored-credential status for the Servers pane's details affordance. */
   getServerTokenStatus(request: ServerTokenStatusRequest): Promise<ServerTokenStatusResult>;
+  /** Replaces one saved remote's credential; never switches the connection. */
+  renewRemoteServer(request: RemoteServerRenewRequest): Promise<RemoteServerRenewResult>;
+  /** Configured, running and connected runtime folders, compared canonically in main. */
+  getRuntimeFolderStatus(): Promise<RuntimeFolderStatus>;
+  /** Persists the bundled runtime folder unless it is canonically unchanged. */
+  setRuntimeFolder(request: RuntimeFolderSetRequest): Promise<RuntimeFolderSetResult>;
+  /** Whether the bundled runtime may restart into `runtimeDir` right now. */
+  checkRuntimeRestart(request: RuntimeRestartRequest): Promise<RuntimeRestartCheck>;
+  /** Rechecks, then runs one restart cycle and verifies the connected folder. */
+  applyRuntimeRestart(request: RuntimeRestartRequest): Promise<RuntimeRestartResult>;
   onServersChanged(listener: (snapshot: ServerListSnapshot) => void): () => void;
   onConnectionChanged(listener: (state: ConnectionState) => void): () => void;
   onRouteRequest(listener: (event: AppRouteEvent) => void): () => void;
@@ -4720,6 +6267,16 @@ export interface AgenticoApi {
   loadLocalReviewDraft(request: LocalReviewDraftLookupRequest): Promise<LocalReviewDraft | null>;
   saveLocalReviewDraft(request: LocalReviewDraftSaveRequest): Promise<LocalReviewDraft>;
   discardLocalReviewDraft(request: LocalReviewDraftDiscardRequest): Promise<boolean>;
+  /** Unresolved operation checks recorded for one server, oldest first. */
+  listOperationChecks(serverKey: string): Promise<OperationCheck[]>;
+  /** Durably records a check before a consequential command is sent. */
+  recordOperationCheck(request: OperationCheckRecordRequest): Promise<OperationCheck>;
+  updateOperationCheck(request: OperationCheckUpdateRequest): Promise<OperationCheck | null>;
+  clearOperationCheck(request: OperationCheckClearRequest): Promise<boolean>;
+  /** Features whose Publish timed out in this app process, for one server. */
+  listPublishLocks(serverKey: string): Promise<string[]>;
+  /** Locks publishing for a feature until the app fully quits. */
+  lockPublish(request: PublishLockRequest): Promise<boolean>;
   readReview(request: ReviewReadRequest): Promise<ReviewSession>;
   openReview(request: ReviewReadRequest): Promise<ReviewSession>;
   saveReview(request: ReviewSaveRequest): Promise<ReviewSaveResult>;
@@ -4730,6 +6287,14 @@ export interface AgenticoApi {
   getWorkspaceDefaults(): Promise<WorkspaceDefaults>;
   updateWorkspaceDefaults(defaults: WorkspaceDefaults): Promise<WorkspaceDefaults>;
   getModelCatalogue(): Promise<ModelCatalogue>;
+  /** A verified read of one feature's configuration (and its pair), bound to the server. */
+  readFeatureConfigTarget(request: FeatureConfigTargetRequest): Promise<FeatureConfigTarget>;
+  /** Recheck, write and read back one feature's configuration on the read's server. */
+  saveFeatureConfigTarget(request: FeatureConfigSaveRequest): Promise<FeatureConfigSaveOutcome>;
+  readWorkspaceDefaultsTarget(): Promise<WorkspaceDefaultsTarget>;
+  saveWorkspaceDefaultsTarget(
+    request: WorkspaceDefaultsSaveRequest,
+  ): Promise<WorkspaceDefaultsSaveOutcome>;
   refreshProviderModels(provider: string): Promise<ProviderModelRefreshResult>;
   listRuns(request: RunListRequest): Promise<RunListResult>;
   getRun(request: RunGetRequest): Promise<RunDetailView>;
@@ -4757,6 +6322,28 @@ export interface AgenticoApi {
    * bar's enablement and Show/Hide labels. The renderer never reads the ack.
    */
   publishUiState(state: MainWindowUiState): Promise<{ accepted: boolean }>;
+  /** Main window only: the session state an earlier load of this window handed off. */
+  getSessionHandoff(): Promise<{ handoff: SessionHandoff | null }>;
+  /** Main window only: replaces the handed-off session state; stale generations are refused. */
+  replaceSessionHandoff(handoff: SessionHandoff): Promise<{ accepted: boolean }>;
+  /**
+   * Main window only: whether this renderer can act on a request
+   * notification's click now — its workspace or setup gate is mounted on a
+   * ready connection. Main delivers a waiting click once it is.
+   */
+  setAttentionClickReadiness(request: { ready: boolean }): Promise<{ accepted: boolean }>;
+  /** Main window only: the click was received; main forgets it. */
+  acknowledgeAttentionClick(request: { clickId: string }): Promise<{ accepted: boolean }>;
+  /** Main window only: rechecks the click's server, connection and occurrence. */
+  checkAttentionClick(request: { clickId: string }): Promise<AttentionClickCheck>;
+  /** Settings window only: a confirmation is (or is no longer) in front. */
+  publishSettingsBlocking(request: { blocking: boolean }): Promise<{ accepted: boolean }>;
+  /** Settings window only: takes main's pending Settings request once (cold open). */
+  takeSettingsWindowRequest(): Promise<{ request: SettingsWindowRequest | null }>;
+  /** A request notification's click, its cancellation, or (Settings) a held-back click. */
+  onAttentionClick(listener: (event: AttentionClickEvent) => void): () => void;
+  /** Settings window only: a close was held because drafts are unsaved. */
+  onSettingsCloseRequested(listener: (event: SettingsCloseRequest) => void): () => void;
   launchRebaseChild(request: LaunchRebaseChildRequest): Promise<LaunchRebaseChildResult>;
   launchRefactorChild(request: LaunchRefactorChildRequest): Promise<LaunchRefactorChildResult>;
   discardRefactorChild(request: DiscardRefactorChildRequest): Promise<DiscardRefactorChildResult>;
@@ -4777,12 +6364,26 @@ export interface AgenticoApi {
   installUpdateWhenIdle(): Promise<UpdateState>;
   installUpdateNow(request: UpdateInstallNowRequest): Promise<UpdateState>;
   restartToUpdate(): Promise<UpdateState>;
+  /** Withdraws an Install when idle choice; the verified download stays ready. */
+  cancelScheduledUpdate(): Promise<UpdateState>;
+  /** Settings window only: its unsaved configuration forms, without contents. */
+  reportDraftHolds(report: DraftHoldReport): Promise<{ accepted: boolean }>;
+  /**
+   * Acts on one listed update hold: return to its owner, copy its text, or
+   * (individually confirmed) discard it if it still matches `revision`.
+   * Never installs: resolving holds needs a fresh install choice.
+   */
+  resolveUpdateDraftHold(request: UpdateDraftHoldActionRequest): Promise<UpdateHoldResolution>;
+  /** Main or Settings window: answers a draft capture request (no contents). */
+  completeDraftCapture(report: DraftCaptureReport): Promise<{ accepted: boolean }>;
+  /** Main asks this window to capture its last edit (or drop one listed draft). */
+  onDraftCaptureRequested(listener: (request: DraftCaptureRequest) => void): () => void;
   getServerUpdate(): Promise<ServerUpdateState>;
   checkServerUpdate(): Promise<ServerUpdateState>;
   installServerUpdate(request: ServerUpdateInstallRequest): Promise<ServerUpdateState>;
-  cancelServerUpdate(): Promise<ServerUpdateState>;
+  cancelServerUpdate(request: ServerUpdateCancelRequest): Promise<ServerUpdateState>;
   getDiagnostics(): Promise<DiagnosticsSnapshot>;
-  revealDiagnostics(): Promise<{ ok: boolean }>;
+  revealDiagnostics(): Promise<DiagnosticsRevealResult>;
   clearDiagnostics(): Promise<DiagnosticsSnapshot>;
   onAppEvent(listener: (event: AppEvent) => void): () => void;
 }

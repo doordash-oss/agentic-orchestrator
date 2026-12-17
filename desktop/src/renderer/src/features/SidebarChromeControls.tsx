@@ -27,6 +27,8 @@ limitations under the License.
  * `.sidebar__chrome-controls { -webkit-app-region: no-drag }` (app.css) so
  * the buttons stay clickable wherever they land.
  */
+import { focusTip } from '../components/focusTip';
+
 export function SidebarChromeControls({
   sidebarCollapsed,
   onToggleSidebar,
@@ -43,6 +45,7 @@ export function SidebarChromeControls({
         className="toolbar__sidebar-toggle"
         aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
         aria-pressed={sidebarCollapsed}
+        {...focusTip(sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar')}
         onClick={onToggleSidebar}
       >
         <svg
@@ -63,6 +66,7 @@ export function SidebarChromeControls({
         type="button"
         className="toolbar__palette-search"
         aria-label="Search features"
+        {...focusTip('Search features')}
         onClick={onOpenPalette}
       >
         <svg

@@ -16,9 +16,10 @@ limitations under the License.
 
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings, type ModelCatalogue, type Settings } from '../../shared/ipc';
 import SettingsWindow from './SettingsWindow';
+import { discard, markDirty } from './features/settings/settingsDrafts';
 import {
   defaultUpdateState,
   installAgenticoMock,
@@ -54,7 +55,7 @@ const PANE_REGION_LABEL: Record<string, string> = {
   updates: 'Updates',
   notifications: 'Notifications',
   diagnostics: 'Diagnostics',
-  advanced: 'Advanced runtime path',
+  advanced: 'Runtime folder',
   'workspace-defaults': 'Workspace defaults',
 };
 
@@ -142,6 +143,8 @@ describe('SettingsWindow pane list', () => {
     for (const row of rows.slice(1)) {
       expect(row).toHaveAttribute('tabindex', '-1');
     }
+    // Settings carries no session history of its own: no Back or Forward.
+    expect(screen.queryByRole('group', { name: 'History' })).toBeNull();
   });
 
   it('switches the pane on click, persists it, and titles the window with the pane label', async () => {
@@ -170,6 +173,19 @@ describe('SettingsWindow pane list', () => {
         settingsWindow: { pane: 'notifications' },
       }),
     );
+  });
+
+  it('marks Workspace defaults while a defaults draft is unsaved, keeping its name', async () => {
+    installSettingsWindowMock();
+    render(<SettingsWindow />);
+    const list = await screen.findByRole('listbox', { name: 'Settings panes' });
+    const row = within(list).getByRole('option', { name: 'Workspace defaults' });
+    expect(row).not.toHaveAccessibleDescription();
+    act(() => markDirty({ serverKey: 'srv-a', editor: 'workspace-defaults' }, {}));
+    expect(row).toHaveAccessibleDescription('Unsaved changes');
+    expect(within(list).getByRole('option', { name: 'Workspace defaults' })).toBe(row);
+    act(() => discard({ serverKey: 'srv-a', editor: 'workspace-defaults' }));
+    expect(row).not.toHaveAccessibleDescription();
   });
 
   it('keeps the persisted window bounds while writing a new pane', async () => {
@@ -333,13 +349,10 @@ describe('SettingsWindow deep links', () => {
     );
   });
 
-  it('consumes a persisted cold-open focus intent once and clears it', async () => {
-    const base = defaultSettings();
-    const mock = installSettingsWindowMock({
-      settings: {
-        ...base,
-        settingsWindow: { pane: 'servers', focus: 'add-server' },
-      },
+  it('takes a cold-open request from main and focuses the add field without persisting it', async () => {
+    const mock = installSettingsWindowMock({ settings: settingsWithPane('servers') });
+    mock.api.takeSettingsWindowRequest.mockResolvedValue({
+      request: { seq: 4, pane: 'servers', focus: 'add-server' },
     });
     render(<SettingsWindow />);
 
@@ -347,11 +360,21 @@ describe('SettingsWindow deep links', () => {
     await waitFor(() =>
       expect(screen.getByRole('textbox', { name: /add a remote server/i })).toHaveFocus(),
     );
-    await waitFor(() =>
-      expect(mock.api.updateSettings).toHaveBeenCalledWith({
-        settingsWindow: { pane: 'servers', focus: undefined },
-      }),
-    );
+    expect(mock.api.takeSettingsWindowRequest).toHaveBeenCalledTimes(1);
+    for (const [patch] of mock.api.updateSettings.mock.calls as [Settings][]) {
+      expect(JSON.stringify(patch)).not.toContain('add-server');
+    }
+  });
+
+  it('never re-focuses the add field on a plain reopen, even with a legacy persisted intent', async () => {
+    const base = defaultSettings();
+    installSettingsWindowMock({
+      settings: { ...base, settingsWindow: { pane: 'servers', focus: 'add-server' } },
+    });
+    render(<SettingsWindow />);
+    const field = await screen.findByRole('textbox', { name: /add a remote server/i });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(field).not.toHaveFocus();
   });
 
   it('ignores a settings route with no section, and any other route target', async () => {
@@ -396,9 +419,377 @@ describe('SettingsWindow panes in their new home', () => {
     expect(within(diagnostics).getByRole('button', { name: 'Reveal Folder' })).toBeEnabled();
     expect(within(diagnostics).getByRole('button', { name: 'Clear Diagnostics' })).toBeEnabled();
     // The snapshot arrives a hop after the pane mounts.
-    await waitFor(() => expect(within(diagnostics).getByText('2 entries')).toBeVisible());
-    expect(within(diagnostics).getByText('7 days')).toBeVisible();
-    expect(within(diagnostics).getByText('2 KiB used')).toBeVisible();
+    await waitFor(() => expect(within(diagnostics).getByText('2 local records')).toBeVisible());
+    expect(within(diagnostics).getByText('Kept 7 days')).toBeVisible();
+    expect(within(diagnostics).getByText('2 KiB of 25.0 MiB')).toBeVisible();
     expect(within(diagnostics).getByText('Agentico desktop process started.')).toBeVisible();
+  });
+});
+
+describe('SettingsWindow keyboard reach', () => {
+  it('wraps from the last row to the first with ArrowDown', async () => {
+    installSettingsWindowMock({ settings: settingsWithPane('workspace-defaults') });
+    render(<SettingsWindow />);
+
+    const last = await screen.findByRole('option', { name: 'Workspace defaults' });
+    last.focus();
+    await userEvent.keyboard('{ArrowDown}');
+
+    const first = screen.getByRole('option', { name: 'Workspace roots' });
+    expect(first).toHaveFocus();
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('region', { name: 'Workspace roots' })).toBeVisible();
+  });
+
+  it('Tab moves from the selected row into the active pane', async () => {
+    const user = userEvent.setup();
+    installSettingsWindowMock({ settings: settingsWithPane('appearance') });
+    render(<SettingsWindow />);
+
+    const row = await screen.findByRole('option', { name: 'Appearance' });
+    row.focus();
+    await user.tab();
+
+    const pane = screen.getByRole('region', { name: 'Appearance' });
+    expect(pane).toContainElement(document.activeElement as HTMLElement);
+    expect(within(pane).getByRole('radio', { name: /^system$/i })).toHaveFocus();
+  });
+});
+
+describe('SettingsWindow first paint', () => {
+  it('writes the restored pane as the title in the same commit as the row and heading', async () => {
+    const titles: string[] = [];
+    const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'title')!;
+    Object.defineProperty(document, 'title', {
+      configurable: true,
+      get: () => descriptor.get!.call(document) as string,
+      set: (value: string) => {
+        titles.push(value);
+        descriptor.set!.call(document, value);
+      },
+    });
+    try {
+      installSettingsWindowMock({ settings: settingsWithPane('diagnostics') });
+      render(<SettingsWindow />);
+      const row = await screen.findByRole('option', { name: 'Diagnostics' });
+      // No waiting: the title is written before the browser paints this commit.
+      expect(document.title).toBe('Diagnostics');
+      expect(row).toHaveAttribute('aria-selected', 'true');
+      expect(
+        screen.getByRole('heading', { level: 1, name: 'Diagnostics' }).closest('.settings-pane'),
+      ).not.toBeNull();
+      // The first-open default never shows before the restored pane.
+      expect(titles).toEqual(['Settings', 'Diagnostics']);
+    } finally {
+      delete (document as unknown as Record<string, unknown>)['title'];
+    }
+  });
+
+  it('switches row, heading and title together on a route', async () => {
+    const mock = installSettingsWindowMock();
+    render(<SettingsWindow />);
+    await screen.findByRole('region', { name: 'Workspace roots' });
+
+    act(() => mock.emitRouteRequest({ target: 'settings', settingsSection: 'diagnostics' }));
+
+    expect(document.title).toBe('Diagnostics');
+    expect(screen.getByRole('option', { name: 'Diagnostics' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Diagnostics' })).toBeVisible();
+  });
+});
+
+describe('SettingsWindow pane lifetimes', () => {
+  it('unmounts a hidden pane and releases its probes and listeners', async () => {
+    const user = userEvent.setup();
+    const mock = installSettingsWindowMock({ settings: settingsWithPane('servers') });
+    render(<SettingsWindow />);
+
+    await screen.findByRole('region', { name: 'Servers' });
+    expect(mock.api.probeServers).toHaveBeenCalledWith({ open: true });
+    expect(mock.api.onServersChanged).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('option', { name: 'Notifications' }));
+    await screen.findByRole('region', { name: 'Notifications' });
+    expect(mock.api.probeServers).toHaveBeenLastCalledWith({ open: false });
+    expect(screen.queryByRole('region', { name: 'Servers' })).toBeNull();
+  });
+
+  it('checks for idle only while Advanced is shown', async () => {
+    const user = userEvent.setup();
+    const base = defaultSettings();
+    const mock = installSettingsWindowMock({
+      settings: {
+        ...base,
+        runtime: { ...base.runtime, selection: '/rt/next' },
+        settingsWindow: { pane: 'notifications' },
+      },
+    });
+    render(<SettingsWindow />);
+    await screen.findByRole('region', { name: 'Notifications' });
+    act(() =>
+      mock.emitConnection({
+        status: 'ready',
+        stage: 'ready',
+        detail: 'Connected.',
+        ownership: 'app-owned',
+        kind: 'local',
+        serverKey: 'a'.repeat(32),
+        connectedRuntimeDir: '/rt/current',
+      }),
+    );
+    mock.api.getRuntimeFolderStatus.mockResolvedValue({
+      configured: { selection: '/rt/next', runtimeDir: '/rt/next' },
+      bundled: { serverKey: 'a'.repeat(32), runningRuntimeDir: '/rt/current', appOwned: true },
+      connected: {
+        serverKey: 'a'.repeat(32),
+        kind: 'local',
+        runtimeDir: '/rt/current',
+        ownership: 'app-owned',
+        isBundled: true,
+      },
+      pendingRuntimeDir: '/rt/next',
+      restarting: false,
+    });
+    mock.api.checkRuntimeRestart.mockResolvedValue({ eligible: true, runtimeDir: '/rt/next' });
+    expect(mock.api.checkRuntimeRestart).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('option', { name: 'Advanced' }));
+    await waitFor(() => expect(mock.api.checkRuntimeRestart).toHaveBeenCalled());
+
+    await user.click(screen.getByRole('option', { name: 'Appearance' }));
+    const calls = mock.api.checkRuntimeRestart.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.api.checkRuntimeRestart.mock.calls.length).toBe(calls);
+    expect(mock.api.listSessions).not.toHaveBeenCalled();
+  });
+});
+
+/** Counts programmatic focus calls on the Servers paste field. */
+function countPasteFocus(): { count(): number; restore(): void } {
+  const original = HTMLElement.prototype.focus;
+  let calls = 0;
+  const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+    this: HTMLElement,
+    options?: FocusOptions,
+  ) {
+    if (this.id === 'servers-add-string') calls += 1;
+    original.call(this, options);
+  });
+  return { count: () => calls, restore: () => spy.mockRestore() };
+}
+
+describe('SettingsWindow pane links', () => {
+  it('focuses the add field once per numbered request, even when a request arrives twice', async () => {
+    const mock = installSettingsWindowMock({ settings: settingsWithPane('servers') });
+    mock.api.takeSettingsWindowRequest.mockResolvedValue({
+      request: { seq: 7, pane: 'servers', focus: 'add-server' },
+    });
+    const focus = countPasteFocus();
+    try {
+      render(<SettingsWindow />);
+      const field = await screen.findByRole('textbox', { name: /add a remote server/i });
+      await waitFor(() => expect(field).toHaveFocus());
+      const afterCold = focus.count();
+      expect(afterCold).toBeGreaterThan(0);
+
+      // The same request also arrived as a route: applied already.
+      act(() =>
+        mock.emitRouteRequest({
+          target: 'settings',
+          settingsSection: 'servers',
+          settingsFocus: 'add-server',
+          settingsRequest: 7,
+        }),
+      );
+      expect(focus.count()).toBe(afterCold);
+
+      // Each new Add Server from the switcher focuses once more.
+      act(() => screen.getByRole('option', { name: 'Servers' }).focus());
+      act(() =>
+        mock.emitRouteRequest({
+          target: 'settings',
+          settingsSection: 'servers',
+          settingsFocus: 'add-server',
+          settingsRequest: 8,
+        }),
+      );
+      await waitFor(() => expect(field).toHaveFocus());
+      const afterSecond = focus.count();
+      expect(afterSecond).toBe(afterCold + 1);
+      act(() => screen.getByRole('option', { name: 'Servers' }).focus());
+      act(() =>
+        mock.emitRouteRequest({
+          target: 'settings',
+          settingsSection: 'servers',
+          settingsFocus: 'add-server',
+          settingsRequest: 9,
+        }),
+      );
+      await waitFor(() => expect(field).toHaveFocus());
+      expect(focus.count()).toBe(afterSecond + 1);
+    } finally {
+      focus.restore();
+    }
+  });
+
+  it('does not repeat the add-field focus when the user leaves Servers and comes back', async () => {
+    const user = userEvent.setup();
+    const mock = installSettingsWindowMock();
+    render(<SettingsWindow />);
+    await screen.findByRole('region', { name: 'Workspace roots' });
+    act(() =>
+      mock.emitRouteRequest({
+        target: 'settings',
+        settingsSection: 'servers',
+        settingsFocus: 'add-server',
+        settingsRequest: 2,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: /add a remote server/i })).toHaveFocus(),
+    );
+    await user.click(screen.getByRole('option', { name: 'Appearance' }));
+    await screen.findByRole('region', { name: 'Appearance' });
+    await user.click(screen.getByRole('option', { name: 'Servers' }));
+    const field = await screen.findByRole('textbox', { name: /add a remote server/i });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(field).not.toHaveFocus();
+    expect(screen.getByRole('option', { name: 'Servers' })).toHaveFocus();
+  });
+
+  it('ignores a late preference read that would undo a newer link', async () => {
+    const mock = installSettingsWindowMock();
+    let release: ((settings: Settings) => void) | undefined;
+    mock.api.getSettings.mockReturnValueOnce(
+      new Promise<Settings>((resolve) => {
+        release = resolve;
+      }),
+    );
+    render(<SettingsWindow />);
+    act(() =>
+      mock.emitRouteRequest({
+        target: 'settings',
+        settingsSection: 'diagnostics',
+        settingsRequest: 3,
+      }),
+    );
+    expect(await screen.findByRole('region', { name: 'Diagnostics' })).toBeVisible();
+
+    await act(async () => {
+      release!(settingsWithPane('appearance'));
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('region', { name: 'Diagnostics' })).toBeVisible();
+    expectOnlyPaneRendered('diagnostics');
+    await waitFor(() =>
+      expect(mock.api.updateSettings).toHaveBeenLastCalledWith({
+        settingsWindow: { pane: 'diagnostics' },
+      }),
+    );
+  });
+
+  it('writes pane preferences in order so the latest navigation wins', async () => {
+    const user = userEvent.setup();
+    const mock = installSettingsWindowMock();
+    render(<SettingsWindow />);
+    await screen.findByRole('region', { name: 'Workspace roots' });
+    await user.click(screen.getByRole('option', { name: 'Appearance' }));
+    act(() =>
+      mock.emitRouteRequest({ target: 'settings', settingsSection: 'updates', settingsRequest: 5 }),
+    );
+    await waitFor(() =>
+      expect(mock.api.updateSettings).toHaveBeenLastCalledWith({
+        settingsWindow: { pane: 'updates' },
+      }),
+    );
+  });
+
+  it('holds a link back while a confirmation is open, then offers the latest once', async () => {
+    const user = userEvent.setup();
+    const mock = installSettingsWindowMock({ settings: settingsWithPane('diagnostics') });
+    render(<SettingsWindow />);
+    const pane = await screen.findByRole('region', { name: 'Diagnostics' });
+    await waitFor(() => expect(within(pane).getByText('2 local records')).toBeVisible());
+    await user.click(within(pane).getByRole('button', { name: 'Clear Diagnostics' }));
+    const dialog = screen.getByRole('dialog', { name: 'Clear diagnostics confirmation' });
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(cancel).toHaveFocus();
+
+    act(() =>
+      mock.emitRouteRequest({ target: 'settings', settingsSection: 'updates', settingsRequest: 4 }),
+    );
+    act(() =>
+      mock.emitRouteRequest({
+        target: 'settings',
+        settingsSection: 'servers',
+        settingsFocus: 'add-server',
+        settingsRequest: 5,
+      }),
+    );
+    // The decision keeps focus and its pane.
+    expect(cancel).toHaveFocus();
+    expect(screen.getByRole('dialog', { name: 'Clear diagnostics confirmation' })).toBeVisible();
+    expectOnlyPaneRendered('diagnostics');
+    expect(screen.queryByRole('button', { name: /^Go to/ })).toBeNull();
+
+    await user.click(cancel);
+    expect(mock.api.clearDiagnostics).not.toHaveBeenCalled();
+    // Only the latest request is offered, and nothing navigated on its own.
+    const go = await screen.findByRole('button', { name: 'Go to Servers' });
+    expect(screen.queryByRole('button', { name: 'Go to Updates' })).toBeNull();
+    expectOnlyPaneRendered('diagnostics');
+    expect(within(pane).getByRole('button', { name: 'Clear Diagnostics' })).toHaveFocus();
+
+    await user.click(go);
+    expect(await screen.findByRole('region', { name: 'Servers' })).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: /add a remote server/i })).toHaveFocus(),
+    );
+    expect(screen.queryByRole('button', { name: /^Go to/ })).toBeNull();
+  });
+
+  it('drops the offer when dismissed or superseded by the user’s own navigation', async () => {
+    const user = userEvent.setup();
+    const mock = installSettingsWindowMock({ settings: settingsWithPane('diagnostics') });
+    render(<SettingsWindow />);
+    const pane = await screen.findByRole('region', { name: 'Diagnostics' });
+    await user.click(within(pane).getByRole('button', { name: 'Clear Diagnostics' }));
+    act(() =>
+      mock.emitRouteRequest({ target: 'settings', settingsSection: 'updates', settingsRequest: 6 }),
+    );
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('button', { name: 'Go to Updates' })).toBeNull();
+    expectOnlyPaneRendered('diagnostics');
+
+    await user.click(within(pane).getByRole('button', { name: 'Clear Diagnostics' }));
+    act(() =>
+      mock.emitRouteRequest({ target: 'settings', settingsSection: 'updates', settingsRequest: 7 }),
+    );
+    await user.keyboard('{Escape}');
+    expect(await screen.findByRole('button', { name: 'Go to Updates' })).toBeVisible();
+    await user.click(screen.getByRole('option', { name: 'Appearance' }));
+    expect(screen.queryByRole('button', { name: 'Go to Updates' })).toBeNull();
+  });
+
+  it('offers nothing when the held-back link names the pane already shown', async () => {
+    const user = userEvent.setup();
+    const mock = installSettingsWindowMock({ settings: settingsWithPane('diagnostics') });
+    render(<SettingsWindow />);
+    const pane = await screen.findByRole('region', { name: 'Diagnostics' });
+    await user.click(within(pane).getByRole('button', { name: 'Clear Diagnostics' }));
+    act(() =>
+      mock.emitRouteRequest({
+        target: 'settings',
+        settingsSection: 'diagnostics',
+        settingsRequest: 8,
+      }),
+    );
+    await user.keyboard('{Escape}');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(screen.queryByRole('button', { name: /^Go to/ })).toBeNull();
   });
 });

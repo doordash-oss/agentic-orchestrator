@@ -94,6 +94,8 @@ it('restores the opener under StrictMode, whose effect rehearsal focuses the mod
   // Let the rehearsal cleanup's deferred restore settle before the real close.
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  // The rehearsal's restore never pulls focus out of the still-open modal.
+  expect(cancel).toHaveFocus();
 
   // A mouse click lands focus on Cancel before the modal unmounts.
   cancel.focus();
@@ -127,6 +129,24 @@ it('includes a select in the focus trap so it takes initial focus and wraps', ()
 
   fireEvent.keyDown(window, { key: 'Tab' });
   expect(select).toHaveFocus();
+});
+
+it('starts on the element the modal marks for initial focus', () => {
+  function Modal() {
+    const ref = useRef<HTMLDivElement>(null);
+    useModalDismiss(ref, () => {});
+    return (
+      <div ref={ref} role="dialog" aria-label="Marked dialog" tabIndex={-1}>
+        <button type="button">Conversation</button>
+        <h3 tabIndex={-1} data-initial-focus>
+          Permission: Bash
+        </h3>
+      </div>
+    );
+  }
+  render(<Modal />);
+
+  expect(screen.getByRole('heading', { name: 'Permission: Bash' })).toHaveFocus();
 });
 
 it('leaves focus with an owner that claimed it while the modal closed', async () => {

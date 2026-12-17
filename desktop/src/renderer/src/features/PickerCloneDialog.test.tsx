@@ -476,6 +476,7 @@ describe('background completion reconciles into only the owning draft', () => {
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Background clone');
     await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
 
     emitCloneCompletion(
       mock,
@@ -484,13 +485,12 @@ describe('background completion reconciles into only the owning draft', () => {
     );
 
     await waitFor(() =>
-      expect(screen.queryByRole('heading', { name: 'Set the depth' })).toBeVisible(),
+      expect(screen.queryByRole('heading', { name: 'Review the run contract' })).toBeVisible(),
     );
-    expect(screen.queryByRole('heading', { name: 'Choose repositories' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Describe the work' })).toBeNull();
 
     // Returning to the picker lands focus on the adopted row.
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Repositories' }));
     const widgetCheckbox = await screen.findByRole('checkbox', { name: /^widget\b/ });
     await waitFor(() => expect(widgetCheckbox).toBeChecked());
     await waitFor(() => expect(document.activeElement).toBe(widgetCheckbox));

@@ -22,6 +22,7 @@ limitations under the License.
 import type { FeatureSnapshot, OwnedError } from '../../../shared/ipc';
 import { ERROR_CLASS_LABELS } from '../../../shared/ipc';
 import type { ErrorSurfaceAction } from '../components/ErrorSurface';
+import { UNAVAILABLE_ACTION_REASON, catalogueReasonCopy } from '../../../shared/commands';
 
 type DashboardBucket = 'intervention' | 'active' | 'startable' | 'inactive';
 type DashboardTone = 'danger' | 'attention' | 'active' | 'ready' | 'quiet';
@@ -332,17 +333,15 @@ export function actionById(
   return snapshot.actions.find((action) => action.id === id);
 }
 
-/** Friendly renderer copy for catalog reasons that otherwise expose machine phrasing. */
-const DISABLED_REASON_COPY: Readonly<Record<string, string>> = {
-  worktree_state_unknown:
-    'Could not read the repository worktrees — check that they still exist and are a valid checkout.',
-};
-
 export function disabledReasonCopy(reason: { code: string; message: string }): string {
-  return DISABLED_REASON_COPY[reason.code] ?? reason.message;
+  return catalogueReasonCopy(reason);
 }
 
-/** Adapts one server catalog action to the shared error-card action contract. */
+/**
+ * Adapts one server catalog action to the shared error-card action contract.
+ * A disabled entry shows its first reason, the same one the palette and the
+ * Feature menu give.
+ */
 export function catalogErrorAction(
   snapshot: { actions: readonly FeatureSnapshot['actions'][number][] },
   actionId: string,
@@ -350,14 +349,15 @@ export function catalogErrorAction(
 ): ErrorSurfaceAction | undefined {
   const action = actionById(snapshot, actionId);
   if (action === undefined) return undefined;
+  const first = action.disabledReasons[0];
   return {
     enabled: action.enabled,
     label,
     disabledReason: action.enabled
       ? undefined
-      : action.disabledReasons
-          .map((reason) => displayFeatureMessage(disabledReasonCopy(reason)))
-          .join(' '),
+      : first === undefined
+        ? UNAVAILABLE_ACTION_REASON
+        : catalogueReasonCopy(first),
   };
 }
 
@@ -382,6 +382,47 @@ export function featureBranch(snapshot: FeatureSnapshot): string | null {
     }
   }
   return null;
+}
+
+/** Which repository the header names, its own branch, and the rest. */
+export interface FeatureIdentity {
+  repo: string | null;
+  /** The named repository's own branch; null when it has none of its own. */
+  branch: string | null;
+  others: string[];
+}
+
+/**
+ * The header's repository: the one the current blocker implicates (a
+ * repository-scoped owned error, then a repository whose publish failed),
+ * otherwise the first. Its branch comes only from its own setup task — a
+ * repository-less task speaks for a single-repository feature only — so the
+ * header never shows another repository's branch.
+ */
+export function featureIdentity(snapshot: FeatureSnapshot): FeatureIdentity {
+  const repos = snapshot.repos;
+  const blocker = highestSeverityError(snapshot.errors)?.ref;
+  const implicated =
+    (blocker?.scope === 'repository' ? blocker.repository : undefined) ??
+    snapshot.repoStatus?.find((repo) => repo.error !== undefined)?.name;
+  const repo =
+    implicated !== undefined && repos.includes(implicated) ? implicated : (repos[0] ?? null);
+  if (repo === null) return { repo: null, branch: null, others: [] };
+  const tasks = snapshot.setup?.tasks ?? [];
+  const own = tasks.find(
+    (task) => task.repo === repo && task.branch !== undefined && task.branch !== '',
+  );
+  const shared =
+    repos.length === 1
+      ? tasks.find(
+          (task) => task.repo === undefined && task.branch !== undefined && task.branch !== '',
+        )
+      : undefined;
+  return {
+    repo,
+    branch: own?.branch ?? shared?.branch ?? null,
+    others: repos.filter((name) => name !== repo),
+  };
 }
 
 type CreationErrorField = 'name' | 'repos' | 'form';

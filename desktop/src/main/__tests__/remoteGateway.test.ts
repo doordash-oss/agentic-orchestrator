@@ -569,6 +569,71 @@ describe('RuntimeGateway remote loss and re-probe', () => {
     expect(env.states.some((s) => s.status === 'crashed')).toBe(false);
   });
 
+  it('a lost remote shows the scheduled re-probe, its target and a remote-scoped Retry', async () => {
+    const env = makeEnv({});
+    await startRemote(env);
+    const realFetch = env.deps.fetchJson;
+    env.deps.fetchJson = async (url, opts) => {
+      if (url.startsWith(REMOTE_BASE) && url.endsWith('/api/v1/health')) {
+        throw new Error('connection refused');
+      }
+      return realFetch(url, opts);
+    };
+
+    await env.gateway.handleGlobalStreamStale();
+
+    expect(env.gateway.getState()).toMatchObject({
+      status: 'error',
+      retryScope: 'remote',
+      recovery: { owner: 'remote', state: 'scheduled' },
+      target: { serverKey: remoteKey(), kind: 'remote', name: 'far-box' },
+    });
+    expect(JSON.stringify(env.gateway.getState())).not.toContain(REMOTE_BASE);
+  });
+
+  it('an exhausted re-probe budget replaces the automatic-reconnect promise', async () => {
+    let now = 1_000;
+    const env = makeEnv({});
+    env.deps.now = () => now;
+    await startRemote(env);
+    env.deps.fetchJson = async () => {
+      throw new Error('connection refused');
+    };
+    await env.gateway.handleGlobalStreamStale();
+    expect(requireError(env.gateway.getState()).code).toBe('E_REMOTE_SERVER_LOST_REPROBING');
+
+    now += 181_000;
+    await flush(env);
+
+    const state = env.gateway.getState();
+    expect(state).toMatchObject({
+      status: 'error',
+      recovery: { owner: 'remote', state: 'exhausted' },
+    });
+    const error = requireError(state);
+    expect(error.code).toBe('E_REMOTE_SERVER_LOST');
+    expect(error.remediation?.hint ?? '').not.toMatch(/reconnects automatically/);
+    expect(env.spawnCalls).toBe(0);
+  });
+
+  it('a re-probe that cannot be scheduled says so and leaves manual recovery', async () => {
+    const env = makeEnv({});
+    await startRemote(env);
+    env.deps.fetchJson = async () => {
+      throw new Error('connection refused');
+    };
+    env.deps.sleep = () => Promise.reject(new Error('timer unavailable'));
+    await env.gateway.handleGlobalStreamStale();
+    await flush(env);
+
+    expect(env.gateway.getState()).toMatchObject({
+      status: 'error',
+      retryScope: 'remote',
+      recovery: { owner: 'remote', state: 'unavailable' },
+      error: { code: 'E_REMOTE_SERVER_LOST' },
+    });
+  });
+
   it('the background re-probe reconnects once the remote is healthy again', async () => {
     const env = makeEnv({});
     await startRemote(env);

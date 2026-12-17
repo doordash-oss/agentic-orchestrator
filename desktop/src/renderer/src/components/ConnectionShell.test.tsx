@@ -37,10 +37,12 @@ function state(overrides: Record<string, unknown>): ConnectionState {
 }
 
 describe('ConnectionShell', () => {
-  it('shows the app identity with a mono build version', async () => {
+  it('leads with the connection state and shows the desktop version', async () => {
     installAgenticoMock();
     render(<ConnectionShell />);
-    expect(screen.getByRole('heading', { name: /agentico/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Getting ready to connect' }),
+    ).toBeVisible();
     expect(screen.getByText(/v\d+\.\d+\.\d+/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/resolving/i));
   });
@@ -119,12 +121,22 @@ describe('ConnectionShell', () => {
     act(() => {
       mock.emitConnection(state({ status: 'ready', stage: 'ready', ownership: 'external' }));
     });
-    expect(screen.getByRole('status')).toHaveTextContent(/external runtime/i);
+    const view = screen.getByRole('region', { name: 'Agentico connection' });
+    expect(view).toHaveTextContent('External runtime');
+    expect(view).toHaveTextContent('Managed outside Agentico. Agentico never stops it.');
 
     act(() => {
       mock.emitConnection(state({ status: 'ready', stage: 'ready', ownership: 'app-owned' }));
     });
-    expect(screen.getByRole('status')).toHaveTextContent(/app-managed runtime/i);
+    expect(view).toHaveTextContent('App-managed runtime');
+    expect(view).toHaveTextContent('Agentico started this server and stops it when you quit.');
+
+    // Unknown ownership never implies control.
+    act(() => {
+      mock.emitConnection(state({ status: 'discovering', stage: 'discover' }));
+    });
+    expect(view).toHaveTextContent('Not known yet');
+    expect(view).not.toHaveTextContent('App-managed runtime');
   });
 
   it('shows the server build identity beside the desktop build when known', async () => {
@@ -141,7 +153,8 @@ describe('ConnectionShell', () => {
         }),
       );
     });
-    expect(screen.getByText(/server v9\.9\.9-other/i)).toBeInTheDocument();
+    expect(screen.getByText('v9.9.9-other')).toBeInTheDocument();
+    expect(screen.getByText(/^v\d+\.\d+\.\d+$/)).toBeInTheDocument();
   });
 
   it('shows the reported server name beside the build chip', async () => {
@@ -160,7 +173,7 @@ describe('ConnectionShell', () => {
       );
     });
     expect(screen.getByText('frothy-macchiato')).toBeInTheDocument();
-    expect(screen.getByText(/server v9\.9\.9-other/i)).toBeInTheDocument();
+    expect(screen.getByText('v9.9.9-other')).toBeInTheDocument();
   });
 
   it('announces changes politely via a live region', async () => {
@@ -170,26 +183,56 @@ describe('ConnectionShell', () => {
     expect(region).toHaveAttribute('aria-live', 'polite');
   });
 
-  it('renders the lifecycle rail track with the current stage active', async () => {
+  it('explains all six stages on demand and keeps them open through updates', async () => {
     const mock = installAgenticoMock();
     render(<ConnectionShell />);
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/resolving/i));
     act(() => {
+      mock.emitConnection(state({ status: 'discovering', stage: 'discover' }));
+      mock.emitConnection(
+        state({ status: 'attaching', stage: 'connect', detail: 'Checking the running runtime.' }),
+      );
       mock.emitConnection(
         state({
           status: 'connecting',
           stage: 'authenticate',
           detail: 'auth',
-          ownership: 'app-owned',
+          ownership: 'external',
         }),
       );
     });
-    const track = screen.getByRole('group', { name: 'Connection lifecycle' });
-    const items = within(track).getAllByRole('listitem');
-    expect(items).toHaveLength(6);
-    expect(items[4]).toHaveAttribute('aria-current', 'step');
-    expect(items[4]).toHaveAccessibleName('Auth, current');
-    expect(items[0]).toHaveAccessibleName(/, completed$/);
+    expect(screen.getByText('Step 5 of 6: Authenticate')).toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Connection steps' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list')).toBeNull();
+
+    await userEvent.click(toggle);
+    const stages = within(screen.getByRole('list')).getAllByRole('listitem');
+    expect(stages.map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^.Resolve runtimeDone/),
+      expect.stringMatching(/^.DiscoverDone/),
+      expect.stringMatching(/^.ConnectDone/),
+      expect.stringMatching(/^.Wait for healthSkipped/),
+      expect.stringMatching(/^.AuthenticateIn progress/),
+      expect.stringMatching(/^.ReadyNot reached/),
+    ]);
+
+    // A later transition of the same attempt keeps the deliberate expansion.
+    act(() => {
+      mock.emitConnection(
+        state({
+          status: 'error',
+          stage: 'authenticate',
+          ownership: 'external',
+          detail: 'Could not authenticate with the running runtime.',
+          error: { code: 'E_ATTACH_AUTH', class: 'blocking', title: 'Auth failed', summary: 'x' },
+        }),
+      );
+    });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(screen.getByRole('list')).getAllByRole('listitem')[4]).toHaveTextContent(
+      'Failed',
+    );
   });
 
   it('presents incompatible servers with guidance and no way to stop them', async () => {
@@ -217,10 +260,11 @@ describe('ConnectionShell', () => {
     expect(screen.getByText('E_INCOMPATIBLE_SERVER')).toBeInTheDocument();
     expect(screen.getByText(/update the agentico desktop app/i)).toBeInTheDocument();
     // Recovery can retry or choose another server, never stop the external server.
-    const buttons = screen.getAllByRole('button');
-    expect(buttons).toHaveLength(2);
-    expect(buttons[0]).toHaveTextContent(/retry/i);
-    expect(buttons[1]).toHaveTextContent('Choose another server');
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Retry',
+      'Choose another server',
+      '▸ Connection steps',
+    ]);
   });
 
   it('offers retry on a crash and routes it through the retry IPC op', async () => {
@@ -243,13 +287,13 @@ describe('ConnectionShell', () => {
         }),
       );
     });
-    // One blocking alert carries the whole failure: code tag, catalog title,
-    // and Retry as the surface's own local action.
+    // One blocking alert carries the failure: code tag and catalog title;
+    // the recovery actions sit beside it.
     const surface = screen.getByRole('alert');
     expect(within(surface).getByText('E_SERVER_CRASHED')).toBeInTheDocument();
     expect(within(surface).getByText('The app-managed runtime crashed')).toBeInTheDocument();
 
-    await userEvent.click(within(surface).getByRole('button', { name: /retry/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(mock.api.retryConnection).toHaveBeenCalledTimes(1);
   });
 
@@ -365,6 +409,9 @@ describe('ConnectionShell server picker', () => {
     expect(options[0]).toHaveTextContent(/running/i);
     expect(options[2]).toHaveTextContent(/unnamed server/i);
     expect(options[2]).toHaveTextContent('/srv/runtimes/gamma');
+    const mark = document.querySelector('.connection__emblem .agentico-activity-mark');
+    expect(mark).toHaveAttribute('data-state', 'waiting');
+    expect(mark).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('choosing a candidate sends its identity key over IPC', async () => {
@@ -566,7 +613,7 @@ describe('ConnectionShell failed link launch', () => {
     expect(mock.api.retryConnection).not.toHaveBeenCalled();
 
     // Retry still re-attempts the link (the main process owns that choice).
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Retry link' }));
     expect(mock.api.retryConnection).toHaveBeenCalledTimes(1);
     expect(mock.api.switchConnectionServer).not.toHaveBeenCalled();
   });
@@ -578,5 +625,252 @@ describe('ConnectionShell failed link launch', () => {
     const start = await screen.findByRole('button', { name: 'Start bundled runtime' });
     start.focus();
     expect(start).toHaveFocus();
+  });
+});
+
+describe('ConnectionShell ordering and recovery', () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it('lets a live transition win over an older initial read', async () => {
+    const mock = installAgenticoMock();
+    const initial = deferred<ConnectionState>();
+    mock.api.getConnectionStatus.mockReturnValueOnce(initial.promise);
+    render(<ConnectionShell />);
+    act(() => {
+      mock.emitConnection(
+        state({
+          status: 'connecting',
+          stage: 'authenticate',
+          detail: 'Signing in.',
+          ownership: 'external',
+        }),
+      );
+    });
+    await act(async () => {
+      initial.resolve(state({ status: 'discovering', stage: 'discover', detail: 'Old read.' }));
+      await initial.promise;
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Signing in.');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Old read.');
+  });
+
+  it('ignores an IPC failure that a live transition already superseded', async () => {
+    const mock = installAgenticoMock();
+    const initial = deferred<ConnectionState>();
+    mock.api.getConnectionStatus.mockReturnValueOnce(initial.promise);
+    render(<ConnectionShell />);
+    act(() => {
+      mock.emitConnection(state({ status: 'launching', stage: 'connect', detail: 'Starting.' }));
+    });
+    await act(async () => {
+      initial.reject(new Error('ipc closed'));
+      await initial.promise.catch(() => undefined);
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Starting.');
+  });
+
+  it('offers recovery for a genuine IPC failure', async () => {
+    const mock = installAgenticoMock();
+    mock.api.getConnectionStatus.mockRejectedValueOnce(new Error('ipc closed'));
+    render(<ConnectionShell />);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(mock.api.retryConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it('cannot start competing attempts from repeated Retry', async () => {
+    const mock = installAgenticoMock({
+      connection: state({
+        status: 'crashed',
+        stage: 'connect',
+        error: { code: 'E_SERVER_CRASHED', class: 'blocking', title: 'Crashed', summary: 'x' },
+        retryScope: 'discovery',
+      }),
+    });
+    const pending = deferred<ConnectionState>();
+    mock.api.retryConnection.mockReturnValue(pending.promise);
+    render(<ConnectionShell />);
+    const retry = await screen.findByRole('button', { name: 'Retry discovery' });
+    await userEvent.click(retry);
+    await userEvent.click(retry);
+    await userEvent.keyboard('{Enter}');
+    expect(mock.api.retryConnection).toHaveBeenCalledTimes(1);
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(
+      screen.getByText(
+        /Retry discovery looks for running servers again\. It may connect to a different server or start the bundled runtime\./,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows main's automatic recovery and its end without promising more", async () => {
+    const mock = installAgenticoMock({
+      connection: state({
+        status: 'error',
+        stage: 'connect',
+        ownership: 'external',
+        error: {
+          code: 'E_REMOTE_SERVER_LOST_REPROBING',
+          class: 'warning',
+          title: 'Lost',
+          summary: 'x',
+        },
+        retryScope: 'remote',
+        recovery: { owner: 'remote', state: 'scheduled', attempt: 1 },
+        target: { serverKey: 'r1', kind: 'remote', name: 'far' },
+      }),
+    });
+    render(<ConnectionShell />);
+    expect(await screen.findByText('Reconnecting to far')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Reconnecting automatically. Agentico keeps checking the server for a few minutes.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+
+    act(() => {
+      mock.emitConnection(
+        state({
+          status: 'error',
+          stage: 'connect',
+          ownership: 'external',
+          error: { code: 'E_REMOTE_SERVER_LOST', class: 'blocking', title: 'Lost', summary: 'x' },
+          retryScope: 'remote',
+          recovery: { owner: 'remote', state: 'exhausted', attempt: 9 },
+          target: { serverKey: 'r1', kind: 'remote', name: 'far' },
+        }),
+      );
+    });
+    expect(screen.getByText('Lost the connection to far')).toBeInTheDocument();
+    expect(screen.queryByText(/Reconnecting automatically/)).toBeNull();
+    expect(
+      screen.getByText('Automatic reconnect stopped. The server did not answer in time.'),
+    ).toBeInTheDocument();
+  });
+
+  it('leads with Back for a credential failure and says where to renew credentials', async () => {
+    const remote = { serverKey: '3f9a'.padEnd(32, '0'), kind: 'remote', name: 'far' };
+    const twin = { serverKey: '8d21'.padEnd(32, '0'), kind: 'remote', name: 'far' };
+    const mock = installAgenticoMock({
+      connection: state({
+        status: 'error',
+        stage: 'authenticate',
+        error: {
+          code: 'E_REMOTE_TOKEN_MISSING',
+          class: 'needs_action',
+          title: 'Re-enter',
+          summary: 'x',
+        },
+        switchContext: {
+          attempted: twin,
+          previous: remote,
+        },
+      }),
+    });
+    mock.api.listServers.mockResolvedValue({
+      rows: [
+        { ...remote, current: false, health: 'healthy' },
+        { ...twin, current: false, health: 'healthy' },
+      ],
+    });
+    render(<ConnectionShell />);
+    // The duplicate names carry their key-derived short IDs into recovery labels.
+    const back = await screen.findByRole('button', { name: 'Back to far (3f9a)' });
+    expect(screen.getByText('Could not switch to far (8d21)')).toBeInTheDocument();
+    const buttons = screen.getAllByRole('button').map((button) => button.textContent);
+    expect(buttons.slice(0, 3)).toEqual(['Back to far (3f9a)', 'Retry', 'Choose another server']);
+    expect(
+      screen.getByText(/open Settings → Servers and paste this server's connection string again/),
+    ).toBeInTheDocument();
+    await userEvent.click(back);
+    expect(mock.api.switchConnectionServer).toHaveBeenCalledWith({ serverKey: remote.serverKey });
+    expect(mock.api.retryConnection).not.toHaveBeenCalled();
+  });
+
+  it('reports the recovery chooser opening so the app can hold the view', async () => {
+    const mock = installAgenticoMock({
+      connection: state({
+        status: 'error',
+        stage: 'connect',
+        error: { code: 'E_ATTACH_UNREACHABLE', class: 'blocking', title: 'Gone', summary: 'x' },
+      }),
+    });
+    mock.api.listServers.mockResolvedValue({ rows: [] });
+    const changes: boolean[] = [];
+    render(<ConnectionShell onChooserOpenChange={(open) => changes.push(open)} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose another server' }));
+    expect(changes.at(-1)).toBe(true);
+    await userEvent.keyboard('{Escape}');
+    expect(changes.at(-1)).toBe(false);
+  });
+
+  it('keeps the open chooser through a reconnection and marks the restored row', async () => {
+    const mock = installAgenticoMock({
+      connection: state({
+        status: 'error',
+        stage: 'connect',
+        ownership: 'external',
+        error: {
+          code: 'E_REMOTE_SERVER_LOST_REPROBING',
+          class: 'warning',
+          title: 'Lost',
+          summary: 'x',
+        },
+        recovery: { owner: 'remote', state: 'scheduled', attempt: 1 },
+        target: { serverKey: 'r1'.padEnd(32, '0'), kind: 'remote', name: 'far' },
+      }),
+    });
+    const rows = [
+      {
+        serverKey: 'r1'.padEnd(32, '0'),
+        kind: 'remote' as const,
+        name: 'far',
+        current: false,
+        health: 'unreachable' as const,
+      },
+      {
+        serverKey: 'l1',
+        kind: 'local' as const,
+        name: 'near',
+        runtimeDir: '/rt/near',
+        current: false,
+        health: 'healthy' as const,
+      },
+    ];
+    mock.api.listServers.mockResolvedValue({ rows });
+    mock.api.probeServers.mockResolvedValue({ rows });
+    render(<ConnectionShell />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose another server' }));
+    const near = await screen.findByRole('option', { name: 'near at /rt/near — Available' });
+    act(() => near.focus());
+
+    act(() => {
+      mock.emitConnection(
+        state({
+          status: 'ready',
+          stage: 'ready',
+          ownership: 'external',
+          kind: 'remote',
+          serverKey: 'r1'.padEnd(32, '0'),
+          serverName: 'far',
+        }),
+      );
+    });
+    expect(screen.getByRole('option', { name: 'far — Connected' })).toBeVisible();
+    expect(near).toHaveFocus();
+    expect(
+      screen.getByText('Connected to far again. Press Escape to return to it.'),
+    ).toBeInTheDocument();
+    expect(mock.api.switchConnectionServer).not.toHaveBeenCalled();
   });
 });

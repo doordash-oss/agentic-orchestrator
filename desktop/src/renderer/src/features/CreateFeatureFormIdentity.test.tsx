@@ -81,7 +81,7 @@ describe('the creation sheet repository identity reconciliation', () => {
     expect(screen.getByRole('checkbox', { name: /root-b\/service/ })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: /^widget\b/ })).toBeChecked();
     // Both selected rows show their local source under the current keys.
-    await vi.waitFor(() => expect(screen.getAllByText('Source: main')).toHaveLength(2));
+    await vi.waitFor(() => expect(screen.getAllByText(/^Source: main @ /)).toHaveLength(2));
     const checked = screen
       .getAllByRole('checkbox')
       .filter((element) => (element as HTMLInputElement).checked);
@@ -131,16 +131,15 @@ describe('the creation sheet repository identity reconciliation', () => {
     // Continuing with the unresolved selection is refused.
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByText(/resolve or remove the repositories/i)).toBeVisible();
-    expect(screen.queryByRole('heading', { name: 'Define the work' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Review the run contract' })).toBeNull();
     // The unrelated usable repository stays available.
     expect(screen.getByRole('checkbox', { name: /^widget\b/ })).toBeChecked();
 
     // Removing the stale selection unblocks the draft.
     await user.click(screen.getByRole('button', { name: 'Remove' }));
     expect(screen.queryByText(/needs reselection/i)).toBeNull();
-    expect(await screen.findByText('Source: main')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
-    expect(screen.getByRole('heading', { name: 'Define the work' })).toBeVisible();
+    expect(await screen.findByText(/^Source: main @ /)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
   });
 
   it('never selects a replacement that carries the old key or path', async () => {
@@ -394,7 +393,7 @@ describe('repository-file references stay bound to their repository', () => {
     expect(
       within(alert).getByText('The referenced repository is no longer available'),
     ).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Define the work' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
     expect(screen.getByLabelText('Name')).toHaveValue('References');
     expect(screen.getByLabelText('Description')).toHaveValue('See @service/src/query.ts ');
 
@@ -410,10 +409,8 @@ describe('repository-file references stay bound to their repository', () => {
     });
     const { user } = await renderForm(mock);
     await attachReference(user, mock, service);
-
     await user.click(screen.getByRole('button', { name: 'Back' }));
     await user.click(screen.getByRole('checkbox', { name: /^service\b/ }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.queryByText('@service/src/query.ts')).toBeNull();
   });
 });

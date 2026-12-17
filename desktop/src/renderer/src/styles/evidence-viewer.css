@@ -1,0 +1,182 @@
+/*
+Copyright 2026 DoorDash, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/* Named, paged artifact/log viewer (features/evidence/SourceViewer.tsx). */
+
+.evidence-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--raised);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  color: var(--text);
+  font: var(--type-meta);
+}
+
+.evidence-viewer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.evidence-viewer__title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--type-control);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.evidence-viewer__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.evidence-viewer__facts > div {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.evidence-viewer__facts dt {
+  color: var(--faint);
+}
+
+.evidence-viewer__facts dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence-viewer__mono {
+  font: var(--type-meta-mono);
+}
+
+.evidence-viewer__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.evidence-viewer__button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px var(--space-2);
+  background: var(--content);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--bench-radius-control);
+  color: var(--text);
+  font: var(--type-control);
+  cursor: pointer;
+}
+
+.evidence-viewer__button:hover:not(:disabled) {
+  border-color: var(--boundary);
+}
+
+.evidence-viewer__button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.evidence-viewer__button:disabled {
+  color: var(--faint);
+  cursor: default;
+  opacity: 0.6;
+}
+
+.evidence-viewer__edge {
+  color: var(--faint);
+}
+
+.evidence-viewer__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+}
+
+.evidence-viewer__notice--stale {
+  color: var(--attention);
+}
+
+.evidence-viewer__status {
+  margin: 0;
+  color: var(--faint);
+}
+
+.evidence-viewer__status:empty {
+  display: none;
+}
+
+.evidence-viewer__content {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--content);
+  border: var(--bench-hairline-width) solid var(--hairline);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--bench-font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.evidence-viewer__content:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.evidence-viewer__content[aria-busy='true'],
+.evidence-viewer__content--stale {
+  opacity: 0.65;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .evidence-viewer__content {
+    transition: opacity 120ms ease-out;
+  }
+}
+
+/* Hosted in the current-run file dialog: fill it, and scroll the text alone. */
+.current-inspection__artifact-overlay .evidence-viewer {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.current-inspection__artifact-overlay .evidence-viewer__content {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+}

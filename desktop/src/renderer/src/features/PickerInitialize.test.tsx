@@ -160,9 +160,11 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     await user.click(screen.getByRole('radio', { name: 'Current branches' }));
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
-    await user.type(screen.getByLabelText('Name'), 'Preserved initialization draft');
-    await user.type(screen.getByLabelText('Description'), 'Keep this text through adoption.');
-    await user.click(screen.getByRole('button', { name: 'Repositories' }));
+    await user.click(screen.getByLabelText('Name'));
+    await user.paste('Preserved initialization draft');
+    await user.click(screen.getByLabelText('Description'));
+    await user.paste('Keep this text through adoption.');
+    await user.click(screen.getByRole('button', { name: 'Back' }));
     await user.type(screen.getByRole('searchbox', { name: 'Search repositories' }), 'zzz');
 
     await openCloneView(user);
@@ -198,8 +200,8 @@ describe('the picker: explicit initialization of an unborn clone', () => {
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Preserved initialization draft');
     expect(screen.getByLabelText('Description')).toHaveValue('Keep this text through adoption.');
-    await user.click(screen.getByRole('button', { name: 'Repositories' }));
 
+    await user.click(screen.getByRole('button', { name: 'Back' }));
     // Repeated invalidations — including the historical clone record that
     // still reports its publication as unborn — never re-select.
     mock.emitAppEvent({ type: 'invalidated', kind: 'clone.updated' });

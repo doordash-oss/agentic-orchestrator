@@ -14,17 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, SetStateAction } from 'react';
-import {
-  isSubagentAttentionItem,
-  type AskUserAnswerRequest,
-  type AttentionItem,
-} from '../../../shared/ipc';
+import type { Dispatch, SetStateAction } from 'react';
+import { type AskUserAnswerRequest, type AttentionItem } from '../../../shared/ipc';
 import {
   displayQuestionOptionLabel,
   questionAnswer,
-  setQuestionDraft,
-  SubagentTag,
+  QuestionFields,
   type AttentionDrafts,
 } from './AttentionInbox';
 import { defined } from '../../../shared/defined';
@@ -76,150 +71,19 @@ export function QuestionConversationTurn({
   const detailKey = `${item.kind}:${item.id}`;
   const questionDraft = drafts.questions[detailKey] ?? {};
   const complete = questionsComplete(item, drafts);
-  const single = item.questions.length === 1;
-  const subagent = isSubagentAttentionItem(item);
-
   return (
     <>
       <div className="question-turn" role="group" aria-label="Agent question">
-        {item.questions.map((question, questionIndex) => {
-          const draft = questionDraft[question.index] ?? { selected: [], freeText: '' };
-          let recommendedIndex = -1;
-          let highestConfidence = Number.NEGATIVE_INFINITY;
-          if (!question.multiSelect) {
-            question.options.forEach((option, optionIndex) => {
-              if (option.confidence !== undefined && option.confidence > highestConfidence) {
-                highestConfidence = option.confidence;
-                recommendedIndex = optionIndex;
-              }
-            });
-          }
-          const chooseOption = (index: number, checked: boolean) =>
-            setQuestionDraft(setDrafts, detailKey, question.index, {
-              selected: question.multiSelect
-                ? checked
-                  ? [...new Set([...draft.selected, index])]
-                  : draft.selected.filter((value) => value !== index)
-                : [index],
-              freeText: '',
-            });
-          const handleKeys = (event: ReactKeyboardEvent<HTMLFieldSetElement>) => {
-            if (event.metaKey || event.ctrlKey || event.altKey) return;
-            const target = event.target as HTMLElement;
-            const typing = target instanceof HTMLInputElement && target.type === 'text';
-            if (event.key === 'Enter') {
-              if (!complete || busy) return;
-              event.preventDefault();
-              onSubmit();
-              return;
-            }
-            if (typing) return;
-            const digit = Number.parseInt(event.key, 10);
-            if (digit === question.options.length + 1) {
-              event.preventDefault();
-              event.currentTarget
-                .querySelector<HTMLInputElement>('.attention-free-text__input')
-                ?.focus();
-              return;
-            }
-            if (!Number.isInteger(digit) || digit < 1 || digit > question.options.length) return;
-            event.preventDefault();
-            chooseOption(digit, !draft.selected.includes(digit));
-          };
-          return (
-            <fieldset key={question.index} className="attention-question" onKeyDown={handleKeys}>
-              <legend>
-                <span className="question-turn__head">
-                  {subagent && questionIndex === 0 ? (
-                    <span className="question-turn__lead">
-                      <span className="question-turn__topic">{question.header}</span>
-                      <SubagentTag />
-                    </span>
-                  ) : (
-                    <span className="question-turn__topic">{question.header}</span>
-                  )}
-                  {questionIndex === 0 ? (
-                    <span className="question-turn__meta">
-                      {item.phase !== undefined ? `${item.phase} · ` : ''}
-                      {single ? 'waiting on you' : `question 1 of ${item.questions.length}`}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="question-turn__prompt" role="heading" aria-level={3}>
-                  {question.question}
-                </span>
-              </legend>
-              {question.multiSelect ? (
-                <p className="question-turn__cue">Choose every option that applies.</p>
-              ) : null}
-              {question.options.map((option, optionIndex) => {
-                const selected =
-                  draft.freeText.trim() === '' && draft.selected.includes(optionIndex + 1);
-                return (
-                  <label
-                    key={optionIndex}
-                    className="attention-option"
-                    data-recommended={optionIndex === recommendedIndex ? true : undefined}
-                    data-selected={selected ? true : undefined}
-                  >
-                    <input
-                      className="sr-only"
-                      type={question.multiSelect ? 'checkbox' : 'radio'}
-                      name={`${detailKey}:${question.index}`}
-                      value={optionIndex + 1}
-                      checked={selected}
-                      onChange={(event) =>
-                        chooseOption(optionIndex + 1, event.currentTarget.checked)
-                      }
-                    />
-                    <span className="attention-option__number" aria-hidden="true">
-                      {optionIndex + 1}
-                    </span>
-                    <span className="attention-option__copy">
-                      <span className="attention-option__heading">
-                        <span className="attention-option__label">
-                          {displayQuestionOptionLabel(option.label)}
-                        </span>
-                        {optionIndex === recommendedIndex ? (
-                          <span className="attention-option__recommended">Recommended</span>
-                        ) : null}
-                      </span>
-                      {option.description === undefined ? null : (
-                        <span className="attention-option__description">{option.description}</span>
-                      )}
-                    </span>
-                  </label>
-                );
-              })}
-              <label
-                className="attention-option attention-option--other"
-                data-selected={draft.freeText.trim() === '' ? undefined : true}
-              >
-                <span className="attention-option__number" aria-hidden="true">
-                  {question.options.length + 1}
-                </span>
-                <span className="attention-option__copy">
-                  <span className="attention-option__label">Your answer</span>
-                  <input
-                    className="attention-free-text__input"
-                    aria-label={`${question.header} free text`}
-                    placeholder={
-                      draft.selected.length > 0
-                        ? 'Type your own answer to replace the selected options'
-                        : 'Type your own answer here'
-                    }
-                    value={draft.freeText}
-                    onChange={(event) =>
-                      setQuestionDraft(setDrafts, detailKey, question.index, {
-                        freeText: event.target.value,
-                      })
-                    }
-                  />
-                </span>
-              </label>
-            </fieldset>
-          );
-        })}
+        <QuestionFields
+          key={detailKey}
+          turn
+          item={item}
+          busy={busy}
+          drafts={drafts}
+          setDrafts={setDrafts}
+          complete={complete}
+          submitAnswers={onSubmit}
+        />
       </div>
       {complete ? (
         <div className="question-turn__reply" aria-label="Your reply, not sent yet">
@@ -245,14 +109,29 @@ export function QuestionConversationTurn({
 
 /** The docked Send action submits the answers drafted inside the question cards. */
 export function QuestionComposer({ item, busy, drafts, onSubmit }: QuestionTurnProps) {
-  const complete = questionsComplete(item, drafts);
-
+  const answers = drafts.questions[`${item.kind}:${item.id}`];
+  const progress = item.questions.map(
+    (question) => questionAnswer(answers?.[question.index]) !== '',
+  );
+  const complete = progress.every(Boolean);
   return (
     <div className="question-composer">
+      {progress.length > 1 && (
+        <span className="question-composer__progress" role="status">
+          <span aria-hidden="true">
+            {progress.map((done, index) => (
+              <i key={index} data-done={done} />
+            ))}
+          </span>
+          {progress.filter(Boolean).length} of {progress.length} answered
+        </span>
+      )}
       <span className="question-composer__hint">
-        {item.questions.length === 1
-          ? 'Choose an option or write your answer in the question card.'
-          : 'Answer each question above, then send.'}
+        {complete
+          ? 'Ready to send. Press Enter to submit.'
+          : progress.length === 1
+            ? 'Choose an option or write your answer.'
+            : 'Answer each question to continue.'}
       </span>
       <button
         type="button"

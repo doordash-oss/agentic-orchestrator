@@ -1524,6 +1524,17 @@ describe('window purposes', () => {
     ).toBe(false);
     expect(AppEventSchema.safeParse({ type: 'theme', preference: 'dark' }).success).toBe(false);
   });
+
+  it('carries the notification preview preference as a flag-only push event', () => {
+    expect(AppEventSchema.parse({ type: 'notifications', previewEnabled: true })).toEqual({
+      type: 'notifications',
+      previewEnabled: true,
+    });
+    // Never a body, title or summary: only the preference crosses.
+    expect(
+      AppEventSchema.safeParse({ type: 'notifications', previewEnabled: true, body: 'x' }).success,
+    ).toBe(false);
+  });
 });
 
 describe('ReadinessSnapshotSchema', () => {

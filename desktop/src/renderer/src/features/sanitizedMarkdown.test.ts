@@ -89,4 +89,14 @@ describe('renderSanitizedMarkdown', () => {
     expect(html).toContain('<table>');
     expect(html).toContain('<th>A</th>');
   });
+
+  it('tags each top-level block with its source line only when asked', () => {
+    const text = '# Title\n\nFirst line\nsecond line\n\n```\n<b>x</b>\n```\n- a\n- b';
+    const html = renderSanitizedMarkdown(text, { sourceLines: true });
+    expect(html).toContain('<h1 data-line="1">Title</h1>');
+    expect(html).toContain('<p data-line="3">First line second line</p>');
+    expect(html).toContain('<pre data-line="6"><code>&lt;b&gt;x&lt;/b&gt;</code></pre>');
+    expect(html).toContain('<ul data-line="9">');
+    expect(renderSanitizedMarkdown(text)).not.toContain('data-line');
+  });
 });

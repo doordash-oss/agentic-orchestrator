@@ -328,13 +328,12 @@ export function CleanupSheet({
   return (
     <OperationSheet
       name="Clean up worktrees"
-      eyebrow="Clean up"
-      title={`Remove ${snapshot.name}’s worktrees?`}
+      eyebrow={`Clean up · Run #${run}`}
+      title="Remove this feature’s worktrees?"
       tone="destructive"
       target={[
         { label: 'Server', value: 'This server' },
         { label: 'Feature', value: snapshot.name },
-        { label: 'Run', value: `Run ${run}` },
         {
           label: 'Repositories',
           value: String(rows.length > 0 ? rows.length : snapshot.repos.length),
@@ -491,8 +490,9 @@ export function CleanupSheet({
       {shownReading !== null && !reviewHidden ? (
         <>
           <p className="delivery-sheet__lede">
-            Only this feature’s worktrees are removed. Other features’ working copies are not
-            touched. Removal is forced: uncommitted work in these working copies can be lost.
+            Only this feature’s worktrees are removed.{' '}
+            <strong>Forced removal can discard uncommitted changes.</strong> Other features keep
+            their working copies.
           </p>
           {marked !== null && hasMarks(marked) ? (
             <p className="operation-sheet__notice" role="status">
@@ -500,46 +500,48 @@ export function CleanupSheet({
               repositories and confirm again.
             </p>
           ) : null}
-          <ConsequenceGroup heading={`Removed (${rows.length})`} rail="removed">
-            <RepoSlip label="Working copies removed">
-              {shownRows.map(({ row, mark }) => (
-                <SlipRow
-                  key={row.repo}
-                  repo={row.repo}
-                  word={
-                    row.changes === 'reported'
-                      ? 'Has changes'
-                      : row.changes === 'unverified'
-                        ? 'Not reported'
-                        : 'Clean'
-                  }
-                  glyph={
-                    row.changes === 'reported' ? '!' : row.changes === 'unverified' ? '?' : '·'
-                  }
-                  mark={mark}
-                  data={row.changes}
-                >
-                  <span className="delivery-sheet__pending">
-                    Working copy
-                    {row.delivery.branch === undefined ? '' : ` on ${row.delivery.branch}`} · path
-                    not reported by the server
-                  </span>
-                  <RepoChanges
+          <div className="delivery-cleanup">
+            <ConsequenceGroup heading={`Worktrees to remove (${rows.length})`} rail="removed">
+              <RepoSlip label="Working copies removed">
+                {shownRows.map(({ row, mark }) => (
+                  <SlipRow
+                    key={row.repo}
                     repo={row.repo}
-                    changes={row.changes}
-                    files={row.delivery.dirtyFiles}
-                    total={row.delivery.dirtyFileTotal}
-                    showClean
-                  />
-                </SlipRow>
-              ))}
-            </RepoSlip>
-          </ConsequenceGroup>
-          <ConsequenceGroup
-            heading="Kept"
-            rail="kept"
-            entries={KEPT_ITEMS.map((item) => ({ key: item, primary: item }))}
-          />
+                    word={
+                      row.changes === 'reported'
+                        ? 'Has changes'
+                        : row.changes === 'unverified'
+                          ? 'Not reported'
+                          : 'Clean'
+                    }
+                    glyph={
+                      row.changes === 'reported' ? '!' : row.changes === 'unverified' ? '?' : '·'
+                    }
+                    mark={mark}
+                    data={row.changes}
+                  >
+                    <span className="delivery-sheet__pending">
+                      Working copy
+                      {row.delivery.branch === undefined ? '' : ` on ${row.delivery.branch}`} · path
+                      not reported by the server
+                    </span>
+                    <RepoChanges
+                      repo={row.repo}
+                      changes={row.changes}
+                      files={row.delivery.dirtyFiles}
+                      total={row.delivery.dirtyFileTotal}
+                      showClean
+                    />
+                  </SlipRow>
+                ))}
+              </RepoSlip>
+            </ConsequenceGroup>
+            <ConsequenceGroup
+              heading="Kept"
+              rail="kept"
+              entries={KEPT_ITEMS.map((item) => ({ key: item, primary: item }))}
+            />
+          </div>
           {reading !== null && lossPossible ? (
             <Acknowledgment
               label={LOSS_ACK_LABEL}

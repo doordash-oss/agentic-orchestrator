@@ -19,7 +19,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildCanonicalError } from '../../../../shared/errors';
 import type { RelationshipChildView } from '../../../../shared/ipc';
-import { featureSnapshot } from '../../test/agenticoMock';
+import { featureSnapshot, installAgenticoMock } from '../../test/agenticoMock';
 import { DeliveryEvidence, changesSummary, type DeliveryEvidenceProps } from './DeliveryEvidence';
 import { deliveryPreflight, preflightRepo } from './deliveryFixtures';
 import { classifyRepos } from './deliveryRepos';
@@ -117,10 +117,8 @@ describe('DeliveryEvidence', () => {
       repos: [repo('api')],
       review: { status: 'failed', error: buildCanonicalError('E_GATEWAY') },
     });
-    expect(
-      screen.getByText('Published from this run · in sync · comments couldn’t be read'),
-    ).toBeVisible();
-    expect(screen.queryByText(/no unresolved comments/)).not.toBeInTheDocument();
+    expect(screen.getByText('Comments unavailable')).toBeVisible();
+    expect(screen.queryByText(/no unresolved comments/i)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Retry reading comments' }));
     expect(props.onRetryReview).toHaveBeenCalledOnce();
   });
@@ -133,9 +131,74 @@ describe('DeliveryEvidence', () => {
         result: { featureId: snapshot.id, revision: 1, snapshotId: 's', repos: [] },
       },
     });
-    expect(
-      screen.getByText('Published from this run · in sync · no unresolved comments'),
-    ).toBeVisible();
+    expect(screen.getByText('No unresolved comments')).toBeVisible();
+  });
+
+  it('copies the exact PR URL and refreshes feedback independently of changes', async () => {
+    const user = userEvent.setup();
+    const { api } = installAgenticoMock();
+    const props = renderEvidence({
+      repos: [repo('api')],
+      review: {
+        status: 'ready',
+        result: { featureId: snapshot.id, revision: 1, snapshotId: 's', repos: [] },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Copy api pull request link' }));
+    expect(api.writeClipboardText).toHaveBeenCalledWith(PR);
+    expect(await screen.findByText('Copied')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Refresh review comments' }));
+    expect(props.onRetryReview).toHaveBeenCalledOnce();
+    expect(props.onRetryRepo).not.toHaveBeenCalled();
+  });
+
+  it('opens the feedback workflow from a pending comment count', async () => {
+    const user = userEvent.setup();
+    const onReviewComments = vi.fn();
+    renderEvidence(
+      {
+        repos: [repo('api')],
+        review: {
+          status: 'ready',
+          result: {
+            featureId: snapshot.id,
+            revision: 1,
+            snapshotId: 's',
+            repos: [
+              {
+                repo: 'api',
+                prUrl: PR,
+                comments: [
+                  { stableRef: 'api:review:1', selected: true, repo: 'api', id: 1, type: 'review' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      { onReviewComments },
+    );
+    await user.click(screen.getByRole('button', { name: '1 unresolved comment' }));
+    expect(onReviewComments).toHaveBeenCalledOnce();
+  });
+
+  it('distinguishes missing phases from recorded zero time or cost', async () => {
+    const user = userEvent.setup();
+    renderEvidence(
+      { repos: [], review: { status: 'none' } },
+      {
+        run: {
+          runNumber: 3,
+          artifactCount: 0,
+          timing: { totalSeconds: 120, byPhase: { Plan: 0, Implement: 120 } },
+          cost: { totalUsd: 0, byPhase: { Review: 0 } },
+        },
+      },
+    );
+    await user.click(screen.getByText(/3 of .* phases recorded/));
+    const table = screen.getByRole('table', { name: 'Time and cost by phase' });
+    expect(within(table).getByRole('row', { name: /Plan 0s —/ })).toBeVisible();
+    expect(within(table).getByRole('row', { name: /Review — \$0.00/ })).toBeVisible();
   });
 
   it('keeps changes, verification, pull requests, phases and past passes reachable', async () => {
@@ -168,7 +231,8 @@ describe('DeliveryEvidence', () => {
     expect(props.onOpenRunRecord).toHaveBeenCalledOnce();
     expect(props.onOpenPullRequest).toHaveBeenCalledWith(PR);
     expect(props.onOpenConfiguration).toHaveBeenCalledOnce();
-    expect(screen.getByRole('group', { name: 'Phases run' })).toBeVisible();
+    expect(screen.getByText('Phase details unavailable')).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Phases run' })).not.toBeInTheDocument();
     await user.click(screen.getByText('Pass history'));
     expect(screen.getByText(/Closed — Completed/)).toBeVisible();
   });

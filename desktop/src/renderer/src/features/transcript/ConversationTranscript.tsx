@@ -15,13 +15,8 @@ limitations under the License.
 */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  AgenticoActivityMark,
-  type AgenticoActivityState,
-} from '../../components/AgenticoActivityMark';
-import { HandoffMark } from '../../components/HandoffMark';
+import { TurnActivityMark, type TurnActivityState } from './TurnActivityMark';
 import { ConversationMarkdown } from './ConversationMarkdown';
-import type { MarginMark } from './conversationMargin';
 import type { ConversationItem } from './conversation';
 import { ActivityGroup, CopyMessageButton, Notice, type Disclosure } from './transcriptRows';
 import { FileChangeCard, TaskGroup, taskCounts } from './transcriptWork';
@@ -271,19 +266,6 @@ function tailSignature(items: readonly ConversationItem[], trailing: boolean): s
 /** Keys that scroll the focused transcript itself. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
-/** One row's stroke in the live margin, or nothing when the row has none. */
-function MarginSlot({ mark, echoStartedAt }: { mark?: MarginMark; echoStartedAt?: number }) {
-  if (mark === undefined) return null;
-  return (
-    <HandoffMark
-      className="conversation__margin"
-      kind={mark.meet ? 'meet' : mark.voice}
-      interrupted={mark.state === 'interrupted'}
-      {...(echoStartedAt === undefined ? {} : { echoStartedAt })}
-    />
-  );
-}
-
 interface ConversationTranscriptProps {
   items: ConversationItem[];
   /** True while the active agent is still working (drives the live spinner). */
@@ -331,14 +313,7 @@ interface ConversationTranscriptProps {
   /** The live clock is the turn's time since its send, hidden while unknown. */
   turnClock?: boolean;
   /** A stable per-turn mark; only an explicit successful outcome becomes a check. */
-  liveActivity?: { key: string; state: AgenticoActivityState };
-  /**
-   * The live margin's marks by item key. When given, the rows read as one
-   * column beside a 20 px gutter instead of chat bubbles.
-   */
-  margin?: ReadonlyMap<string, MarginMark>;
-  /** The row whose mark draws the first-send summit, and when that began. */
-  marginEcho?: { key: string; startedAt: number } | null;
+  liveActivity?: { key: string; state: TurnActivityState };
   /**
    * Work is streaming: the live region holds its announcements until the
    * reply settles, so it is read once rather than chunk by chunk.
@@ -367,8 +342,6 @@ export function ConversationTranscript({
   lastActivityAt,
   turnClock = false,
   liveActivity,
-  margin,
-  marginEcho = null,
   busy = false,
   restore = null,
   onPositionChange,
@@ -618,13 +591,7 @@ export function ConversationTranscript({
   return (
     <section
       ref={scrollRef}
-      className={[
-        'conversation__scroll',
-        margin === undefined ? undefined : 'conversation--margin',
-        className,
-      ]
-        .filter((name) => name !== undefined)
-        .join(' ')}
+      className={['conversation__scroll', className].filter(Boolean).join(' ')}
       aria-label={ariaLabel}
       aria-live="polite"
       aria-busy={busy ? true : undefined}
@@ -676,10 +643,6 @@ export function ConversationTranscript({
             data-item-key={item.key}
             aria-label={item.role === 'user' ? 'You' : assistantName}
           >
-            <MarginSlot
-              mark={margin?.get(item.key)}
-              echoStartedAt={marginEcho?.key === item.key ? marginEcho.startedAt : undefined}
-            />
             {item.role === 'assistant' ? (
               <>
                 <div className="conversation__markdown">
@@ -787,12 +750,7 @@ export function ConversationTranscript({
             startedAt={activityStartedAt}
             lastActivityAt={lastActivityAt}
             turnClock={turnClock}
-            mark={
-              <AgenticoActivityMark
-                state={liveActivity.state}
-                size={margin === undefined ? 26 : 20}
-              />
-            }
+            mark={<TurnActivityMark state={liveActivity.state} />}
           />
         </div>
       ) : waiting && lastItem?.kind !== 'activity' ? (

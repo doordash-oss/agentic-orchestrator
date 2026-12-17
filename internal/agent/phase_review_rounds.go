@@ -62,7 +62,7 @@ func newPhaseReviewGate(cfg ImplementConfig, am *artifactManager, upTo int) *pha
 			askedAt = meta.Iteration
 		case reviewHandoffAccepted:
 			askedAt = 0
-			g.history.accepted = true
+			g.history.accepted = g.lastState
 		case reviewHandoffContinued, reviewHandoffStopped:
 			askedAt = 0
 			g.history.resetStreaks()
@@ -123,7 +123,7 @@ func (g *phaseReviewGate) decided() bool {
 
 // awaitingFix reports whether the latest review left findings open.
 func (g *phaseReviewGate) awaitingFix() bool {
-	if g.history.accepted {
+	if g.history.accepted.known() && !g.changedSinceReview() {
 		return false
 	}
 	for _, axis := range g.axes {
@@ -193,7 +193,7 @@ func (g *phaseReviewGate) raiseHandoff(iteration int, iterDir string, h reviewHa
 func (g *phaseReviewGate) resolveHandoff(choice reviewHandoffChoice) {
 	switch choice {
 	case handoffAccept:
-		g.history.accepted = true
+		g.history.accepted = g.lastState
 		g.pending = nil
 	case handoffStop:
 		g.pending = nil
@@ -335,7 +335,7 @@ func (g *phaseReviewGate) resolvesWithoutSession() bool {
 	if g == nil || g.pending == nil {
 		return false
 	}
-	choice := classifyHandoffAnswer(g.pending.Answer)
+	choice := g.pending.choice()
 	return choice == handoffAccept || choice == handoffStop
 }
 

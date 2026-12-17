@@ -15,8 +15,11 @@ The code under review is in these worktrees. Other checkouts of the same reposit
 
 Approved design: /state/feat-x/run-1/design/design.md
 
-Approved intent:
-Sign in with Google.
+Original request:
+> Sign in with Google.
+
+Check the assembled result against the owner's priorities. Flag material gaps within your axis and round, respecting approved scope and explicit later decisions.
+
 
 ## Review Posture
 

@@ -17,6 +17,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -708,6 +709,171 @@ func TestRunBoundedHelper_DefersOnLiveBackgroundTasks(t *testing.T) {
 	}
 }
 
+func TestBackgroundTaskWaiters_LeaveResumedRootRunning(t *testing.T) {
+	for _, helper := range []bool{false, true} {
+		name := "phase"
+		if helper {
+			name = "bounded helper"
+		}
+		t.Run(name, func(t *testing.T) {
+			const ceiling = 30 * time.Millisecond
+			withBackgroundTaskPollInterval(t, 5*time.Millisecond)
+			withBackgroundTaskDeferralCeiling(t, ceiling)
+
+			sess := newOutcomeSignalSession()
+			sess.taskCountObserved = make(chan int, 1)
+			sess.liveTasks.Store(1)
+			sess.emitResult(newEndedAfterTextResult())
+			// Root output has been consumed by the reader before the
+			// buffered terminal status reaches the waiter.
+			sess.rootOutputSeq.Store(sess.ResultSeq())
+			sess.StatusChVal <- agentStatusSuccess
+
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			finished := make(chan string, 1)
+			done := make(chan struct{})
+			t.Cleanup(func() {
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(time.Second):
+					t.Error("waiter did not exit on cancellation")
+				}
+			})
+			workDir := t.TempDir()
+			phaseDir := t.TempDir()
+			writeReviewFeedbackFile(t, filepath.Join(phaseDir, "review-feedback.md"), testutil.StructuredReviewFeedback("", "", agentStatusApproved))
+			sm := mocks.NewMockSessionManager()
+			sm.StartSessionFn = func(string, string, feature.Phase, []string, string, []string, ...*session.SessionOpts) (ports.SessionHandle, error) {
+				return sess, nil
+			}
+			pr := &PhaseRunner{SessionManager: sm, StateDir: t.TempDir()}
+			go func() {
+				defer close(done)
+				if helper {
+					result, _ := pr.runBoundedHelperSession(ctx, boundedHelperRunConfig{
+						sessionID:     "helper-bg-resumed",
+						workDir:       workDir,
+						completionDir: phaseDir,
+						contractPhase: feature.PhaseReview,
+						contractRole:  RoleImplementationReviewCraft,
+					})
+					finished <- result.Status
+					return
+				}
+				result := WaitForPhaseOutcome(sess, PhaseOutcomeWaitOptions{
+					Ctx: ctx,
+					CommitOutcome: func(llm.CompletionIntent) ([]ProtocolViolation, error) {
+						return nil, nil
+					},
+				})
+				finished <- result.Status
+			}()
+
+			select {
+			case <-sess.taskCountObserved:
+			case <-ctx.Done():
+				t.Fatal("waiter did not classify the yielded Result")
+			}
+			assertStillRunning := func(duration time.Duration) {
+				t.Helper()
+				select {
+				case status := <-finished:
+					t.Fatalf("waiter ended a resumed turn with status %q", status)
+				case msg := <-sess.userMessages:
+					t.Fatalf("waiter nudged a resumed turn: %q", msg)
+				case <-time.After(duration):
+				}
+			}
+			// The old ceiling has passed with a worker still live.
+			assertStillRunning(3 * ceiling)
+			// Once workers drain, even stale stdout should not cause a nudge.
+			sess.lastStdoutNs.Store(time.Now().Add(-time.Hour).UnixNano())
+			sess.liveTasks.Store(0)
+			assertStillRunning(ceiling)
+
+			sess.lastStdoutNs.Store(time.Now().UnixNano())
+			sess.setRootIntent(validSuccessCompletionIntent())
+			sess.emitResult(newEndedAfterTextResult())
+			sess.StatusChVal <- agentStatusSuccess
+			want := agentStatusSuccess
+			if helper {
+				want = boundedHelperStatusCompleted
+			}
+			select {
+			case status := <-finished:
+				if status != want {
+					t.Fatalf("waiter status = %q, want %q", status, want)
+				}
+			case <-ctx.Done():
+				t.Fatal("waiter did not finish the resumed turn")
+			}
+		})
+	}
+}
+
+// TestRunBoundedHelper_ParkedRootWithActiveTasksGetsCheckIn proves the helper
+// waiter, like the phase waiter, checks in on a parked root whose tasks keep
+// working past the ceiling instead of stopping the session, and still commits
+// the outcome the root reports afterwards.
+func TestRunBoundedHelper_ParkedRootWithActiveTasksGetsCheckIn(t *testing.T) {
+	withBackgroundTaskPollInterval(t, 5*time.Millisecond)
+	withBackgroundTaskStallGrace(t, time.Hour)
+	withBackgroundTaskDeferralCeiling(t, 40*time.Millisecond)
+
+	phaseDir := t.TempDir()
+	sess := newBoundedBgTaskSession(&llm.ResultMessage{Type: testResultMessageType, Subtype: testResultSuccessValue, StopReason: testStopReasonEndTurn})
+	sess.liveTasks.Store(1)
+	stopFresh := make(chan struct{})
+	defer close(stopFresh)
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stopFresh:
+				return
+			case <-time.After(2 * time.Millisecond):
+				sess.MessageLogVal.Append(llm.SDKMessage{
+					Type: "assistant",
+					Assistant: &llm.AssistantMessage{Message: llm.ConversationMsg{
+						Role:    "assistant",
+						Content: []llm.ContentBlock{{Type: "text", Text: fmt.Sprintf("step %d", i)}},
+					}},
+				})
+				sess.lastStdoutNs.Store(time.Now().UnixNano())
+			}
+		}
+	}()
+
+	resultCh := startStalledBgTaskHelper(t, sess, phaseDir)
+	select {
+	case msg := <-sess.nudges:
+		if !strings.Contains(msg, "agentico-outcome tag specified in your instructions") {
+			t.Fatalf("check-in = %q", msg)
+		}
+	case result := <-resultCh:
+		t.Fatalf("helper ended a parked root with working tasks: %q", result.Status)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no check-in after the deferral ceiling")
+	}
+	if sess.stopCalls != 0 {
+		t.Fatal("session was stopped while its tasks were working")
+	}
+
+	// The root answers the check-in, its tasks finish and it reports.
+	sess.liveTasks.Store(0)
+	writeReviewFeedbackFile(t, filepath.Join(phaseDir, "review-feedback.md"), testutil.StructuredReviewFeedback("", "", agentStatusApproved))
+	sess.setRootIntent(validSuccessCompletionIntent())
+	sess.statusC <- agentStatusSuccess
+	select {
+	case result := <-resultCh:
+		if result.Status != boundedHelperStatusCompleted {
+			t.Fatalf("Status = %q, want %q", result.Status, boundedHelperStatusCompleted)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("helper did not finish after the check-in")
+	}
+}
+
 // TestRunBoundedHelper_RetriesOnErroredResult proves a session whose CLI
 // process ran and then reported an error result (llm.TermErrored — e.g. a
 // transient provider/API failure) gets a fresh session retry instead of
@@ -1164,11 +1330,14 @@ func TestRunBoundedHelper_StalledBackgroundTasks(t *testing.T) {
 		withOutcome bool
 		interrupted bool
 		wantStatus  string
+		// wantCheckIns is the number of check-in nudges a parked root without
+		// an outcome receives before the backstop records the violation.
+		wantCheckIns int
 	}{
 		{name: "silent tasks past stall grace commit present outcome", grace: 20 * time.Millisecond, ceiling: time.Hour, staleStdout: true, withOutcome: true, wantStatus: boundedHelperStatusCompleted},
 		{name: "interrupt result from the stop keeps present outcome", grace: 20 * time.Millisecond, ceiling: time.Hour, staleStdout: true, withOutcome: true, interrupted: true, wantStatus: boundedHelperStatusCompleted},
 		{name: "fresh stdout past ceiling commits present outcome", grace: time.Hour, ceiling: 50 * time.Millisecond, withOutcome: true, wantStatus: boundedHelperStatusCompleted},
-		{name: "ceiling without outcome is a protocol violation", grace: time.Hour, ceiling: 50 * time.Millisecond, wantStatus: BoundedHelperStatusProtocolViolation},
+		{name: "ceiling without outcome checks in until the backstop", grace: time.Hour, ceiling: 50 * time.Millisecond, wantStatus: BoundedHelperStatusProtocolViolation, wantCheckIns: int(backgroundTaskCheckInBudget.Load())},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1205,15 +1374,26 @@ func TestRunBoundedHelper_StalledBackgroundTasks(t *testing.T) {
 			}
 
 			resultCh := startStalledBgTaskHelper(t, sess, phaseDir)
-			select {
-			case result := <-resultCh:
-				if result.Status != tt.wantStatus {
-					t.Fatalf("Status = %q, want %q", result.Status, tt.wantStatus)
+			checkIns := 0
+		wait:
+			for {
+				select {
+				case result := <-resultCh:
+					if result.Status != tt.wantStatus {
+						t.Fatalf("Status = %q, want %q", result.Status, tt.wantStatus)
+					}
+					break wait
+				case msg := <-sess.nudges:
+					if !strings.Contains(msg, "background tasks have been running") {
+						t.Fatalf("unexpected user message %q", msg)
+					}
+					checkIns++
+				case <-time.After(2 * time.Second):
+					t.Fatal("helper stayed deferred on a stalled background task")
 				}
-			case msg := <-sess.nudges:
-				t.Fatalf("unexpected user message %q; a stalled task needs no nudge", msg)
-			case <-time.After(2 * time.Second):
-				t.Fatal("helper stayed deferred on a stalled background task")
+			}
+			if checkIns != tt.wantCheckIns {
+				t.Fatalf("check-ins = %d, want %d", checkIns, tt.wantCheckIns)
 			}
 			if sess.stopCalls == 0 {
 				t.Fatal("session was not stopped; the stalled task would outlive the helper")

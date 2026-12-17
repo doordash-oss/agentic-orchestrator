@@ -21,8 +21,9 @@ import "time"
 type EventOriginKind string
 
 const (
-	EventOriginRoot EventOriginKind = "root"
-	EventOriginTask EventOriginKind = "task"
+	EventOriginRoot       EventOriginKind = "root"
+	EventOriginTask       EventOriginKind = "task"
+	EventOriginDiagnostic EventOriginKind = "diagnostic"
 )
 
 // EventOrigin carries provider-neutral provenance. Only root events may

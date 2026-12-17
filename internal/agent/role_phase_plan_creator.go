@@ -48,6 +48,7 @@ type phasePlanView struct {
 
 // phasePlanUserInput is the data passed to phase_plan.user.tmpl.
 type phasePlanUserInput struct {
+	DesignArtifactPath   string
 	Phase                phasePlanView
 	RoadmapPath          string
 	ResearchArtifactPath string

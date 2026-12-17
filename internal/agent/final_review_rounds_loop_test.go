@@ -387,7 +387,7 @@ func TestRunFeatureFinalReviewLoop_StalledAxisHandsOffAfterThreeRounds(t *testin
 	if _, err := os.Stat(filepath.Join(iter3, "fix-prompt.md")); !os.IsNotExist(err) {
 		t.Fatalf("a regular fix ran in the stalled round: %v", err)
 	}
-	if note := readFRFile(t, filepath.Join(iter3, "handoff", "handoff.md")); !strings.Contains(note, "The QA axis requested changes in 3 consecutive rounds.") {
+	if note := readFRFile(t, filepath.Join(iter3, "handoff", "handoff.md")); !strings.Contains(note, "The QA axis reported the same unresolved finding in 3 consecutive rounds.") {
 		t.Fatalf("handoff note missing the stall reason:\n%s", note)
 	}
 	if decisions := readFRFile(t, filepath.Join(artDir, reviewDecisionsFile)); !strings.Contains(decisions, "**A:** "+guidance) {
@@ -414,5 +414,90 @@ func TestRunFeatureFinalReviewLoop_StalledAxisHandsOffAfterThreeRounds(t *testin
 	confirm := readFRFile(t, filepath.Join(artDir, "iteration-05", "craft", "review-prompt.md"))
 	if !strings.Contains(confirm, "## Round Scope: Confirmation") || !strings.Contains(confirm, "`cd "+repo+" && git diff ") {
 		t.Fatalf("confirmation prompt missing scope or fix delta:\n%s", confirm)
+	}
+}
+
+// A local launch error must neither drop a sibling's blocker nor rerun
+// successful reviewers, even when the next review after a fix is narrower.
+func TestFinalReviewPartialRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		changeInput, exhaust bool
+	}{
+		{name: "one failure"},
+		{name: "new decision", changeInput: true},
+		{name: "failure rail", exhaust: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newFRLoopEnv(t)
+			store, f, repo, art := newFRGitFeature(t, env, "fr-retry")
+			f.Artifacts = map[string]string{"roadmap": "roadmap.md"}
+			path := filepath.Join(ActiveRunDir(env.stateDir, f), "roadmap.md")
+			if err := os.WriteFile(path, []byte("Roadmap"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			review := frReviewerScript(t, env, art, map[string]string{"iteration-01/qa": "keyboard creates a feature"})
+			fix := frFixerScript(t, env, art, frCommitChange(repo), ":")
+			cfg := frLoopConfig(f, store, env, review, fix, 4)
+			launch := cfg.BuildSession
+			var mu sync.Mutex
+			launches := map[string]int{}
+			cfg.BuildSession = func(opts BuildSessionOpts) ([]string, []string, *ports.SessionOpts, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				axisDir := filepath.Dir(opts.LogPath)
+				if opts.Model == "reviewer" && filepath.Base(filepath.Dir(axisDir)) == "iteration-01" {
+					slug := filepath.Base(axisDir)
+					launches[slug]++
+					if slug == "cleanliness" && (launches[slug] == 1 || tc.exhaust) {
+						if tc.changeInput {
+							if err := os.WriteFile(filepath.Join(art, reviewDecisionsFile), []byte("New scope"), 0600); err != nil {
+								return nil, nil, nil, err
+							}
+						}
+						return nil, nil, nil, fmt.Errorf("temporary launch failure")
+					}
+				}
+				return launch(opts)
+			}
+			sm := session.NewManager(make(chan any, 100))
+			defer sm.Shutdown()
+			result, err := runFeatureFinalReviewLoop(cfg, sm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if launches["qa"] != 1 || launches["craft"] != 1 {
+				t.Fatalf("launches=%v", launches)
+			}
+			iter := filepath.Join(art, "iteration-01")
+			prompt := readFRFile(t, filepath.Join(iter, "qa", "review-prompt.md"))
+			if !strings.Contains(prompt, path) {
+				t.Fatalf("missing active run roadmap %s: %s", path, prompt)
+			}
+			switch {
+			case tc.exhaust:
+				if result.FinalStatus != "safety_rail" || launches["cleanliness"] != cfg.MaxConsecFails {
+					t.Fatalf("failed round = %+v, launches=%v", result, launches)
+				}
+			case tc.changeInput:
+				if result.FinalStatus != finalStatusReviewPassed || launches["cleanliness"] != 1 || !frAxisRan(art, 2, "qa") {
+					t.Fatalf("input change must rerun whole round: %+v, launches=%v", result, launches)
+				}
+			default:
+				if result.FinalStatus != finalStatusReviewPassed || launches["cleanliness"] != 2 {
+					t.Fatalf("result=%+v, launches=%v", result, launches)
+				}
+				if feedback := readFRFile(t, filepath.Join(iter, "review-feedback.md")); !strings.Contains(feedback, "keyboard creates a feature") || !strings.Contains(feedback, "### Cleanliness") || !strings.Contains(feedback, "### Craft") {
+					t.Fatalf("missing verdict: %s", feedback)
+				}
+				if _, err := os.Stat(filepath.Join(iter, "fix-prompt.md")); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if _, err := os.Stat(filepath.Join(iter, "fix-prompt.md")); !os.IsNotExist(err) {
+				t.Fatal("fixer launched on incomplete round")
+			}
+		})
 	}
 }

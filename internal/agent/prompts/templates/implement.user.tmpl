@@ -9,20 +9,22 @@
 # Implementation Context
 
 {{ template "fix_worktrees" .Repos }}**Plan**: {{ .PlanPath }}
+{{- if .DesignArtifactPath }}
+
+**Approved design**: {{ .DesignArtifactPath }}
+
+The plan defines the phase scope. Consult relevant design sections for constraints and details the plan leaves open. Surface material conflicts before changing scope.
+{{- end }}
 {{- if .ExitCriteria }}
 
 **Exit criteria**: {{ .ExitCriteria }}
 {{- end }}
 {{- if gt .Iteration 1 }}
 
-{{- if or .Feedback .HelpAnswers }}
-This is iteration {{ .Iteration }}. Resume according to the implement skill handoff rules and use the context below.
-{{- else }}
-This is iteration {{ .Iteration }}. Resume according to the implement skill handoff rules.
-{{- end }}
+Continue unfinished work from the current worktree.
 {{- end }}{{- if .Feedback }}
 
-Reviewer feedback from previous iteration:
+Reviewer feedback:
 {{ .Feedback }}
 {{- end }}{{- if .HelpAnswers }}
 

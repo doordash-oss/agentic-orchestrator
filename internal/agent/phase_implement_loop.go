@@ -142,7 +142,7 @@ func RunPhaseImplementLoop(cfg OrchestratorConfig, sm ports.SessionManager) (*Ph
 		RunDir:                     runDir,
 		AdditionalDirs:             additionalDirsExcludingStateDir(workspace, stateDir),
 		PhaseType:                  cfg.Feature.RoadmapPhaseType,
-		RoadmapPath:                cfg.Feature.Artifacts["roadmap"],
+		RoadmapPath:                cfg.Feature.ArtifactPath("roadmap"),
 		DangerouslySkipPermissions: cfg.DangerouslySkipPermissions,
 		PermissionCache:            cfg.PermissionCache,
 		CommandRunner:              cfg.CommandRunner,

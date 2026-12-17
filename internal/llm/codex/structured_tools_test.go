@@ -83,6 +83,9 @@ func TestThreadContractSurvivesResumeAndFollowups(t *testing.T) {
 				t.Fatalf("collaboration boilerplate enabled: %s", buf.Bytes())
 			}
 			if resume == "" {
+				if bytes.Contains(req.Params["dynamicTools"], []byte(`"retry"`)) {
+					t.Fatal("completion schema advertises a handoff as a routine choice")
+				}
 				var tools []struct{ Name string }
 				if err := json.Unmarshal(req.Params["dynamicTools"], &tools); err != nil {
 					t.Fatal(err)
@@ -180,6 +183,16 @@ func TestStructuredQuestionAfterToolsRetainsCallAndQuestionIDs(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `"success":false`) || !strings.Contains(buf.String(), "missing research questions") {
 		t.Fatalf("rejection=%s", buf.Bytes())
+	}
+}
+
+func TestCompletionToolAcceptsContextHandoff(t *testing.T) {
+	p := NewProtocol(llm.ProtocolOpts{StructuredCompletion: true})
+	p.SetStdin(&bytes.Buffer{})
+	p.SetThreadIDForTest("thread-1")
+	messages, err := p.ParseLine(dynamicRequest(t, 43, "complete_phase", `{"status":"retry","summary":"context handoff"}`, "thread-1"))
+	if err != nil || len(messages) != 1 || messages[0].CompletionRequest == nil || messages[0].CompletionRequest.Intent.Status != llm.CompletionIntentRetry {
+		t.Fatalf("handoff=%+v err=%v", messages, err)
 	}
 }
 
@@ -285,10 +298,11 @@ func TestStructuredResumeRequiresMatchingThreadContract(t *testing.T) {
 	}
 }
 
-func TestDynamicToolsRejectStaleTurnsAndChildCompletion(t *testing.T) {
+func TestDynamicToolsRejectStaleTurnsChildCompletionAndInvalidStatus(t *testing.T) {
 	for _, tc := range []struct{ tool, thread, turn, args string }{
 		{"ask_user", "thread-1", "stale", validQuestion},
 		{"ask_user", "child-thread", "turn-1", validQuestion},
+		{"complete_phase", "thread-1", "turn-1", `{"status":"incomplete"}`},
 		{"complete_phase", "thread-1", "stale", `{"status":"success"}`},
 		{"complete_phase", "child-thread", "turn-1", `{"status":"success"}`},
 	} {

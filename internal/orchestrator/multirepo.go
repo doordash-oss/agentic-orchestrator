@@ -42,10 +42,7 @@ func (o *Orchestrator) startMultiRepoImplementation(featureID string) error {
 		return fmt.Errorf("feature %s not in implementing state (status=%s)", featureID, f.Status)
 	}
 
-	planPath := ""
-	if f.Artifacts != nil {
-		planPath = f.Artifacts["plan"]
-	}
+	planPath := f.ArtifactPath("plan")
 	if planPath == "" {
 		return errors.New("no plan artifact; cannot start multi-repo implementation")
 	}

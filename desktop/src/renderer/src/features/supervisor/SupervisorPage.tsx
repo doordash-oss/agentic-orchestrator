@@ -500,24 +500,23 @@ export function SupervisorPage({
         reloadStreamed.current = [];
         setEarlierStatus('idle');
       }
-      const [stateResult, pageResult] = await Promise.allSettled([
-        window.agentico.getSupervisorState(),
-        window.agentico.getSupervisorTranscript({}),
-      ]);
+      // Start both reads together, but let the initial state unlock the
+      // model and composer while a large history is still crossing the wire.
+      // Keep reset snapshots atomic so old rows never acquire a new owner.
+      const stateRead = window.agentico.getSupervisorState();
+      const pageRead = Promise.allSettled([window.agentico.getSupervisorTranscript({})]);
+      const [stateResult] = await Promise.allSettled([stateRead]);
       if (request !== loadRequest.current) return;
-      setHistoryReading(false);
-      const streamed = reloadStreamed.current ?? [];
-      reloadStreamed.current = null;
       const fetchedConversation =
         stateResult.status === 'fulfilled'
           ? stateResult.value.conversationId
           : previousConversation;
-      // Another conversation behind the reset (a New conversation here or
-      // from another client): the old one's rows and pages go entirely.
       const swapped =
         previousConversation !== null &&
         fetchedConversation !== null &&
         fetchedConversation !== previousConversation;
+      const settledPage = replace || swapped ? await pageRead : null;
+      if (request !== loadRequest.current) return;
       if (stateResult.status === 'fulfilled') {
         if (tick === streamStateTick.current || swapped) {
           conversationIdRef.current = stateResult.value.conversationId;
@@ -528,6 +527,11 @@ export function SupervisorPage({
       } else {
         setStateError(parseIpcError(stateResult.reason));
       }
+      const [pageResult] = settledPage ?? (await pageRead);
+      if (request !== loadRequest.current) return;
+      setHistoryReading(false);
+      const streamed = reloadStreamed.current ?? [];
+      reloadStreamed.current = null;
       if (pageResult.status === 'fulfilled') {
         const fetched = pageResult.value;
         if (replace || swapped) {

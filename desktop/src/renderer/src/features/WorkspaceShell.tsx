@@ -501,6 +501,8 @@ export function WorkspaceShell({
   // reopen the popover on the remount.
   const clearSwitcherRoute = useCallback(() => setSwitcherRoute(null), []);
   const listRequestRef = useRef(0);
+  const listFlight = useRef<{ dirty: boolean } | null>(null);
+  const remote = runtimeReady && connection.kind === 'remote';
   const contentPaneRef = useRef<HTMLDivElement | null>(null);
   /** The server and destination the content pane shows, updated after each commit. */
   const shownRef = useRef<{ serverKey: string; destination: Destination } | null>(null);
@@ -797,62 +799,85 @@ export function WorkspaceShell({
    * The sidebar renders from the list summaries alone, so every row stays
    * alive even when a single feature's detail is unusable.
    */
-  const loadList = useCallback(() => {
-    const request = ++listRequestRef.current;
-    // Fenced by server as well as by request: a read issued for one server
-    // never lands after the shell moved to another.
-    const serverKey = scopeKeyRef.current;
-    const isCurrent = () => request === listRequestRef.current && serverKey === scopeKeyRef.current;
-    window.agentico.listFeatures().then(
-      (list) => {
-        if (!isCurrent()) return;
-        const rows = orderDashboardFeatures(list.features.map(snapshotFromSummary));
-        setList({
-          phase: 'loaded',
-          features: rows,
-          serverKey,
-          stale: null,
-          incomplete: list.warnings.length > 0,
+  const loadList = useCallback(
+    function readList() {
+      // Explicit retries and changes made here supersede an earlier read.
+      // Stream invalidations instead share one trailing refresh. Otherwise a
+      // busy server can invalidate every response before it reaches the UI.
+      const flight = { dirty: false };
+      listFlight.current = flight;
+      const request = ++listRequestRef.current;
+      // Fenced by server as well as by request: a read issued for one server
+      // never lands after the shell moved to another.
+      const serverKey = scopeKeyRef.current;
+      const isCurrent = () =>
+        request === listRequestRef.current && serverKey === scopeKeyRef.current;
+      window.agentico
+        .listFeatures()
+        .then(
+          (list) => {
+            if (!isCurrent()) return;
+            const rows = orderDashboardFeatures(list.features.map(snapshotFromSummary));
+            setList({
+              phase: 'loaded',
+              features: rows,
+              serverKey,
+              stale: null,
+              incomplete: list.warnings.length > 0,
+            });
+            // A fresh list ends any check made against the old one.
+            setOpenCheck(null);
+            // Only a complete list is authoritative: warnings mean a partial read,
+            // a full page may have been truncated, and a truncated child history
+            // hides closed children.
+            if (
+              !flight.dirty &&
+              list.warnings.length === 0 &&
+              list.features.length < MAX_LISTED_FEATURES &&
+              !list.features.some((feature) => feature.childHistoryTruncated === true)
+            ) {
+              confirmListedAbsencesRef.current(serverKey, request, listedFeatureIds(list.features));
+            }
+            for (const row of rows)
+              featureNamesRef.current.set(`${serverKey}\u0000${row.id}`, row.name);
+            // Remote detail reads cost a round trip and per-repository probes.
+            // Leave those to hover, keyboard focus and the selected cockpit.
+            if (remote || flight.dirty) return;
+            void refineDetails(rows, isCurrent).catch(() => {
+              // Refinement is additive; the summary-derived rows already render.
+            });
+          },
+          (err: unknown) => {
+            if (!isCurrent()) return;
+            const error = parseIpcError(err);
+            // A failed refresh keeps this server's last rows, marked out of date;
+            // only a first failure leaves nothing to show.
+            setList((current) =>
+              current.phase === 'loaded' && current.serverKey === serverKey
+                ? { ...current, stale: error }
+                : { phase: 'error', error },
+            );
+          },
+        )
+        .finally(() => {
+          if (listFlight.current !== flight) return;
+          listFlight.current = null;
+          if (flight.dirty && isCurrent()) readList();
         });
-        // A fresh list ends any check made against the old one.
-        setOpenCheck(null);
-        // Only a complete list is authoritative: warnings mean a partial read,
-        // a full page may have been truncated, and a truncated child history
-        // hides closed children.
-        if (
-          list.warnings.length === 0 &&
-          list.features.length < MAX_LISTED_FEATURES &&
-          !list.features.some((feature) => feature.childHistoryTruncated === true)
-        ) {
-          confirmListedAbsencesRef.current(serverKey, request, listedFeatureIds(list.features));
-        }
-        for (const row of rows)
-          featureNamesRef.current.set(`${serverKey}\u0000${row.id}`, row.name);
-        void refineDetails(rows, isCurrent).catch(() => {
-          // Refinement is additive; the summary-derived rows already render.
-        });
-      },
-      (err: unknown) => {
-        if (!isCurrent()) return;
-        const error = parseIpcError(err);
-        // A failed refresh keeps this server's last rows, marked out of date;
-        // only a first failure leaves nothing to show.
-        setList((current) =>
-          current.phase === 'loaded' && current.serverKey === serverKey
-            ? { ...current, stale: error }
-            : { phase: 'error', error },
-        );
-      },
-    );
-  }, [refineDetails]);
+    },
+    [refineDetails, remote],
+  );
 
   // The sidebar's feature list follows the authoritative server state: fetch
   // on mount (and for each server) and refetch on any feature-scoped
   // invalidation or full resync.
   useEffect(() => {
+    // The local connection lookup resolves just after mount. Starting a list
+    // under the placeholder key would immediately repeat it for the real one.
+    if (connection.status === 'idle') return;
     setList({ phase: 'loading' });
     loadList();
-    return window.agentico.onAppEvent((event) => {
+    const unsubscribe = window.agentico.onAppEvent((event) => {
       if (event.type !== 'invalidated') {
         return;
       }
@@ -863,10 +888,16 @@ export function WorkspaceShell({
         event.kind.startsWith('relationship') ||
         event.kind.startsWith('config')
       ) {
-        loadList();
+        if (listFlight.current !== null) listFlight.current.dirty = true;
+        else loadList();
       }
     });
-  }, [loadList, scopeKey]);
+    return () => {
+      unsubscribe();
+      listFlight.current = null;
+      listRequestRef.current += 1;
+    };
+  }, [connection.status, loadList, scopeKey]);
 
   /** Persist failures never block the UI — the shell selection is presentation only. */
   const persistPatch = useCallback((patch: ShellPatch) => {
@@ -2091,6 +2122,12 @@ export function WorkspaceShell({
               creationFollowUp={creationFollowUps[`${scopeKey}\u0000${selection.featureId}`]}
               onCreationFollowUpSettled={() => clearCreationFollowUp(scopeKey, selection.featureId)}
               titleHint={featureLabel(selection.featureId)}
+              {...defined(
+                'loadingSummary',
+                remote && listLoaded && list.stale === null
+                  ? features.find((feature) => feature.id === selection.featureId)
+                  : undefined,
+              )}
               onClose={selectSupervisor}
               onDeleted={handleFeatureDeleted}
               onMissing={(featureId) => confirmDeletion(scopeKey, featureId)}

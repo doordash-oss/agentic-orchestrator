@@ -161,6 +161,7 @@ export interface GatewayDeps {
       body?: unknown;
       signal?: AbortSignal;
       maxResponseBytes?: number;
+      retryTransient?: boolean;
     },
   ): Promise<HttpResult>;
   /**
@@ -322,8 +323,9 @@ export class RuntimeGateway {
 
   /** The adapter through which the attach profiles affect gateway state. */
   private attachHost(): AttachHost {
+    const remote = this.attemptTarget?.kind === 'remote';
     return {
-      fetchJson: (url, options) => this.deps.fetchJson(url, options),
+      fetchJson: (url, options) => this.deps.fetchJson(url, { ...options, retryTransient: remote }),
       log: (line) => this.deps.log(line),
       registerSecret: (secret) => this.deps.registerSecret(secret),
       knownServers: () => this.deps.knownServers(),
@@ -460,7 +462,7 @@ export class RuntimeGateway {
         token: this.token,
         timeoutMs: init.timeoutMs ?? this.timeouts.apiRequestMs,
         ...(method === 'GET'
-          ? { signal: this.connectionReads.signal }
+          ? { signal: this.connectionReads.signal, retryTransient: this.connectedKind === 'remote' }
           : { method, body: init.body ?? {} }),
       });
       this.assertCurrentGeneration(generation);
@@ -1049,16 +1051,17 @@ export class RuntimeGateway {
       return;
     }
     const baseUrl = this.baseUrl;
+    const generation = this.generation;
+    const remote = this.connectedKind === 'remote';
     const health = await probeAuthExemptHealth(
-      this.deps.fetchJson,
+      (url, options) => this.deps.fetchJson(url, { ...options, retryTransient: remote }),
       baseUrl,
-      this.connectedKind === 'remote'
-        ? this.timeouts.remoteHealthProbeMs
-        : this.timeouts.healthProbeMs,
+      remote ? this.timeouts.remoteHealthProbeMs : this.timeouts.healthProbeMs,
     );
     const healthy = health.kind === 'healthy';
     if (
       healthy ||
+      this.cancelled(generation) ||
       this.state.status !== 'ready' ||
       this.state.ownership !== 'external' ||
       this.baseUrl !== baseUrl
@@ -1803,7 +1806,9 @@ export class RuntimeGateway {
           token,
           timeoutMs,
           signal,
-          ...(refresh ? { method: 'POST' as const, body: {} } : {}),
+          ...(refresh
+            ? { method: 'POST' as const, body: {} }
+            : { retryTransient: (this.connectedKind ?? this.attemptTarget?.kind) === 'remote' }),
         },
       );
     try {

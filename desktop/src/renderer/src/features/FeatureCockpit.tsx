@@ -214,6 +214,8 @@ interface FeatureCockpitProps {
   active?: boolean;
   /** Local presentation hint shown until the authoritative name loads. */
   titleHint: string;
+  /** Display only. Never feed a list projection to the live action model. */
+  loadingSummary?: FeatureSnapshot;
   onClose(): void;
   onDeleted?(featureId: string): void;
   /**
@@ -639,6 +641,7 @@ export function FeatureCockpit({
   creationFollowUp,
   onCreationFollowUpSettled,
   titleHint,
+  loadingSummary,
   onClose,
   onDeleted,
   onMissing,
@@ -2121,6 +2124,16 @@ export function FeatureCockpit({
   if (state.phase === 'loading') {
     return (
       <section className="cockpit" aria-label={`Feature ${titleHint}`}>
+        {loadingSummary?.id === featureId && !isArchiveRunSelected(selectedRunNumber ?? null) ? (
+          <div className="cockpit__status-row">
+            <FeatureIdentityLine identity={featureIdentity(loadingSummary)} />
+            <p className="cockpit__phase-status">
+              <code data-status={loadingSummary.status}>
+                {displayStatusLabel(loadingSummary.status)}
+              </code>
+            </p>
+          </div>
+        ) : null}
         <p role="status" aria-live="polite" className="cockpit__loading">
           Loading {titleHint} from the runtime…
         </p>

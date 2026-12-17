@@ -14,15 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/*
- * The live margin (HandoffMark.tsx, conversationMargin.ts): after the first
- * send the panorama gives way to a 20 px gutter beside one continuous
- * reading column. Graphite is you, cobalt the agent; they meet at a
- * translucent summit where a turn changes hands. Amber notches a waiting
- * decision, the A breathes at its summit on fixed feet while work is
- * active, and only a confirmed success settles to a check. The legs carry
- * the master weight from src/shared/brandMark.ts as an attribute.
- */
+/* Phase and decision marks, the welcome fade and held drafts. */
 :root {
   --margin-gutter: 20px;
   --margin-gap: 12px;
@@ -63,10 +55,6 @@ limitations under the License.
   stroke-opacity: 0.86;
 }
 
-.handoff-mark[data-interrupted='true'] .handoff-mark__leg--agent {
-  stroke-dasharray: 0.28 0.16;
-}
-
 .handoff-mark__notch {
   stroke: var(--attention);
   stroke-width: 3;
@@ -100,57 +88,10 @@ limitations under the License.
   }
 }
 
-/* The first send: both strokes draw together into the summit, then the
- * cobalt one lets go and your stroke stays. */
-.handoff-mark[data-echo='true'] .handoff-mark__leg {
-  stroke-dasharray: 1;
-  animation: handoff-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: var(--handoff-echo-delay, 0ms);
-}
-
-.handoff-mark[data-echo='true'] .handoff-mark__leg--echo {
-  animation:
-    handoff-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) both,
-    handoff-release 480ms ease-in 420ms both;
-  animation-delay: var(--handoff-echo-delay, 0ms), calc(var(--handoff-echo-delay, 0ms) + 420ms);
-}
-
-@keyframes handoff-draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes handoff-release {
-  to {
-    stroke-opacity: 0;
-  }
-}
-
-/* --- the margin layout -------------------------------------------------- */
-.conversation--margin .conversation__message {
-  padding-inline-start: calc(var(--margin-gutter) + var(--margin-gap));
-}
-
-.conversation--margin .conversation__margin {
-  position: absolute;
-  inset-block-start: 2px;
-  inset-inline-start: 0;
-}
-
-.conversation--margin .conversation__message[data-role='user'] .conversation__margin {
-  inset-inline-start: auto;
-  inset-inline-end: 0;
-  top: 10px;
-}
-.conversation--margin .conversation__message[data-role='user'] {
-  padding-inline: 0 calc(var(--margin-gutter) + var(--margin-gap));
-}
-.conversation--margin .conversation__message[data-role='assistant'] {
-  max-width: calc(68ch + var(--margin-gutter) + var(--margin-gap));
+/* The message shape and alignment distinguish the two speakers. */
+.supervisor-page__transcript .conversation__message[data-role='user'] p {
+  border-radius: 15px 15px 5px 15px;
+  font: 14px/1.5 var(--bench-font-text);
 }
 
 /* A waiting decision: the amber notch and its words beside the request. */

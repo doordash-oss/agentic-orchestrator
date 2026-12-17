@@ -749,6 +749,7 @@ func (h *apiHandler) responseMeta(revision string) ResponseMeta {
 
 func (h *apiHandler) writeRevisionedJSON(w http.ResponseWriter, r *http.Request, revision string, v any) {
 	h.setSequenceHeader(w)
+	w.Header().Add("Vary", "Accept-Encoding")
 	if revision != "" {
 		w.Header().Set("ETag", `"`+revision+`"`)
 		if revisionMatches(r, revision) {
@@ -756,7 +757,7 @@ func (h *apiHandler) writeRevisionedJSON(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, v)
+	writeReadJSON(w, r, v)
 }
 
 func (h *apiHandler) setSequenceHeader(w http.ResponseWriter) {
@@ -864,7 +865,7 @@ func revisionMatches(r *http.Request, revision string) bool {
 		return true
 	}
 	for _, part := range strings.Split(r.Header.Get("If-None-Match"), ",") {
-		if strings.Trim(strings.TrimSpace(part), `"`) == revision {
+		if strings.Trim(strings.TrimPrefix(strings.TrimSpace(part), "W/"), `"`) == revision {
 			return true
 		}
 	}

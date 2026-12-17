@@ -96,8 +96,7 @@ import {
 } from '../QuestionTurn';
 import { ConversationTranscript } from '../transcript/ConversationTranscript';
 import type { ConversationAttachment } from '../transcript/conversation';
-import { conversationMargin } from '../transcript/conversationMargin';
-import { HANDOFF_ECHO_MS, HandoffMark } from '../../components/HandoffMark';
+import { HandoffMark } from '../../components/HandoffMark';
 import { usePrefersReducedMotion } from '../../hooks';
 import {
   daypartFor,
@@ -372,11 +371,11 @@ export function SupervisorPage({
   const composerRef = useRef<DescriptionComposerHandle | null>(null);
   const chipTriggerRef = useRef<HTMLButtonElement | null>(null);
   const reducedMotion = usePrefersReducedMotion();
-  // The first-send handoff on screen: the ridges fading and the summit
-  // drawing in the margin, for one conversation, once.
-  const [handoff, setHandoff] = useState<{ conversationId: string; startedAt: number } | null>(
-    null,
-  );
+  const [fadingWelcome, setFadingWelcome] = useState(false);
+  // A motion preference change can cancel the fade before animationend.
+  useEffect(() => {
+    if (reducedMotion) setFadingWelcome(false);
+  }, [reducedMotion]);
   // A record handler outlives renders; it reconciles against the live key.
   const serverKeyRef = useRef(serverKey);
   serverKeyRef.current = serverKey;
@@ -500,24 +499,23 @@ export function SupervisorPage({
         reloadStreamed.current = [];
         setEarlierStatus('idle');
       }
-      const [stateResult, pageResult] = await Promise.allSettled([
-        window.agentico.getSupervisorState(),
-        window.agentico.getSupervisorTranscript({}),
-      ]);
+      // Start both reads together, but let the initial state unlock the
+      // model and composer while a large history is still crossing the wire.
+      // Keep reset snapshots atomic so old rows never acquire a new owner.
+      const stateRead = window.agentico.getSupervisorState();
+      const pageRead = Promise.allSettled([window.agentico.getSupervisorTranscript({})]);
+      const [stateResult] = await Promise.allSettled([stateRead]);
       if (request !== loadRequest.current) return;
-      setHistoryReading(false);
-      const streamed = reloadStreamed.current ?? [];
-      reloadStreamed.current = null;
       const fetchedConversation =
         stateResult.status === 'fulfilled'
           ? stateResult.value.conversationId
           : previousConversation;
-      // Another conversation behind the reset (a New conversation here or
-      // from another client): the old one's rows and pages go entirely.
       const swapped =
         previousConversation !== null &&
         fetchedConversation !== null &&
         fetchedConversation !== previousConversation;
+      const settledPage = replace || swapped ? await pageRead : null;
+      if (request !== loadRequest.current) return;
       if (stateResult.status === 'fulfilled') {
         if (tick === streamStateTick.current || swapped) {
           conversationIdRef.current = stateResult.value.conversationId;
@@ -528,6 +526,11 @@ export function SupervisorPage({
       } else {
         setStateError(parseIpcError(stateResult.reason));
       }
+      const [pageResult] = settledPage ?? (await pageRead);
+      if (request !== loadRequest.current) return;
+      setHistoryReading(false);
+      const streamed = reloadStreamed.current ?? [];
+      reloadStreamed.current = null;
       if (pageResult.status === 'fulfilled') {
         const fetched = pageResult.value;
         if (replace || swapped) {
@@ -773,13 +776,6 @@ export function SupervisorPage({
     if (focusToken === 0) return;
     composerRef.current?.focus();
   }, [focusToken]);
-
-  // The handoff plays once and leaves; a reduced-motion reader never sees it.
-  useEffect(() => {
-    if (handoff === null) return;
-    const timer = window.setTimeout(() => setHandoff(null), HANDOFF_ECHO_MS);
-    return () => window.clearTimeout(timer);
-  }, [handoff]);
 
   // The folded committed history rebuilds only when the records change; a
   // delta recomputes just the provisional tail.
@@ -1038,21 +1034,6 @@ export function SupervisorPage({
     harnessLabel: harnessLabel(settings.harness),
     usableHarnesses,
   });
-  // The margin's marks, and the first user row while the handoff draws.
-  const margin = useMemo(
-    () =>
-      conversationMargin(conversation, { interruptedFooter: SUPERVISOR_COPY.interruptedFooter }),
-    [conversation],
-  );
-  const marginEcho =
-    handoff !== null && handoff.conversationId === state?.conversationId
-      ? (() => {
-          const first = conversation.find(
-            (item) => item.kind === 'message' && item.role === 'user',
-          );
-          return first === undefined ? null : { key: first.key, startedAt: handoff.startedAt };
-        })()
-      : null;
   const sendFailure = entry.failure;
   const shownSendFailure =
     sendFailure === null
@@ -1106,8 +1087,7 @@ export function SupervisorPage({
     // An explicit send follows its reply once; automatic deliveries and
     // their late acknowledgments leave the reader's choice alone.
     setPinToBottom((token) => token + 1);
-    // The first real send of an empty conversation hands the landscape over
-    // to the margin, once per conversation.
+    // Claim the handoff even when reduced motion skips the landscape fade.
     const sentIn = state?.conversationId ?? null;
     if (
       showWelcome &&
@@ -1115,7 +1095,7 @@ export function SupervisorPage({
       drafts.claimHandoff(serverKey, sentIn) &&
       !reducedMotion
     ) {
-      setHandoff({ conversationId: sentIn, startedAt: Date.now() });
+      setFadingWelcome(true);
     }
     setInlineError(null);
     // A manual send goes ahead of held items; the queue resumes after the
@@ -1798,8 +1778,12 @@ export function SupervisorPage({
       aria-label={SUPERVISOR_COPY.title}
       ref={pageRef}
     >
-      {handoff !== null ? (
-        <div className="supervisor-handoff" aria-hidden="true">
+      {fadingWelcome ? (
+        <div
+          className="supervisor-handoff"
+          aria-hidden="true"
+          onAnimationEnd={() => setFadingWelcome(false)}
+        >
           <Horizon />
         </div>
       ) : null}
@@ -1821,8 +1805,6 @@ export function SupervisorPage({
         }}
         lastActivityAt={records.at(-1)?.createdAt}
         idleLabel="Working through your message"
-        margin={margin}
-        marginEcho={marginEcho}
         busy={turnActive && !waitingOnRequest && !requestPending}
         pinToBottomToken={pinToBottom}
         trailing={trailing}

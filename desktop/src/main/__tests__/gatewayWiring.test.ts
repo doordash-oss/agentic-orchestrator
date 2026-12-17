@@ -17,7 +17,7 @@ limitations under the License.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fetchJson, MAX_PROBE_RESPONSE_BYTES, selectRuntime } from '../gateway/wiring';
 import { probeAuthExemptHealth } from '../gateway/attachProfiles';
 import { MAX_PAYLOAD_BYTES } from '../../shared/sanitize';
@@ -39,6 +39,58 @@ function withStalledFetch(run: () => Promise<void>): Promise<void> {
 }
 
 describe('fetchJson', () => {
+  it('recovers once from interrupted remote reads within the original deadline', async () => {
+    const reset = new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    vi.stubGlobal('fetch', fetch);
+    const options = { timeoutMs: 2000, retryTransient: true };
+    try {
+      fetch.mockRejectedValueOnce(reset).mockResolvedValueOnce(Response.json({ ok: true }));
+      await expect(fetchJson('http://server', options)).resolves.toEqual({
+        status: 200,
+        body: { ok: true },
+      });
+      expect(fetch.mock.calls[0]?.[1]?.signal).toBe(fetch.mock.calls[1]?.[1]?.signal);
+
+      fetch
+        .mockClear()
+        .mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }))
+        .mockRejectedValue(reset);
+      await expect(fetchJson('http://server', options)).rejects.toBe(reset);
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      fetch.mockClear();
+      await expect(fetchJson('http://server', { ...options, timeoutMs: 10 })).rejects.toMatchObject(
+        { canonical: { code: 'E_REQUEST_TIMEOUT' } },
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('never retries mutations, local reads, invalid JSON, auth failures or cancelled requests', async () => {
+    const reset = new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } });
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(reset);
+    vi.stubGlobal('fetch', fetch);
+    const options = { timeoutMs: 2000, retryTransient: true };
+    try {
+      await expect(fetchJson('http://server', { ...options, method: 'POST' })).rejects.toBe(reset);
+      await expect(fetchJson('http://server', { timeoutMs: 2000 })).rejects.toBe(reset);
+      fetch.mockResolvedValueOnce(new Response('not json'));
+      await expect(fetchJson('http://server', options)).rejects.toThrow(SyntaxError);
+      fetch.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+      await expect(fetchJson('http://server', options)).resolves.toMatchObject({ status: 401 });
+      const controller = new AbortController();
+      const pending = fetchJson('http://server', { ...options, signal: controller.signal });
+      controller.abort();
+      await expect(pending).rejects.toBe(reset);
+      expect(fetch).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('encodes JSON and octets through the same bounded request', async () => {
     const original = globalThis.fetch;
     const calls: RequestInit[] = [];

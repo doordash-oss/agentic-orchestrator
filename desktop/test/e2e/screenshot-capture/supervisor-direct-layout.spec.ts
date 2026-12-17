@@ -75,7 +75,9 @@ async function queueFour(page: Page): Promise<void> {
   await composer(page).fill('A fifth thought, still drafting');
 }
 
-test('first send keeps focus and places the mark outside the reading column', async ({ page }) => {
+test('first send keeps focus and aligns the outgoing message with the composer', async ({
+  page,
+}) => {
   await openScene(page, 'sending', { width: 1080, height: 720 });
   await expect(page.getByRole('heading', { name: 'Good afternoon.' })).toBeVisible();
   await composer(page).fill('Plan the sidebar density release');
@@ -86,14 +88,21 @@ test('first send keeps focus and places the mark outside the reading column', as
   await expect(row).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Good afternoon.' })).toHaveCount(0);
   await expect(composer(page)).toBeFocused();
-  const mark = row.locator('.handoff-mark');
-  await expect(mark).toHaveAttribute('data-kind', 'you');
-  // The stroke sits in the 20 px margin, right of the outgoing bubble.
-  const markBox = (await mark.boundingBox())!;
-  const textBox = (await row.locator('p').first().boundingBox())!;
-  expect(markBox.width).toBe(20);
-  expect(textBox.x + textBox.width).toBeLessThanOrEqual(markBox.x);
+  const bubble = (await row.locator('p').first().boundingBox())!;
+  const dock = (await page.locator('.supervisor-composer').boundingBox())!;
+  expect(Math.abs(bubble.x + bubble.width - (dock.x + dock.width))).toBeLessThan(1);
   await expectLayout(page, 720);
+  await expect(page.locator('.supervisor-handoff')).toHaveCount(0);
+});
+
+test('the live action and clock wrap beside the landscape at maximum zoom', async ({ page }) => {
+  await openScene(page, 'running', { width: 200, height: 360 });
+  const line = page.locator(
+    '.conversation__activity[data-active="true"] .conversation__activity-line',
+  );
+  await expect(line.getByText('Working through your message')).toBeVisible();
+  await expect(line.getByText(/Turn time/)).toBeVisible();
+  expect(await line.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
 });
 
 // The minimum window at normal size and at maximum zoom use different footer layouts.

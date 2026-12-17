@@ -17,6 +17,7 @@ package session
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -129,6 +130,10 @@ type Session struct {
 	// resultSeq counts terminal Result records. Monotonic, so waiters can tell
 	// a new result from the one they already classified.
 	resultSeq uint64
+	// The reader records root output against its preceding terminal Result,
+	// so a delayed status consumer can still tell which turn produced it.
+	rootOutputResultSeq uint64
+	seenRootOutputIDs   map[string]struct{}
 	// rootCompletionIntent records recognized outcomes from final root prose
 	// for providers without structured completion. Only the harness clears a
 	// valid outcome; child task output can never mutate it.
@@ -466,6 +471,14 @@ func (s *Session) ResultSeq() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.resultSeq
+}
+
+// RootOutputResultSeq returns the terminal Result sequence preceding the last
+// distinct root assistant output.
+func (s *Session) RootOutputResultSeq() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rootOutputResultSeq
 }
 
 // StopRequested reports whether Agentico has called Stop on this session.
@@ -1266,6 +1279,7 @@ func (s *Session) readMessages(onMessage func(llm.SDKMessage)) {
 				s.mu.Unlock()
 			}
 
+			s.observeRootOutput(msg)
 			s.observeCompletionIntent(msg)
 
 			// Notify tool use callback for non-partial assistant messages containing
@@ -1848,6 +1862,48 @@ func (s *Session) RespondToPhaseCompletion(requestID string, accepted bool, mess
 		return err
 	}
 	return nil
+}
+
+// observeRootOutput records substantive root assistant output. Thinking and
+// partial deltas can be replayed or followed by a complete assistant record.
+func (s *Session) observeRootOutput(msg llm.SDKMessage) {
+	if !s.keepAliveOnTurnResult ||
+		msg.Assistant == nil || msg.Subtype == "partial" || !msg.Origin.IsRoot() {
+		return
+	}
+	assistant := msg.Assistant.Message
+	key := ""
+	for _, block := range assistant.Content {
+		if block.IsToolUse() || (block.IsText() && strings.TrimSpace(block.Text) != "") {
+			if assistant.ID != "" {
+				key = "message:" + assistant.ID
+			} else if block.IsToolUse() && block.ID != "" {
+				key = "tool:" + block.ID
+			} else {
+				// For providers without message IDs, omit volatile metadata
+				// such as token usage when detecting repeated output.
+				data, _ := json.Marshal(assistant.Content)
+				key = fmt.Sprintf("content:%x", sha256.Sum256(data))
+			}
+			break
+		}
+	}
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.kind.Conversational() {
+		return
+	}
+	if _, seen := s.seenRootOutputIDs[key]; seen {
+		return
+	}
+	if s.seenRootOutputIDs == nil {
+		s.seenRootOutputIDs = make(map[string]struct{})
+	}
+	s.seenRootOutputIDs[key] = struct{}{}
+	s.rootOutputResultSeq = s.resultSeq
 }
 
 // observeCompletionIntent tracks only final root-assistant text. A child task

@@ -45,6 +45,7 @@ type reviewAxisRecord struct {
 	lastReview int
 	lastState  repoState
 	streak     int
+	open       map[string]int
 }
 
 // reviewRoundHistory is the per-axis standing of a multi-axis review loop,
@@ -54,12 +55,13 @@ type reviewRoundHistory struct {
 	lastFixChange int
 	// loadedAt is the last iteration replayed from disk; the repos may have
 	// changed while the loop was not running.
-	loadedAt int
-	accepted bool
+	loadedAt       int
+	accepted       repoState
+	finalReviewDir string
 }
 
 func loadReviewRoundHistory(am *artifactManager, artifactDir string, upTo int) *reviewRoundHistory {
-	h := &reviewRoundHistory{axes: map[string]*reviewAxisRecord{}, loadedAt: upTo}
+	h := &reviewRoundHistory{axes: map[string]*reviewAxisRecord{}, loadedAt: upTo, finalReviewDir: artifactDir}
 	scanIterationMetas(am, artifactDir, upTo, func(meta iterationMeta) {
 		h.recordReview(meta.Iteration, meta.AxisVerdicts, metaRepoState(meta))
 		h.recordFix(meta.Iteration, meta.MadeProgress)
@@ -67,13 +69,16 @@ func loadReviewRoundHistory(am *artifactManager, artifactDir string, upTo int) *
 			h.resetStreaks()
 		}
 		if meta.Handoff == reviewHandoffAccepted {
-			h.accepted = true
+			h.accepted = metaRepoState(meta)
 		}
 	})
 	return h
 }
 
 func (h *reviewRoundHistory) recordReview(iteration int, verdicts map[string]string, state repoState) {
+	if len(verdicts) > 0 {
+		h.accepted = repoState{}
+	}
 	for slug, verdict := range verdicts {
 		rec := h.axes[slug]
 		if rec == nil {
@@ -83,12 +88,42 @@ func (h *reviewRoundHistory) recordReview(iteration int, verdicts map[string]str
 		rec.verdict = verdict
 		rec.lastReview = iteration
 		rec.lastState = state
-		if verdict == reviewChangesRequested.String() {
-			rec.streak++
+		if verdict != reviewChangesRequested.String() {
+			rec.open, rec.streak = nil, 0
+		} else if h.finalReviewDir == "" {
+			rec.streak++ // Per-phase implementation gate.
 		} else {
-			rec.streak = 0
+			path := filepath.Join(h.finalReviewDir, fmt.Sprintf("iteration-%02d", iteration), slug, "review-feedback.md")
+			data, _ := os.ReadFile(path)
+			rec.recordFindings(string(data))
 		}
 	}
+}
+
+// In Final Review, only a specific blocker surviving successive reviews
+// warrants a handoff. Missing reports and reworded headlines start fresh.
+// A short opening category (e.g. "Responsive Afterthought.") alone is not
+// an issue identity. Include the description that follows it.
+func (rec *reviewAxisRecord) recordFindings(feedback string) {
+	next := make(map[string]int)
+	rec.streak = 0
+	for _, line := range blockingFindingLines(feedback) {
+		if !blockingSeverity.MatchString(line) {
+			continue
+		}
+		line = strings.ToLower(strings.TrimSpace(blockingSeverity.ReplaceAllString(line, "")))
+		headline, rest, _ := strings.Cut(line, ". ")
+		if rest != "" && len(strings.Fields(headline)) <= 4 {
+			detail, _, _ := strings.Cut(rest, ". ")
+			headline += ". " + detail
+		}
+		key := strings.TrimRight(headline, ".")
+		if key != "" {
+			next[key] = rec.open[key] + 1
+			rec.streak = max(rec.streak, next[key])
+		}
+	}
+	rec.open = next
 }
 
 func (h *reviewRoundHistory) recordFix(iteration int, changed bool) {
@@ -99,12 +134,11 @@ func (h *reviewRoundHistory) recordFix(iteration int, changed bool) {
 
 func (h *reviewRoundHistory) resetStreaks() {
 	for _, rec := range h.axes {
-		rec.streak = 0
+		rec.open, rec.streak = nil, 0
 	}
 }
 
-// stalledAxis returns the first axis that requested changes in
-// axisStallLimit consecutive rounds.
+// stalledAxis returns the first axis to reach its gate's stall threshold.
 func (h *reviewRoundHistory) stalledAxis(axes []implementationReviewAxis) (implementationReviewAxis, bool) {
 	for _, axis := range axes {
 		if rec := h.axes[axis.Slug]; rec != nil && rec.streak >= axisStallLimit {
@@ -137,7 +171,7 @@ type reviewAxisRun struct {
 // same kind of state, no fix followed it, and the loop has run since it was
 // given. An empty plan means approval.
 func (h *reviewRoundHistory) planRound(axes []implementationReviewAxis, now repoState) []reviewAxisRun {
-	if h.accepted {
+	if !now.differs(h.accepted) {
 		return nil
 	}
 	var open, confirm []reviewAxisRun
@@ -433,56 +467,40 @@ var handoffChoices = map[string]reviewHandoffChoice{
 	strings.ToLower(handoffStopLabel):        handoffStop,
 }
 
-// handoffLabelChoice matches an option label exactly, or a prefix of at
-// least four characters that names only one choice.
-func handoffLabelChoice(label string) (reviewHandoffChoice, bool) {
-	if choice, ok := handoffChoices[label]; ok {
-		return choice, true
-	}
-	if len(label) < 4 {
-		return 0, false
-	}
-	var found reviewHandoffChoice
-	matched := false
-	for option, choice := range handoffChoices {
-		if !strings.HasPrefix(option, label) {
-			continue
-		}
-		if matched && found != choice {
-			return 0, false
-		}
-		found, matched = choice, true
-	}
-	return found, matched
-}
-
-// classifyHandoffAnswer maps the handoff answer to the way forward. The
-// whole answer, or its first clause before one of ",;:." or " - ", must
-// match an option; "Stop for now" does not. An answer whose clauses name
-// more than one choice is not an answer; any other text is guidance, which
-// always leads to another review.
+// Only a complete, unconditional accept option can waive findings.
+// Conflicting choices leave the handoff unanswered. A stop can include an
+// explanation. Treat all other free text as guidance for another review.
 func classifyHandoffAnswer(answer string) reviewHandoffChoice {
 	label := answerLabel(answer)
 	if label == "" {
 		return handoffUnanswered
 	}
-	if choice, ok := handoffLabelChoice(label); ok {
+	if choice, ok := handoffChoices[label]; ok {
 		return choice
 	}
 	parts := answerClauses.Split(label, -1)
 	seen := map[reviewHandoffChoice]bool{}
 	for _, part := range parts {
-		if choice, ok := handoffLabelChoice(strings.TrimSpace(part)); ok {
+		if choice, ok := handoffChoices[strings.TrimSpace(part)]; ok {
 			seen[choice] = true
 		}
 	}
 	if len(seen) > 1 {
 		return handoffUnanswered
 	}
-	if choice, ok := handoffLabelChoice(strings.TrimSpace(parts[0])); ok {
+	if choice, ok := handoffChoices[strings.TrimSpace(parts[0])]; ok && choice != handoffAccept {
 		return choice
 	}
 	return handoffContinue
+}
+
+// A choice for a different gate cannot approve this one.
+func (p *reviewHandoffPromptInput) choice() reviewHandoffChoice {
+	choice := classifyHandoffAnswer(p.Answer)
+	if choice == handoffAccept && answerLabel(p.Answer) != answerLabel(p.AcceptLabel) {
+		return handoffContinue
+	}
+	return choice
 }
 
 var answerClauses = regexp.MustCompile(`[,;:.]|\s[-–—]\s`)
@@ -506,7 +524,7 @@ func writeHandoffNote(path string, iteration int, h reviewHandoff) error {
 	if note == "" {
 		note = "(none)"
 	}
-	findings := strings.TrimSpace(h.Findings)
+	findings := reviewEvidenceLink.ReplaceAllString(strings.TrimSpace(h.Findings), "](../$1")
 	if findings == "" {
 		findings = "(none)"
 	}
@@ -590,8 +608,11 @@ func handoffQuestion(gateLabel string, h reviewHandoff, notePath string) string 
 	fmt.Fprintf(&b, "%s needs your decision. %s\n", gateLabel, h.Reason)
 	if lines := blockingFindingLines(h.Findings); len(lines) > 0 {
 		b.WriteString("\nOpen findings:\n")
-		for _, line := range lines {
-			fmt.Fprintf(&b, "- %s\n", line)
+		for _, line := range lines[:min(len(lines), handoffMaxFindings)] {
+			fmt.Fprintf(&b, "- %s\n", truncateText(line, handoffMaxLineLength))
+		}
+		if n := len(lines) - handoffMaxFindings; n > 0 {
+			fmt.Fprintf(&b, "Plus %d more in the details below.\n", n)
 		}
 	}
 	if h.FixerNote != "" {
@@ -600,6 +621,8 @@ func handoffQuestion(gateLabel string, h reviewHandoff, notePath string) string 
 	fmt.Fprintf(&b, "\nDetails: %s\n\n%s", notePath, handoffQuestionMarker(gateLabel))
 	return b.String()
 }
+
+var blockingSeverity = regexp.MustCompile("(?i)^\\[?(critical|high)\\b\\]?[ :—–-]*")
 
 // blockingFindingLines flattens an aggregate feedback's findings into
 // "Axis: finding" lines, preferring Critical and High findings.
@@ -615,14 +638,14 @@ func blockingFindingLines(feedback string) []string {
 		switch {
 		case strings.HasPrefix(line, "### "):
 			axis = strings.TrimSpace(strings.TrimPrefix(line, "### "))
-		case strings.HasPrefix(line, "- ") && line != "- (none)":
-			text := plainText(strings.TrimPrefix(line, "- "))
+		case (strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ")) && line[2:] != "(none)":
+			text := strings.Join(strings.Fields(plainText(line[2:])), " ")
+			isBlocking := blockingSeverity.MatchString(text)
 			if axis != "" {
 				text = axis + ": " + text
 			}
-			text = truncateText(text, handoffMaxLineLength)
 			all = append(all, text)
-			if strings.Contains(line, "**Critical**") || strings.Contains(line, "**High**") {
+			if isBlocking {
 				blocking = append(blocking, text)
 			}
 		}
@@ -630,9 +653,6 @@ func blockingFindingLines(feedback string) []string {
 	lines := blocking
 	if len(lines) == 0 {
 		lines = all
-	}
-	if len(lines) > handoffMaxFindings {
-		lines = lines[:handoffMaxFindings]
 	}
 	return lines
 }

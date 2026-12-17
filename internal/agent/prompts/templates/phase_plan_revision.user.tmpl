@@ -21,5 +21,5 @@ Revision attempt {{ .Attempt }} for Phase {{ .Phase.Number }} — {{ .Phase.Name
 
 Plan: {{ .PhasePlanPath }}
 
-{{ end }}{{ template "autonomous_inquireness" .Inquireness }}
+{{ end }}{{ template "phase_design" .DesignArtifactPath }}{{ template "autonomous_inquireness" .Inquireness }}
 {{ end -}}

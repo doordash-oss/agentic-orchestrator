@@ -75,11 +75,7 @@ Do NOT include specific file paths or code snippets. They may end up being outda
 
 ## Testing Decisions
 
-A list of testing decisions that were made. Include:
-
-- A description of what makes a good test (only test external behavior, not implementation details)
-- Which modules will be tested
-- Prior art for the tests (i.e. similar types of tests in the codebase)
+Identify the observable behavior to test, the modules involved and relevant existing tests. Explain which risks need checks during incremental delivery and which require the assembled feature. Preserve explicit user and repository requirements.
 
 ## Acceptance Criteria
 

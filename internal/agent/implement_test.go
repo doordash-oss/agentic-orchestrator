@@ -41,6 +41,7 @@ import (
 func TestBuildImplementPrompt(t *testing.T) {
 	prompt := buildImplementPrompt(
 		"/tmp/plans/plan.md",
+		"/tmp/design.md",
 		"Relevant tests pass",
 		"Fix the auth bug",
 		"Use JWT",
@@ -50,6 +51,7 @@ func TestBuildImplementPrompt(t *testing.T) {
 
 	checks := []string{
 		"/tmp/plans/plan.md",
+		"/tmp/design.md",
 		"Relevant tests pass",
 		"Fix the auth bug",
 		"Use JWT",
@@ -300,6 +302,7 @@ func TestBuildHelpAnswers(t *testing.T) {
 func TestBuildImplementPromptWithHelpAnswers(t *testing.T) {
 	prompt := buildImplementPrompt(
 		"/tmp/plan.md",
+		"",
 		"criteria",
 		"",
 		"Q: What auth?\nA: Use JWT",
@@ -617,8 +620,8 @@ func TestFormatCommitViolationNudge_CarriesReasonsAndRoleCorrectVerbs(t *testing
 	}
 
 	allowed := formatCommitViolationNudge(violations, true)
-	if !strings.Contains(allowed, `"status":"retry"`) || !strings.Contains(allowed, `"status":"success"`) {
-		t.Errorf("nudge for an iterating role should offer both outcomes, got: %s", allowed)
+	if strings.Contains(allowed, `"status":"retry"`) || strings.Contains(allowed, "not a valid outcome for your role") {
+		t.Errorf("implementer correction should neither offer nor forbid a harness handoff: %s", allowed)
 	}
 
 	// Shared fragment keeps the nudge detectors firing (see the finish-or-
@@ -640,6 +643,11 @@ func TestFormatFinishOrViolateNudge_MentionsMissingArtifacts(t *testing.T) {
 	}
 
 	empty := formatFinishOrViolateNudge(nil)
+	for _, prompt := range []string{msg, empty, autoResumeMessage} {
+		if strings.Contains(prompt, `"status":"retry"`) {
+			t.Fatalf("routine continuation offered a fresh session: %s", prompt)
+		}
+	}
 	if !strings.Contains(empty, "agentico-outcome") {
 		t.Errorf("empty nudge should reference the semantic outcome, got: %s", empty)
 	}
@@ -2048,9 +2056,10 @@ func TestVerificationContextCancelsOnInterruptedFeature(t *testing.T) {
 // terminal result settable while the waiter runs.
 type outcomeSignalSession struct {
 	*bgTaskSession
-	outcomeCh chan struct{}
-	seq       atomic.Uint64
-	costPtr   atomic.Pointer[llm.ResultMessage]
+	outcomeCh     chan struct{}
+	seq           atomic.Uint64
+	rootOutputSeq atomic.Uint64
+	costPtr       atomic.Pointer[llm.ResultMessage]
 }
 
 func newOutcomeSignalSession() *outcomeSignalSession {
@@ -2062,6 +2071,7 @@ func newOutcomeSignalSession() *outcomeSignalSession {
 
 func (s *outcomeSignalSession) RootOutcomeCh() <-chan struct{} { return s.outcomeCh }
 func (s *outcomeSignalSession) ResultSeq() uint64              { return s.seq.Load() }
+func (s *outcomeSignalSession) RootOutputResultSeq() uint64    { return s.rootOutputSeq.Load() }
 func (s *outcomeSignalSession) Cost() *llm.ResultMessage       { return s.costPtr.Load() }
 func (s *outcomeSignalSession) ClearRootCompletionIntent() {
 	s.setRootIntent(llm.CompletionIntent{})
@@ -2255,6 +2265,71 @@ func TestWaitForPhaseOutcome_RepeatedTaskOutputCountsAsSilent(t *testing.T) {
 	}
 }
 
+func TestBackgroundTaskWait(t *testing.T) {
+	sess := newOutcomeSignalSession()
+	start := time.Unix(1000, 0)
+	limit := backgroundTaskDeferralCeiling.get()
+	var wait backgroundTaskWait
+	sess.emitResult(newEndedAfterTextResult())
+	wait.yield(sess, start)
+	wait.yield(sess, start.Add(limit/2)) // duplicate delivery
+	if !wait.expired(start.Add(limit), false) {
+		t.Fatal("duplicate status extended the wait")
+	}
+
+	// The root resumed and yielded again while earlier tasks were still live.
+	sess.emitResult(newEndedAfterTextResult())
+	wait.yield(sess, start.Add(limit/2))
+	if wait.expired(start.Add(limit), false) {
+		t.Fatal("a fresh turn inherited the first turn's deadline")
+	}
+	if !wait.expired(start.Add(limit), true) {
+		t.Fatal("a completed phase waited longer for background cleanup")
+	}
+	if !wait.expired(start.Add(limit+limit/2), false) {
+		t.Fatal("a stalled turn outlived its own deadline")
+	}
+
+	for _, offset := range []time.Duration{limit, limit + limit/2} {
+		sess.emitResult(newEndedAfterTextResult())
+		wait.yield(sess, start.Add(offset))
+	}
+	if !wait.expired(start.Add(2*limit), false) {
+		t.Fatal("repeated turns extended the wait indefinitely")
+	}
+}
+
+func TestBackgroundTaskWait_ResumedRootStartsFreshWait(t *testing.T) {
+	sess := newOutcomeSignalSession()
+	start := time.Unix(1000, 0)
+	limit := backgroundTaskDeferralCeiling.get()
+	var wait backgroundTaskWait
+	sess.emitResult(newEndedAfterTextResult())
+	// The session reader can observe output before the waiter handles the Result.
+	sess.rootOutputSeq.Store(sess.ResultSeq())
+	wait.yield(sess, start)
+	if !wait.resumed(sess) {
+		t.Fatal("root output observed before status classification was lost")
+	}
+	wait.yield(sess, start.Add(limit/2))
+	if !wait.expired(start.Add(limit), true) {
+		t.Fatal("classifying the same Result again extended the outcome cleanup deadline")
+	}
+
+	sess.emitResult(newEndedAfterTextResult())
+	if !wait.superseded(sess) {
+		t.Fatal("a terminal Result arrived but the wait still controls the session")
+	}
+	nextYield := start.Add(3 * limit)
+	wait.yield(sess, nextYield)
+	if wait.resumed(sess) || wait.expired(nextYield, false) || wait.expired(nextYield, true) {
+		t.Fatal("new yield inherited the preceding turn's activity or deadline")
+	}
+	if !wait.expired(nextYield.Add(limit), false) {
+		t.Fatal("new parked turn has no deadline")
+	}
+}
+
 // TestWaitForPhaseOutcome_DeferralCeilingCommitsChattyPollLoop proves the
 // absolute ceiling ends the deferral even when the tasks keep producing novel
 // output forever.
@@ -2298,8 +2373,9 @@ func TestWaitForPhaseOutcome_DeferralCeilingCommitsChattyPollLoop(t *testing.T) 
 	}
 }
 
-// TestWaitForPhaseOutcome_DeferralCeilingViolatesWithoutOutcome proves an
-// expired ceiling with no outcome to commit records a protocol violation.
+// TestWaitForPhaseOutcome_DeferralCeilingViolatesWithoutOutcome proves the
+// check-in backstop: a parked root that never answers its check-ins while its
+// tasks keep running gets the whole budget, then a protocol violation.
 func TestWaitForPhaseOutcome_DeferralCeilingViolatesWithoutOutcome(t *testing.T) {
 	withBackgroundTaskPollInterval(t, 5*time.Millisecond)
 	withBackgroundTaskStallGrace(t, time.Hour)
@@ -2329,6 +2405,182 @@ func TestWaitForPhaseOutcome_DeferralCeilingViolatesWithoutOutcome(t *testing.T)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("deferral ceiling did not bound the wait")
+	}
+	if got, want := int64(len(sess.userMessages)), backgroundTaskCheckInBudget.Load(); got != want {
+		t.Fatalf("check-ins before the violation = %d, want %d", got, want)
+	}
+	if !sess.stopped.Load() {
+		t.Fatal("session was not stopped at the backstop")
+	}
+}
+
+// TestWaitForPhaseOutcome_ParkedRootWithActiveTasksGetsCheckIn proves the
+// deferral ceiling no longer kills a parked root whose tasks are still
+// working: the root is asked to check on them instead, its reply ends the
+// parked wait, and the next park starts a fresh one.
+func TestWaitForPhaseOutcome_ParkedRootWithActiveTasksGetsCheckIn(t *testing.T) {
+	const ceiling = 40 * time.Millisecond
+	withBackgroundTaskPollInterval(t, 5*time.Millisecond)
+	withBackgroundTaskStallGrace(t, time.Hour)
+	withBackgroundTaskDeferralCeiling(t, ceiling)
+
+	sess := newOutcomeSignalSession()
+	sess.liveTasks.Store(2)
+	sess.emitResult(newEndedAfterTextResult())
+	stopChatter := chatterUntil(sess, true)
+	defer stopChatter()
+	sess.StatusChVal <- agentStatusSuccess
+
+	resultCh := make(chan PhaseOutcomeWaitResult, 1)
+	go func() {
+		resultCh <- WaitForPhaseOutcome(sess, PhaseOutcomeWaitOptions{
+			CommitOutcome: func(llm.CompletionIntent) ([]ProtocolViolation, error) {
+				return nil, nil
+			},
+		})
+	}()
+
+	awaitCheckIn := func() {
+		t.Helper()
+		select {
+		case msg := <-sess.userMessages:
+			if !strings.Contains(msg, "background tasks have been running") ||
+				!strings.Contains(msg, "agentico-outcome tag specified in your instructions") {
+				t.Fatalf("check-in = %q", msg)
+			}
+		case result := <-resultCh:
+			t.Fatalf("waiter ended a parked root with working tasks: %+v", result)
+		case <-time.After(2 * time.Second):
+			t.Fatal("no check-in after the deferral ceiling")
+		}
+		if sess.stopped.Load() {
+			t.Fatal("session was stopped while its tasks were working")
+		}
+	}
+	awaitCheckIn()
+
+	// The root answers: the parked wait is over, so no more check-ins arrive.
+	sess.rootOutputSeq.Store(sess.ResultSeq())
+	select {
+	case msg := <-sess.userMessages:
+		t.Fatalf("waiter checked in on a resumed root: %q", msg)
+	case result := <-resultCh:
+		t.Fatalf("waiter ended a resumed root: %+v", result)
+	case <-time.After(4 * ceiling):
+	}
+
+	// It parks again; the fresh wait gets its own check-in.
+	sess.emitResult(newEndedAfterTextResult())
+	sess.StatusChVal <- agentStatusSuccess
+	awaitCheckIn()
+
+	sess.liveTasks.Store(0)
+	sess.setRootIntent(validSuccessCompletionIntent())
+	sess.emitResult(newEndedAfterTextResult())
+	sess.StatusChVal <- agentStatusSuccess
+	select {
+	case result := <-resultCh:
+		if result.Status != agentStatusSuccess {
+			t.Fatalf("WaitForPhaseOutcome() = %+v, want success", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter did not commit the outcome after the check-in")
+	}
+}
+
+// TestWaitForPhaseOutcome_SilentTasksGetCheckIn proves a parked root whose
+// tasks went silent for the stall grace is asked to check on them rather
+// than left waiting until the ceiling.
+func TestWaitForPhaseOutcome_SilentTasksGetCheckIn(t *testing.T) {
+	withBackgroundTaskPollInterval(t, 5*time.Millisecond)
+	withBackgroundTaskStallGrace(t, 20*time.Millisecond)
+	withBackgroundTaskDeferralCeiling(t, time.Hour)
+
+	sess := newOutcomeSignalSession()
+	sess.liveTasks.Store(1)
+	sess.lastStdoutNs.Store(time.Now().Add(-time.Hour).UnixNano())
+	sess.emitResult(newEndedAfterTextResult())
+	sess.StatusChVal <- agentStatusSuccess
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	resultCh := make(chan PhaseOutcomeWaitResult, 1)
+	go func() {
+		resultCh <- WaitForPhaseOutcome(sess, PhaseOutcomeWaitOptions{
+			Ctx: ctx,
+			CommitOutcome: func(llm.CompletionIntent) ([]ProtocolViolation, error) {
+				return nil, nil
+			},
+		})
+	}()
+
+	select {
+	case msg := <-sess.userMessages:
+		if !strings.Contains(msg, "no new output") {
+			t.Fatalf("check-in = %q, want it to mention the silence", msg)
+		}
+	case result := <-resultCh:
+		t.Fatalf("waiter ended a parked root: %+v", result)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no check-in after the stall grace")
+	}
+	if sess.stopped.Load() {
+		t.Fatal("session was stopped instead of checked in on")
+	}
+	cancel()
+	<-resultCh
+}
+
+// TestBackgroundTaskCheckIns_Budget proves check-ins are paced by the stall
+// grace and the ceiling, a finished task refills the budget, and a spent
+// budget reports exhaustion.
+func TestBackgroundTaskCheckIns_Budget(t *testing.T) {
+	const stall, ceiling = 10 * time.Minute, 25 * time.Minute
+	withBackgroundTaskStallGrace(t, stall)
+	withBackgroundTaskDeferralCeiling(t, ceiling)
+
+	sess := newOutcomeSignalSession()
+	start := time.Unix(1000, 0)
+	sess.emitResult(newEndedAfterTextResult())
+	var wait backgroundTaskWait
+	wait.yield(sess, start)
+	var checkIns backgroundTaskCheckIns
+	sent := func() int { return len(sess.userMessages) }
+
+	if checkIns.checkIn(sess, wait, start.Add(ceiling-time.Minute), 0) || sent() != 0 {
+		t.Fatal("chatty tasks were checked on before the ceiling")
+	}
+	if checkIns.checkIn(sess, wait, start.Add(ceiling), 0) || sent() != 1 {
+		t.Fatal("chatty tasks past the ceiling got no check-in")
+	}
+	msg := <-sess.userMessages
+	if !strings.Contains(msg, "25 minutes") {
+		t.Fatalf("check-in = %q, want the running time", msg)
+	}
+	// Unanswered: silence alone re-triggers only a stall grace later.
+	at := start.Add(ceiling)
+	if checkIns.checkIn(sess, wait, at.Add(stall-time.Minute), time.Hour) || sent() != 0 {
+		t.Fatal("check-in repeated before the stall grace")
+	}
+	if checkIns.checkIn(sess, wait, at.Add(stall), time.Hour) || sent() != 1 {
+		t.Fatal("silent tasks got no repeated check-in")
+	}
+	<-sess.userMessages
+
+	// A finished task is progress: the budget refills.
+	sess.stateMu.Lock()
+	sess.activities = []llm.TaskActivity{{TaskID: "a", State: llm.TaskActivityCompleted}}
+	sess.stateMu.Unlock()
+	now := at.Add(stall)
+	for i := int64(0); i < backgroundTaskCheckInBudget.Load(); i++ {
+		now = now.Add(stall)
+		if checkIns.checkIn(sess, wait, now, time.Hour) {
+			t.Fatalf("budget exhausted after %d check-ins following a finished task", i)
+		}
+		<-sess.userMessages
+	}
+	if !checkIns.checkIn(sess, wait, now.Add(stall), time.Hour) {
+		t.Fatal("spent budget did not trip the backstop")
 	}
 }
 

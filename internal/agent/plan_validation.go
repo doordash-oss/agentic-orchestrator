@@ -618,8 +618,9 @@ func roadmapValidatorsForRisk(risk feature.RiskLevel) []planValidatorAxis {
 
 // planValidationExtras carries optional prompt augmentations that only some
 // validators consume. Roadmap and single-phase flows pass the zero value;
-// per-phase plan validation populates PriorPhasePlanPaths and PhaseNumber.
+// per-phase plan validation also carries the roadmap and phase number.
 type planValidationExtras struct {
+	RoadmapPath         string
 	PriorPhasePlanPaths []string
 	PhaseNumber         int
 }
@@ -999,6 +1000,21 @@ func writeAxisApprovalArtifact(attemptDir string, attempt int, markers validator
 // internal/agent/prompts/templates/validate_specialized.user.tmpl.
 func buildSpecializedValidationPromptForArtifact(f *feature.Feature, planPath, researchPath, feedbackPath string, domain planValidatorAxis, kind validationArtifactKind, extras planValidationExtras) string {
 	intent := resolvePromptIntent(f)
+	designPath := f.DesignArtifactPath()
+	if kind == validationArtifactRoadmap {
+		// The historical primary input is the design when present, otherwise research.
+		intent.Description = f.Description
+		if designPath != "" && researchPath == designPath {
+			researchPath = ""
+		}
+	} else if designPath != "" && strings.Contains(intent.AcceptanceClause, designPath) {
+		// The acceptance clause already links the design when it owns acceptance.
+		designPath = ""
+	}
+	roadmapPath := extras.RoadmapPath
+	if kind == validationArtifactPhasePlan && roadmapPath == "" {
+		roadmapPath = f.ArtifactPath("roadmap")
+	}
 
 	return prompts.MustRender(prompts.TemplateValidateSpecializedUser, validateSpecializedUserInput{
 		Name:                f.Name,
@@ -1010,6 +1026,9 @@ func buildSpecializedValidationPromptForArtifact(f *feature.Feature, planPath, r
 		PlanPath:            planPath,
 		PriorPhasePlanPaths: append([]string(nil), extras.PriorPhasePlanPaths...),
 		IsRoadmapKind:       kind == validationArtifactRoadmap,
+		DesignArtifactPath:  designPath,
+		RoadmapPath:         roadmapPath,
+		PhaseNumber:         extras.PhaseNumber,
 		ResearchPath:        researchPath,
 		FeedbackPath:        feedbackPath,
 		AxisLabel:           domain.Axis,
@@ -1181,9 +1200,9 @@ func infrastructureFailedValidators(results []validatorResult) []int {
 //
 // Returns per-axis results alongside the aggregated verdict so the phase
 // planning loop can detect per-axis stalls (see detectAxisStall).
-func runPhasePlanMultiValidatorValidation(cfg planLoopConfig, phaseNumber int, priorPhasePlanPaths []string, sm ports.SessionManager, attempt int, attemptDir, planArtifactPath string) ([]validatorResult, reviewStatus, string, error) {
+func runPhasePlanMultiValidatorValidation(cfg planLoopConfig, roadmapPath string, phaseNumber int, priorPhasePlanPaths []string, sm ports.SessionManager, attempt int, attemptDir, planArtifactPath string) ([]validatorResult, reviewStatus, string, error) {
 	validators := phasePlanValidatorsForRisk(cfg.Feature.RiskLevel)
-	extras := planValidationExtras{PriorPhasePlanPaths: priorPhasePlanPaths, PhaseNumber: phaseNumber}
+	extras := planValidationExtras{RoadmapPath: roadmapPath, PriorPhasePlanPaths: priorPhasePlanPaths, PhaseNumber: phaseNumber}
 	return runValidatorSetWithInfrastructureRetry(cfg, sm, attempt, attemptDir, planArtifactPath, validators, validationArtifactPhasePlan, extras)
 }
 
@@ -1521,7 +1540,7 @@ func phasePlanKind(roadmapPath string, phase RoadmapPhase, priorPhasePlanPaths [
 			return buildPhasePlanRevisionPrompt(cfg.Feature, cfg.SkillsDir, previousPath, criticFeedback, phase, attempt, approvals)
 		},
 		validate: func(cfg planLoopConfig, sm ports.SessionManager, attempt int, attemptDir, planArtifactPath string) ([]validatorResult, reviewStatus, string, error) {
-			return runPhasePlanMultiValidatorValidation(cfg, phase.Number, priorPhasePlanPaths, sm, attempt, attemptDir, planArtifactPath)
+			return runPhasePlanMultiValidatorValidation(cfg, roadmapPath, phase.Number, priorPhasePlanPaths, sm, attempt, attemptDir, planArtifactPath)
 		},
 		recordApproved: func(cfg planLoopConfig, planArtifactPath string) error {
 			return recordApprovedPhasePlanArtifact(cfg, phase.Number, planArtifactPath)
@@ -2133,7 +2152,7 @@ func formatPlanContractViolationFeedback(role Role, violations []ProtocolViolati
 func resolvePlanArtifactPath(store FeatureStore, featureID, artifactDir string) string {
 	if store != nil {
 		if f, err := store.Load(featureID); err == nil && f.Artifacts != nil {
-			if p := f.Artifacts["plan"]; p != "" {
+			if p := f.ArtifactPath("plan"); p != "" {
 				// Try as absolute path
 				if filepath.IsAbs(p) {
 					if _, err := os.Stat(p); err == nil {

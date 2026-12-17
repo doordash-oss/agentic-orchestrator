@@ -155,6 +155,7 @@ type PhasePlanView struct {
 }
 
 type PhasePlanUserInput struct {
+	DesignArtifactPath   string
 	Phase                PhasePlanView
 	RoadmapPath          string
 	ResearchArtifactPath string
@@ -165,8 +166,9 @@ type PhasePlanUserInput struct {
 }
 
 type PhasePlanRevisionUserInput struct {
-	Attempt int
-	Phase   PhasePlanView
+	DesignArtifactPath string
+	Attempt            int
+	Phase              PhasePlanView
 
 	Feedback string
 
@@ -179,12 +181,13 @@ type PhasePlanRevisionUserInput struct {
 }
 
 type ImplementUserInput struct {
-	PlanPath     string
-	Repos        []RepoView
-	ExitCriteria string
-	Feedback     string
-	HelpAnswers  string
-	Iteration    int
+	DesignArtifactPath string
+	PlanPath           string
+	Repos              []RepoView
+	ExitCriteria       string
+	Feedback           string
+	HelpAnswers        string
+	Iteration          int
 }
 
 type ReviewUserInput struct {
@@ -269,11 +272,14 @@ type ReviewRoundDelta struct {
 }
 
 type ValidateSpecializedUserInput struct {
-	Name             string
-	Description      string
-	ExitCriteria     string
-	AcceptanceClause string
-	RiskLevel        string
+	DesignArtifactPath string
+	RoadmapPath        string
+	PhaseNumber        int
+	Name               string
+	Description        string
+	ExitCriteria       string
+	AcceptanceClause   string
+	RiskLevel          string
 
 	DomainName string
 	PlanPath   string
@@ -437,6 +443,7 @@ func TestGoldenSnapshots(t *testing.T) {
 			name: "phase_plan_user_autonomous",
 			render: func() string {
 				in := PhasePlanUserInput{
+					DesignArtifactPath: "/state/feat-x/run-1/design/design.md",
 					Phase: PhasePlanView{
 						Number: 2, Name: "Wire up auth UI", Type: "tdd-fill-in",
 						Goal: "Make the login button work.",
@@ -616,11 +623,12 @@ func TestGoldenSnapshots(t *testing.T) {
 			name: "implement_user_fix_round",
 			render: func() string {
 				return MustRender(TemplateImplementUser, ImplementUserInput{
-					PlanPath:     "/state/feat-x/run-1/phase-1/plan.md",
-					Repos:        []RepoView{{Name: "api", Path: "/state/worktrees/feat-x/api"}, {Name: "web", Path: "/state/worktrees/feat-x/web"}},
-					ExitCriteria: "Relevant tests pass.",
-					Feedback:     "## Findings\n- **High**: retry loop has no backoff.",
-					Iteration:    2,
+					DesignArtifactPath: "/state/feat-x/run-1/design/design.md",
+					PlanPath:           "/state/feat-x/run-1/phase-1/plan.md",
+					Repos:              []RepoView{{Name: "api", Path: "/state/worktrees/feat-x/api"}, {Name: "web", Path: "/state/worktrees/feat-x/web"}},
+					ExitCriteria:       "Relevant tests pass.",
+					Feedback:           "## Findings\n- **High**: retry loop has no backoff.",
+					Iteration:          2,
 				})
 			},
 		},
@@ -773,6 +781,7 @@ func TestGoldenSnapshots(t *testing.T) {
 			name: "validate_specialized_grounding",
 			render: func() string {
 				return MustRender(TemplateValidateSpecializedUser, ValidateSpecializedUserInput{
+					RoadmapPath: "/state/feat-x/run-1/roadmap/roadmap.md", PhaseNumber: 2,
 					Name:                     "OAuth login",
 					Description:              "Sign in with Google.",
 					AcceptanceClause:         "Feature acceptance is defined by the `## Acceptance Criteria` section of the approved design at /state/feat-x/run-1/design/design.md. Judge acceptance against that section, not against any restatement of it.",

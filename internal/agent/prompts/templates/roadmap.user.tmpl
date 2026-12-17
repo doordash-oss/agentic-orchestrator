@@ -2,11 +2,8 @@
   roadmap.user: the Plan/Roadmap-phase user prompt for INITIAL roadmap
   creation.
 
-  When a design/design artifact is present, the design doc is the
-  authoritative spec — its contents already cover the feature
-  description and visual references, so we only point at the path and
-  suppress the redundant Feature / Visual References blocks. In Medium
-  mode (no design doc) those blocks ARE the spec, so they render.
+  The brief preserves priorities. A design, when present, owns acceptance.
+  Without a design, the brief, exit criteria and attached images are the spec.
 
   Repo-task routing lives in the later phase plan, where `**Repo:** <name>`
   task tags are the source of truth. The roadmap prompt only signals the
@@ -26,14 +23,16 @@ Because reviewers later judge the assembled result as a whole, the roadmap you p
 
 {{ end }}{{ if .ResearchArtifactPath }}Research Document: {{ .ResearchArtifactPath }}
 
-{{ end }}{{ if not .DesignArtifactPath }}## Feature
+{{ end }}## Feature
 
 **Name**: {{ .Name }}
 
 **Description**:
 > {{ blockquote .Description }}
 
-{{ if .ExitCriteria }}**Exit criteria** (distill these into the roadmap's `## Overall Exit Criteria` section as concrete, observable statements):
+{{ if .DesignArtifactPath }}Use the original request to preserve the owner's priorities. The approved design defines the solution and acceptance, subject to later explicit owner decisions. Flag material conflicts.
+
+{{ else }}{{ if .ExitCriteria }}**Exit criteria** (distill these into the roadmap's `## Overall Exit Criteria` section as concrete, observable statements):
 
 > {{ blockquote .ExitCriteria }}
 

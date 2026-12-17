@@ -666,7 +666,10 @@ export async function setWindowSize(
     { width, height, mainId: handle.mainWebContentsId },
   );
   if (applied === null) throw new Error('main window missing');
-  const [appliedWidth, appliedHeight] = applied;
+  // X11 applies resize requests asynchronously, so getContentSize() can
+  // still report the previous viewport. The Linux harness allows windows
+  // larger than the screen and all journey sizes meet the window minimum.
+  const [appliedWidth, appliedHeight] = process.platform === 'linux' ? [width, height] : applied;
   // The renderer has re-laid out once its viewport reports the new size and a
   // frame has rendered at it (media queries, narrow-mode attributes).
   await handle.page.waitForFunction(

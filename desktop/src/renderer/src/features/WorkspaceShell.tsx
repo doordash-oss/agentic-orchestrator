@@ -93,7 +93,7 @@ import { CreateFeatureForm, type CreatedFeature } from './CreateFeatureForm';
 import type { CreationFollowUpState } from './creationSubmission';
 import { useCreationDrafts, useCreationDraftEntry } from './creationDrafts';
 import { FeatureCockpit } from './FeatureCockpit';
-import { AgenticoMonogram, CloseIcon, NewConversationIcon } from '../components/icons';
+import { CloseIcon, NewConversationIcon } from '../components/icons';
 import { updateNoticePending } from '../components/UpdatePopover';
 import {
   emptyAttentionDrafts,
@@ -1861,12 +1861,6 @@ export function WorkspaceShell({
           }}
         >
           <div className="sidebar__header">
-            {!drawerOpen && !effectiveSidebarCollapsed && (
-              <div className="sidebar__brand">
-                <AgenticoMonogram size={26} />
-                <span>Agentico</span>
-              </div>
-            )}
             {drawerOpen ? drawerHeader : effectiveSidebarCollapsed ? null : chromeControls}
           </div>
           <FeatureSidebar

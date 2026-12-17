@@ -337,14 +337,6 @@ limitations under the License.
   padding: 1px 4px;
   color: var(--muted);
 }
-.sidebar__header {
-  container-type: inline-size;
-}
-@container (max-width:160px) {
-  .sidebar__brand span {
-    display: none;
-  }
-}
 /* --- list state: failed, out of date, incomplete --------------------------- */
 
 /* Pinned above the foot, never inside the scrolling rows. */

@@ -64,24 +64,6 @@ limitations under the License.
   --mark-agent: var(--bad);
 }
 
-.connection__heading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.connection__title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font: var(--type-meta);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
 .connection__headline {
   margin: 0;
   font-family: var(--bench-font-text);

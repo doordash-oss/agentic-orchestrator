@@ -316,11 +316,10 @@ describe('App readiness gating', () => {
   it('shows the connection shell — never the wizard — before the gateway is ready', async () => {
     const mock = installAgenticoMock();
     render(<App />);
-    // The global brand header is gone; only the connection shell's own
-    // "Agentico" heading remains before the gateway is ready.
-    await waitFor(() =>
-      expect(screen.getAllByRole('heading', { name: /^agentico$/i })).toHaveLength(1),
-    );
+    expect(await screen.findByRole('region', { name: 'Agentico connection' })).toBeVisible();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Getting ready to connect' }),
+    ).toBeVisible();
     expect(screen.queryByLabelText(/first-launch setup/i)).not.toBeInTheDocument();
     expect(mock.api.getRuntimeReadiness).not.toHaveBeenCalled();
   });

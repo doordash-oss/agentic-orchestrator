@@ -28,7 +28,6 @@ async function openFailedSwitch(page: Page): Promise<Locator> {
 async function cardReadable(page: Page, card: Locator): Promise<void> {
   await noHorizontalOverflow(page);
   for (const selector of [
-    '.connection__title',
     '.connection__headline',
     '.connection__status-detail',
     '.connection__identity dt',

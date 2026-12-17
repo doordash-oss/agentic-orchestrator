@@ -37,10 +37,12 @@ function state(overrides: Record<string, unknown>): ConnectionState {
 }
 
 describe('ConnectionShell', () => {
-  it('shows the app identity with a mono build version', async () => {
+  it('leads with the connection state and shows the desktop version', async () => {
     installAgenticoMock();
     render(<ConnectionShell />);
-    expect(screen.getByRole('heading', { name: /agentico/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Getting ready to connect' }),
+    ).toBeVisible();
     expect(screen.getByText(/v\d+\.\d+\.\d+/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/resolving/i));
   });

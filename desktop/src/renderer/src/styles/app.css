@@ -4622,20 +4622,9 @@ body {
  * window-chrome control cluster (sidebar toggle + palette magnifier) to the
  * right of the traffic lights, per Claude Desktop. The cluster itself opts
  * out of the drag region (.sidebar__chrome-controls, above). */
-.sidebar__brand {
-  display: flex;
-  align-items: center;
-  font: 690 17px var(--bench-font-text);
-  letter-spacing: -0.045em;
-  min-width: 0;
-  margin-right: auto;
-}
-
-.sidebar__brand svg {
-  flex: none;
-}
 .sidebar__header {
   flex: 0 0 auto;
+  justify-content: flex-end;
   min-height: 52px;
   display: flex;
   align-items: center;

@@ -177,6 +177,7 @@ async function stopRemoteServer(server: RemoteTestServer): Promise<void> {
 interface CaptureProxy {
   port: number;
   requests: RecordedRequest[];
+  stallFeature(id: string): { pending(): number; disconnect(): void };
   close(): Promise<void>;
 }
 
@@ -187,6 +188,8 @@ interface CaptureProxy {
  */
 async function startCaptureProxy(targetPort: number): Promise<CaptureProxy> {
   const requests: RecordedRequest[] = [];
+  let stalledPath: string | null = null;
+  const stalled = new Set<http.ServerResponse>();
   const proxy = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -194,6 +197,11 @@ async function startCaptureProxy(targetPort: number): Promise<CaptureProxy> {
       const body = Buffer.concat(chunks);
       const method = req.method ?? 'GET';
       const url = req.url ?? '/';
+      if (method === 'GET' && url === stalledPath) {
+        stalled.add(res);
+        res.on('close', () => stalled.delete(res));
+        return;
+      }
       if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
         requests.push({ method, url, body: body.toString('utf8') });
       }
@@ -224,6 +232,16 @@ async function startCaptureProxy(targetPort: number): Promise<CaptureProxy> {
   return {
     port,
     requests,
+    stallFeature(id) {
+      stalledPath = `/api/v1/features/${id}`;
+      return {
+        pending: () => stalled.size,
+        disconnect() {
+          stalledPath = null;
+          for (const response of stalled) response.destroy();
+        },
+      };
+    },
     close: () =>
       new Promise<void>((resolve) => {
         proxy.close(() => resolve());
@@ -399,6 +417,26 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     expect(feature).toBeDefined();
     transcript.step('feature created and set up entirely on the remote server');
 
+    transcript.section(
+      'Open a feature during a stalled read and recover from a dropped connection',
+    );
+    await handle.page.getByRole('option', { name: 'Supervisor', exact: true }).click();
+    await expect(cockpit).toHaveCount(0);
+    const stall = proxy.stallFeature(feature!.id);
+    try {
+      await handle.page.getByRole('option', { name: FEATURE_NAME }).click();
+      await expect.poll(stall.pending).toBeGreaterThan(0);
+      await expect(cockpit.getByRole('group', { name: 'Repository and branch' })).toContainText(
+        REPO,
+      );
+      await expect(cockpit.getByRole('group', { name: 'Feature actions' })).toHaveCount(0);
+      await evidenceShot(handle, 'remote-loading-summary');
+    } finally {
+      stall.disconnect();
+    }
+    await expect(cockpit.getByRole('group', { name: 'Feature actions' })).toBeVisible();
+    await expect(cockpit.getByText('Ready to start')).toBeVisible();
+
     transcript.section('Workspace roots on the remote server: administrator-owned, no local entry');
     settings = await openSettings(handle);
     await selectSettingsPane(settings, 'Workspace roots');
@@ -406,7 +444,11 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     // listed read-only with the shared explanation; every local entry
     // point is absent.
     const rootsSection = settings.getByRole('region', { name: 'Workspace roots', exact: true });
-    await expect(rootsSection.getByText(world.workspaceRoot)).toBeVisible({ timeout: 30_000 });
+    await expect(
+      rootsSection
+        .getByRole('list', { name: 'Workspace folders in order' })
+        .getByText(world.workspaceRoot, { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
     await expect(rootsSection.getByText(/managed by the server administrator/i)).toBeVisible();
     await expect(settings.getByRole('button', { name: 'Add workspace root' })).toHaveCount(0);
     await expect(settings.getByRole('button', { name: 'Add root' })).toHaveCount(0);

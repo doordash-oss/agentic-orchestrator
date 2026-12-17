@@ -2775,7 +2775,10 @@ describe('SupervisorPage welcome', () => {
     const page = deferred<SupervisorTranscriptPage>();
     mock.api.getSupervisorTranscript.mockReturnValueOnce(page.promise);
     render(<Harness />);
-    expect(await screen.findByText(/^Loading the (supervisor|conversation)…$/)).toBeVisible();
+    expect(await screen.findByText('Loading the conversation…')).toBeVisible();
+    expect(screen.getByTestId('supervisor-model-chip')).toBeVisible();
+    await userEvent.setup().type(composer(), 'While loading');
+    expect(screen.getByRole('button', { name: /^Send/ })).toBeDisabled();
     expect(greeting()).toBeNull();
     await act(async () => page.resolve(supervisorTranscriptPage()));
     expect(greeting()).toBeVisible();

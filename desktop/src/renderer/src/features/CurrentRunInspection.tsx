@@ -278,6 +278,11 @@ function FilesSurface({
   );
 }
 
+function activityLabel(activity: string) {
+  if (activity === 'WaitingPermission') return 'Waiting for permission';
+  return activity === 'WaitingHelp' ? 'Waiting for your response' : activity;
+}
+
 export function CurrentRunInspection({
   featureId,
   runNumber,
@@ -659,7 +664,7 @@ export function CurrentRunInspection({
         <div className="current-inspection__preview">
           {liveTranscript}
           {preview !== null ? (
-            <p className="current-inspection__activity">{preview.activity}</p>
+            <p className="current-inspection__activity">{activityLabel(preview.activity)}</p>
           ) : null}
           {attentionFooter !== undefined && !fullscreen ? (
             <section className="live-preview__attention" aria-label="Agent request">
@@ -1186,7 +1191,7 @@ function LivePreviewOverlay({
             <footer className="live-preview__overlay-footer">
               {preview !== null ? (
                 <div className="live-preview__overlay-status">
-                  <p className="current-inspection__activity">{preview.activity}</p>
+                  <p className="current-inspection__activity">{activityLabel(preview.activity)}</p>
                 </div>
               ) : null}
               {attentionFooter !== undefined ? (

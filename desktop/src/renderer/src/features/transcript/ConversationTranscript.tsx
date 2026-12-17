@@ -529,7 +529,16 @@ export function ConversationTranscript({
 
   useEffect(() => {
     const element = scrollRef.current;
-    if (element !== null && stickToBottom.current) element.scrollTop = element.scrollHeight;
+    if (element === null || !stickToBottom.current) return;
+    // A long decision can exceed the viewport. Start at its question, keeping
+    // the normal bottom anchor for short turns and streamed replies.
+    const question = hasTrailing ? element.querySelector('.question-turn') : null;
+    if (question && question.getBoundingClientRect().height > element.clientHeight - 32) {
+      element.scrollTop +=
+        question.getBoundingClientRect().top - element.getBoundingClientRect().top - 16;
+    } else {
+      element.scrollTop = element.scrollHeight;
+    }
   }, [items, waiting, hasTrailing]);
 
   useEffect(() => {

@@ -646,10 +646,12 @@ describe('ReadinessGate refused creation', () => {
 
     await user.click(screen.getByRole('button', { name: 'New feature' }));
     const creation = await screen.findByRole('dialog', { name: 'New feature' });
-    await within(creation).findByRole('button', { name: 'Next: Confirm' });
+    await within(creation).findByRole('button', { name: 'Next: Describe' });
     await user.click(within(creation).getByRole('checkbox', { name: /repo-a/ }));
+    await user.click(within(creation).getByRole('button', { name: 'Next: Describe' }));
     await user.type(within(creation).getByRole('textbox', { name: /^Name/ }), 'Premature');
-    await user.click(within(creation).getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(within(creation).getByRole('button', { name: 'Next: Depth' }));
+    await user.click(within(creation).getByRole('button', { name: 'Next: Contract' }));
     await user.click(await within(creation).findByRole('button', { name: /^Create/ }));
 
     const refusal = await within(creation).findByText('not_ready');

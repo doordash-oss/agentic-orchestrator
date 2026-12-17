@@ -22,8 +22,8 @@ limitations under the License.
  */
 
 /** The canvas each theme paints first; matches tokens.css. */
-export const THEME_CANVAS = { light: '#f9fafc', dark: '#111722' } as const;
-const INKS = ['#ffffff', '#111722'] as const;
+export const THEME_CANVAS = { light: '#fbfcff', dark: '#1a1d27' } as const;
+const INKS = ['#ffffff', '#1a1d27'] as const;
 
 const BOUNDARY_CONTRAST = 3;
 const TEXT_CONTRAST = 4.5;

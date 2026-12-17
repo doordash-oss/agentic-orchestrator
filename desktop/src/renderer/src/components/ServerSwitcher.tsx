@@ -39,6 +39,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import type { ServerListRow, ServerListSnapshot } from '../../../shared/ipc';
+import { ServersIcon } from './icons';
 import { serverLabels, type ServerLabel } from './serverLabels';
 import { ToolbarPopover, ToolbarPopoverAnchor } from './ToolbarPopover';
 
@@ -345,6 +346,7 @@ export function ServerSwitcher({
             ? 'sidebar__server-control'
             : 'setup-wizard__action connection-action'
         }
+        title={variant === 'footer' ? currentLabel + ' — switch server' : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={
@@ -355,6 +357,7 @@ export function ServerSwitcher({
       >
         {variant === 'footer' ? (
           <>
+            <ServersIcon width={16} height={16} className="sidebar__server-icon" />
             <span className="sidebar__server-dot" aria-hidden="true" data-tone={tone}>
               ●
             </span>

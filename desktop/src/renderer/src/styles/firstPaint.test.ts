@@ -107,7 +107,7 @@ describe('first paint before the renderer marks the theme', () => {
     const dark = ruleFor(tokens, ":root[data-theme='dark']");
     expect(dark).toBeDefined();
     expect(selectors(dark!.prelude)).toContain(':root');
-    expect(declarations(dark!.body)['--content']).toBe('#111722');
+    expect(declarations(dark!.body)['--content']).toBe('#1a1d27');
   });
 
   it('paints the unmarked root with the full paper set when the resolved scheme is light', () => {

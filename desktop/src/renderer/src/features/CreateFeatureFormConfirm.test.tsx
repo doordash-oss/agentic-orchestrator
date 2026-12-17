@@ -35,15 +35,17 @@ async function renderForm(mock = installAgenticoMock()) {
   render(
     <CreateFeatureForm onCreated={onCreated} onClose={onClose} onOpenExisting={onOpenExisting} />,
   );
-  await screen.findByRole('button', { name: 'Next: Confirm' });
+  await screen.findByRole('button', { name: 'Next: Describe' });
   return { mock, onCreated, onClose, onOpenExisting, user: userEvent.setup() };
 }
 
 async function reachConfirm(user: ReturnType<typeof userEvent.setup>, name = 'Search revamp') {
   await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
+  await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
   await user.type(screen.getByRole('textbox', { name: /^Name/ }), name);
-  await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-  await screen.findByRole('heading', { name: 'Confirm the run' });
+  await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+  await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
+  await screen.findByRole('heading', { name: 'Review the run contract' });
 }
 
 function recentSummary(overrides: Partial<FeatureSummaryView> = {}): FeatureSummaryView {
@@ -62,17 +64,18 @@ function recentSummary(overrides: Partial<FeatureSummaryView> = {}): FeatureSumm
   };
 }
 
-describe('moving to Confirm from the keyboard', () => {
+describe('moving through the wizard from the keyboard', () => {
   it('advances on Enter in Name without creating, and ignores a held-down Enter', async () => {
     const { mock, user } = await renderForm();
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     const name = screen.getByRole('textbox', { name: /^Name/ });
     await user.type(name, 'Search revamp{Enter}');
 
-    expect(await screen.findByRole('heading', { name: 'Confirm the run' })).toHaveFocus();
+    expect(await screen.findByRole('heading', { name: 'Set the depth' })).toHaveFocus();
     expect(mock.api.createFeature).not.toHaveBeenCalled();
 
-    // Enter on Confirm's single-line controls never submits implicitly.
+    // Returning to Name with Enter held down must not skip the step.
     await user.click(screen.getByRole('button', { name: 'Back' }));
     const restored = await screen.findByRole('textbox', { name: /^Name/ });
     fireEvent.keyDown(restored, { key: 'Enter', repeat: true });
@@ -82,6 +85,8 @@ describe('moving to Confirm from the keyboard', () => {
 
   it('keeps Describe and focuses the first invalid field when Enter is pressed too early', async () => {
     const { mock, user } = await renderForm();
+    await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByRole('textbox', { name: /^Name/ }), '{Enter}');
     const name = screen.getByRole('textbox', { name: /^Name/ });
     expect(name).toHaveFocus();
@@ -92,11 +97,13 @@ describe('moving to Confirm from the keyboard', () => {
   it('accepts a 200-character name and stops typing at the limit', async () => {
     const { mock, onCreated, user } = await renderForm();
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     const name = screen.getByRole('textbox', { name: /^Name/ });
     await user.click(name);
     await user.paste('n'.repeat(201));
     expect(name).toHaveValue('n'.repeat(200));
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(await screen.findByRole('button', { name: 'Create and start' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
     expect(mock.api.createFeature).toHaveBeenCalledWith(
@@ -107,7 +114,6 @@ describe('moving to Confirm from the keyboard', () => {
   it('sends 4,000 characters of exit criteria and refuses 4,001 at the field', async () => {
     const { mock, onCreated, user } = await renderForm();
     await reachConfirm(user);
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
     const criteria = screen.getByRole('textbox', { name: /Exit criteria/ });
 
     // A restored draft can hold more than the field accepts by typing.

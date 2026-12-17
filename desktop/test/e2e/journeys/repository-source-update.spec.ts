@@ -163,8 +163,10 @@ test('the per-row Update from origin advances an unoccupied source through the r
 
     // Creation accepts and persists the updated local SHA through the
     // exact-start setup contract.
+    await sheet.getByRole('button', { name: 'Next: Describe' }).click();
     await app.page.locator('#feature-name').fill('Repository source update');
-    await sheet.getByRole('button', { name: 'Next: Confirm' }).click();
+    await sheet.getByRole('button', { name: 'Next: Depth' }).click();
+    await sheet.getByRole('button', { name: 'Next: Contract' }).click();
     await expect(
       sheet.getByText(/update-lab: main is up to date with origin\/main\./),
     ).toBeVisible();

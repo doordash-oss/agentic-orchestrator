@@ -4778,7 +4778,8 @@ export const SessionCreationDraftSchema = boundedEntry(
       pipeline: z.enum(['medium', 'large', 'moonshot']),
       /** Explicit checkpoint changes; an absent key inherits. */
       checkpointOverrides: SessionCheckpointsSchema.partial(),
-      settingsExpanded: z.boolean(),
+      /** Present in older two-step drafts only. */
+      settingsExpanded: z.boolean().optional(),
       modelChoices: z.partialRecord(SessionPhaseKeySchema, z.string().max(200)),
       effortChoices: z.partialRecord(SessionPhaseKeySchema, EffortLevelSchema),
       riskLevel: z.enum(['low', 'medium', 'high']),

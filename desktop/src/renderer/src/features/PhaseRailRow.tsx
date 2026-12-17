@@ -77,6 +77,7 @@ export function PhaseRailTrack({
             data-held={segment.held}
             data-tone={isCurrent || tone === 'sealed' ? tone : 'progress'}
             aria-label={segment.accessibleName}
+            title={segment.accessibleName}
             {...(isCurrent ? { 'aria-current': 'step' as const } : {})}
           >
             {isCurrent ? dot : null}
@@ -85,7 +86,11 @@ export function PhaseRailTrack({
                 <HandoffMark kind="meet" />
               </span>
             ) : null}
-            <span className="phase-rail__bar" aria-hidden="true" />
+            <span
+              className="phase-rail__bar"
+              data-step={segment.state === 'completed' ? '✓' : index + 1}
+              aria-hidden="true"
+            />
             <span className="phase-rail__label" aria-hidden="true">
               {cue === undefined ? null : (
                 <span

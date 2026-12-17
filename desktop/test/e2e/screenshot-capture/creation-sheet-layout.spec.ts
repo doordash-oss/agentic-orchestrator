@@ -25,6 +25,8 @@ async function openDescribe(page: Page) {
   await page.goto('/?scene=overview-lanes&theme=light');
   await page.getByRole('button', { name: 'New feature' }).first().click();
   const sheet = page.getByRole('dialog', { name: 'New feature' });
+  await sheet.getByRole('checkbox', { name: /signal-lab/ }).check();
+  await sheet.getByRole('button', { name: 'Next: Describe' }).click();
   await expect(sheet.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
   await expect(sheet.getByRole('textbox', { name: /^Name/ })).toBeFocused();
   await sheet.getByRole('textbox', { name: /^Name/ }).fill(LONG_NAME);
@@ -33,7 +35,6 @@ async function openDescribe(page: Page) {
     .fill(
       'Keep a half-written feature safe when a notification arrives.\n\nThe sheet keeps focus, its value and its one dialog; the request waits in the inbox.',
     );
-  await sheet.getByRole('checkbox', { name: /signal-lab/ }).check();
   return sheet;
 }
 
@@ -63,8 +64,9 @@ test('creation keeps readable controls and focus through confirmation at minimum
   await expect(sheet).toHaveAttribute('data-layout', 'narrow');
   await noHorizontalOverflow(page);
   await targetsAtLeast24(page);
-  await sheet.getByRole('button', { name: 'Next: Confirm' }).click();
-  await expect(sheet.getByRole('heading', { name: 'Confirm the run' })).toBeFocused();
+  await sheet.getByRole('button', { name: 'Next: Depth' }).click();
+  await sheet.getByRole('button', { name: 'Next: Contract' }).click();
+  await expect(sheet.getByRole('heading', { name: 'Review the run contract' })).toBeFocused();
   const ledger = sheet.getByLabel('Run summary');
   await expect(ledger).toContainText('From workspace defaults');
   await expect(ledger).toContainText('Pull requests open as drafts (workspace setting).');

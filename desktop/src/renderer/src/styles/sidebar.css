@@ -124,16 +124,41 @@ limitations under the License.
   align-items: center;
   gap: var(--space-2);
   box-sizing: border-box;
-  height: 32px;
+  min-height: 38px;
   min-width: 0;
-  padding: 0 var(--space-2);
+  padding: 8px 9px;
   border-radius: var(--bench-radius-control);
   cursor: pointer;
   transition: background-color 120ms ease;
 }
 
-.sidebar__row[data-two-line='true'] {
-  height: 44px;
+#sidebar-supervisor .sidebar__row-name {
+  font-weight: 610;
+}
+.sidebar__row[data-state] {
+  align-items: flex-start;
+}
+.sidebar__row .sidebar__state-glyph {
+  margin-top: 2px;
+}
+
+.sidebar__row-body .pip-rail {
+  margin-top: 2px;
+}
+.sidebar__row-body .pip-rail__pip {
+  width: 10px;
+}
+.sidebar__row-body .pip-rail__pip[data-state='upcoming'] {
+  background: var(--control-edge);
+}
+.sidebar__key {
+  display: none;
+  color: var(--muted);
+  font: 500 10px/1.4 var(--bench-font-mono);
+  white-space: nowrap;
+}
+.sidebar__row:is(:hover, :focus-visible) .sidebar__key {
+  display: inline-block;
 }
 
 .sidebar__row:hover {
@@ -144,20 +169,8 @@ limitations under the License.
   background: var(--control-selected-fill);
 }
 
-/* The selection edge: a 2 px stroke inside the row's leading edge. */
-.sidebar__row[aria-selected='true']::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--brand);
-}
-
 .sidebar__row[aria-selected='true'] .sidebar__row-name {
-  color: var(--control-selected-ink);
+  color: var(--accent);
   font-weight: 600;
 }
 
@@ -188,6 +201,7 @@ limitations under the License.
 }
 
 .sidebar__row-body {
+  gap: 3px;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -211,11 +225,10 @@ limitations under the License.
   white-space: nowrap;
 }
 
-/* The compact state or phase keeps its words while the name yields; past a
- * cap it ellipsizes too, so neither ever pushes past the edge. */
+/* The state keeps its words while a long action can truncate. */
 .sidebar__row-state {
   flex: 0 0 auto;
-  max-width: 50%;
+  max-width: 100%;
   font: var(--type-meta);
   color: var(--muted);
   overflow: hidden;
@@ -285,19 +298,53 @@ limitations under the License.
 /* --- empty list ------------------------------------------------------------ */
 
 .sidebar__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-2);
+  margin: 0 20px auto;
+  padding-block: 20px;
+  border-top: 1px solid var(--hairline);
+  font: 13px/1.55 var(--bench-font-text);
+  color: var(--muted);
+  overflow: auto;
+}
+.sidebar__empty svg {
+  display: block;
+  margin-bottom: 10px;
+  color: var(--faint);
+}
+.sidebar__empty strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.sidebar__empty p {
+  margin: 4px 0 12px;
+}
+.sidebar__empty button {
+  color: var(--accent);
+  font: 570 13px var(--bench-font-text);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.sidebar__empty button:hover {
+  text-decoration: underline;
 }
 
-.sidebar__empty-text {
-  margin: 0;
-  font: var(--type-meta);
+.sidebar__empty kbd {
+  font: var(--type-meta-mono);
+  margin-inline-start: 6px;
+  border: 1px solid var(--control-edge);
+  border-radius: 4px;
+  padding: 1px 4px;
   color: var(--muted);
 }
-
+.sidebar__header {
+  container-type: inline-size;
+}
+@container (max-width:160px) {
+  .sidebar__brand span {
+    display: none;
+  }
+}
 /* --- list state: failed, out of date, incomplete --------------------------- */
 
 /* Pinned above the foot, never inside the scrolling rows. */

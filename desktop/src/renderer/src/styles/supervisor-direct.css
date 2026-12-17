@@ -435,10 +435,8 @@ limitations under the License.
       font-size: 0;
     }
 
-    .content-column:has(.supervisor-page) .toolbar__new-feature::before {
-      content: '+' / '';
-      font-size: 18px;
-      line-height: 1;
+    .content-column:has(.supervisor-page) .toolbar__new-feature span {
+      display: none;
     }
   }
 }

@@ -133,10 +133,12 @@ export async function createFeatureViaForm(
   for (const repoPattern of repoPatterns) {
     await handle.page.getByRole('checkbox', { name: repoPattern }).check();
   }
+  await handle.page.getByRole('button', { name: 'Next: Describe' }).click();
   await handle.page.locator('#feature-name').fill(name);
   if (description !== '') await handle.page.locator('#feature-description').fill(description);
-  await handle.page.getByRole('button', { name: 'Next: Confirm' }).click();
-  await expect(handle.page.getByRole('heading', { name: 'Confirm the run' })).toBeVisible();
+  await handle.page.getByRole('button', { name: 'Next: Depth' }).click();
+  await handle.page.getByRole('button', { name: 'Next: Contract' }).click();
+  await expect(handle.page.getByRole('heading', { name: 'Review the run contract' })).toBeVisible();
   // Journeys own lifecycle explicitly: opt out of the default auto-start so
   // the cockpit lands in the deterministic pre-start state.
   await handle.page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();

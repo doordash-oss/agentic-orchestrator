@@ -29,6 +29,7 @@ import type {
   ModelCatalogue,
   SupervisorSettings,
 } from '../../../../shared/ipc';
+import { ModelChoice, ModelSearch, ModelGlyph } from '../../components/ModelChoice';
 import { ChevronDownIcon } from '../../components/icons';
 import { ErrorSurface } from '../../components/ErrorSurface';
 import { ToolbarPopover, ToolbarPopoverAnchor } from '../../components/ToolbarPopover';
@@ -67,19 +68,40 @@ export function SupervisorModelChip({
   const [pending, setPending] = useState<SupervisorSettings | null>(null);
   const [error, setError] = useState<CanonicalError | null>(null);
   const [modelFilter, setModelFilter] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
   const effortRef = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
     if (openSection === null || openSection === undefined) return;
     setOpen(true);
     setModelFilter(openSection.section === 'model' ? openSection.filter : '');
-    if (openSection.section === 'effort')
-      requestAnimationFrame(() => effortRef.current?.scrollIntoView?.({ block: 'nearest' }));
+    if (openSection.section === 'effort') {
+      const frame = requestAnimationFrame(() =>
+        effortRef.current?.querySelector<HTMLInputElement>('input:checked')?.focus(),
+      );
+      return () => cancelAnimationFrame(frame);
+    }
   }, [openSection]);
+  useEffect(() => {
+    if (open) inputRef.current?.focus({ preventScroll: true });
+    else setModelFilter('');
+  }, [open]);
   const dismiss = useCallback(() => setOpen(false), []);
   const groups = useMemo(
     () => (catalogue === null ? null : supervisorHarnessGroups(catalogue)),
     [catalogue],
   );
+  const visible = groups
+    ?.map((group) => ({
+      ...group,
+      models: group.models.filter((model) =>
+        matchesModelFilter(
+          [group.label, group.harness, model.id, model.displayName ?? '', ...(model.aliases ?? [])],
+          modelFilter,
+        ),
+      ),
+    }))
+    .filter((group) => modelFilter.trim() === '' || group.models.length > 0);
   // The radios show the pick being committed; everything else reads the
   // committed settings.
   const shown = pending ?? settings;
@@ -133,10 +155,18 @@ export function SupervisorModelChip({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="supervisor-model-popover"
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            if (open) inputRef.current?.focus();
+            else setOpen(true);
+          }
+        }}
         onClick={() => {
           setOpen((current) => !current);
         }}
       >
+        <ModelGlyph name={settings.harness} />
         <span className="supervisor-chip__label">{label}</span>
         <ChevronDownIcon className="supervisor-chip__chevron" />
       </button>
@@ -148,12 +178,24 @@ export function SupervisorModelChip({
         anchorRef={trigger}
         onDismiss={dismiss}
       >
-        <h2 className="supervisor-chip__heading">{SUPERVISOR_COPY.chipPopover}</h2>
-        <input
+        <ModelSearch
+          inputRef={inputRef}
+          count={visible?.reduce((total, group) => total + group.models.length, 0)}
           aria-label="Filter models"
           value={modelFilter}
           onChange={(event) => setModelFilter(event.target.value)}
-          placeholder="Find a model"
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            const rows = resultsRef.current?.querySelectorAll<HTMLInputElement>('input:enabled');
+            if (!rows?.length) return;
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              rows[event.key === 'ArrowDown' ? 0 : rows.length - 1]?.focus();
+            } else if (event.key === 'Enter' && rows.length === 1) {
+              event.preventDefault();
+              rows[0]?.click();
+            }
+          }}
         />
         {error !== null ? <ErrorSurface error={error} variant="compact" /> : null}
         {groups === null ? (
@@ -163,69 +205,71 @@ export function SupervisorModelChip({
         ) : groups.length === 0 ? (
           <p className="supervisor-chip__note">{SUPERVISOR_COPY.noHarnesses}</p>
         ) : (
-          <div className="supervisor-chip__groups">
-            {groups.map((group) => (
+          <div className="supervisor-chip__groups" ref={resultsRef}>
+            {visible?.length === 0 && (
+              <p role="status" className="supervisor-chip__note">
+                No matching models.
+              </p>
+            )}
+            {visible?.map((group) => (
               <fieldset
                 key={group.harness}
                 className="supervisor-chip__group"
                 disabled={pending !== null}
               >
-                <legend className="supervisor-chip__harness">{group.label}</legend>
-                {settingsChosen(settings) && group.harness !== settings.harness ? (
-                  <button
-                    type="button"
-                    className="supervisor-chip__switch"
-                    disabled={group.models.length === 0}
-                    onClick={() => {
-                      setOpen(false);
-                      onSwitch(group.harness);
-                    }}
-                  >
-                    Switch to {group.label}…
-                  </button>
-                ) : null}
+                <legend className="sr-only">{group.label}</legend>
+                <div className="model-picker__group">
+                  <ModelGlyph name={group.harness} />
+                  <span aria-hidden="true">{group.label}</span>
+                  {settingsChosen(settings) && group.harness !== settings.harness ? (
+                    <button
+                      type="button"
+                      className="supervisor-chip__switch"
+                      disabled={group.models.length === 0}
+                      onClick={() => {
+                        setOpen(false);
+                        onSwitch(group.harness);
+                      }}
+                    >
+                      Switch to {group.label}…
+                    </button>
+                  ) : null}
+                </div>
                 {group.models.length === 0 ? (
                   <p className="supervisor-chip__note">{SUPERVISOR_COPY.noModels}</p>
                 ) : (
-                  group.models
-                    .filter((model) =>
-                      matchesModelFilter(
-                        [model.id, model.displayName ?? '', ...(model.aliases ?? [])],
-                        modelFilter,
-                      ),
-                    )
-                    .map((model) => {
-                      const current = shown.harness === group.harness && shown.model === model.id;
-                      return (
-                        <label
-                          key={model.id}
-                          className="supervisor-chip__option"
-                          data-current={current ? true : undefined}
-                        >
-                          <input
-                            className="sr-only"
-                            type="radio"
-                            name="supervisor-model"
-                            value={`${group.harness}:${model.id}`}
-                            checked={current}
-                            onChange={() => chooseModel(group.harness, model.id)}
-                          />
-                          <span className="supervisor-chip__option-name">
-                            {modelLabel(catalogue, group.harness, model.id)}
-                            {catalogue?.phaseProviderModels.chat?.[group.harness]?.[0] ===
-                            model.id ? (
-                              <span aria-hidden="true" title="Recommended model">
-                                {' '}
-                                ★
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="supervisor-chip__check" aria-hidden="true">
-                            {current ? '✓' : ''}
-                          </span>
-                        </label>
-                      );
-                    })
+                  group.models.map((model) => {
+                    const current = shown.harness === group.harness && shown.model === model.id;
+                    return (
+                      <label
+                        key={model.id}
+                        className="supervisor-chip__option"
+                        data-current={current ? true : undefined}
+                      >
+                        <input
+                          className="sr-only"
+                          type="radio"
+                          name="supervisor-model"
+                          value={`${group.harness}:${model.id}`}
+                          checked={current}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                              event.preventDefault();
+                              event.currentTarget.click();
+                            }
+                          }}
+                          onChange={() => chooseModel(group.harness, model.id)}
+                        />
+                        <ModelChoice
+                          label={modelLabel(catalogue, group.harness, model.id)}
+                          recommended={
+                            catalogue?.phaseProviderModels.chat?.[group.harness]?.[0] === model.id
+                          }
+                          current={current}
+                        />
+                      </label>
+                    );
+                  })
                 )}
               </fieldset>
             ))}

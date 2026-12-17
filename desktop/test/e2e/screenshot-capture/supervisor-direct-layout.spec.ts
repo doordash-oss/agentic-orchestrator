@@ -88,11 +88,11 @@ test('first send keeps focus and places the mark outside the reading column', as
   await expect(composer(page)).toBeFocused();
   const mark = row.locator('.handoff-mark');
   await expect(mark).toHaveAttribute('data-kind', 'you');
-  // The stroke sits in the 20 px margin, left of the reading column.
+  // The stroke sits in the 20 px margin, right of the outgoing bubble.
   const markBox = (await mark.boundingBox())!;
   const textBox = (await row.locator('p').first().boundingBox())!;
   expect(markBox.width).toBe(20);
-  expect(markBox.x + markBox.width).toBeLessThanOrEqual(textBox.x);
+  expect(textBox.x + textBox.width).toBeLessThanOrEqual(markBox.x);
   await expectLayout(page, 720);
 });
 
@@ -132,7 +132,6 @@ for (const theme of ['light', 'dark'] as const) {
       const chip = page.getByTestId('supervisor-model-chip');
       await chip.focus();
       await page.keyboard.press('Enter');
-      await page.keyboard.press('Tab');
       const search = page.getByRole('textbox', { name: 'Filter models' });
       await expect(search).toBeFocused();
       for (const target of [search, page.locator('#supervisor-model-popover')]) {

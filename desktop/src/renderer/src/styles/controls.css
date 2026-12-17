@@ -189,7 +189,6 @@ limitations under the License.
   .toolbar__sidebar-toggle,
   .toolbar__palette-search,
   .toolbar__history-button,
-  .toolbar__page-action,
   .toolbar__inspector-toggle,
   .toolbar__recovery,
   .update-trigger,
@@ -499,53 +498,27 @@ limitations under the License.
   color: var(--control-error-ink);
 }
 
-/* The Supervisor composer's chips (model, background work): an instrument
- * readout — mono, pill-shaped, a popover trigger. Accent-tinted only while
- * the model still asks to be set; selected while its popover is open. */
-.supervisor-chip__trigger {
+.supervisor-chip__trigger[aria-disabled='true'] {
+  background: var(--control-disabled-fill);
+  color: var(--control-disabled-ink);
+  cursor: not-allowed;
+}
+.toolbar__new-feature {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  max-width: min(320px, 100%);
-  min-height: var(--hit-target-min);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--control-edge);
-  border-radius: 999px;
-  background: var(--content);
-  color: var(--text);
-  font: 500 var(--type-meta-size) / var(--type-meta-line) var(--bench-font-mono);
-  /* Background-work counts ("3 finished") hold their width as they change. */
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    border-color 120ms ease;
-
-  &:hover:where(:not([aria-disabled='true'])) {
-    background: color-mix(in srgb, var(--text) 7%, var(--content));
-    border-color: var(--control-hover-edge);
-  }
-
-  &[aria-expanded='true'] {
-    background: var(--control-selected-fill);
-    border-color: var(--control-selected-edge);
-  }
-
-  &[data-unset='true'] {
-    border-color: var(--accent);
-    color: var(--accent);
-    font-family: var(--bench-font-text);
-  }
-
-  &[aria-disabled='true'] {
-    background: var(--control-disabled-fill);
-    border-color: var(--control-disabled-edge);
-    color: var(--control-disabled-ink);
-    cursor: not-allowed;
+  gap: 5px;
+  box-shadow: 0 1px 3px rgb(8 20 59 / 12%);
+}
+.toolbar__new-feature svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+@container workspace-content (max-width:800px) {
+  .toolbar__new-feature span {
+    display: none;
   }
 }
-
 /* --- Menus ----------------------------------------------------------------- */
 
 /* A short list that hangs off a control (attach, @-mention, / command): the

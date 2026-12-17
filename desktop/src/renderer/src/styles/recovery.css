@@ -603,7 +603,7 @@ limitations under the License.
 
 .bulk-summary__total strong,
 .bulk-summary__cell dd {
-  font: 500 26px/1.1 var(--bench-font-serif);
+  font: 500 26px/1.1 var(--bench-font-text);
   font-variant-numeric: tabular-nums lining-nums;
 }
 

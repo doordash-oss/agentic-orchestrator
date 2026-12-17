@@ -14,250 +14,219 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/*
- * The empty Supervisor conversation (SupervisorWelcome.tsx): a full-pane
- * panorama above the greeting and one question, centred in the pane, with
- * the text aligned to the composer's own left inset.
- *
- * While it shows, the transcript scroller drops its reading-column padding
- * and runs column-reverse so its resting position is the bottom: when
- * drafts, attachments or warnings grow the dock, the art scrolls away first,
- * then the greeting, and both stay reachable by scrolling up.
- */
-.supervisor-page__transcript--welcome {
-  display: flex;
-  flex-direction: column-reverse;
-  padding: 0;
+.supervisor-page {
+  container: supervisor / inline-size;
 }
-
-.supervisor-welcome {
-  /* Auto margins centre the block without making overflow unreachable. */
-  margin-block: auto;
+.supervisor-page[data-welcome='true'] {
+  justify-content: center;
+}
+.supervisor-page[data-welcome='true'] .supervisor-page__transcript {
+  flex: 0 1 188px;
+  padding-block: 0;
+  overflow: hidden;
+}
+.supervisor-page[data-welcome='true'] .supervisor-page__dock {
+  padding-top: 0;
+  padding-bottom: min(9vh, 90px);
+}
+.supervisor-page__welcome {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-  padding-block: var(--space-5) var(--space-4);
+  justify-content: center;
+  height: 100%;
+  padding: 0 4px;
+  gap: 12px;
 }
-
-.supervisor-welcome__art {
-  display: block;
-  width: 100%;
-  flex: none;
-  /* The ground dissolves into the canvas instead of ending on a seam. */
-  mask-image: linear-gradient(to bottom, #000 84%, transparent);
+.supervisor-page__welcome-greeting {
+  margin: 0;
+  font: 600 clamp(28px, 5.3cqi, 43px)/1.12 var(--bench-font-text);
+  letter-spacing: -0.045em;
 }
-
-.supervisor-welcome__art--panorama {
-  height: clamp(180px, 28vh, 280px);
+.supervisor-page__welcome-line {
+  margin: 0;
+  font: 15px/1.5 var(--bench-font-text);
+  color: var(--muted);
+  max-width: 48%;
 }
-
-.supervisor-welcome__art--strip {
-  display: none;
-  height: clamp(72px, 16vh, 96px);
+.horizon {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  right: -3%;
+  width: min(65%, 490px);
+  aspect-ratio: 3;
+  bottom: 0;
+  clip-path: inset(1px 2px 0);
+  mask-image:
+    linear-gradient(to right, transparent 9%, black 46%, black 71%, transparent 93%),
+    linear-gradient(transparent, black 20%);
+  mask-composite: intersect;
+  --sky: #35385e;
+  --sun: #ffcd98;
+  --haze: #8b6891;
+  --ridge-0: #816a9d;
+  --ridge-1: #67569b;
+  --ridge-2: #5654a0;
+  --ridge-3: #404388;
+  --ridge-4: #313867;
+  --ridge-5: #2c3255;
+  --forest: #21263f;
 }
-
-@media (max-height: 600px) {
-  .supervisor-welcome__art--panorama {
+:root[data-theme='light'] .horizon {
+  --sky: #e2ebff;
+  --sun: #ff9265;
+  --haze: #ffdfc3;
+  --ridge-0: #dbcae2;
+  --ridge-1: #b5b9eb;
+  --ridge-2: #929ff0;
+  --ridge-3: #697de4;
+  --ridge-4: #485ec7;
+  --ridge-5: #3049a8;
+  --forest: #20317a;
+}
+.welcome-jump {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  align-self: flex-start;
+  max-width: 45%;
+  color: var(--muted);
+  font: 14px/1.45 var(--bench-font-text);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.welcome-jump span {
+  flex-basis: 100%;
+  text-align: left;
+}
+.welcome-jump strong {
+  color: var(--accent);
+  font-weight: 560;
+  max-width: calc(100% - 22px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.welcome-jump svg {
+  color: var(--accent);
+}
+.welcome-jump:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.starters {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 10px;
+}
+.starter {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  padding: 14px;
+  color: var(--muted);
+  font: 510 13px/1.4 var(--bench-font-text);
+  border: 1px solid var(--hairline);
+  border-radius: var(--bench-radius-card);
+  background: var(--surface);
+  cursor: pointer;
+}
+.starter svg:first-child {
+  color: var(--accent);
+  width: 18px;
+  height: 18px;
+}
+.starter:nth-child(2) svg:first-child {
+  color: var(--ok);
+}
+.starter:nth-child(3) svg:first-child {
+  color: var(--attention);
+}
+.starter svg:last-child {
+  margin-left: auto;
+  opacity: 0.68;
+}
+.starter:hover:not(:disabled) {
+  border-color: var(--control-edge);
+  color: var(--text);
+  box-shadow: var(--lift);
+}
+.starter:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@container supervisor (max-width:690px) {
+  .starter svg:last-child {
     display: none;
   }
-
-  .supervisor-welcome__art--strip {
+  .starter {
+    gap: 6px;
+    padding: 10px;
+    font-size: 12px;
+  }
+  .starters {
+    gap: 6px;
+  }
+}
+@container supervisor (max-width:540px) {
+  .starters {
+    grid-template-columns: 1fr;
+  }
+  .starter {
+    padding: 6px 10px;
+    gap: 10px;
+  }
+  .starter svg:last-child {
     display: block;
   }
+  .supervisor-page__welcome-line,
+  .welcome-jump {
+    font-size: 13px;
+    max-width: 62%;
+  }
+  .horizon {
+    width: 54%;
+  }
 }
-
-/* Same width as the dock; 13px is the composer's border plus its inset. */
-.supervisor-welcome__text {
-  width: min(760px, calc(100% - 2 * var(--space-5)));
-  margin-inline: auto;
-  padding-inline: 13px;
+@media (max-height: 680px) {
+  .supervisor-page[data-welcome='true'] .supervisor-page__dock {
+    padding-bottom: 14px;
+  }
+  .supervisor-page[data-welcome='true'] .supervisor-page__transcript {
+    flex-basis: 140px;
+  }
 }
-
-.supervisor-welcome__greeting {
-  margin: 0;
-  color: var(--text);
-  font-family: var(--font-greeting);
-  font-weight: var(--font-greeting-weight);
-  font-size: 34px;
-  line-height: 40px;
-  letter-spacing: -0.012em;
-}
-
-.supervisor-welcome__prompt {
-  max-width: 68ch;
-  margin: var(--space-1) 0 0;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 24px;
-}
-
-.supervisor-welcome__prompt[data-setup='true'] {
-  color: var(--text);
-}
-
-@media (max-width: 700px), (max-height: 600px) {
-  .supervisor-welcome__greeting {
+@media (max-height: 540px) {
+  .starters {
+    display: none;
+  }
+  .supervisor-page__welcome {
+    gap: 5px;
+  }
+  .supervisor-page__welcome-greeting {
     font-size: 26px;
-    line-height: 32px;
   }
 }
 
-/* --- the panorama's lighting ---------------------------------------------
- * Theme sets the luminance; the daypart, frozen at mount with the greeting,
- * sets the light: a pale blue morning horizon, sharper cobalt edges in the
- * afternoon, a narrow apricot reflection in the evening. */
-.supervisor-welcome__art {
-  --pano-slate: #4c5b73;
-  --pano-graphite: #162038;
-  --pano-cobalt: var(--brand);
-  --pano-top: var(--content);
-  --pano-band: #e4ebf6;
-  --pano-base: var(--content);
-  --pano-ridge-edge: var(--pano-slate);
-  --pano-ridge-edge-opacity: 0.22;
-  --pano-reflection: transparent;
+.supervisor-page[data-welcome='true'] .supervisor-page__welcome {
+  min-height: 100%;
 }
-
-:root[data-theme='dark'] .supervisor-welcome__art,
-:root:not([data-theme]) .supervisor-welcome__art {
-  --pano-slate: #adbbd2;
-  --pano-graphite: #d5ddea;
-  --pano-band: #18233a;
+.supervisor-page__welcome[data-daypart='morning'] .horizon {
+  --sun: #ffbd70;
 }
-
-.supervisor-welcome__art[data-daypart='morning'] {
-  --pano-band: #dce8fb;
+.supervisor-page__welcome[data-daypart='afternoon'] .horizon {
+  --sun: #ffce70;
 }
-
-:root[data-theme='dark'] .supervisor-welcome__art[data-daypart='morning'] {
-  --pano-band: #1a2c4a;
-}
-
-.supervisor-welcome__art[data-daypart='afternoon'] {
-  --pano-ridge-edge: var(--pano-cobalt);
-  --pano-ridge-edge-opacity: 0.5;
-}
-
-.supervisor-welcome__art[data-daypart='evening'] {
-  --pano-band: #eef0f6;
-  --pano-reflection: #e7a46a;
-}
-
-:root[data-theme='dark'] .supervisor-welcome__art[data-daypart='evening'] {
-  --pano-band: #1b2133;
-  --pano-reflection: #d08f5c;
-}
-
-.welcome-horizon__top {
-  stop-color: var(--pano-top);
-}
-
-.welcome-horizon__band {
-  stop-color: var(--pano-band);
-}
-
-.welcome-horizon__base {
-  stop-color: var(--pano-base);
-}
-
-.welcome-reflection {
-  fill: none;
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-
-.welcome-reflection__edge {
-  stop-color: var(--pano-reflection);
-  stop-opacity: 0;
-}
-
-.welcome-reflection__core {
-  stop-color: var(--pano-reflection);
-  stop-opacity: 0.85;
-}
-
-.welcome-ridge {
-  fill: var(--pano-slate);
-  stroke: var(--pano-ridge-edge);
-  stroke-width: 1.25;
-  stroke-opacity: var(--pano-ridge-edge-opacity);
-  vector-effect: non-scaling-stroke;
-}
-
-.welcome-ridge--far {
-  fill-opacity: 0.07;
-}
-
-.welcome-ridge--mid {
-  fill-opacity: 0.08;
-}
-
-.welcome-ridge--near {
-  fill-opacity: 0.1;
-}
-
-.welcome-contours path {
-  fill: none;
-  stroke: var(--pano-slate);
-  stroke-width: 1;
-  stroke-opacity: 0.32;
-  stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
-}
-
-.welcome-path,
-.welcome-leg {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.welcome-path {
-  stroke-width: 1.75;
-  vector-effect: non-scaling-stroke;
-}
-
-.welcome-leg {
-  stroke-width: 12;
-}
-
-.supervisor-welcome__art--strip .welcome-leg {
-  stroke-width: 6;
-}
-
-.welcome-path--you,
-.welcome-leg--you {
-  stroke: var(--pano-graphite);
-}
-
-.welcome-path--agent,
-.welcome-leg--agent {
-  stroke: var(--pano-cobalt);
-}
-
-/* The cobalt leg lies over the graphite one, translucent enough that their
- * overlap reads as a precise summit rather than a solid join. */
-.welcome-leg--agent {
-  stroke-opacity: 0.84;
-}
-
-.welcome-foreground path {
-  fill: none;
-  stroke: var(--pano-slate);
-  stroke-width: 1;
-  stroke-opacity: 0.45;
-  stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
-}
-
-/* Forced colors: the art is decorative, so it simply takes the text color. */
 @media (forced-colors: active) {
-  .supervisor-welcome__art * {
-    stroke: CanvasText;
-  }
-
-  .welcome-ridge,
-  .welcome-sky {
-    fill: none;
+  .horizon {
+    display: none;
   }
 }

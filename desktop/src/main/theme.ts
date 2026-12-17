@@ -31,7 +31,7 @@ export interface NativeThemeLike {
  * (src/renderer/src/styles/tokens.css), mirrored here so a window's native
  * background matches its first paint before the renderer's CSS loads.
  */
-const THEME_BACKGROUND = { dark: '#111722', light: '#f9fafc' } as const;
+const THEME_BACKGROUND = { dark: '#1a1d27', light: '#fbfcff' } as const;
 
 export function themeBackground(resolved: ThemeInfo['resolved']): string {
   return THEME_BACKGROUND[resolved];

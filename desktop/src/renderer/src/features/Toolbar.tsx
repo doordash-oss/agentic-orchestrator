@@ -53,7 +53,7 @@ import {
 import type { AttentionItem, UpdateState } from '../../../shared/ipc';
 import { AttentionInbox, type AttentionDrafts } from './AttentionInbox';
 import { UpdatePopover } from '../components/UpdatePopover';
-import { ChevronLeftIcon, ChevronRightIcon, RecoveryIcon } from '../components/icons';
+import { PlusIcon, ChevronLeftIcon, ChevronRightIcon, RecoveryIcon } from '../components/icons';
 import { focusTip } from '../components/focusTip';
 import { type AttentionView, type RefreshAttention } from './attention/attentionRead';
 
@@ -201,9 +201,11 @@ export function Toolbar({
             ref={newFeatureButtonRef}
             type="button"
             className="toolbar__new-feature"
+            aria-label="New feature"
+            title="New feature"
             onClick={onNewFeature}
           >
-            New feature
+            <PlusIcon /> <span>New feature</span>
           </button>
         ) : null}
       </div>

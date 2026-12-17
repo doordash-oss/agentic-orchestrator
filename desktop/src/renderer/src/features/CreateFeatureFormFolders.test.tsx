@@ -55,7 +55,7 @@ function repo(
 
 async function renderForm(mock: ReturnType<typeof installAgenticoMock>) {
   render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
-  await screen.findByRole('button', { name: 'Next: Confirm' });
+  await screen.findByRole('button', { name: 'Next: Describe' });
   return { mock, user: userEvent.setup() };
 }
 
@@ -90,13 +90,16 @@ describe('Describe: reviewing a local folder before saving it', () => {
   it('keeps every input when the native picker is cancelled', async () => {
     const mock = installAgenticoMock({ connection: READY_LOCAL, defaults: creationDefaults() });
     const { user } = await renderForm(mock);
-    await user.type(screen.getByLabelText('Name'), 'Keep me');
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
+    await user.type(screen.getByLabelText('Name'), 'Keep me');
+    await user.click(screen.getByRole('button', { name: 'Back' }));
 
     await user.click(screen.getByRole('button', { name: 'Browse for folder' }));
     expect(screen.queryByRole('region', { name: 'Add this folder to the workspace?' })).toBeNull();
-    expect(screen.getByLabelText('Name')).toHaveValue('Keep me');
     expect(screen.getByRole('checkbox', { name: /repo-a/ })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
+    expect(screen.getByLabelText('Name')).toHaveValue('Keep me');
     expect(mock.api.addWorkspaceRoot).not.toHaveBeenCalled();
   });
 
@@ -236,7 +239,7 @@ describe('Describe: discovery states and save recovery', () => {
     expect(mock.api.addWorkspaceRoot).not.toHaveBeenCalled();
   });
 
-  it('keeps writing available while defaults load and tells the states apart', async () => {
+  it('distinguishes loading repositories from an empty workspace', async () => {
     const mock = installAgenticoMock({ connection: READY_LOCAL });
     let resolveDefaults: (value: ReturnType<typeof creationDefaults>) => void = () => undefined;
     mock.api.getCreationDefaults.mockReturnValue(
@@ -245,16 +248,11 @@ describe('Describe: discovery states and save recovery', () => {
       }),
     );
     render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
-    const name = await screen.findByLabelText('Name');
-    await waitFor(() => expect(name).toHaveFocus());
-    const user = userEvent.setup();
-    await user.type(name, 'Early');
-    expect(screen.getByText(/You can keep writing meanwhile/)).toBeVisible();
+    expect(await screen.findByText(/Loading creation defaults/)).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Add your first repository' })).toBeNull();
 
     act(() => resolveDefaults(creationDefaults({ repositories: [] })));
     expect(await screen.findByRole('heading', { name: 'Add your first repository' })).toBeVisible();
-    expect(name).toHaveValue('Early');
   });
 
   it('never presents a failed refresh as an empty workspace', async () => {

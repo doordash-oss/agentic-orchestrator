@@ -297,6 +297,19 @@ describe('SupervisorPage settings', () => {
     );
     expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
   });
+  it('drafts a starter without submitting or replacing unfinished text', async () => {
+    const mock = await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Plan a feature' }));
+    expect(composer()).toHaveFocus();
+    expect((composer() as HTMLTextAreaElement).value).toContain('feature plan');
+    await user.keyboard('offline sync');
+    expect(screen.getByRole('button', { name: 'Review progress' })).toBeDisabled();
+    expect(mock.api.sendSupervisorMessage).not.toHaveBeenCalled();
+    await user.clear(composer());
+    expect(screen.getByRole('button', { name: 'Review progress' })).toBeEnabled();
+  });
+
   it('disables Send with the choose placeholder while no harness and model are set', async () => {
     await renderPage();
     const user = userEvent.setup();
@@ -1270,6 +1283,31 @@ describe('SupervisorPage harness switch', () => {
     phaseProviderModels: { chat: { claude: ['claude-opus', 'claude-sonnet'], codex: ['gpt-a'] } },
     chatDefaultEffort: { codex: 'medium' },
   };
+
+  it('filters models by provider, shows empty results and resets search on dismissal', async () => {
+    const mock = await renderPage({}, switchCatalogue);
+    const user = userEvent.setup();
+    const trigger = screen.getByTestId('supervisor-model-chip');
+    await user.click(trigger);
+    const search = screen.getByRole('textbox', { name: 'Filter models' });
+    expect(search).toHaveFocus();
+    await user.type(search, 'codex');
+    expect(screen.queryByRole('group', { name: 'Claude' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'GPT A' })).toBeVisible();
+    await user.type(search, 'zzz');
+    expect(screen.getByText('No matching models.')).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
+    expect(screen.getByRole('textbox', { name: 'Filter models' })).toHaveValue('');
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('radio', { name: 'Opus' })).toHaveFocus();
+    expect(mock.api.updateSupervisorSettings).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(mock.api.updateSupervisorSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ harness: 'claude', model: 'claude-opus' }),
+    );
+  });
 
   it('opens confirmation from the group action and sends only touched fields', async () => {
     const mock = await renderPage(

@@ -147,7 +147,7 @@ limitations under the License.
    * is the prose's, so headings and code share the paragraphs' left edge. */
   padding: var(--space-5) max(var(--space-5), calc((100% - 68ch) / 2)) var(--space-7);
   color: var(--text);
-  font: 400 var(--type-prose-size) / var(--type-prose-line) var(--bench-font-serif);
+  font: 400 var(--type-prose-size) / var(--type-prose-line) var(--bench-font-text);
   scroll-padding-block: var(--space-4);
 }
 

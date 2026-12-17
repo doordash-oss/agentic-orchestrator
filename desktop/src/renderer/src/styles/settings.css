@@ -183,7 +183,7 @@ limitations under the License.
   margin: 0;
   min-width: 0;
   color: var(--text);
-  font: 500 var(--type-heading-size) / var(--type-heading-line) var(--bench-font-serif);
+  font: 500 var(--type-heading-size) / var(--type-heading-line) var(--bench-font-text);
 }
 
 /* Whose settings these are, kept beside the heading at every scroll offset.

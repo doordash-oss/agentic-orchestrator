@@ -167,6 +167,7 @@ test('packaged inbox and cockpit resolve real attention classes from the bundled
     inbox = await openInbox(handle);
     attentionDetail = await expandInboxItem(handle, inbox, /Permission/);
     await expect(attentionDetail.getByText(/npm test/).first()).toBeVisible();
+    await attentionDetail.getByRole('button', { name: 'More options' }).click();
     const rememberButton = attentionDetail.getByRole('button', {
       name: /Allow and remember Bash\(npm test \*\)/,
     });

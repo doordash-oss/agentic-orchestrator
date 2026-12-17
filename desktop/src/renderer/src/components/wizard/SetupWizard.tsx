@@ -29,6 +29,7 @@ limitations under the License.
  * for copying — the app never runs provider auth itself and never sees
  * provider credentials — and the wizard says where that command must run.
  */
+import { AgenticoMonogram } from '../icons';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type {
   ProviderReadiness,
@@ -358,7 +359,10 @@ export function SetupWizard({
       {...(narrow ? { 'data-narrow': 'true' } : {})}
     >
       <header className="shell-card__identity">
-        <h1 className="shell-card__title">Set up Agentico</h1>
+        <h1 className="shell-card__title">
+          <AgenticoMonogram width={36} height={36} />
+          Set up Agentico
+        </h1>
         <div className="setup-wizard__header-actions">
           {helpToggle}
           {onDefer !== undefined ? (

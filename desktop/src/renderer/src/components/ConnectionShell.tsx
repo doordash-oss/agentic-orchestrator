@@ -26,6 +26,7 @@ limitations under the License.
  * can never overwrite newer truth. While the recovery chooser is open the
  * view reports it, so the app keeps it mounted through a reconnection.
  */
+import { AgenticoMonogram } from './icons';
 import {
   useCallback,
   useEffect,
@@ -391,7 +392,10 @@ export function ConnectionShell({
           />
         </span>
         <div className="connection__heading">
-          <h1 className="connection__title">Agentico</h1>
+          <h1 className="connection__title">
+            <AgenticoMonogram size={20} />
+            Agentico
+          </h1>
           <p className="connection__headline">{headline(state, server)}</p>
         </div>
       </header>

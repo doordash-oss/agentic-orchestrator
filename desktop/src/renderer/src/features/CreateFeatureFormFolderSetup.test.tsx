@@ -65,7 +65,7 @@ function repo(
 
 async function renderForm(mock: ReturnType<typeof installAgenticoMock>) {
   render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
-  await screen.findByRole('button', { name: 'Next: Confirm' });
+  await screen.findByRole('button', { name: 'Next: Describe' });
   return { mock, user: userEvent.setup() };
 }
 

@@ -332,8 +332,10 @@ test('an unprovable update outcome is reconciled to a warning and the still-vali
 
     // The warning persists through the review and the still-valid local
     // source is accepted without an acknowledgement checkbox.
+    await sheet.getByRole('button', { name: 'Next: Describe' }).click();
     await app.page.locator('#feature-name').fill('Reconciled source continuation');
-    await sheet.getByRole('button', { name: 'Next: Confirm' }).click();
+    await sheet.getByRole('button', { name: 'Next: Depth' }).click();
+    await sheet.getByRole('button', { name: 'Next: Contract' }).click();
     await expect(
       sheet.getByText(/reconcile-lab: main is 2 commits behind origin\/main/),
     ).toBeVisible();
@@ -600,8 +602,10 @@ test('a mid-update server switch on the original checkout reconciles the complet
         name: /reconcile-original-lab.*Origin: up to date with origin\/main/,
       }),
     ).toBeVisible({ timeout: 30_000 });
+    await restored.getByRole('button', { name: 'Next: Describe' }).click();
     await app.page.locator('#feature-name').fill('Original checkout reconciled update');
-    await restored.getByRole('button', { name: 'Next: Confirm' }).click();
+    await restored.getByRole('button', { name: 'Next: Depth' }).click();
+    await restored.getByRole('button', { name: 'Next: Contract' }).click();
     await expect(
       restored.getByText('reconcile-original-lab: main is up to date with origin/main.'),
     ).toBeVisible();

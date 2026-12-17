@@ -72,6 +72,9 @@ limitations under the License.
 }
 
 .connection__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   font: var(--type-meta);
   letter-spacing: 0.06em;
@@ -81,8 +84,8 @@ limitations under the License.
 
 .connection__headline {
   margin: 0;
-  font-family: var(--font-greeting);
-  font-weight: var(--font-greeting-weight);
+  font-family: var(--bench-font-text);
+  font-weight: 650;
   font-size: 22px;
   line-height: 28px;
   letter-spacing: -0.01em;

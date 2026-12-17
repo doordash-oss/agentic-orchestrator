@@ -40,7 +40,7 @@ function isSummary(feature: FeatureSnapshot): boolean {
   return feature.pipeline === undefined && feature.setup === undefined;
 }
 
-function pipelineDots(
+export function pipelineDots(
   feature: FeatureSnapshot,
 ): { stageCount: number; activeIndex: number; atRest: boolean; pass: boolean } | null {
   const child = feature.activeChild;

@@ -97,6 +97,7 @@ async function openSheet(user: ReturnType<typeof userEvent.setup>) {
 async function fillDraftBasics(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
   await user.click(screen.getByRole('radio', { name: 'Current branches' }));
+  await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
   await user.type(screen.getByLabelText('Name'), name);
 }
 
@@ -118,6 +119,7 @@ describe('creation drafts across readiness flips (App-level)', () => {
     emitConnection(mock, readyConnection('server-a'));
     const sheet = await screen.findByRole('form', { name: /create a feature/i });
     expect(within(sheet).getByLabelText('Name')).toHaveValue('Alpha draft');
+    await user.click(within(sheet).getByRole('button', { name: 'Back' }));
     expect(within(sheet).getByRole('checkbox', { name: /repo-a/ })).toBeChecked();
     expect(within(sheet).getByRole('radio', { name: 'Current branches' })).toBeChecked();
   });
@@ -167,7 +169,7 @@ describe('creation drafts across readiness flips (App-level)', () => {
     // The next draft on the same server starts completely fresh.
     await openSheet(user);
     const sheet = screen.getByRole('form', { name: /create a feature/i });
-    expect(within(sheet).getByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(within(sheet).getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
     expect(within(sheet).queryByRole('checkbox', { name: /repo-a/ })).not.toBeChecked();
   });
 
@@ -177,8 +179,8 @@ describe('creation drafts across readiness flips (App-level)', () => {
     const user = userEvent.setup();
     await openSheet(user);
     await fillDraftBasics(user, 'Alpha draft');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     const sheet = screen.getByRole('form', { name: /create a feature/i });
 
     // The creation reply is lost: the request reaches the server, the
@@ -242,7 +244,7 @@ describe('creation drafts across readiness flips (App-level)', () => {
     expect(screen.queryByRole('form', { name: /create a feature/i })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'New feature' }));
     const sheet = await screen.findByRole('form', { name: /create a feature/i });
-    expect(within(sheet).getByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(within(sheet).getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
   });
 });
 
@@ -279,6 +281,7 @@ describe('creation drafts across a window reload (App-level)', () => {
     const reloaded = await draftThenReload('server-a');
     const sheet = await screen.findByRole('form', { name: /create a feature/i });
     expect(within(sheet).getByLabelText('Name')).toHaveValue('Alpha draft');
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Back' }));
     expect(await within(sheet).findByRole('checkbox', { name: /repo-a/ })).toBeChecked();
     expect(within(sheet).getByRole('radio', { name: 'Current branches' })).toBeChecked();
     // The catalog is re-read, not trusted from the handoff; nothing replays.

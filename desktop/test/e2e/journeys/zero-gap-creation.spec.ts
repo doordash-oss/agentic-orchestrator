@@ -143,6 +143,7 @@ test('the creation sheet covers scoped files, initialization, the contract, setu
       'Repositories adopted a folder as a root, consented to server-owned initialization, and observed the rediscovered repository select itself',
     );
 
+    await app.page.getByRole('button', { name: 'Next: Describe' }).click();
     await app.page.locator('#feature-name').fill('Zero gap creation');
     await app.page
       .locator('#feature-description')
@@ -163,12 +164,14 @@ test('the creation sheet covers scoped files, initialization, the contract, setu
       'Describe preserved ordered native-picked inputs and an @-mentioned repository file',
     );
 
-    await app.page.getByRole('button', { name: 'Next: Confirm' }).click();
-    await expect(creationSheet.getByRole('heading', { name: 'Confirm the run' })).toBeFocused();
+    await app.page.getByRole('button', { name: 'Next: Depth' }).click();
+    await app.page.getByRole('button', { name: 'Next: Contract' }).click();
+    await expect(
+      creationSheet.getByRole('heading', { name: 'Review the run contract' }),
+    ).toBeFocused();
     await expect(creationSheet.getByLabel('Run summary')).toContainText('Zero gap creation');
     await setTheme(app, 'light');
     await evidenceShot(app, SHOTS.confirm);
-    await creationSheet.getByRole('button', { name: 'Customize run' }).click();
     await app.page.getByRole('radio', { name: /Large/ }).check();
     // Scope the run settings to the creation sheet: getByLabel matches by
     // substring, and a randomly generated server name (e.g. "frisky-lungo")
@@ -313,8 +316,10 @@ test('origin checks report behind, retry fresh, keep stale evidence, and continu
     ).toBeVisible({ timeout: 30_000 });
 
     // Confirm names the local branch and the consequence.
+    await sheet.getByRole('button', { name: 'Next: Describe' }).click();
     await app.page.locator('#feature-name').fill('Origin behind continuation');
-    await sheet.getByRole('button', { name: 'Next: Confirm' }).click();
+    await sheet.getByRole('button', { name: 'Next: Depth' }).click();
+    await sheet.getByRole('button', { name: 'Next: Contract' }).click();
     await expect(
       sheet.getByText(
         'origin-lab: main is 2 commits behind origin/main; the feature will start from the local source.',
@@ -323,7 +328,7 @@ test('origin checks report behind, retry fresh, keep stale evidence, and continu
     transcript.step('the behind warning explained the local continuation in review');
 
     // A failed recheck preserves the earlier comparison as explicitly stale.
-    await sheet.getByRole('button', { name: 'Back' }).click();
+    await sheet.getByRole('button', { name: 'Repositories' }).click();
     gitText(repo, 'remote', 'set-url', 'origin', path.join(world.root, 'missing-origin.git'));
     await sheet.getByRole('button', { name: 'Check again' }).click();
     await expect(
@@ -336,8 +341,10 @@ test('origin checks report behind, retry fresh, keep stale evidence, and continu
 
     // Navigation through the warnings preserved the draft, and creation
     // continues from the accepted local commit without an acknowledgement.
+    await sheet.getByRole('button', { name: 'Next: Describe' }).click();
     await expect(app.page.locator('#feature-name')).toHaveValue('Origin behind continuation');
-    await sheet.getByRole('button', { name: 'Next: Confirm' }).click();
+    await sheet.getByRole('button', { name: 'Next: Depth' }).click();
+    await sheet.getByRole('button', { name: 'Next: Contract' }).click();
     await expect(
       sheet.getByText(
         'origin-lab: the origin check could not complete; the feature will start from main. An earlier comparison (2 commits behind) is preserved but stale.',
@@ -421,8 +428,10 @@ test('creation continues from the local source while an origin check is still ru
 
     // Walk to review while the check is still in flight: the pending origin
     // check never gates any step.
+    await sheet.getByRole('button', { name: 'Next: Describe' }).click();
     await app.page.locator('#feature-name').fill('Origin running continuation');
-    await sheet.getByRole('button', { name: 'Next: Confirm' }).click();
+    await sheet.getByRole('button', { name: 'Next: Depth' }).click();
+    await sheet.getByRole('button', { name: 'Next: Contract' }).click();
     await expect(
       sheet.getByText('running-lab: origin check still running; the feature will start from main.'),
     ).toBeVisible();

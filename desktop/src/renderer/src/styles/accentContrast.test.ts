@@ -21,7 +21,7 @@ describe('contrastRatio', () => {
   it('matches the WCAG extremes and is symmetric', () => {
     expect(contrastRatio('#000000', '#ffffff')).toBeCloseTo(21, 5);
     expect(contrastRatio('#fff', '#fff')).toBeCloseTo(1, 5);
-    expect(contrastRatio('#234fc7', '#ffffff')).toBe(contrastRatio('#ffffff', '#234fc7'));
+    expect(contrastRatio('#4355d9', '#ffffff')).toBe(contrastRatio('#ffffff', '#4355d9'));
   });
 
   it('rejects colors it cannot parse', () => {
@@ -31,17 +31,17 @@ describe('contrastRatio', () => {
 
 describe('the design palette', () => {
   it('keeps both cobalt actions readable with their inks', () => {
-    expect(contrastRatio('#234fc7', '#ffffff')!).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio('#91b4ff', '#111722')!).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio('#4355d9', '#ffffff')!).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio('#98aaff', '#1a1d27')!).toBeGreaterThanOrEqual(4.5);
   });
 
   it('keeps supporting text and essential boundaries legible on every surface', () => {
-    for (const surface of ['#f9fafc', '#ecf0f6', '#ffffff', '#e1eaff']) {
-      expect(contrastRatio('#4c5b73', surface)!).toBeGreaterThanOrEqual(4.5);
+    for (const surface of ['#fbfcff', '#f1f3f9', '#ffffff', '#e0e4f7']) {
+      expect(contrastRatio('#505c76', surface)!).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio('#738198', surface)!).toBeGreaterThanOrEqual(3);
     }
-    for (const surface of ['#111722', '#191f2d', '#20293b', '#233353']) {
-      expect(contrastRatio('#adbbd2', surface)!).toBeGreaterThanOrEqual(4.5);
+    for (const surface of ['#1a1d27', '#141720', '#242835', '#272f4a']) {
+      expect(contrastRatio('#b0b7ca', surface)!).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio('#7487a6', surface)!).toBeGreaterThanOrEqual(3);
     }
   });
@@ -50,7 +50,7 @@ describe('the design palette', () => {
 describe('readableAccent', () => {
   it('honours a readable system accent with the better foreground', () => {
     expect(readableAccent('#0a5ad6', 'light')).toEqual({ accent: '#0a5ad6', ink: '#ffffff' });
-    expect(readableAccent('#8ab4ff', 'dark')).toEqual({ accent: '#8ab4ff', ink: '#111722' });
+    expect(readableAccent('#8ab4ff', 'dark')).toEqual({ accent: '#8ab4ff', ink: '#1a1d27' });
   });
 
   it('keeps the theme cobalt when the accent fades into the canvas', () => {

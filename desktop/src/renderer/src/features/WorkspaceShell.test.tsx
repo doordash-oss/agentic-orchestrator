@@ -242,7 +242,7 @@ describe('WorkspaceShell sidebar', () => {
 
     const row = await screen.findByRole('option', { name: 'Mid-flight feature' });
     expect(within(row).getByText('Implement')).toBeVisible();
-    expect(row).toHaveAttribute('data-two-line', 'false');
+    expect(row).toHaveAccessibleDescription('Implement');
     act(() => row.focus());
     const details = await screen.findByRole('tooltip');
     expect(details).toHaveTextContent('Running · Implement · phase 2/5 · iteration 3');
@@ -265,7 +265,7 @@ describe('WorkspaceShell sidebar', () => {
     const row = within(needsYou).getByRole('option', { name: /Broken feature/ });
     expect(within(row).getByText('Failed')).toBeVisible();
     expect(within(row).getByText('Iteration budget exhausted')).toBeVisible();
-    expect(row).toHaveAttribute('data-two-line', 'true');
+    expect(row).toHaveAccessibleDescription('Failed Iteration budget exhausted');
   });
 
   it('renders a parked child pass under Needs you with the attention record title', async () => {
@@ -549,9 +549,10 @@ describe('WorkspaceShell sidebar', () => {
     await screen.findByRole('form', { name: /create a feature/i });
 
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Search revamp');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
 
     expect(
@@ -574,8 +575,10 @@ describe('WorkspaceShell sidebar', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
     await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Search revamp');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
 
     const cockpit = await screen.findByRole('region', { name: 'Feature Search revamp' });
@@ -611,8 +614,10 @@ describe('WorkspaceShell sidebar', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
     await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Search revamp');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('checkbox', { name: /Start immediately/ }));
     await user.click(screen.getByRole('button', { name: 'Create feature' }));
 
@@ -660,6 +665,7 @@ describe('WorkspaceShell sidebar', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
     await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsaved feature');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await user.click(await screen.findByRole('button', { name: 'Discard draft' }));
@@ -679,6 +685,7 @@ describe('WorkspaceShell sidebar', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
     await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsaved feature');
 
     // The sheet is a blocking modal: a sidebar row, ⌘2 and a routed
@@ -740,6 +747,7 @@ describe('WorkspaceShell sidebar', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New feature' }));
     await user.click(await screen.findByRole('checkbox', { name: /repo-a/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsaved feature');
 
     // A menu route (⌘⇧A here) is dispatched by App.tsx as a routeRequest; it

@@ -51,34 +51,32 @@ async function renderForm(mock = installAgenticoMock()) {
   const onCreated = vi.fn();
   const onClose = vi.fn();
   render(<CreateFeatureForm onCreated={onCreated} onClose={onClose} />);
-  await screen.findByRole('button', { name: 'Next: Confirm' });
+  await screen.findByRole('button', { name: 'Next: Describe' });
   return { mock, onCreated, onClose, user: userEvent.setup() };
 }
 
 async function reachDescribe(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
+  await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
 }
 
 async function reachContract(user: ReturnType<typeof userEvent.setup>) {
   await reachDescribe(user);
   await user.type(screen.getByLabelText('Name'), 'Search revamp');
-  await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-  await user.click(screen.getByRole('button', { name: 'Customize run' }));
+  await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+  await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
   await user.click(screen.getByRole('radio', { name: /Large/ }));
 }
 
-describe('the creation sheet across its two steps', () => {
-  it('starts on Describe with Name focused, requires a repository, and searches the discovered list', async () => {
+describe('the creation sheet across its four steps', () => {
+  it('starts on Repositories with its heading focused, requires a repository, and searches the discovered list', async () => {
     const { mock, user } = await renderForm();
-    expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
-    expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveFocus();
+    expect(screen.getByRole('heading', { name: 'Choose repositories' })).toHaveFocus();
 
-    await user.type(screen.getByRole('textbox', { name: /^Name/ }), 'Search revamp');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByText('Select at least one repository.')).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
     expect(mock.api.createFeature).not.toHaveBeenCalled();
-    await user.clear(screen.getByRole('textbox', { name: /^Name/ }));
 
     await user.type(screen.getByLabelText('Search repositories'), 'repo-b');
     expect(screen.queryByRole('checkbox', { name: /repo-a/ })).toBeNull();
@@ -90,7 +88,7 @@ describe('the creation sheet across its two steps', () => {
 
     await reachDescribe(user);
     expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
     // The field message sits inside the label, so the name only starts with Name.
     const nameInput = screen.getByRole('textbox', { name: /^Name/ });
     expect(nameInput).toHaveFocus();
@@ -159,7 +157,7 @@ describe('the creation sheet across its two steps', () => {
     const user = userEvent.setup();
     await user.click(within(surface).getByRole('button', { name: 'Retry' }));
 
-    await screen.findByRole('button', { name: 'Next: Confirm' });
+    await screen.findByRole('button', { name: 'Next: Describe' });
   });
 
   it('adopts a folder that is itself a repository and selects it', async () => {
@@ -187,7 +185,7 @@ describe('the creation sheet across its two steps', () => {
     expect(mock.api.addWorkspaceRoot).toHaveBeenCalledWith('/work/solo');
     expect(mock.api.initRepository).not.toHaveBeenCalled();
     expect(await screen.findByRole('checkbox', { name: /solo/ })).toBeChecked();
-    expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
   });
 
   it('offers consented initialization for a folder that holds no repository', async () => {
@@ -336,25 +334,22 @@ describe('the creation sheet across its two steps', () => {
 
     await reachDescribe(user);
     await user.type(screen.getByLabelText('Name'), 'Preserved draft');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('radio', { name: /Moonshot/ }));
     await user.selectOptions(screen.getByLabelText('Planning questions'), 'high');
-    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Repositories' }));
     await user.click(screen.getByRole('radio', { name: 'Current branches' }));
     await user.click(screen.getByRole('button', { name: 'Browse for folder' }));
     await user.click(screen.getByRole('button', { name: 'Use this folder' }));
 
     expect(await screen.findByRole('checkbox', { name: /repo-new/ })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
     expect(screen.getByRole('radio', { name: 'Current branches' })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Preserved draft');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    // The expanded settings stay open across Back.
-    expect(screen.getByRole('button', { name: 'Customize run' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(screen.getByRole('radio', { name: /Moonshot/ })).toBeChecked();
     expect(screen.getByLabelText('Planning questions')).toHaveValue('high');
   });
@@ -485,8 +480,8 @@ describe('the creation sheet across its two steps', () => {
     const { user } = await renderForm();
     await reachDescribe(user);
     await user.type(screen.getByLabelText('Name'), 'Medium scope');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
 
     expect(screen.queryByRole('checkbox', { name: /Inquiry review/ })).toBeNull();
     expect(screen.getByRole('checkbox', { name: /Phase plan review/ })).toBeChecked();
@@ -496,8 +491,8 @@ describe('the creation sheet across its two steps', () => {
     const { user } = await renderForm();
     await reachDescribe(user);
     await user.type(screen.getByLabelText('Name'), 'Scoped models');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
 
     // Medium runs planning, implementation, and review only.
     expect(screen.getByLabelText('Planning model')).toBeVisible();
@@ -536,8 +531,8 @@ describe('the creation sheet across its two steps', () => {
     await user.click(screen.getByRole('button', { name: 'Attach files or photos' }));
     await user.click(screen.getByRole('menuitem', { name: 'Add photos' }));
     await user.type(screen.getByLabelText('Name'), 'Search revamp');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('radio', { name: /Large/ }));
     await user.selectOptions(screen.getByLabelText('Risk'), 'high');
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
@@ -610,26 +605,28 @@ describe('the creation sheet across its two steps', () => {
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
   });
 
-  it('names both steps, marks the current one, and keeps Describe reachable from Confirm', async () => {
+  it('names all four steps, marks the current one, and keeps Describe reachable from Contract', async () => {
     const { user } = await renderForm();
     const rail = screen.getByRole('navigation', { name: 'Creation steps' });
 
     expect(Array.from(rail.querySelectorAll('button')).map((button) => button.textContent)).toEqual(
-      ['1Describe', '2Confirm'],
+      ['Repositories', 'Describe', 'Depth', 'Contract'],
     );
-    expect(rail.querySelector('[aria-current="step"]')).toHaveTextContent('Describe');
-    // Confirm is reached only through validation, never by the rail.
-    expect(within(rail).getByRole('button', { name: /Confirm/ })).toBeDisabled();
+    expect(rail.querySelector('[aria-current="step"]')).toHaveTextContent('Repositories');
+    // Contract is reached only through validation, never by the rail.
+    expect(within(rail).getByRole('button', { name: /Contract/ })).toBeDisabled();
 
     await reachDescribe(user);
     await user.type(screen.getByLabelText('Name'), 'Search revamp');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    expect(rail.querySelector('[aria-current="step"]')).toHaveTextContent('Confirm');
-    expect(screen.getByRole('heading', { name: 'Confirm the run' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
+    expect(rail.querySelector('[aria-current="step"]')).toHaveTextContent('Contract');
+    expect(screen.getByRole('heading', { name: 'Review the run contract' })).toHaveFocus();
     await user.click(within(rail).getByRole('button', { name: /Describe/ }));
     expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
-    expect(screen.getByRole('checkbox', { name: /repo-a/ })).toBeChecked();
     expect(screen.getByLabelText('Name')).toHaveValue('Search revamp');
+    await user.click(screen.getByRole('button', { name: 'Repositories' }));
+    expect(screen.getByRole('checkbox', { name: /repo-a/ })).toBeChecked();
   });
 
   it('forces phase plan review on with roadmap review and releases it again', async () => {
@@ -672,20 +669,20 @@ describe('the creation sheet across its two steps', () => {
     );
   });
 
-  it('summarizes the run on Confirm and updates it with every change', async () => {
+  it('summarizes the run on Contract and updates it with every change', async () => {
     const { user } = await renderForm();
     await reachDescribe(user);
     expect(screen.queryByRole('definition')).toBeNull();
 
     await user.type(screen.getByLabelText('Name'), 'Summary draft');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     const summary = screen.getByLabelText('Run summary');
     expect(summary).toHaveTextContent('Summary draft');
     expect(summary).toHaveTextContent('Phase plan review');
     expect(summary).toHaveTextContent('Server default');
     expect(screen.getByText('1 repository · starts immediately')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
     await user.click(screen.getByRole('radio', { name: /Large/ }));
     expect(summary).toHaveTextContent('Inquiry review, Roadmap review, Phase plan review');
     await user.click(screen.getByRole('checkbox', { name: /Inquiry review/ }));
@@ -762,30 +759,33 @@ describe('the creation sheet across its two steps', () => {
   it.each([
     ['Shift+Tab', '{Shift>}{Tab}{/Shift}'],
     ['Tab', '{Tab}'],
-  ])('keeps Escape, %s and Enter inside the discard prompt on Confirm', async (_label, tabKeys) => {
-    const { mock, onClose, onCreated, user } = await renderForm();
-    await reachContract(user);
-    const create = screen.getByRole('button', { name: 'Create and start' });
-    create.focus();
+  ])(
+    'keeps Escape, %s and Enter inside the discard prompt on Contract',
+    async (_label, tabKeys) => {
+      const { mock, onClose, onCreated, user } = await renderForm();
+      await reachContract(user);
+      const create = screen.getByRole('button', { name: 'Create and start' });
+      create.focus();
 
-    await user.keyboard('{Escape}');
-    const dialog = await screen.findByRole('dialog', { name: 'Discard feature draft' });
-    expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toHaveFocus();
-    expect(screen.getByRole('form', { name: 'Create a feature' })).toHaveAttribute('inert');
+      await user.keyboard('{Escape}');
+      const dialog = await screen.findByRole('dialog', { name: 'Discard feature draft' });
+      expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toHaveFocus();
+      expect(screen.getByRole('form', { name: 'Create a feature' })).toHaveAttribute('inert');
 
-    // Tab in either direction cycles the prompt's own actions.
-    await user.keyboard(tabKeys);
-    expect(within(dialog).getByRole('button', { name: 'Discard draft' })).toHaveFocus();
-    await user.keyboard(tabKeys);
-    expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toHaveFocus();
-    await user.keyboard(tabKeys);
-    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+      // Tab in either direction cycles the prompt's own actions.
+      await user.keyboard(tabKeys);
+      expect(within(dialog).getByRole('button', { name: 'Discard draft' })).toHaveFocus();
+      await user.keyboard(tabKeys);
+      expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toHaveFocus();
+      await user.keyboard(tabKeys);
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
 
-    await user.keyboard('{Enter}');
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(mock.api.createFeature).not.toHaveBeenCalled();
-    expect(onCreated).not.toHaveBeenCalled();
-  });
+      await user.keyboard('{Enter}');
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(mock.api.createFeature).not.toHaveBeenCalled();
+      expect(onCreated).not.toHaveBeenCalled();
+    },
+  );
 
   it('creates nothing from Keep editing and returns focus to the control that cancelled', async () => {
     const { mock, onClose, user } = await renderForm();
@@ -893,9 +893,10 @@ describe('the creation sheet local source contract', () => {
     expect(await screen.findByText(/^Source: release\/2026\/q3 @ /)).toBeVisible();
     expect(screen.getByText(`Source: detached @ ${detachedSha.slice(0, 7)}`)).toBeVisible();
 
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Independent sources');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
 
     const sources = within(screen.getByLabelText('Run summary'));
     expect(sources.getByText('release/2026/q3 @ aaaaaaa')).toBeVisible();
@@ -950,14 +951,13 @@ describe('the creation sheet local source contract', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Local source unavailable');
     expect(alert).toHaveTextContent('Repair the repository or deselect it, then retry.');
-    await user.type(screen.getByLabelText('Name'), 'Missing source');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByText(/refresh or reselect repositories/i)).toBeVisible();
 
     await user.click(screen.getByRole('checkbox', { name: /^missing\b/ }));
     expect(await screen.findByText(/^Source: main @ /)).toBeVisible();
     expect(screen.getByRole('checkbox', { name: /^good\b/ })).toBeChecked();
-    expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
   });
 
   it('returns a stale submission to source review and refreshes without losing the draft', async () => {
@@ -985,12 +985,13 @@ describe('the creation sheet local source contract', () => {
 
     await user.click(screen.getByRole('checkbox', { name: /^repo-a\b/ }));
     expect(await screen.findByText(/^Source: main @ /)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Retained stale draft');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
 
-    expect(await screen.findByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Choose repositories' })).toBeVisible();
     expect(await screen.findByText(/^Source: release\/refreshed @ /)).toBeVisible();
     // The row names both commits and takes focus; Confirm must be revisited.
     expect(
@@ -999,6 +1000,7 @@ describe('the creation sheet local source contract', () => {
     await waitFor(() => expect(screen.getByRole('checkbox', { name: /^repo-a\b/ })).toHaveFocus());
     expect(screen.getByText('Local source changed')).toBeVisible();
     expect(onCreated).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Retained stale draft');
   });
 
@@ -1050,7 +1052,7 @@ describe('the creation sheet local source contract', () => {
 
     await user.click(screen.getByRole('checkbox', { name: /^repo-a\b/ }));
     await vi.waitFor(() => expect(mock.api.inspectRepositorySources).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole('button', { name: 'Next: Confirm' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next: Describe' })).toBeDisabled();
     await user.click(screen.getByRole('radio', { name: 'Current branches' }));
     expect(await screen.findByText(/^Source: topic\/current\/source @ /)).toBeVisible();
 
@@ -1178,10 +1180,11 @@ describe('the creation sheet origin check contract', () => {
     expect(screen.getByText('Origin: no origin remote configured')).toBeVisible();
 
     // Origin warnings never gate the repositories step.
-    expect(screen.getByRole('button', { name: 'Next: Confirm' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Next: Describe' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Origin statuses');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
 
     expect(
       screen.getByText(
@@ -1225,7 +1228,7 @@ describe('the creation sheet origin check contract', () => {
     await user.click(screen.getByRole('checkbox', { name: /^repo-a\b/ }));
     expect(await screen.findByText('Origin check still running…')).toBeVisible();
     // A running check never blocks continuation.
-    expect(screen.getByRole('button', { name: 'Next: Confirm' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Next: Describe' })).toBeEnabled();
 
     await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(2), { timeout: 5000 });
     expect(await screen.findByText(/Origin: 3 commits behind origin\/main/)).toBeVisible();
@@ -1271,9 +1274,10 @@ describe('the creation sheet origin check contract', () => {
     ).toBeVisible();
     expect(screen.getByText(/Earlier comparison: 2 commits behind \(stale\)\./)).toBeVisible();
 
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Stale comparison');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(
       screen.getByText(
         /repo-a: the origin check could not complete; the feature will start from main\. An earlier comparison \(2 commits behind\) is preserved but stale\./,
@@ -1353,7 +1357,7 @@ describe('the creation sheet on a remote server', () => {
     await user.click(repoCheckbox);
     expect(repoCheckbox).toBeChecked();
 
-    expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
   });
 
   it('stages picked files as uploads and submits references, never local paths', async () => {
@@ -1378,8 +1382,8 @@ describe('the creation sheet on a remote server', () => {
     expect(await screen.findByText(/one\.png/)).toBeVisible();
 
     // The rail only navigates backward; return forward via the step buttons.
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
 
     await waitFor(() => expect(mock.api.createFeature).toHaveBeenCalled());
@@ -1407,15 +1411,15 @@ describe('the creation sheet on a remote server', () => {
     mock.emitConnection({ ...READY_REMOTE, serverKey: 'server-key-2' });
     await screen.findByText('Staged on another server');
 
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     const submit = screen.getByRole('button', { name: 'Create and start' });
     expect(submit).toBeDisabled();
 
     await user.click(screen.getByRole('button', { name: /Describe/ }));
     await user.click(screen.getByRole('button', { name: 'Remove one.png' }));
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(screen.getByRole('button', { name: 'Create and start' })).toBeEnabled();
   });
 });
@@ -1583,15 +1587,16 @@ describe('the creation sheet source update contract', () => {
     expect(mock.api.createFeature).not.toHaveBeenCalled();
 
     // Submission waits for the active update.
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Update guards');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(screen.getByRole('button', { name: 'Create and start' })).toBeDisabled();
     expect(screen.getByText('Wait for the source update to finish before creating.')).toBeVisible();
 
     // Back on the repository step, the definitive result lands as a
     // row-scoped status announcement and releases every guard.
-    await user.click(screen.getByRole('button', { name: 'Describe' }));
+    await user.click(screen.getByRole('button', { name: 'Repositories' }));
     resolveUpdate({
       result: 'updated',
       repoKey: 'repo-a',
@@ -1614,9 +1619,10 @@ describe('the creation sheet source update contract', () => {
     );
     expect(screen.getByRole('checkbox', { name: /^repo-a\b/ })).toBeEnabled();
     expect(screen.getByRole('radio', { name: 'Default branches' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Next: Confirm' })).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    expect(screen.getByRole('button', { name: 'Next: Describe' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(screen.getByRole('button', { name: 'Create and start' })).toBeEnabled();
 
     // The draft survives the update untouched.
@@ -1752,9 +1758,10 @@ describe('the creation sheet source update contract', () => {
     ).toBeVisible();
     // The definitive result refreshed the comparison and the local source.
     expect(await rowA.findByText('Origin: up to date with origin/main')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Refreshed source');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('button', { name: 'Create and start' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
     expect(mock.api.createFeature).toHaveBeenCalledWith(
@@ -1816,9 +1823,10 @@ describe('the creation sheet source update contract', () => {
     ).toBeVisible();
 
     // The warning reaches the final review and submission stays available.
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Dirty checkout continuation');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(
       screen.getByText(/main was not updated — the original repository's checkout has uncommitted/),
     ).toBeVisible();
@@ -1869,11 +1877,12 @@ describe('the creation sheet source update contract', () => {
     await waitFor(() => expect(mock.api.reconcileSourceUpdate).toHaveBeenCalledTimes(1));
 
     // Submission stays blocked while the outcome is unknown.
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Original checkout unknown');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(screen.getByRole('button', { name: 'Create and start' })).toBeDisabled();
-    expect(screen.getByText(/outcome is unknown\. Resolve it on Describe/)).toBeVisible();
+    expect(screen.getByText(/outcome is unknown\. Resolve it on Repositories/)).toBeVisible();
 
     // The settlement observes a dirty original checkout: the record
     // retires with a truthful warning and creation is restored.
@@ -1941,9 +1950,10 @@ describe('the creation sheet source update contract', () => {
         'Reconciled main on the connected server: the update completed (now at ccccccc).',
       ),
     ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Clean checkout continuation');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('checkbox', { name: /Start immediately/ }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Create feature' })).toBeEnabled(),
@@ -2103,11 +2113,12 @@ describe('the creation sheet source update contract', () => {
     await waitFor(() => expect(mock.api.reconcileSourceUpdate).toHaveBeenCalledTimes(1));
 
     // Submission stays blocked while the selected source is unsettled.
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unknown outcome continuation');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(screen.getByRole('button', { name: 'Create and start' })).toBeDisabled();
-    expect(screen.getByText(/outcome is unknown\. Resolve it on Describe/)).toBeVisible();
+    expect(screen.getByText(/outcome is unknown\. Resolve it on Repositories/)).toBeVisible();
     expect(
       screen.getByText(/The result of updating main on the connected server is unknown/),
     ).toBeVisible();
@@ -2181,9 +2192,10 @@ describe('the creation sheet source update contract', () => {
     ).toBeVisible();
 
     // The warning reaches the final review and submission stays available.
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Update failure continuation');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(
       screen.getByText(
         /main was not updated on the connected server — The selected repository is no longer present/,
@@ -2432,9 +2444,10 @@ describe('the creation sheet source update contract', () => {
       await within(rowItem('repo-a')).findByText('Origin: up to date with origin/main'),
     ).toBeVisible();
     expect(mock.api.updateRepositorySource).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Reconciled target continuation');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('checkbox', { name: /Start immediately/ }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Create feature' })).toBeEnabled(),
@@ -2489,9 +2502,10 @@ describe('the creation sheet source update contract', () => {
     ).toBeVisible();
     expect(mock.api.updateRepositorySource).toHaveBeenCalledTimes(1);
     // The observation never blocks submission of the still-valid source.
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Locally changed continuation');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('checkbox', { name: /Start immediately/ }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Create feature' })).toBeEnabled(),
@@ -2538,16 +2552,17 @@ describe('the creation sheet source update contract', () => {
     await vi.waitFor(() => expect(reconcileCalls).toBe(1));
     // A failed settlement never clears the uncertainty and never loops:
     // submission stays blocked and nothing retries by itself.
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Unsettled reconciliation');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     expect(screen.getByRole('button', { name: 'Create and start' })).toBeDisabled();
-    expect(screen.getByText(/outcome is unknown\. Resolve it on Describe/)).toBeVisible();
+    expect(screen.getByText(/outcome is unknown\. Resolve it on Repositories/)).toBeVisible();
     expect(reconcileCalls).toBe(1);
     expect(mock.api.updateRepositorySource).toHaveBeenCalledTimes(1);
 
     // Check again is the explicit trigger for a new settlement attempt.
-    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Repositories' }));
     await user.click(within(rowItem('repo-a')).getByRole('button', { name: 'Check again' }));
     await vi.waitFor(() => expect(reconcileCalls).toBe(2));
   });
@@ -2588,7 +2603,7 @@ describe('the creation sheet source update contract', () => {
     const { unmount } = render(
       <CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} onDraftDetach={onDraftDetach} />,
     );
-    await screen.findByRole('button', { name: 'Next: Confirm' });
+    await screen.findByRole('button', { name: 'Next: Describe' });
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     await screen.findByText('Origin: 2 commits behind origin/main');
     await user.click(within(rowItem('repo-a')).getByRole('button', { name: 'Update from origin' }));
@@ -2631,7 +2646,7 @@ describe('the creation sheet source update contract', () => {
         onDraftDetach={vi.fn()}
       />,
     );
-    await screen.findByRole('button', { name: 'Next: Confirm' });
+    await screen.findByRole('button', { name: 'Next: Describe' });
     expect(
       await within(rowItem('repo-a')).findByText(
         /The result of updating main on the connected server is unknown/,

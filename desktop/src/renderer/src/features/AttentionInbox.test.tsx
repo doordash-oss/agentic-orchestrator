@@ -189,6 +189,33 @@ function PermissionDetailHarness({
 }
 
 describe('permission auto mode choice', () => {
+  it('shows a simple command once and keeps raw input available without granting access', async () => {
+    const mock = installAgenticoMock();
+    const user = userEvent.setup();
+    render(<PermissionDetailHarness item={{ ...permissionItem, summary: 'printf attention' }} />);
+    expect(screen.getAllByText('printf attention')).toHaveLength(1);
+    expect(screen.getByLabelText('Command')).toHaveTextContent('printf attention');
+    expect(screen.queryByRole('button', { name: 'More options' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'View raw input' }));
+    expect(screen.getByLabelText('Structured tool input')).toHaveTextContent(
+      '"command": "printf attention"',
+    );
+    expect(mock.api.answerPermission).not.toHaveBeenCalled();
+  });
+
+  it('shows all fields immediately when there are additional tool arguments', () => {
+    render(
+      <PermissionDetailHarness
+        item={{ ...permissionItem, input: { command: 'npm test', cwd: '/project' } }}
+      />,
+    );
+    const input = screen.getByLabelText('Structured tool input');
+    expect(input).toHaveTextContent('npm test');
+    expect(input).toHaveTextContent('/project');
+    expect(screen.queryByRole('button', { name: 'View raw input' })).toBeNull();
+  });
+
   it('stays hidden when the server made no offer', () => {
     installAgenticoMock();
     render(<PermissionDetailHarness item={permissionItem} />);
@@ -204,6 +231,8 @@ describe('permission auto mode choice', () => {
         item={{ ...permissionItem, autoApprove: { wouldFastPath: true } }}
       />,
     );
+    expect(screen.queryByRole('group', { name: 'Also turn on auto mode' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'More options' }));
     const choice = screen.getByRole('group', { name: 'Also turn on auto mode' });
     expect(choice).toHaveTextContent('safe build and test commands');
     const allow = within(choice).getByRole('button', { name: 'Allow and turn on auto mode' });
@@ -234,7 +263,7 @@ describe('permission auto mode choice', () => {
     });
   });
 
-  it('offers only the all-features scope for a request without a feature, still unselected', () => {
+  it('offers only the all-features scope for a request without a feature, still unselected', async () => {
     installAgenticoMock();
     const { featureId: _omit, ...ownerless } = permissionItem as Extract<
       AttentionItem,
@@ -243,6 +272,8 @@ describe('permission auto mode choice', () => {
     render(
       <PermissionDetailHarness item={{ ...ownerless, autoApprove: { wouldFastPath: false } }} />,
     );
+    expect(screen.queryByRole('group', { name: 'Also turn on auto mode' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'More options' }));
     const choice = screen.getByRole('group', { name: 'Also turn on auto mode' });
     expect(choice).toHaveTextContent('reviewer model');
     const radios = within(choice).getAllByRole('radio');

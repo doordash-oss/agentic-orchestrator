@@ -264,7 +264,9 @@ export default function SettingsWindow() {
   return (
     <div className="settings-window" data-state="ready" data-pane={pane}>
       <nav className="settings-window__nav" aria-label="Settings panes">
-        <div className="settings-window__nav-header" aria-hidden="true" />
+        <div className="settings-window__nav-header" aria-hidden="true">
+          Settings
+        </div>
         <div
           className="settings-window__nav-list"
           role="listbox"

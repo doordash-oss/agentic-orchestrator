@@ -16,6 +16,8 @@ limitations under the License.
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { StageIcon } from '../components/icons';
+
 export type StageSurfaceId = 'live' | 'changes' | 'document' | 'files';
 
 export interface StageTab {
@@ -115,6 +117,7 @@ export function StageTabs({
                 if (tab.available) onSelect(tab.id);
               }}
             >
+              <StageIcon stage={tab.id} />
               {tab.label}
               {decoration?.(tab.id)}
             </button>

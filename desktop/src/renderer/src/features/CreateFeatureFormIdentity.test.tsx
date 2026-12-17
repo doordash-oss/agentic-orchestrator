@@ -45,7 +45,7 @@ async function renderForm(mock = installAgenticoMock()) {
   const onCreated = vi.fn();
   const onClose = vi.fn();
   render(<CreateFeatureForm onCreated={onCreated} onClose={onClose} />);
-  await screen.findByRole('button', { name: 'Next: Confirm' });
+  await screen.findByRole('button', { name: 'Next: Describe' });
   return { mock, onCreated, onClose, user: userEvent.setup() };
 }
 
@@ -129,10 +129,9 @@ describe('the creation sheet repository identity reconciliation', () => {
 
     expect(await screen.findByText(/needs reselection/i)).toBeVisible();
     // Continuing with the unresolved selection is refused.
-    await user.type(screen.getByLabelText('Name'), 'Stale selection');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByText(/resolve or remove the repositories/i)).toBeVisible();
-    expect(screen.queryByRole('heading', { name: 'Confirm the run' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Review the run contract' })).toBeNull();
     // The unrelated usable repository stays available.
     expect(screen.getByRole('checkbox', { name: /^widget\b/ })).toBeChecked();
 
@@ -140,7 +139,7 @@ describe('the creation sheet repository identity reconciliation', () => {
     await user.click(screen.getByRole('button', { name: 'Remove' }));
     expect(screen.queryByText(/needs reselection/i)).toBeNull();
     expect(await screen.findByText(/^Source: main @ /)).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose repositories' })).toBeVisible();
   });
 
   it('never selects a replacement that carries the old key or path', async () => {
@@ -206,6 +205,7 @@ describe('the creation sheet repository identity reconciliation', () => {
 
     await user.click(screen.getByRole('checkbox', { name: /^service\b/ }));
     await user.click(screen.getByRole('radio', { name: 'Current branches' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Kept draft');
     await user.type(
       screen.getByLabelText('Description'),
@@ -215,8 +215,10 @@ describe('the creation sheet repository identity reconciliation', () => {
     mock.api.getReadiness.mockResolvedValue(catalogSnapshot([repo('renamed/service', service)]));
     mock.emitAppEvent({ type: 'invalidated', kind: 'config.updated' });
 
+    await user.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('checkbox', { name: /renamed\/service/ })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'Current branches' })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Kept draft');
     expect(screen.getByLabelText('Description')).toHaveValue(
       'Repository-file search stays scoped while discovery changes.',
@@ -288,9 +290,10 @@ describe('the creation sheet repository identity reconciliation', () => {
     mock.emitAppEvent({ type: 'invalidated', kind: 'resync' });
 
     expect(await screen.findByRole('checkbox', { name: /^service\b/ })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Slash keys');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('button', { name: /Create/ }));
 
     await vi.waitFor(() => expect(mock.api.createFeature).toHaveBeenCalled());
@@ -301,9 +304,10 @@ describe('the creation sheet repository identity reconciliation', () => {
 });
 
 async function reachContractFrom(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
   await user.type(screen.getByLabelText('Name'), 'Identity work');
-  await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-  await user.click(screen.getByRole('button', { name: 'Customize run' }));
+  await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+  await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
   await user.click(screen.getByRole('button', { name: /Create/ }));
 }
 
@@ -322,6 +326,7 @@ describe('repository-file references stay bound to their repository', () => {
       }),
     );
     await user.click(screen.getByRole('checkbox', { name: /^service\b/ }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'References');
     await user.type(screen.getByLabelText('Description'), 'See @que');
     const option = await screen.findByRole('option', { name: /service.*src\/query\.ts/ });
@@ -343,8 +348,8 @@ describe('repository-file references stay bound to their repository', () => {
     expect(await screen.findByText('@renamed/service/src/query.ts')).toBeVisible();
     // The description text stays verbatim: only the transmitted key moved.
     expect(screen.getByLabelText('Description')).toHaveValue('See @service/src/query.ts ');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('button', { name: /Create/ }));
 
     await vi.waitFor(() => expect(mock.api.createFeature).toHaveBeenCalled());
@@ -379,8 +384,8 @@ describe('repository-file references stay bound to their repository', () => {
         },
       ),
     );
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
-    await user.click(screen.getByRole('button', { name: 'Customize run' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     await user.click(screen.getByRole('button', { name: /Create/ }));
 
     // The failure routes back to the Describe step with the draft intact.
@@ -404,7 +409,7 @@ describe('repository-file references stay bound to their repository', () => {
     });
     const { user } = await renderForm(mock);
     await attachReference(user, mock, service);
-
+    await user.click(screen.getByRole('button', { name: 'Back' }));
     await user.click(screen.getByRole('checkbox', { name: /^service\b/ }));
     expect(screen.queryByText('@service/src/query.ts')).toBeNull();
   });

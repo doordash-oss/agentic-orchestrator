@@ -124,9 +124,9 @@ describe('FeatureSidebar groups', () => {
 
   it('says an empty workspace is empty only once a read confirmed it', () => {
     const { rerender } = setup([], { kind: 'supervisor' });
-    expect(screen.getByText(/No features on this server yet/)).toBeVisible();
+    expect(screen.getByText(/No features yet/)).toBeVisible();
     rerender([], { loaded: false });
-    expect(screen.queryByText(/No features on this server yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No features yet/)).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Supervisor' })).toBeVisible();
   });
 });

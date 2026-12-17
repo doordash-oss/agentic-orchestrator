@@ -28,17 +28,16 @@ limitations under the License.
   --space-6: 32px;
   --space-7: 48px;
 
-  --radius: 6px;
-  /* Focus rides the Bench accent — the system accent on macOS — so the ring
-   * stays visible in both appearances and matches every other selected thing. */
+  --radius: 7px;
   --focus-ring: 2px solid var(--accent);
-  /* One scrim for every modal: dark in both themes so the workspace visibly
-   * recedes behind a do-and-dismiss task. Trays never use it. */
-  --color-scrim: rgb(5 7 10 / 55%);
+  --selection: color-mix(in srgb, var(--accent) 12%, var(--material));
+  --tint: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  --hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --lift: 0 1px 2px rgb(8 20 59 / 5%), 0 6px 24px rgb(8 20 59 / 5%);
 }
 
 /*
- * Bench token set, from the Bench mock — now the app's only palette and type
+ * Shared palette and type
  * scale. Dark also answers to a bare `:root`, and the unmarked root follows
  * prefers-color-scheme (below), so the first paint is correct before the
  * renderer mirrors the resolved theme onto <html data-theme>; the light
@@ -60,62 +59,68 @@ limitations under the License.
    * canvas, --material the sidebar and subdued fields, --raised inputs,
    * sheets and menus, --selected the selected row, --boundary an essential
    * control edge (3:1) and --hairline a decorative rule only. */
-  --material: rgb(25 31 45 / 78%);
+  --material: rgb(20 23 32 / 85%);
   --material-edge: rgb(242 245 252 / 8%);
-  --content: #111722;
-  --raised: #20293b;
-  --selected: #233353;
-  --hairline: #2a3449;
+  --content: #1a1d27;
+  --surface: #242835;
+  --primary: #465ce0;
+  --color-scrim: rgb(5 7 16 / 60%);
+  --raised: #242835;
+  --selected: #272f4a;
+  --hairline: #343947;
   --boundary: #7487a6;
-  --text: #f2f5fc;
-  --muted: #adbbd2;
-  --faint: #7d8ba3;
+  --text: #f1f3fb;
+  --muted: #b0b7ca;
+  --faint: #929bb3;
   /* Cobalt: the brand path and the default action, independent of the
    * system interaction accent below. Dark ink reads on dark-theme cobalt. */
-  --brand: #91b4ff;
-  --brand-ink: #111722;
-  --accent: #91b4ff; /* static fallback; overridden dynamically on macOS */
-  --accent-ink: #111722;
-  --attention: #f5bc64;
-  --ok: #66d7ac;
-  --bad: #ff909b;
+  --brand: #98aaff;
+  --brand-ink: #1a1d27;
+  --accent: #98aaff; /* static fallback; overridden dynamically on macOS */
+  --accent-ink: #1a1d27;
+  --attention: #ffbb69;
+  --ok: #55d5b0;
+  --bad: #ff827e;
   --shadow: 0 22px 70px rgb(0 0 0 / 55%), 0 0 0 0.5px rgb(255 255 255 / 9%);
   --sheet-shadow: 0 30px 80px rgb(0 0 0 / 62%);
 }
 :root[data-platform='linux'][data-theme='dark'],
 :root[data-platform='linux'] [data-theme-preview='dark'] {
-  --material: #191f2d;
-  --material-edge: #232b3c;
+  --material: #141720;
+  --material-edge: #292d3a;
 }
 
 :root[data-theme='light'],
 [data-theme-preview='light'] {
   color-scheme: light;
   /* Paper canvas; the same roles as the ink set above. */
-  --material: rgb(236 240 246 / 80%);
+  --material: rgb(241 243 249 / 84%);
   --material-edge: rgb(22 32 56 / 8%);
-  --content: #f9fafc;
+  --content: #fbfcff;
+  --surface: #fff;
+  --primary: #4355d9;
+  --color-scrim: rgb(14 23 50 / 34%);
   --raised: #ffffff;
-  --selected: #e1eaff;
-  --hairline: #dce2ec;
+  --selected: #e0e4f7;
+  --hairline: #e1e5ef;
   --boundary: #738198;
-  --text: #162038;
-  --muted: #4c5b73;
-  --faint: #6f7c91;
-  --brand: #234fc7;
+  --text: #181f36;
+  --muted: #505c76;
+  --faint: #68738a;
+  --brand: #4355d9;
   --brand-ink: #ffffff;
-  --accent: #234fc7;
+  --accent: #4355d9;
   --accent-ink: #ffffff;
-  --attention: #875000;
-  --ok: #136549;
-  --bad: #a22d43;
+  --attention: #9e4e09;
+  --ok: #087557;
+  --bad: #ba3547;
   --shadow: 0 22px 70px rgb(20 26 40 / 28%), 0 0 0 0.5px rgb(0 0 0 / 10%);
   --sheet-shadow: 0 30px 80px rgb(20 26 40 / 34%);
 }
 :root[data-platform='linux'][data-theme='light'],
 :root[data-platform='linux'] [data-theme-preview='light'] {
-  --material: #ecf0f6;
-  --material-edge: #dfe5ee;
+  --material: #f1f3f9;
+  --material-edge: #dfe3ee;
 }
 
 /*
@@ -129,23 +134,26 @@ limitations under the License.
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     color-scheme: light;
-    --material: rgb(236 240 246 / 80%);
+    --material: rgb(241 243 249 / 84%);
     --material-edge: rgb(22 32 56 / 8%);
-    --content: #f9fafc;
+    --content: #fbfcff;
+    --surface: #fff;
+    --primary: #4355d9;
+    --color-scrim: rgb(14 23 50 / 34%);
     --raised: #ffffff;
-    --selected: #e1eaff;
-    --hairline: #dce2ec;
+    --selected: #e0e4f7;
+    --hairline: #e1e5ef;
     --boundary: #738198;
-    --text: #162038;
-    --muted: #4c5b73;
-    --faint: #6f7c91;
-    --brand: #234fc7;
+    --text: #181f36;
+    --muted: #505c76;
+    --faint: #68738a;
+    --brand: #4355d9;
     --brand-ink: #ffffff;
-    --accent: #234fc7;
+    --accent: #4355d9;
     --accent-ink: #ffffff;
-    --attention: #875000;
-    --ok: #136549;
-    --bad: #a22d43;
+    --attention: #9e4e09;
+    --ok: #087557;
+    --bad: #ba3547;
     --shadow: 0 22px 70px rgb(20 26 40 / 28%), 0 0 0 0.5px rgb(0 0 0 / 10%);
     --sheet-shadow: 0 30px 80px rgb(20 26 40 / 34%);
   }
@@ -161,13 +169,13 @@ limitations under the License.
   :root,
   :root[data-theme='dark'],
   [data-theme-preview='dark'] {
-    --material: #191f2d;
-    --material-edge: #232b3c;
+    --material: #141720;
+    --material-edge: #292d3a;
   }
   :root[data-theme='light'],
   [data-theme-preview='light'] {
-    --material: #ecf0f6;
-    --material-edge: #dfe5ee;
+    --material: #f1f3f9;
+    --material-edge: #dfe3ee;
   }
 }
 
@@ -175,31 +183,19 @@ limitations under the License.
   /* Radius primitives: controls, grouped lists/cards, windows/sheets —
    * concentric so a control nested in a card nested in a sheet reads as one
    * continuous corner. */
-  --bench-radius-control: 6px;
-  --bench-radius-card: 10px;
-  --bench-radius-window: 14px;
+  --bench-radius-control: var(--radius);
+  --bench-radius-card: 11px;
+  --bench-radius-window: 16px;
 
   /* Hairline width: 0.5px is the true retina hairline, but it can vanish on
    * some HiDPI configurations when unqualified — gate it on a min-resolution
    * query and fall back to a full pixel everywhere else. */
   --bench-hairline-width: 1px;
 
-  /* Chromium ignores the `ui-*` generic keywords, so the named system faces
-   * carry the intent and Georgia/Menlo are the accepted non-Apple fallback. */
-  --bench-font-text: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
-  --bench-font-serif: ui-serif, 'New York', Georgia, serif;
-  --bench-font-mono: ui-monospace, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
-  /* The greeting's restrained humanist face: Avenir Next Demi Bold on macOS,
-   * Cantarell Bold where installed on Linux, the system sans otherwise. All
-   * local — no network fonts. */
-  --font-greeting:
-    'Avenir Next', Cantarell, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-greeting-weight: 600;
-}
-
-:root[data-platform='linux'] {
-  /* Cantarell has no Demi Bold; its Bold carries the same presence. */
-  --font-greeting-weight: 700;
+  --bench-font-text:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', Inter,
+    'Liberation Sans', system-ui, sans-serif;
+  --bench-font-mono: 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
 }
 
 /*
@@ -271,13 +267,13 @@ limitations under the License.
 :root {
   --control-fill: transparent;
   --control-ink: var(--text);
-  --control-edge: color-mix(in srgb, var(--boundary) 55%, transparent);
+  --control-edge: color-mix(in srgb, var(--text) 11%, var(--hairline));
   --control-hover-fill: color-mix(in srgb, var(--text) 7%, transparent);
   --control-hover-ink: var(--text);
   --control-hover-edge: var(--boundary);
   --control-pressed-fill: color-mix(in srgb, var(--text) 12%, transparent);
 
-  --control-selected-fill: var(--selected);
+  --control-selected-fill: var(--selection);
   --control-selected-ink: var(--text);
   --control-selected-edge: var(--accent);
 
@@ -285,10 +281,10 @@ limitations under the License.
   --control-disabled-ink: var(--muted);
   --control-disabled-edge: transparent;
 
-  --control-primary-fill: var(--accent);
-  --control-primary-ink: var(--accent-ink);
-  --control-primary-hover: color-mix(in srgb, var(--accent) 86%, var(--text));
-  --control-primary-pressed: color-mix(in srgb, var(--accent) 76%, var(--text));
+  --control-primary-fill: var(--primary);
+  --control-primary-ink: white;
+  --control-primary-hover: color-mix(in srgb, var(--primary) 90%, black);
+  --control-primary-pressed: color-mix(in srgb, var(--primary) 80%, black);
 
   --control-warning-fill: color-mix(in srgb, var(--attention) 12%, transparent);
   --control-warning-ink: var(--attention);
@@ -296,7 +292,7 @@ limitations under the License.
   --control-error-ink: var(--bad);
 
   /* Text fields: the edge is essential, so it is the 3:1 boundary. */
-  --field-fill: var(--content);
+  --field-fill: var(--surface);
   --field-edge: var(--boundary);
   --field-placeholder: var(--muted);
 

@@ -141,23 +141,14 @@ limitations under the License.
   inset-inline-start: 0;
 }
 
-/* One continuous reading column: your words sit in it as plain prose,
- * told apart by the graphite stroke and weight, not by a bubble. */
+.conversation--margin .conversation__message[data-role='user'] .conversation__margin {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  top: 10px;
+}
 .conversation--margin .conversation__message[data-role='user'] {
-  align-items: flex-start;
+  padding-inline: 0 calc(var(--margin-gutter) + var(--margin-gap));
 }
-
-.conversation--margin .conversation__message[data-role='user'] p {
-  max-width: 68ch;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 560;
-  line-height: 24px;
-}
-
 .conversation--margin .conversation__message[data-role='assistant'] {
   max-width: calc(68ch + var(--margin-gutter) + var(--margin-gap));
 }
@@ -194,8 +185,11 @@ limitations under the License.
   animation: handoff-fade 420ms ease-out both;
 }
 
-.supervisor-handoff .supervisor-welcome__art--strip {
-  display: none;
+.supervisor-handoff .horizon {
+  right: 0;
+  position: relative;
+  display: block;
+  margin-inline: auto;
 }
 
 @keyframes handoff-fade {

@@ -26,6 +26,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { matchesModelFilter } from '../features/supervisor/supervisorModel';
+import { ModelChoice, ModelSearch, ModelGlyph } from './ModelChoice';
 import { ChevronDownIcon } from './icons';
 
 /** One choice in the model picker. */
@@ -101,18 +102,11 @@ function OptionRow({
       onPointerMove={() => onHighlight(option.value)}
       onClick={() => onPick(option.value)}
     >
-      <span className="model-picker__option-name">
-        {option.label}
-        {option.recommended === true ? (
-          <span aria-hidden="true" title="Recommended model">
-            {' '}
-            ★
-          </span>
-        ) : null}
-      </span>
-      <span className="model-picker__check" aria-hidden="true">
-        {current ? '✓' : ''}
-      </span>
+      <ModelChoice
+        label={option.label}
+        recommended={option.recommended === true}
+        current={current}
+      />
     </div>
   );
 }
@@ -157,6 +151,7 @@ function OptionRows({
         ) : (
           <div key={headingId} role="group" aria-labelledby={headingId}>
             <div id={headingId} className="model-picker__group">
+              <ModelGlyph name={entry.name} />
               {entry.name}
             </div>
             {inner}
@@ -194,7 +189,7 @@ export function ModelPicker({
   const visible = useMemo(
     () =>
       options.filter((option) =>
-        matchesModelFilter([option.label, ...(option.keywords ?? [])], filter),
+        matchesModelFilter([option.label, option.group ?? '', ...(option.keywords ?? [])], filter),
       ),
     [filter, options],
   );
@@ -214,15 +209,15 @@ export function ModelPicker({
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect === undefined) return;
     const gutter = 8;
-    const width = Math.min(Math.max(300, rect.width), window.innerWidth - 2 * gutter);
+    const width = Math.min(Math.max(350, rect.width), window.innerWidth - 2 * gutter);
     const panelHeight = Math.min(440, Math.round(window.innerHeight * 0.7));
-    const below = window.innerHeight - rect.bottom - gutter;
-    const above = rect.top - gutter;
+    const below = window.innerHeight - rect.bottom - gutter - 6;
+    const above = rect.top - gutter - 6;
     const flip = below < panelHeight && above > below;
     setPosition({
       left: Math.max(gutter, Math.min(rect.left, window.innerWidth - width - gutter)),
-      top: flip ? undefined : rect.bottom,
-      bottom: flip ? window.innerHeight - rect.top : undefined,
+      top: flip ? undefined : rect.bottom + 6,
+      bottom: flip ? window.innerHeight - rect.top + 6 : undefined,
       width,
       maxHeight: Math.max(0, Math.min(panelHeight, flip ? above : below)),
     });
@@ -312,16 +307,15 @@ export function ModelPicker({
       style={inline === true ? undefined : position}
       onKeyDown={onPanelKey}
     >
-      <input
-        ref={inputRef}
-        type="text"
+      <ModelSearch
+        inputRef={inputRef}
+        count={visible.length}
         role="combobox"
         aria-label={`Filter ${label}`}
         aria-expanded="true"
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={active === undefined ? undefined : optionId(listId, active.value)}
-        placeholder="Find a model"
         value={filter}
         onChange={(event) => {
           setFilter(event.target.value);
@@ -368,6 +362,7 @@ export function ModelPicker({
         }}
         onKeyDown={onTriggerKey}
       >
+        <ModelGlyph name={options.find((option) => option.value === value)?.group ?? ''} />
         <span id={`${listId}-value`} className="model-picker__label">
           {currentLabel}
         </span>

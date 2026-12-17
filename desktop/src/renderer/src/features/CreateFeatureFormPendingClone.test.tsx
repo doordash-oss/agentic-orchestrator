@@ -100,7 +100,7 @@ function setup() {
 
 async function renderAndStartClone(mock: Mock) {
   render(<CreateFeatureForm onCreated={vi.fn()} onClose={vi.fn()} />);
-  await screen.findByRole('button', { name: 'Next: Confirm' });
+  await screen.findByRole('button', { name: 'Next: Describe' });
   const user = userEvent.setup();
   await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
   await user.click(screen.getByRole('button', { name: 'Clone a repository…' }));
@@ -119,25 +119,28 @@ describe('finishing the draft while a clone runs', () => {
     const { mock, succeed } = setup();
     const { user, dialog } = await renderAndStartClone(mock);
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     const description = document.getElementById('feature-description') as HTMLElement;
     await user.click(description);
     await user.type(description, 'Typing along');
 
     succeed();
     expect(await screen.findByRole('button', { name: 'Show widget' })).toBeVisible();
-    expect(screen.getByRole('checkbox', { name: /^widget/ })).toBeChecked();
     expect(description).toHaveFocus();
 
     await user.click(screen.getByRole('button', { name: 'Show widget' }));
     await waitFor(() => expect(screen.getByRole('checkbox', { name: /^widget/ })).toHaveFocus());
+    expect(screen.getByRole('checkbox', { name: /^widget/ })).toBeChecked();
   });
 
-  it('waits on Confirm by default and can create without the clone', async () => {
+  it('waits on Contract by default and can create without the clone', async () => {
     const { mock, succeed } = setup();
     const { user, dialog } = await renderAndStartClone(mock);
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'With a clone');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
 
     const panel = await screen.findByRole('region', {
       name: 'Waiting for a clone to join this feature',
@@ -151,18 +154,20 @@ describe('finishing the draft while a clone runs', () => {
     // The clone keeps running; its later success cannot join this draft.
     succeed();
     await waitFor(() => expect(mock.api.getReadiness).toHaveBeenCalled());
-    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Repositories' }));
     expect(await screen.findByText(/It was left out of this feature/)).toBeVisible();
     expect(screen.getByRole('checkbox', { name: /^widget/ })).not.toBeChecked();
     expect(mock.api.cancelCloneOperation).not.toHaveBeenCalled();
   });
 
-  it('keeps a failed clone decision on Confirm until it is left out', async () => {
+  it('keeps a failed clone decision on Contract until it is left out', async () => {
     const { mock, settle } = setup();
     const { user, dialog } = await renderAndStartClone(mock);
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Failed clone');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     settle({ state: 'failed' }, false);
 
     const panel = await screen.findByRole('region', { name: 'The clone did not finish: Failed' });
@@ -176,8 +181,10 @@ describe('finishing the draft while a clone runs', () => {
     const { mock, succeed } = setup();
     const { user, dialog } = await renderAndStartClone(mock);
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     await user.type(screen.getByLabelText('Name'), 'Racing review');
-    await user.click(screen.getByRole('button', { name: 'Next: Confirm' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Depth' }));
+    await user.click(screen.getByRole('button', { name: 'Next: Contract' }));
     succeed();
 
     const review = await screen.findByRole('region', {

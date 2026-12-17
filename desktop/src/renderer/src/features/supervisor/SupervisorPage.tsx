@@ -106,7 +106,9 @@ import {
   welcomeSetupCue,
   WELCOME_QUESTION,
 } from './supervisorWelcome';
-import { SupervisorWelcome, WelcomePanorama } from './SupervisorWelcome';
+import { Horizon } from '../../components/Horizon';
+import { RouteIcon, StackIcon, InspectIcon, ArrowUpRightIcon } from '../../components/icons';
+import { SupervisorWelcome, type WelcomeOverview } from './SupervisorWelcome';
 import { claimSupervisorEntry, entryFocusTarget } from './supervisorEntry';
 import { isBlockingStagedItem, STAGED_ITEMS_BLOCK_SUBMIT } from '../stagedItems';
 import { SupervisorModelChip } from './SupervisorModelChip';
@@ -197,7 +199,26 @@ export interface SupervisorNewConversationRequest {
   id: number;
 }
 
+const STARTERS = [
+  {
+    title: 'Plan a feature',
+    icon: RouteIcon,
+    text: 'Help me turn this idea into a feature plan. Ask about the scope and how we’ll verify it before starting work. My idea is ',
+  },
+  {
+    title: 'Explore a repository',
+    icon: StackIcon,
+    text: 'Walk me through the architecture, entry points and test setup of ',
+  },
+  {
+    title: 'Review progress',
+    icon: InspectIcon,
+    text: 'Summarize my active features. Which decisions are waiting on me, and what should I review next?',
+  },
+];
+
 interface SupervisorPageProps {
+  overview?: WelcomeOverview | undefined;
   /** The connection key the page's draft and queue are stored under. */
   serverKey?: string;
   attentionDrafts: AttentionDrafts;
@@ -306,6 +327,7 @@ interface CommittedStreams {
 const CURSOR_OUT_OF_RANGE = 'cursor_out_of_range';
 
 export function SupervisorPage({
+  overview,
   serverKey = DEFAULT_SERVER_KEY,
   attentionDrafts,
   setAttentionDrafts,
@@ -1702,7 +1724,12 @@ export function SupervisorPage({
 
   if (state === null && stateError !== null) {
     return (
-      <section className="supervisor-page" aria-label={SUPERVISOR_COPY.title} ref={pageRef}>
+      <section
+        className="supervisor-page"
+        data-welcome={showWelcome}
+        aria-label={SUPERVISOR_COPY.title}
+        ref={pageRef}
+      >
         <div className="supervisor-page__failure">
           <ErrorSurface
             error={stateError}
@@ -1765,10 +1792,15 @@ export function SupervisorPage({
   ) : undefined;
 
   return (
-    <section className="supervisor-page" aria-label={SUPERVISOR_COPY.title} ref={pageRef}>
+    <section
+      className="supervisor-page"
+      data-welcome={showWelcome}
+      aria-label={SUPERVISOR_COPY.title}
+      ref={pageRef}
+    >
       {handoff !== null ? (
         <div className="supervisor-handoff" aria-hidden="true">
-          <WelcomePanorama daypart={welcome.daypart} />
+          <Horizon />
         </div>
       ) : null}
       <ConversationTranscript
@@ -1812,6 +1844,7 @@ export function SupervisorPage({
         emptyState={
           showWelcome ? (
             <SupervisorWelcome
+              overview={overview}
               greeting={welcome.greeting}
               daypart={welcome.daypart}
               prompt={chosen ? WELCOME_QUESTION : setupCue.text}
@@ -2211,6 +2244,27 @@ export function SupervisorPage({
             }
           />
         </div>
+        {showWelcome ? (
+          <div className="starters" role="group" aria-label="Draft a message">
+            {STARTERS.map(({ title, icon: Icon, text }) => (
+              <button
+                key={title}
+                className="starter"
+                type="button"
+                disabled={draft !== ''}
+                title={draft ? 'Clear your draft to use a suggestion' : text}
+                onClick={() => {
+                  drafts.setText(serverKey, text);
+                  setFocusToken((token) => token + 1);
+                }}
+              >
+                <Icon />
+                {title}
+                <ArrowUpRightIcon />
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
       {resetConfirm !== null ? (
         <SupervisorResetDialog

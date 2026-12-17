@@ -93,7 +93,7 @@ import { CreateFeatureForm, type CreatedFeature } from './CreateFeatureForm';
 import type { CreationFollowUpState } from './creationSubmission';
 import { useCreationDrafts, useCreationDraftEntry } from './creationDrafts';
 import { FeatureCockpit } from './FeatureCockpit';
-import { CloseIcon, NewConversationIcon } from '../components/icons';
+import { AgenticoMonogram, CloseIcon, NewConversationIcon } from '../components/icons';
 import { updateNoticePending } from '../components/UpdatePopover';
 import {
   emptyAttentionDrafts,
@@ -1705,6 +1705,11 @@ export function WorkspaceShell({
   // every feature within it, whichever groups are open. (Arrow/Home/End
   // walk only the rows an open group shows, the Supervisor row included.)
   const featureOrder = sidebarModel.order;
+  const requests = sidebarModel.groups.find((g) => g.group === 'needs-you')?.rows;
+  const priority =
+    requests?.find((row) => row.state === 'waiting') ??
+    requests?.[0] ??
+    sidebarModel.groups.find((g) => g.group === 'running')?.rows[0];
 
   const selectedFeature =
     selection.kind === 'feature'
@@ -1856,9 +1861,16 @@ export function WorkspaceShell({
           }}
         >
           <div className="sidebar__header">
+            {!drawerOpen && !effectiveSidebarCollapsed && (
+              <div className="sidebar__brand">
+                <AgenticoMonogram size={26} />
+                <span>Agentico</span>
+              </div>
+            )}
             {drawerOpen ? drawerHeader : effectiveSidebarCollapsed ? null : chromeControls}
           </div>
           <FeatureSidebar
+            onCreate={() => openCreation()}
             serverKey={scopeKey}
             model={sidebarModel}
             loaded={listLoaded}
@@ -2047,6 +2059,21 @@ export function WorkspaceShell({
         >
           {selection.kind === 'supervisor' ? (
             <SupervisorPage
+              overview={
+                priority
+                  ? {
+                      name: priority.feature.name,
+                      action:
+                        priority.group === 'running'
+                          ? 'Running'
+                          : priority.state === 'failed'
+                            ? 'Failed'
+                            : 'Needs your input',
+                      onSelect: () =>
+                        openFromList({ kind: 'feature', featureId: priority.feature.id }),
+                    }
+                  : undefined
+              }
               key={scopeKey}
               serverKey={scopeKey}
               entryFocus

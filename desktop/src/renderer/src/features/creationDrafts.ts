@@ -53,6 +53,9 @@ import type { SourceUpdateUncertainty } from './sourceUpdates';
 import type { EffortLevel } from '../../../shared/ipc';
 import type { PhaseKey } from './ConfigEditor';
 
+export const CREATION_STEPS = ['Repositories', 'Describe', 'Depth', 'Contract'] as const;
+export const CONTRACT_STEP = CREATION_STEPS.length - 1;
+
 /** A creation sheet's whole user-owned state, captureable and rehydratable. */
 export interface CreationDraftState {
   /**
@@ -75,8 +78,6 @@ export interface CreationDraftState {
   pipeline: Pipeline;
   /** Explicit checkpoint changes over the inherited values. */
   checkpointOverrides: CheckpointOverrides;
-  /** Whether Confirm's run settings are expanded. */
-  settingsExpanded: boolean;
   modelChoices: Partial<Record<PhaseKey, string>>;
   effortChoices: Partial<Record<PhaseKey, EffortLevel>>;
   riskLevel: 'low' | 'medium' | 'high';
@@ -137,7 +138,7 @@ export interface CreationDraftState {
    * reconciliation on this server, and retire with the draft.
    */
   sourceUpdateUncertainty: readonly SourceUpdateUncertainty[];
-  /** The sources the user last reviewed on Confirm, for detecting moves. */
+  /** The sources the user last reviewed on Contract, for detecting moves. */
   reviewedSources: readonly RepositorySourceExpectation[] | null;
   /** Sources that moved since review; their Describe rows show both commits. */
   sourceChanges: ReadonlyArray<{ repoKey: string; before: string; after: string | null }>;
@@ -283,7 +284,6 @@ export function freshCreationDraft(): CreationDraftState {
     useCurrentBranch: false,
     pipeline: 'medium',
     checkpointOverrides: {},
-    settingsExpanded: false,
     modelChoices: {},
     effortChoices: {},
     riskLevel: 'medium',
@@ -406,11 +406,19 @@ export class CreationDraftsStore {
 
   /** Restores handed-off drafts, open, before any sheet mounts. */
   importHandoff(drafts: readonly SessionCreationDraft[]): void {
-    for (const { serverKey, state } of drafts) {
+    for (const {
+      serverKey,
+      state: { settingsExpanded, ...state },
+    } of drafts) {
       this.entries.set(serverKey, {
         open: true,
         state: {
           ...state,
+          // The second step in the old sheet was the run contract.
+          stepIndex:
+            settingsExpanded !== undefined && state.stepIndex === 1
+              ? CONTRACT_STEP
+              : state.stepIndex,
           defaultsState:
             state.defaultsState.phase === 'loaded'
               ? {

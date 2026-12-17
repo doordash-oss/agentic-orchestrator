@@ -362,6 +362,7 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     await handle.page.getByRole('checkbox', { name: new RegExp(REPO) }).check();
 
     // The attach affordance stays enabled: files now stage via server upload.
+    await handle.page.getByRole('button', { name: 'Next: Describe' }).click();
     const attach = createDialog.getByRole('button', { name: 'Attach files or photos' });
     await expect(attach).toBeEnabled();
     await expect(createDialog.locator('.composer__hint')).toContainText(
@@ -382,7 +383,8 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
     transcript.section('Create the feature against the remote server and run it through setup');
     await handle.page.locator('#feature-description').fill('Remote degradation coverage.');
     await handle.page.locator('#feature-name').fill(FEATURE_NAME);
-    await handle.page.getByRole('button', { name: 'Next: Confirm' }).click();
+    await handle.page.getByRole('button', { name: 'Next: Depth' }).click();
+    await handle.page.getByRole('button', { name: 'Next: Contract' }).click();
     await handle.page.getByRole('checkbox', { name: /Start immediately/ }).uncheck();
     await handle.page
       .getByRole('button', { name: 'Create feature', exact: true })

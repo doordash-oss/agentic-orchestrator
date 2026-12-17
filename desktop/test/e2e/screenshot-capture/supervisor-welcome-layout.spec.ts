@@ -33,41 +33,22 @@ for (const { theme, size } of [
     await page.goto(`/?scene=overview-lanes&theme=${theme}&supervisor=chosen`);
     await expect(page.getByRole('heading', { name: 'Good afternoon.' })).toBeVisible();
     const composer = await box(page, '.supervisor-composer');
-    const text = await box(page, '.supervisor-welcome__text');
-    const greeting = await box(page, '.supervisor-welcome__greeting');
-    // The greeting starts at the composer's own text inset.
-    expect(Math.abs(greeting.x - (composer.x + 13))).toBeLessThanOrEqual(1);
+    const text = await box(page, '.supervisor-page__welcome');
+    const greeting = await box(page, '.supervisor-page__welcome-greeting');
+    // The greeting starts at the welcome panel's text inset.
+    expect(Math.abs(greeting.x - (composer.x + 4))).toBeLessThanOrEqual(1);
     expect(Math.abs(text.width - composer.width)).toBeLessThanOrEqual(1);
     // The greeting and the composer share the window without overlap.
     expect(greeting.y + greeting.height).toBeLessThanOrEqual(composer.y);
     expect(composer.y + composer.height).toBeLessThanOrEqual(size.height);
 
-    const art = page.locator('.supervisor-welcome__art:visible');
-    await expect(art).toHaveCount(1);
-    const artBox = (await art.boundingBox())!;
-    // Full pane width and 24 px clear between the art and the text.
-    const pane = await box(page, '.supervisor-page__transcript');
-    expect(Math.abs(artBox.width - pane.width)).toBeLessThanOrEqual(1);
-    expect(Math.round(text.y - (artBox.y + artBox.height))).toBe(24);
-    const short = size.height <= 600;
-    if (short) {
-      expect(artBox.height).toBeGreaterThanOrEqual(72);
-      expect(artBox.height).toBeLessThanOrEqual(96);
-    } else {
-      expect(artBox.height).toBeGreaterThanOrEqual(180);
-      expect(artBox.height).toBeLessThanOrEqual(280);
-    }
-    // The A's apex and both feet stay inside the visible art.
-    const legs = await page
-      .locator('.supervisor-welcome__art:visible .welcome-leg')
-      .evaluateAll((paths) => paths.map((path) => path.getBoundingClientRect().toJSON()));
-    expect(legs).toHaveLength(2);
-    for (const leg of legs as DOMRect[]) {
-      expect(leg.left).toBeGreaterThanOrEqual(artBox.x);
-      expect(leg.right).toBeLessThanOrEqual(artBox.x + artBox.width);
-      expect(leg.top).toBeGreaterThanOrEqual(artBox.y - 1);
-      expect(leg.bottom).toBeLessThanOrEqual(artBox.y + artBox.height + 1);
-    }
+    const art = await box(page, '.supervisor-page__welcome .horizon');
+    // The ridge sits against the lower right of the welcome panel.
+    expect(art.x).toBeGreaterThan(text.x);
+    expect(art.width).toBeGreaterThan(text.width / 2);
+    expect(art.y).toBeGreaterThanOrEqual(text.y - 1);
+    expect(Math.abs(art.y + art.height - composer.y)).toBeLessThanOrEqual(1);
+    await expect(page.locator('.starter:visible')).toHaveCount(size.height <= 540 ? 0 : 3);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);

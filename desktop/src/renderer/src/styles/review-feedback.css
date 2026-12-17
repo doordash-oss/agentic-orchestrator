@@ -152,7 +152,7 @@ limitations under the License.
 .review-feedback-workspace__title {
   margin: 0;
   color: var(--text);
-  font: 500 26px/1.15 var(--bench-font-serif);
+  font: 500 26px/1.15 var(--bench-font-text);
 }
 
 .review-feedback-workspace__subtitle {

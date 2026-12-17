@@ -36,10 +36,12 @@ import {
 } from 'react';
 import type { FeatureSnapshot } from '../../../../shared/ipc';
 import { defined } from '../../../../shared/defined';
-import { ChevronDownIcon } from '../../components/icons';
+import { StackIcon, ChevronDownIcon } from '../../components/icons';
 import { claimTransientPopover } from '../../components/transientPopover';
 import type { Destination } from '../../navigation/sessionNavigation';
-import { RowDetails } from './RowDetails';
+import { displayAccelerator, isMacPlatform } from '../../../../shared/commands';
+import { PipRail } from '../../components/Pip';
+import { pipelineDots, RowDetails } from './RowDetails';
 import { RowStateGlyph } from './RowStateGlyph';
 import { SidebarSupervisorRow } from './SupervisorRow';
 import { useSidebarDisclosure } from './sidebarDisclosure';
@@ -72,6 +74,7 @@ function countLabel(count: number): string {
 }
 
 export interface FeatureSidebarProps {
+  onCreate?(): void;
   serverKey: string;
   /** The grouped rows; an empty model while nothing is loaded. */
   model: SidebarModel;
@@ -107,6 +110,7 @@ export interface FeatureSidebarProps {
 }
 
 export function FeatureSidebar({
+  onCreate,
   serverKey,
   model,
   loaded,
@@ -351,6 +355,7 @@ export function FeatureSidebar({
   // Roving tab stop: the selected row, or Supervisor when the selection is hidden.
   const selectedVisible =
     selection.kind === 'supervisor' || (selectedRow !== undefined && isOpen(selectedRow.group));
+  const shortcuts = new Map(model.order.slice(0, 8).map((id, i) => [id, i + 2]));
   const detailsRow = details === null ? undefined : model.rows.get(details.featureId);
 
   return (
@@ -401,6 +406,7 @@ export function FeatureSidebar({
                     <SidebarFeatureRow
                       key={row.feature.id}
                       row={row}
+                      shortcut={shortcuts.get(row.feature.id)}
                       selected={selectedId === row.feature.id}
                       detailsId={
                         details?.featureId === row.feature.id
@@ -419,9 +425,17 @@ export function FeatureSidebar({
         })}
         {loaded && model.groups.length === 0 ? (
           <div className="sidebar__empty">
+            <StackIcon />
+            <strong>No features yet</strong>
             <p className="sidebar__empty-text">
-              No features on this server yet. New feature in the toolbar starts one.
+              Start a feature to track its progress and review decisions here.
             </p>
+            {onCreate && (
+              <button type="button" className="sidebar__create-first" onClick={onCreate}>
+                Create first feature{' '}
+                <kbd aria-hidden="true">{displayAccelerator('CommandOrControl+N')}</kbd>
+              </button>
+            )}
           </div>
         ) : null}
       </div>
@@ -438,13 +452,12 @@ export function FeatureSidebar({
 }
 
 /**
- * One feature: a 16 px state symbol, the name and a compact state or phase
- * on one 32 px line, plus a second line (44 px) when the next action needs
- * explaining. The accessible name is exactly the feature name; the state
- * rides the description.
+ * Give the name its own line. The state and next action remain part of
+ * the accessible description even when a long name or action is clipped.
  */
 function SidebarFeatureRow({
   row,
+  shortcut,
   selected,
   detailsId,
   onSelect,
@@ -452,6 +465,7 @@ function SidebarFeatureRow({
   onLeave,
 }: {
   row: SidebarRow;
+  shortcut: number | undefined;
   selected: boolean;
   detailsId: string | undefined;
   onSelect(): void;
@@ -460,6 +474,7 @@ function SidebarFeatureRow({
 }) {
   const { feature, state } = row;
   const presentation = rowPresentation(row);
+  const dots = row.group === 'ready' ? null : pipelineDots(feature);
   const stateId = `${rowDomId(feature.id)}-state`;
   const detailId = `${rowDomId(feature.id)}-detail`;
   const describedBy = [
@@ -479,25 +494,45 @@ function SidebarFeatureRow({
       className="sidebar__row"
       data-selected={selected}
       data-state={state}
-      data-two-line={presentation.detail !== undefined}
+      aria-keyshortcuts={
+        shortcut === undefined
+          ? undefined
+          : (isMacPlatform(navigator.platform) ? 'Meta+' : 'Control+') + shortcut
+      }
       onClick={onSelect}
       onPointerEnter={(event) => onHover(feature.id, event.currentTarget)}
       onPointerLeave={() => onLeave(feature.id)}
     >
       <RowStateGlyph state={state} />
       <span className="sidebar__row-body">
+        <span className="sidebar__row-name">{feature.name}</span>
         <span className="sidebar__row-line">
-          <span className="sidebar__row-name">{feature.name}</span>
           <span className="sidebar__row-state" id={stateId}>
             {presentation.compact}
           </span>
+          {presentation.detail !== undefined ? (
+            <span className="sidebar__row-subline" id={detailId}>
+              {presentation.detail}
+            </span>
+          ) : null}
         </span>
-        {presentation.detail !== undefined ? (
-          <span className="sidebar__row-subline" id={detailId}>
-            {presentation.detail}
-          </span>
-        ) : null}
+        {dots && (
+          <PipRail
+            stageCount={dots.stageCount}
+            activeIndex={dots.activeIndex}
+            atRest={dots.atRest}
+            tone={
+              state === 'failed' ? 'danger' : row.group === 'needs-you' ? 'attention' : 'progress'
+            }
+            label={feature.name + ' progress'}
+          />
+        )}
       </span>
+      {shortcut !== undefined && (
+        <kbd className="sidebar__key" aria-hidden="true">
+          {displayAccelerator('CommandOrControl+' + shortcut)}
+        </kbd>
+      )}
     </div>
   );
 }

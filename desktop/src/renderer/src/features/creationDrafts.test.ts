@@ -29,10 +29,9 @@ const REQUEST = CreateFeatureInputSchema.parse({
 function draftWithConfirmState(): CreationDraftState {
   return {
     ...freshCreationDraft(),
-    stepIndex: 1,
+    stepIndex: 3,
     name: 'Search revamp',
     checkpointOverrides: { designReview: true },
-    settingsExpanded: true,
     defaultsChanges: [{ label: 'Depth', before: 'Medium', after: 'Large' }],
     creationKeyUsed: true,
     scrollTop: 420,
@@ -50,7 +49,7 @@ function draftWithConfirmState(): CreationDraftState {
 }
 
 describe('the creation draft handoff', () => {
-  it('carries the complete Confirm state and makes an in-flight send uncertain', () => {
+  it('carries the complete Contract state and makes an in-flight send uncertain', () => {
     const store = new CreationDraftsStore();
     store.openDraft('server-a');
     store.noteLive('server-a', draftWithConfirmState());
@@ -63,9 +62,8 @@ describe('the creation draft handoff', () => {
     const state = restored.entry('server-a')?.state;
     expect(state).toMatchObject({
       restored: true,
-      stepIndex: 1,
+      stepIndex: 3,
       checkpointOverrides: { designReview: true },
-      settingsExpanded: true,
       defaultsChanges: [{ label: 'Depth', before: 'Medium', after: 'Large' }],
       creationKeyUsed: true,
       scrollTop: 420,
@@ -79,6 +77,22 @@ describe('the creation draft handoff', () => {
       noneMatch: false,
       error: { code: 'creation_reply_lost' },
       submitted: { request: REQUEST, autoStart: false, serverKey: 'server-a' },
+    });
+  });
+
+  it('maps the old confirmation screen to Contract without re-sending a request', () => {
+    const store = new CreationDraftsStore();
+    store.openDraft('server-a');
+    store.noteLive('server-a', draftWithConfirmState());
+    const [previous] = store.exportHandoff();
+    if (!previous) throw new Error('Expected a draft');
+    const restored = new CreationDraftsStore();
+    restored.importHandoff([
+      { ...previous, state: { ...previous.state, stepIndex: 1, settingsExpanded: false } },
+    ]);
+    expect(restored.entry('server-a')?.state).toMatchObject({
+      stepIndex: 3,
+      submission: { status: 'uncertain' },
     });
   });
 

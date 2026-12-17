@@ -281,6 +281,12 @@ export function ModelEffortRow({
       ? controlledEffort
       : undefined;
   const pipelineEffort = automaticEffort(field, pipeline);
+  const inherited = controlledEffort === '' ? defaultEffort : controlledEffort;
+  const effectiveEffort = inherited === 'auto' ? pipelineEffort : inherited;
+  const source = field.key === 'utilities' ? 'Utilities' : pipelineLabel(pipeline);
+  const autoLabel = `Auto — ${source} default (${pipelineEffort})`;
+  const defaultLabel =
+    defaultEffort === undefined ? '' : `Default — ${EFFORT_LABELS[defaultEffort]}`;
 
   const changeModel = (nextModel: string) => {
     const nextEffectiveModel = nextModel === '' ? defaultModel : nextModel;
@@ -320,6 +326,20 @@ export function ModelEffortRow({
         className="config-editor__pick config-editor__pick--effort"
         aria-label={`${field.label} effort`}
         value={controlledEffort}
+        onKeyDown={(event) => {
+          // Escape closes the open native picker first, then the sheet.
+          if (event.key === 'Escape' && event.currentTarget.matches(':open'))
+            event.stopPropagation();
+        }}
+        data-level={effectiveEffort}
+        data-unavailable={unsupportedEffort !== undefined || undefined}
+        title={
+          controlledEffort === ''
+            ? defaultLabel
+            : controlledEffort === 'auto'
+              ? autoLabel
+              : EFFORT_LABELS[controlledEffort]
+        }
         disabled={disabled}
         onChange={(event) => {
           const next = event.target.value;
@@ -328,22 +348,37 @@ export function ModelEffortRow({
         }}
       >
         {defaultEffort === undefined ? null : (
-          <option key="default" value="">
-            Default — {EFFORT_LABELS[defaultEffort]}
+          <option
+            key="default"
+            value=""
+            data-level={defaultEffort === 'auto' ? pipelineEffort : defaultEffort}
+            aria-label={defaultLabel}
+            data-note="Workspace"
+          >
+            Default · {EFFORT_LABELS[defaultEffort]}
           </option>
         )}
-        <option key="auto" value="auto">
-          Auto — {field.key === 'utilities' ? 'Utilities' : pipelineLabel(pipeline)} default (
-          {pipelineEffort})
+        <option
+          key="auto"
+          value="auto"
+          aria-label={autoLabel}
+          data-level={pipelineEffort}
+          data-note={field.key === 'utilities' ? source : `${source} pipeline`}
+        >
+          Auto · {EFFORT_LABELS[pipelineEffort]}
         </option>
         {unsupportedEffort !== undefined ? (
-          <option key={`unsupported:${unsupportedEffort}`} value={unsupportedEffort}>
+          <option
+            key={`unsupported:${unsupportedEffort}`}
+            value={unsupportedEffort}
+            data-unavailable="true"
+          >
             {EFFORT_LABELS[unsupportedEffort]}
             {catalogue === null ? '' : ' (unavailable)'}
           </option>
         ) : null}
         {capabilities.map((level) => (
-          <option key={level} value={level}>
+          <option key={level} value={level} data-level={level}>
             {EFFORT_LABELS[level]}
           </option>
         ))}

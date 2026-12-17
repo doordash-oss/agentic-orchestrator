@@ -141,10 +141,6 @@ limitations under the License.
   counter-reset: activity-step;
 }
 
-.conversation--margin .conversation__activity-steps {
-  padding-inline-start: calc(var(--margin-gutter) + var(--margin-gap));
-}
-
 .conversation__activity-steps li {
   display: grid;
   grid-template-columns: 3ch minmax(0, 1fr);
@@ -163,17 +159,120 @@ limitations under the License.
   text-align: end;
 }
 
-/* The live mark keeps its gutter beside the column. */
-.conversation--margin .conversation__activity-line > .agentico-activity-mark {
-  flex-basis: var(--margin-gutter);
-  width: var(--margin-gutter);
-  height: var(--margin-gutter);
-  margin-inline-end: calc(var(--margin-gap) - var(--space-2));
+/* The live turn pairs a small version of the welcome landscape with the
+ * current action and a quieter clock. The disclosure stays on the action. */
+.supervisor-page__transcript .conversation__activity {
+  --mark-size: 24px;
+  --mark-gap: 10px;
+}
+.supervisor-page__transcript .conversation__activity[data-active='true'] {
+  --mark-size: 40px;
+}
+.supervisor-page__transcript .conversation__activity-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--mark-gap);
+  row-gap: 0;
+  justify-items: start;
+}
+.supervisor-page__transcript .conversation__activity-mark {
+  width: var(--mark-size);
+  color: var(--muted);
+  font-size: 16px;
+}
+.supervisor-page__transcript .conversation__activity-steps {
+  padding-inline-start: calc(var(--mark-size) + var(--mark-gap));
+}
+.supervisor-page__transcript
+  .conversation__activity[data-active='true']
+  .conversation__activity-summary {
+  font-size: 13.5px;
+  line-height: 20px;
+}
+.supervisor-page__transcript .conversation__activity-time {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+.supervisor-page__transcript .conversation__activity-time::before {
+  content: none;
 }
 
-.conversation--margin .conversation__activity-line > .conversation__activity-mark {
-  width: var(--margin-gutter);
-  margin-inline-end: calc(var(--margin-gap) - var(--space-2));
+/* Without a clock the mark and summary share one centred row. */
+.conversation__activity-line:has(.conversation__activity-time) > .turn-activity-mark {
+  grid-row: 1 / span 2;
+}
+.supervisor-page__transcript .conversation__activity-line > .conversation__activity-summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container supervisor (max-width: 320px) {
+  .supervisor-page__transcript .conversation__activity-toggle {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .supervisor-page__transcript .conversation__activity-summary {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+.turn-activity-mark {
+  width: var(--mark-size);
+  height: var(--mark-size);
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--tint);
+  padding: 4px;
+}
+.turn-activity-mark path {
+  stroke: currentColor;
+}
+.turn-activity-mark[data-state='working'] path + path {
+  stroke: color-mix(in srgb, currentColor 60%, var(--text));
+}
+.turn-activity-mark[data-state='complete'] {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  padding: 0;
+}
+.turn-activity-mark__sun {
+  fill: #f7a441;
+  opacity: 0;
+}
+.turn-activity-mark[data-state='working'] .turn-activity-mark__sun {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .turn-activity-mark {
+    transition:
+      background-color 350ms,
+      width 420ms,
+      height 420ms,
+      padding 420ms;
+  }
+  .turn-activity-mark path {
+    transition: stroke 350ms;
+  }
+  .turn-activity-mark__sun {
+    transition: opacity 150ms;
+  }
+  .turn-activity-mark[data-state='working'] .turn-activity-mark__sun {
+    animation: turn-sun 4200ms ease-in-out infinite;
+  }
+}
+@keyframes turn-sun {
+  0%,
+  100% {
+    transform: translate(2px, 0.5px);
+  }
+  25% {
+    transform: translate(-5px, -0.8px);
+  }
+  50% {
+    transform: translate(-2px, 1.5px);
+  }
+  75% {
+    transform: translate(2.4px, -1px);
+  }
 }
 
 /* --- wide Markdown ------------------------------------------------------- */

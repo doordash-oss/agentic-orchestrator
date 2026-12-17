@@ -154,6 +154,9 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     expect(firstState.sessionId).toMatch(/^__supervisor__\.[0-9a-f-]+\.\d+$/);
     expect(firstState.lastTurnOutcome).toBe('completed');
     expect(providerInvocationCount(world.providerInvocationLog)).toBe(1);
+    const completed = conversation(page).locator('.turn-activity-mark[data-state="complete"]');
+    await expect(completed).toBeVisible();
+    await expect(completed.locator('circle')).toHaveCSS('opacity', '0');
     await evidenceShot(handle, 'supervisor-first-run-reply');
     transcript.step(`streamed "${supervisorStubReply(1)}" and returned to Ready`);
 
@@ -226,7 +229,9 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     await expect(status(page)).toHaveText('Working…');
     await expect(stopButton(page)).toBeEnabled();
     await expect(conversation(page).getByText(/Turn time/)).toBeVisible();
-    const workingMark = conversation(page).locator('.agentico-activity-mark');
+    const workingMark = conversation(page).locator('.turn-activity-mark');
+    await expect(workingMark).toHaveAttribute('data-state', 'working');
+    await expect(workingMark.locator('circle')).toHaveCSS('opacity', '1');
     await conversation(page).evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
@@ -247,6 +252,11 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
       )
       .not.toEqual(pathsBefore);
     await evidenceShot(handle, 'supervisor-first-run-working');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect
+      .poll(() => workingMark.evaluate((mark) => mark.getAnimations({ subtree: true }).length))
+      .toBe(0);
+    await expect(workingMark.locator('circle')).toHaveCSS('opacity', '1');
     await stopButton(page).click();
     await waitForProviderLog(world, 'interrupted:4');
     await expectReady(page);

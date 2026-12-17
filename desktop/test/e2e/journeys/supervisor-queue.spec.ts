@@ -30,7 +30,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
   closeApp,
-  evidenceShot,
   launchApp,
   persistAppLogs,
   type AppHandle,
@@ -119,13 +118,11 @@ test('supervisor queue: queue without interrupting, decision jump, Send now firs
     await expect(queue(page).getByRole('listitem')).toHaveCount(1);
     await expect(queue(page).getByText('4 queued')).toBeVisible();
     await expect(queue(page).getByText('Send now stops the current turn first.')).toBeVisible();
-    await evidenceShot(handle, 'supervisor-queue-collapsed');
     const toggle = queue(page).getByRole('button', { name: 'Show all 4' });
     await toggle.focus();
     await page.keyboard.press('Enter');
     const rows = queue(page).getByRole('listitem');
     await expect(rows).toHaveCount(4);
-    await evidenceShot(handle, 'supervisor-queue-expanded');
 
     // Edit moves only its row into the focused composer; Remove drops only its row.
     await rows.nth(3).getByRole('button', { name: 'Edit' }).focus();
@@ -167,7 +164,6 @@ test('supervisor queue: queue without interrupting, decision jump, Send now firs
     await jump.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: 'Waiting for your permission' })).toBeFocused();
-    await evidenceShot(handle, 'supervisor-queue-decision');
     await page.getByRole('button', { name: 'Allow once' }).click();
     await waitForProviderLog(world, 'response:supervisor-perm-4:');
     await expect(status(page)).toHaveAttribute('data-lifecycle', 'idle', { timeout: 30_000 });

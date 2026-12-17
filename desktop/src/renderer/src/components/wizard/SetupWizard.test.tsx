@@ -48,46 +48,42 @@ const providerRow = (name: string): HTMLElement =>
   screen.getAllByRole('listitem').find((item) => within(item).queryByText(name) !== null)!;
 
 describe('SetupWizard provider step', () => {
-  it('renders server-reported executable, version, and authentication state per provider', async () => {
+  it('shows provider readiness and identifies each blocking issue', () => {
     installAgenticoMock();
     render(<Harness initial={unreadySnapshot()} />);
 
-    const claude = screen.getByText('claude').closest('li')!;
+    const title = screen.getByRole('heading', { name: 'Set up Agentico' });
+    expect(title.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    const claude = providerRow('claude');
     expect(within(claude).getByText('installed')).toBeInTheDocument();
     expect(within(claude).getByText('2.1.0')).toBeInTheDocument();
     expect(within(claude).getByText('not signed in')).toBeInTheDocument();
-    expect(within(claude).getByText(/needs attention/i)).toBeInTheDocument();
+    expect(within(claude).getByText(/needs attention/i)).toBeVisible();
+    expect(within(claude).getByText('✕')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(claude).getByRole('alert')).toHaveTextContent('unauthenticated');
 
-    const codex = screen.getByText('codex').closest('li')!;
+    const codex = providerRow('codex');
     expect(within(codex).getByText('not found')).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByRole('group', { name: /setup progress/i })).toBeInTheDocument(),
-    );
+    expect(within(codex).getByRole('alert')).toHaveTextContent('missing_executable');
   });
 
-  it('shows the provider CLI remediation as copyable code and announces the copy', async () => {
+  it('copies and announces the selected provider’s remedy', async () => {
     installAgenticoMock();
     const user = userEvent.setup();
     render(<Harness initial={unreadySnapshot()} />);
 
-    expect(screen.getByText('claude login')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /copy the claude command/i }));
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/copied the claude command/i),
-    );
-    await expect(window.navigator.clipboard.readText()).resolves.toBe('claude login');
-  });
-
-  it('"Check again" refreshes from the server and advances to the derived step', async () => {
-    const mock = installAgenticoMock();
-    mock.api.refreshRuntimeReadiness.mockResolvedValue(modelsStep());
-    render(<Harness initial={unreadySnapshot()} />);
-
-    await userEvent.click(screen.getByRole('button', { name: /check again/i }));
-    expect(mock.api.refreshRuntimeReadiness).toHaveBeenCalledTimes(1);
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: /model availability/i })).toBeInTheDocument(),
-    );
+    const status = screen.getByRole('status');
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    for (const [name, command] of [
+      ['claude', 'claude login'],
+      ['codex', 'npm install -g @openai/codex'],
+    ] as const) {
+      const row = within(providerRow(name));
+      expect(row.getByText(command)).toBeVisible();
+      await user.click(row.getByRole('button', { name: `Copy the ${name} command` }));
+      await waitFor(() => expect(status).toHaveTextContent(`Copied the ${name} command`));
+      await expect(window.navigator.clipboard.readText()).resolves.toBe(command);
+    }
   });
 
   it('moves focus to a safe error region when the recheck fails', async () => {
@@ -139,32 +135,6 @@ describe('SetupWizard provider step', () => {
     expect(within(warning).getByText('Provider endpoint unreachable')).toBeInTheDocument();
   });
 
-  it('renders each provider issue through a compact ErrorSurface with the code tag', () => {
-    installAgenticoMock();
-    render(<Harness initial={unreadySnapshot()} />);
-
-    expect(
-      within(within(providerRow('claude')).getByRole('alert')).getByText('unauthenticated'),
-    ).toBeInTheDocument();
-    expect(
-      within(within(providerRow('codex')).getByRole('alert')).getByText('missing_executable'),
-    ).toBeInTheDocument();
-  });
-
-  it('copies the missing-executable install command from the provider surface', async () => {
-    installAgenticoMock();
-    const user = userEvent.setup();
-    render(<Harness initial={unreadySnapshot()} />);
-
-    await user.click(screen.getByRole('button', { name: /copy the codex command/i }));
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/copied the codex command/i),
-    );
-    await expect(window.navigator.clipboard.readText()).resolves.toBe(
-      'npm install -g @openai/codex',
-    );
-  });
-
   it('renders an actionable empty state when the server reports no providers', () => {
     installAgenticoMock();
     render(<Harness initial={unreadySnapshot({ providers: [] })} />);
@@ -192,13 +162,6 @@ describe('SetupWizard cross-cutting a11y and presentation', () => {
     expect(mock.api.refreshRuntimeReadiness).toHaveBeenCalledTimes(1);
   });
 
-  it('announces action outcomes via a polite live region', async () => {
-    installAgenticoMock();
-    render(<Harness initial={unreadySnapshot()} />);
-    const region = screen.getByRole('status');
-    expect(region).toHaveAttribute('aria-live', 'polite');
-  });
-
   it('renders the setup progress rail track with the current step marked', () => {
     installAgenticoMock();
     render(<Harness initial={unreadySnapshot()} />);
@@ -207,14 +170,6 @@ describe('SetupWizard cross-cutting a11y and presentation', () => {
       'aria-current',
       'step',
     );
-  });
-
-  it('pairs the provider status glyph with text and hides the glyph from assistive tech', () => {
-    installAgenticoMock();
-    render(<Harness initial={unreadySnapshot()} />);
-    const claude = providerRow('claude');
-    expect(within(claude).getByText(/needs attention/i)).toBeVisible();
-    expect(within(claude).getByText('✕')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('collapses help text and persists only the presentation preference', async () => {
@@ -263,7 +218,8 @@ describe('SetupWizard cross-cutting a11y and presentation', () => {
     expect(within(banner).getByText('invalid_configuration')).toBeInTheDocument();
     expect(banner).toHaveTextContent('Invalid configuration');
     expect(banner).toHaveTextContent(/config\.yaml is unreadable/i);
-    expect(banner).toHaveTextContent(/fix config\.yaml/i);
+    expect(within(banner).getByText(/fix config\.yaml/i)).toBeVisible();
+    expect(screen.getByText(/configuration issue above still keeps the server/i)).toBeVisible();
   });
 });
 
@@ -349,29 +305,6 @@ describe('SetupWizard repair guidance', () => {
     expect(screen.getByText('The scheduler is still starting.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
   });
-
-  it('shows the configuration remedy beside the step it blocks', () => {
-    installAgenticoMock();
-    render(
-      <Harness
-        initial={readySnapshot({
-          ready: false,
-          configuration: {
-            valid: false,
-            issue: {
-              code: 'invalid_configuration',
-              class: 'blocking',
-              title: 'Invalid configuration',
-              summary: 'config.yaml is unreadable.',
-              remediation: { hint: 'Fix config.yaml in the runtime directory.' },
-            },
-          },
-        })}
-      />,
-    );
-    expect(screen.getByText(/configuration issue above still keeps the server/i)).toBeVisible();
-    expect(screen.getByText(/fix config\.yaml/i)).toBeVisible();
-  });
 });
 
 describe('SetupWizard Check again', () => {
@@ -420,6 +353,7 @@ describe('SetupWizard Check again', () => {
 
     await user.click(screen.getByRole('button', { name: 'Check again' }));
 
+    expect(mock.api.refreshRuntimeReadiness).toHaveBeenCalledTimes(1);
     const heading = await screen.findByRole('heading', { name: 'Model availability' });
     await waitFor(() => expect(heading).toHaveFocus());
     expect(screen.getByRole('status')).toHaveTextContent(/readiness rechecked/i);

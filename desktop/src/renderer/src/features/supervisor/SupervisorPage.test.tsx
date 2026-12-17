@@ -2732,6 +2732,7 @@ describe('SupervisorPage welcome', () => {
   it('welcomes a confirmed empty conversation with the question once a model is chosen', async () => {
     await renderPage({ supervisorState: supervisorState({ settings: CHOSEN }) });
     expect(greeting()).toBeVisible();
+    expect(document.querySelector('.horizon')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByText('What would you like to work on?')).toBeVisible();
   });
 

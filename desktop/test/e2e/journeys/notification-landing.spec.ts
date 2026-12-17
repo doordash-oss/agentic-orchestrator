@@ -20,7 +20,6 @@ import {
   assertNoLeakedProcesses,
   closeApp,
   createFeatureViaForm,
-  evidenceShot,
   launchApp,
   persistAppLogs,
   type AppHandle,
@@ -129,7 +128,6 @@ test('a notification click lands on its exact request, Back restores the draft, 
     const drafted = await composerState(page);
     expect(drafted.focused).toBe(true);
     expect(drafted.end - drafted.start).toBe('selected'.length);
-    await evidenceShot(handle, 'landing-draft-before');
 
     await installNotificationCapture(handle);
     await resetNotificationDelivery(handle);
@@ -165,7 +163,6 @@ test('a notification click lands on its exact request, Back restores the draft, 
     );
     await expect(page.getByRole('complementary', { name: 'Attention inbox' })).toHaveCount(0);
     await ensureMainWindowFocus(handle);
-    await evidenceShot(handle, 'landing-exact-request');
     expect(await responsesFor(world)).toEqual({});
     transcript.step('landed on triple-2 (2 of 3) with its heading focused; nothing answered');
 
@@ -192,7 +189,6 @@ test('a notification click lands on its exact request, Back restores the draft, 
       'the composer to return with its draft, range and focus',
       10_000,
     );
-    await evidenceShot(handle, 'landing-back-restored');
     transcript.json('composer after Back', await composerState(page));
 
     transcript.section('Its old alert now explains that it expired');
@@ -204,7 +200,6 @@ test('a notification click lands on its exact request, Back restores the draft, 
       .filter({ hasText: 'That request is no longer waiting.' });
     await expect(expired).toBeVisible({ timeout: 30_000 });
     await expect(expired.getByRole('button', { name: 'Retry' })).toHaveCount(0);
-    await evidenceShot(handle, 'landing-expired');
     await expired.getByRole('button', { name: 'Dismiss' }).click();
     await expect(expired).toHaveCount(0);
     transcript.step('the stale alert explained itself without Retry');
@@ -227,7 +222,6 @@ test('a notification click lands on its exact request, Back restores the draft, 
     await expect(name).toBeFocused();
     await expect(name).toHaveValue('Half-typed feature');
     await expect(page.getByRole('dialog')).toHaveCount(1);
-    await evidenceShot(handle, 'landing-blocked-by-form');
     transcript.step('the form kept focus, value and its single dialog; the note sits inside it');
 
     await page.keyboard.press('Escape');

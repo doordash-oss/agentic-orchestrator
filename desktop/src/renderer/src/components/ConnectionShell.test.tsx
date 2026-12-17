@@ -407,18 +407,9 @@ describe('ConnectionShell server picker', () => {
     expect(options[0]).toHaveTextContent(/running/i);
     expect(options[2]).toHaveTextContent(/unnamed server/i);
     expect(options[2]).toHaveTextContent('/srv/runtimes/gamma');
-  });
-
-  it('waits on the choice with the still A and its notch, named by the status words', async () => {
-    installAgenticoMock({ connection: awaiting() });
-    const { container } = render(<ConnectionShell />);
-
-    await screen.findByRole('listbox');
-    const mark = container.querySelector('.connection__emblem .agentico-activity-mark');
+    const mark = document.querySelector('.connection__emblem .agentico-activity-mark');
     expect(mark).toHaveAttribute('data-state', 'waiting');
     expect(mark).toHaveAttribute('aria-hidden', 'true');
-    expect(mark?.querySelector('.agentico-activity-mark__notch')).not.toBeNull();
-    expect(screen.getByRole('status')).toHaveTextContent(/choose a server/i);
   });
 
   it('choosing a candidate sends its identity key over IPC', async () => {

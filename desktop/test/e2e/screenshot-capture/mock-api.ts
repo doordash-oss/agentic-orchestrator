@@ -371,11 +371,7 @@ const FEATURE_SNAPSHOT: FeatureSnapshot = {
   ],
 };
 
-/**
- * The first-view header scenes (`?view=budget|autoresume|ready|finished`): a long
- * multi-repository identity, the effect-named Retry and the scheduled
- * auto-resume, all from fixture state.
- */
+/** Long multi-repository identity in a failed or newly finished run. */
 function firstViewSnapshot(): FeatureSnapshot {
   const view = new URLSearchParams(window.location.search).get('view') ?? 'budget';
   const repos = [
@@ -418,57 +414,22 @@ function firstViewSnapshot(): FeatureSnapshot {
         : [{ id: 'pause-stop', enabled: true, disabledReasons: [] }],
     };
   }
-  if (view === 'ready') {
-    return {
-      ...base,
-      status: 'Created',
-      currentPhase: 'Plan',
-      actions: [
-        { id: 'start', enabled: true, disabledReasons: [] },
-        {
-          id: 'pause-stop',
-          enabled: false,
-          disabledReasons: [{ code: 'not_running', message: 'Nothing is running.' }],
-        },
-      ],
-    };
-  }
-  // A scheduled auto-resume only ever follows a provider usage limit.
-  const failure =
-    view === 'autoresume'
-      ? {
-          code: 'provider_usage_limit',
-          class: 'blocking' as const,
-          title: 'Provider usage limit reached',
-          summary: 'Claude reported a usage limit during Implement.',
-          remediation: { hint: 'Wait for the reset or retry now.', actions: ['retry'] },
-        }
-      : {
-          code: 'iteration_budget_exhausted',
-          class: 'blocking' as const,
-          title: 'Iteration budget exhausted',
-          summary: 'The Implement phase exhausted its iteration budget without converging.',
-          remediation: {
-            hint: 'Retry the phase with an extended iteration budget, or revise the plan so the work converges.',
-            actions: ['retry', 'restart'],
-          },
-        };
+  const failure = {
+    code: 'iteration_budget_exhausted',
+    class: 'blocking' as const,
+    title: 'Iteration budget exhausted',
+    summary: 'The Implement phase exhausted its iteration budget without converging.',
+    remediation: {
+      hint: 'Retry the phase with an extended iteration budget, or revise the plan so the work converges.',
+      actions: ['retry', 'restart'],
+    },
+  };
   return {
     ...base,
     status: 'Failed',
     currentPhase: 'Implement',
     failure,
     errors: [{ ref: { scope: 'run', code: failure.code, featureId: base.id }, error: failure }],
-    ...(view === 'autoresume'
-      ? {
-          autoResume: {
-            provider: 'claude' as const,
-            resetAt: '2026-12-14T21:00:00Z',
-            resumeAt: '2026-12-14T21:01:00Z',
-            scheduledAt: '2026-12-14T19:00:00Z',
-          },
-        }
-      : {}),
     actions: [
       {
         id: 'start',
@@ -477,9 +438,8 @@ function firstViewSnapshot(): FeatureSnapshot {
       },
       {
         id: 'pause-stop',
-        enabled: view === 'autoresume',
-        disabledReasons:
-          view === 'autoresume' ? [] : [{ code: 'not_running', message: 'Nothing is running.' }],
+        enabled: false,
+        disabledReasons: [{ code: 'not_running', message: 'Nothing is running.' }],
       },
       { id: 'retry', enabled: true, disabledReasons: [] },
       { id: 'restart', enabled: true, disabledReasons: [] },
@@ -962,19 +922,7 @@ const READY_SNAPSHOT: ReadinessSnapshot = {
   issues: [],
 };
 
-/*
- * Repository-preparation scenes (`?prep=`): `folders` picks a folder that
- * holds several repositories, one without commits; `empty` picks an empty
- * folder whose initialization leaves an unverified temporary parent; `clone`
- * starts a clone that keeps running so Confirm waits for it.
- */
-type PrepScene = 'folders' | 'empty' | 'clone' | 'unset';
-
-function prepScene(): PrepScene {
-  const value = new URLSearchParams(window.location.search).get('prep');
-  return value === 'folders' || value === 'empty' || value === 'clone' ? value : 'unset';
-}
-
+/** Folder picker with nested repositories and one without commits. */
 function prepRepository(name: string, path: string, index: number, featureReady = true) {
   return {
     name,
@@ -989,8 +937,6 @@ const PREP_BASE = (READY_SNAPSHOT.repositories ?? []).map((repo, index) =>
   prepRepository(repo.name, repo.path, index),
 );
 const PREP_FOLDER = '/Users/sam/code/platform-services-with-a-rather-long-folder-name';
-const PREP_EMPTY = '/Users/sam/code/new-idea';
-
 function prepSnapshot(roots: string[], extra: ReturnType<typeof prepRepository>[]) {
   return {
     ...READY_SNAPSHOT,
@@ -1011,72 +957,13 @@ const PREP_FOLDER_SNAPSHOT = prepSnapshot(
     prepRepository('notifications', `${PREP_FOLDER}/notifications`, 13),
   ],
 );
-const PREP_EMPTY_SNAPSHOT = prepSnapshot([PREP_EMPTY], []);
-const PREP_INITIALIZED_SNAPSHOT = prepSnapshot(
-  [PREP_EMPTY, '/Users/sam/code'],
-  [
-    prepRepository('new-idea', PREP_EMPTY, 20),
-    prepRepository('old-sketch', '/Users/sam/code/old-sketch', 21),
-  ],
-);
-
-function prepClone(idempotencyKey: string) {
-  return {
-    id: 'clone-prep-1',
-    state: 'running' as const,
-    stage: 'transferring' as const,
-    progress: 'Receiving objects: 64% (1203/1880)',
-    remoteUrl: 'https://git.example.com/acme/search-indexer.git',
-    rootPath: '/work/space',
-    destination: 'search-indexer',
-    destinationPath: '/work/space/search-indexer',
-    idempotencyKey,
-    cancelRequested: false,
-    createdAt: '2026-12-14T10:00:00Z',
-    updatedAt: '2026-12-14T10:00:05Z',
-  };
-}
-
-/** Overrides the preparation calls for a `?prep=` scene; empty otherwise. */
 function prepOverrides(): Partial<AgenticoApi> {
-  const scene = prepScene();
-  if (scene === 'unset') return {};
-  let initialized = false;
-  let clone: ReturnType<typeof prepClone> | null = null;
+  if (new URLSearchParams(window.location.search).get('prep') !== 'folders') return {};
   return {
-    getReadiness: () =>
-      Promise.resolve(
-        scene === 'folders'
-          ? PREP_FOLDER_SNAPSHOT
-          : scene === 'empty'
-            ? initialized
-              ? PREP_INITIALIZED_SNAPSHOT
-              : PREP_EMPTY_SNAPSHOT
-            : prepSnapshot([], []),
-      ),
-    pickWorkspaceDirectory: () =>
-      Promise.resolve({ path: scene === 'folders' ? PREP_FOLDER : PREP_EMPTY } as PickedDirectory),
-    addWorkspaceRoot: (path: string) =>
-      Promise.resolve(
-        scene === 'folders'
-          ? PREP_FOLDER_SNAPSHOT
-          : path === '/Users/sam/code' || initialized
-            ? PREP_INITIALIZED_SNAPSHOT
-            : PREP_EMPTY_SNAPSHOT,
-      ),
-    initRepository: () => {
-      initialized = true;
-      return Promise.resolve(PREP_INITIALIZED_SNAPSHOT);
-    },
-    removeWorkspaceRoot: () => Promise.reject(new Error('The request timed out.')),
-    startClone: (input) => {
-      clone = prepClone(input.idempotencyKey);
-      return Promise.resolve(clone);
-    },
-    getCloneOperation: () =>
-      clone === null ? Promise.reject(new Error('unknown')) : Promise.resolve(clone),
-    listCloneOperations: () => Promise.resolve({ operations: clone === null ? [] : [clone] }),
-  } as Partial<AgenticoApi>;
+    getReadiness: async () => PREP_FOLDER_SNAPSHOT,
+    pickWorkspaceDirectory: async () => ({ path: PREP_FOLDER }) as PickedDirectory,
+    addWorkspaceRoot: async () => PREP_FOLDER_SNAPSHOT,
+  };
 }
 
 /** The mock server's identity key; per-server shell prefs are keyed on it. */
@@ -1197,71 +1084,22 @@ const SUPERVISOR_STATE: SupervisorState = {
   streamEpoch: 'supervisor-epoch-1',
 };
 
-/**
- * `?supervisor=` picks the Supervisor scene: `unset` (the default) names the
- * setup step; `chosen` asks the welcome's question; `returning` is a
- * finished conversation with the margin's paired strokes; `waiting` holds a
- * permission request; `sending` never settles a send, so the first-send
- * handoff can be captured in motion; `reject` keeps a send open until the
- * spec calls `window.__rejectSupervisorSend()`; `running` is the returning
- * conversation with a turn still working, so follow-ups queue.
- *
- * Directing-a-turn scenes (queue rows are seeded through the session
- * handoff, see `captureSessionHandoff`): `holds` is a running turn whose
- * queue carries a stop-failed, a task-review, a provider-held and a failed
- * delivery row; `held-stopped` and `held-paused` are an idle conversation
- * whose queue waits behind a stopped or restart-cut turn; `stress` is a
- * running turn with twelve long queued rows; `pending-model` and
- * `pending-harness` are running turns with a change waiting for the turn to
- * end; `switch-failed` is a rolled-back harness switch; `background` is a
- * running turn with background work; `context-high` is an idle conversation
- * at 82 % context with a compaction notice.
- */
-type CaptureSupervisorScene =
-  | 'unset'
-  | 'chosen'
-  | 'returning'
-  | 'running'
-  | 'waiting'
-  | 'sending'
-  | 'reject'
-  | 'holds'
-  | 'held-stopped'
-  | 'held-paused'
-  | 'stress'
-  | 'pending-model'
-  | 'pending-harness'
-  | 'switch-failed'
-  | 'background'
-  | 'context-high';
-
-const CAPTURE_SUPERVISOR_SCENES: readonly CaptureSupervisorScene[] = [
+const CAPTURE_SUPERVISOR_SCENES = [
   'chosen',
   'returning',
   'running',
   'waiting',
   'sending',
-  'reject',
   'holds',
   'held-stopped',
-  'held-paused',
-  'stress',
-  'pending-model',
   'pending-harness',
-  'switch-failed',
-  'background',
   'context-high',
-];
+] as const;
+type CaptureSupervisorScene = (typeof CAPTURE_SUPERVISOR_SCENES)[number] | 'unset';
 
 function captureSupervisorScene(): CaptureSupervisorScene {
   const value = new URLSearchParams(window.location.search).get('supervisor');
   return CAPTURE_SUPERVISOR_SCENES.find((scene) => scene === value) ?? 'unset';
-}
-
-/** `?catalogue=multi` adds a second and third harness so the chip offers "Switch to …". */
-function captureCatalogueVariant(): 'single' | 'multi' | 'long' {
-  const value = new URLSearchParams(window.location.search).get('catalogue');
-  return value === 'multi' || value === 'long' ? value : 'single';
 }
 
 const CAPTURE_SESSION_ID = '__supervisor__.supervisor-conversation-1.1';
@@ -1330,16 +1168,6 @@ function captureSupervisorState(): SupervisorState {
       headSeq: RETURNING_RECORDS.length,
     };
   }
-  if (scene === 'running') {
-    return {
-      ...chosen,
-      generation: 1,
-      sessionId: CAPTURE_SESSION_ID,
-      lifecycle: 'running',
-      lastTurnOutcome: 'completed',
-      headSeq: RETURNING_RECORDS.length,
-    };
-  }
   if (scene === 'waiting') {
     return {
       ...chosen,
@@ -1358,24 +1186,13 @@ function captureSupervisorState(): SupervisorState {
     lastTurnOutcome: 'completed',
     headSeq: RETURNING_RECORDS.length,
   };
-  if (scene === 'holds' || scene === 'stress') return active;
-  if (scene === 'held-stopped' || scene === 'held-paused') {
+  if (scene === 'holds' || scene === 'running') return active;
+  if (scene === 'held-stopped') {
     return {
       ...active,
       lifecycle: 'idle',
       lastTurnOutcome: 'interrupted',
-      interruptedBy: scene === 'held-paused' ? 'shutdown' : 'user',
-    };
-  }
-  if (scene === 'pending-model') {
-    return {
-      ...active,
-      pendingChange: {
-        requestId: 'capture-change-1',
-        kind: 'model',
-        target: { harness: 'demo', model: 'demo:planner', effort: 'medium' },
-        requestedAt: '2026-10-08T13:59:00Z',
-      },
+      interruptedBy: 'user',
     };
   }
   if (scene === 'pending-harness') {
@@ -1389,27 +1206,6 @@ function captureSupervisorState(): SupervisorState {
       },
     };
   }
-  if (scene === 'switch-failed') {
-    return {
-      ...active,
-      lifecycle: 'failed',
-      lastTurnOutcome: 'failed',
-      effectiveModel: '',
-      failure: {
-        ...CAPTURE_SEND_REJECTION,
-        attemptedSettings: { harness: 'codex', model: 'gpt-5-codex', effort: '' },
-      },
-    };
-  }
-  if (scene === 'background') {
-    return {
-      ...active,
-      backgroundTasks: [
-        captureBackgroundTask('task-1', 'Watch CI on Sidebar density', 'running', 'task'),
-        captureBackgroundTask('task-2', 'Nightly release-notes digest', 'watching', 'scheduled'),
-      ],
-    };
-  }
   if (scene === 'context-high') {
     return {
       ...active,
@@ -1419,27 +1215,6 @@ function captureSupervisorState(): SupervisorState {
     };
   }
   return chosen;
-}
-
-function captureBackgroundTask(
-  id: string,
-  title: string,
-  state: 'running' | 'watching',
-  kind: 'task' | 'scheduled',
-): NonNullable<SupervisorState['backgroundTasks']>[number] {
-  return {
-    id,
-    providerId: `provider-${id}`,
-    generation: 1,
-    kind,
-    title,
-    state,
-    schedule: kind === 'scheduled' ? 'Every day at 02:00' : '',
-    detail: state === 'running' ? 'Polling the lint job' : 'Next run tonight',
-    startedAt: '2026-10-08T13:40:00Z',
-    updatedAt: '2026-10-08T13:59:00Z',
-    expiresAt: '',
-  };
 }
 
 const EMPTY_CAPTURE_ITEMS = {
@@ -1484,21 +1259,11 @@ function captureQueue(scene: CaptureSupervisorScene): SessionSupervisorDraft['qu
       }),
     ];
   }
-  if (scene === 'held-stopped' || scene === 'held-paused') {
+  if (scene === 'held-stopped') {
     return [
       captureQueued('q-1', 'Then rerun the lint step on Sidebar density'),
       captureQueued('q-2', 'Summarize what changed for the release notes'),
     ];
-  }
-  if (scene === 'stress') {
-    return Array.from({ length: 12 }, (_unused, index) =>
-      captureQueued(
-        `q-${String(index + 1)}`,
-        index % 3 === 0
-          ? `Follow-up ${String(index + 1)}: compare the release-notes-delivery-plan-for-the-sidebar-density-and-supervisor-direct-redesign-branches and list every unresolved reviewer comment with its file\nSecond line of the message`
-          : `Follow-up ${String(index + 1)}: rerun the lint step and report back`,
-      ),
-    );
   }
   return [];
 }
@@ -1509,27 +1274,7 @@ function captureQueue(scene: CaptureSupervisorScene): SessionSupervisorDraft['qu
  */
 export function captureSessionHandoff(): SessionHandoff | null {
   const queue = captureQueue(captureSupervisorScene());
-  // `?draft=images` restores a five-line draft with four images;
-  // `?draft=long` a long multi-line draft.
-  const draft = new URLSearchParams(window.location.search).get('draft');
-  const text =
-    draft === 'images'
-      ? 'Before the next turn:\n- rerun lint on Sidebar density\n- attach the failing screenshots\n- compare with the release notes plan\n- then summarize in three bullets'
-      : draft === 'long'
-        ? Array.from(
-            { length: 9 },
-            (_unused, index) =>
-              `Line ${String(index + 1)}: compare the release-notes-delivery-plan-for-the-sidebar-density-and-supervisor-direct-redesign-branches before answering`,
-          ).join('\n')
-        : '';
-  const items =
-    draft === 'images'
-      ? {
-          ...EMPTY_CAPTURE_ITEMS,
-          images: [1, 2, 3, 4].map((n) => `/tmp/capture/lint-failure-${String(n)}.png`),
-        }
-      : EMPTY_CAPTURE_ITEMS;
-  if (queue.length === 0 && text === '') return null;
+  if (queue.length === 0) return null;
   return {
     generation: 1,
     servers: [],
@@ -1538,9 +1283,9 @@ export function captureSessionHandoff(): SessionHandoff | null {
         {
           serverKey: SERVER_KEY,
           conversationId: SUPERVISOR_STATE.conversationId,
-          text,
+          text: '',
           errorReference: null,
-          items,
+          items: EMPTY_CAPTURE_ITEMS,
           queue,
           inFlight: null,
           orphaned: [],
@@ -1573,7 +1318,7 @@ function captureSupervisorTranscript(): SupervisorTranscriptPage {
             },
           }),
         ]
-      : !['unset', 'chosen', 'waiting', 'sending', 'reject'].includes(scene)
+      : !['unset', 'chosen', 'waiting', 'sending'].includes(scene)
         ? RETURNING_RECORDS
         : scene === 'waiting'
           ? [
@@ -1613,23 +1358,8 @@ function captureSupervisorTranscript(): SupervisorTranscriptPage {
   };
 }
 
-const CAPTURE_SEND_REJECTION = {
-  code: 'supervisor_launch_failed',
-  class: 'blocking',
-  title: 'Supervisor launch failed',
-  summary:
-    'The supervisor process could not start. Check the harness installation, then send again.',
-} as const;
-
 function captureSendSupervisorMessage(): Promise<never> {
-  const scene = captureSupervisorScene();
-  if (scene === 'sending') return new Promise<never>(() => undefined);
-  if (scene === 'reject') {
-    return new Promise<never>((_resolve, reject) => {
-      (window as unknown as { __rejectSupervisorSend?: () => void }).__rejectSupervisorSend = () =>
-        reject(new Error(CANONICAL_ERROR_MESSAGE_PREFIX + JSON.stringify(CAPTURE_SEND_REJECTION)));
-    });
-  }
+  if (captureSupervisorScene() === 'sending') return new Promise<never>(() => undefined);
   return Promise.reject(new Error('unavailable in screenshot capture'));
 }
 
@@ -1639,28 +1369,21 @@ function captureSettingsPane(): { pane?: SettingsPaneId } {
   return pane === null ? {} : { pane: pane as SettingsPaneId };
 }
 
-/**
- * The model catalogue: the demo harness alone, or (`?catalogue=multi`) with
- * Claude and Codex beside it, or (`?catalogue=long`) with long display names.
- */
 function captureModelCatalogue(): ModelCatalogue {
-  const variant = captureCatalogueVariant();
-  const long = variant === 'long';
+  const multi = new URLSearchParams(window.location.search).get('catalogue') === 'multi';
   const demo = [
     {
       id: 'demo:planner',
-      displayName: long ? 'Demo Planner Extended Context Preview 2026-10' : 'Demo Planner',
+      displayName: 'Demo Planner',
       effortCapabilities: ['low', 'medium', 'high'] as const,
     },
     {
       id: 'demo:builder',
-      displayName: long
-        ? 'Demo Builder Extended Context Experimental Preview 2026-10'
-        : 'Demo Builder',
+      displayName: 'Demo Builder',
       effortCapabilities: ['low', 'medium', 'high', 'max'] as const,
     },
   ];
-  if (variant === 'single' || variant === 'long') {
+  if (!multi) {
     return {
       providerOrder: ['demo'],
       providerModels: {

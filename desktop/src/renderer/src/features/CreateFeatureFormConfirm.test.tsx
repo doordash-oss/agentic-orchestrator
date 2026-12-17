@@ -65,11 +65,14 @@ function recentSummary(overrides: Partial<FeatureSummaryView> = {}): FeatureSumm
 }
 
 describe('moving through the wizard from the keyboard', () => {
-  it('advances on Enter in Name without creating, and ignores a held-down Enter', async () => {
+  it('advances on Enter only for a valid name and ignores a held-down Enter', async () => {
     const { mock, user } = await renderForm();
     await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
     await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
     const name = screen.getByRole('textbox', { name: /^Name/ });
+    await user.type(name, '{Enter}');
+    expect(name).toHaveFocus();
+    expect(name).toHaveAccessibleDescription('Enter a feature name.');
     await user.type(name, 'Search revamp{Enter}');
 
     expect(await screen.findByRole('heading', { name: 'Set the depth' })).toHaveFocus();
@@ -80,17 +83,6 @@ describe('moving through the wizard from the keyboard', () => {
     const restored = await screen.findByRole('textbox', { name: /^Name/ });
     fireEvent.keyDown(restored, { key: 'Enter', repeat: true });
     expect(screen.getByRole('heading', { name: 'Describe the work' })).toBeVisible();
-    expect(mock.api.createFeature).not.toHaveBeenCalled();
-  });
-
-  it('keeps Describe and focuses the first invalid field when Enter is pressed too early', async () => {
-    const { mock, user } = await renderForm();
-    await user.click(screen.getByRole('checkbox', { name: /repo-a/ }));
-    await user.click(screen.getByRole('button', { name: 'Next: Describe' }));
-    await user.type(screen.getByRole('textbox', { name: /^Name/ }), '{Enter}');
-    const name = screen.getByRole('textbox', { name: /^Name/ });
-    expect(name).toHaveFocus();
-    expect(name).toHaveAccessibleDescription('Enter a feature name.');
     expect(mock.api.createFeature).not.toHaveBeenCalled();
   });
 

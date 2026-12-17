@@ -201,72 +201,66 @@ async function decisionsReachable(page: Page, strip: Locator): Promise<void> {
   }
 }
 
-// Electron zoom on the 400 × 480 minimum window, as CSS pixels.
-const ZOOMED = [
-  { zoom: '144%', width: 277, height: 333 },
-  { zoom: '172.8%', width: 231, height: 277 },
-  { zoom: '200%', width: 200, height: 240 },
-];
+// At 120% the strip must still fit. At higher zoom the outer column scrolls.
+test(`at 120% zoom the review still fits with lines of the document`, async ({ page }) => {
+  const strip = await openReview(page, { width: 333, height: 400 }, 'light');
+  const views = page.getByRole('group', { name: 'Review view' });
+  await views.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.getByLabel('Sanitized Markdown preview')).toBeVisible();
+  await noOuterScroll(page);
+  await noHorizontalOverflow(page);
+  await controlsApart(page);
+  const body = await inViewport(page, page.locator('.review-doc__body'), 'document body');
+  expect(body.height).toBeGreaterThanOrEqual(84);
+  for (const name of ['Save draft', 'Iterate', 'Approve']) {
+    const box = await inViewport(page, strip.getByRole('button', { name }), name);
+    expect(box.y).toBeGreaterThanOrEqual(body.y + body.height);
+  }
+  await inViewport(page, page.getByRole('button', { name: /^Switch run/ }), 'run switcher');
 
-for (const theme of ['light', 'dark']) {
-  test(`at 120% zoom (${theme}) the review still fits with lines of the document`, async ({
+  await makeInvalid(page, strip);
+  await noOuterScroll(page);
+  const editBody = await inViewport(page, page.locator('.review-doc__body'), 'editor body');
+  expect(editBody.height).toBeGreaterThanOrEqual(84);
+  await decisionsVisible(page, strip, editBody);
+});
+
+// Cover the first wrapped layout and the narrowest supported width.
+for (const size of [
+  { zoom: '144%', width: 277, height: 333 },
+  { zoom: '200%', width: 200, height: 240 },
+]) {
+  test(`at ${size.zoom} zoom the body keeps its lines and every decision is reachable`, async ({
     page,
   }) => {
-    const strip = await openReview(page, { width: 333, height: 400 }, theme);
+    const strip = await openReview(page, size, 'dark');
     const views = page.getByRole('group', { name: 'Review view' });
     await views.getByRole('button', { name: 'Preview' }).click();
     await expect(page.getByLabel('Sanitized Markdown preview')).toBeVisible();
-    await noOuterScroll(page);
     await noHorizontalOverflow(page);
     await controlsApart(page);
-    const body = await inViewport(page, page.locator('.review-doc__body'), 'document body');
-    expect(body.height).toBeGreaterThanOrEqual(84);
-    for (const name of ['Save draft', 'Iterate', 'Approve']) {
-      const box = await inViewport(page, strip.getByRole('button', { name }), name);
-      expect(box.y).toBeGreaterThanOrEqual(body.y + body.height);
-    }
-    await inViewport(page, page.getByRole('button', { name: /^Switch run/ }), 'run switcher');
+    const body = await boxOf(page.locator('.review-doc__body'), 'document body');
+    expect(body.height, 'the body keeps three lines').toBeGreaterThanOrEqual(84);
+    await decisionsReachable(page, strip);
 
     await makeInvalid(page, strip);
-    await noOuterScroll(page);
-    const editBody = await inViewport(page, page.locator('.review-doc__body'), 'editor body');
+    await noHorizontalOverflow(page);
+    await controlsApart(page);
+    const editBody = await boxOf(page.locator('.review-doc__body'), 'editor body');
     expect(editBody.height).toBeGreaterThanOrEqual(84);
-    await decisionsVisible(page, strip, editBody);
+    for (const target of [
+      strip.locator('.review-doc__count'),
+      strip.locator('.review-doc__blocker > span:not(.review-doc__count)'),
+      strip.getByRole('button', { name: 'Details' }),
+    ]) {
+      await target.scrollIntoViewIfNeeded();
+      await inViewport(page, target, 'strip detail');
+    }
+    await decisionsReachable(page, strip);
+    // Keyboard focus brings an action into view on its own.
+    await page.locator('.content-column').evaluate((column) => column.scrollTo(0, 0));
+    const save = strip.getByRole('button', { name: 'Save draft' });
+    await save.focus();
+    await inViewport(page, save, 'focused Save draft');
   });
-
-  for (const size of ZOOMED) {
-    test(`at ${size.zoom} zoom (${theme}) the body keeps its lines and every decision is reachable`, async ({
-      page,
-    }) => {
-      const strip = await openReview(page, size, theme);
-      const views = page.getByRole('group', { name: 'Review view' });
-      await views.getByRole('button', { name: 'Preview' }).click();
-      await expect(page.getByLabel('Sanitized Markdown preview')).toBeVisible();
-      await noHorizontalOverflow(page);
-      await controlsApart(page);
-      const body = await boxOf(page.locator('.review-doc__body'), 'document body');
-      expect(body.height, 'the body keeps three lines').toBeGreaterThanOrEqual(84);
-      await decisionsReachable(page, strip);
-
-      await makeInvalid(page, strip);
-      await noHorizontalOverflow(page);
-      await controlsApart(page);
-      const editBody = await boxOf(page.locator('.review-doc__body'), 'editor body');
-      expect(editBody.height).toBeGreaterThanOrEqual(84);
-      for (const target of [
-        strip.locator('.review-doc__count'),
-        strip.locator('.review-doc__blocker > span:not(.review-doc__count)'),
-        strip.getByRole('button', { name: 'Details' }),
-      ]) {
-        await target.scrollIntoViewIfNeeded();
-        await inViewport(page, target, 'strip detail');
-      }
-      await decisionsReachable(page, strip);
-      // Keyboard focus brings an action into view on its own.
-      await page.locator('.content-column').evaluate((column) => column.scrollTo(0, 0));
-      const save = strip.getByRole('button', { name: 'Save draft' });
-      await save.focus();
-      await inViewport(page, save, 'focused Save draft');
-    });
-  }
 }

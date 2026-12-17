@@ -20,10 +20,8 @@ import {
   assertNoLeakedProcesses,
   closeApp,
   createFeatureViaForm,
-  evidenceShot,
   launchApp,
   persistAppLogs,
-  setTheme,
   type AppHandle,
 } from '../helpers/app';
 import { Transcript } from '../helpers/transcript';
@@ -109,7 +107,6 @@ test('several waiting decisions: pick one, answer once, continue on the same own
     // Opening never activates a row; arrows move focus only.
     await expect(rows.first()).toBeFocused();
     await focusRowByArrows(page, rows, triple2);
-    await evidenceShot(handle, 'sequence-inbox-four-requests');
     await page.keyboard.press('Enter');
     await expect(inbox).toHaveCount(0);
 
@@ -120,10 +117,6 @@ test('several waiting decisions: pick one, answer once, continue on the same own
     await expect(heading).toBeFocused();
     const picker = request.getByRole('navigation', { name: 'Waiting requests' });
     await expect(picker).toContainText('2 of 3');
-    await evidenceShot(handle, 'sequence-picker-second-of-three');
-    await setTheme(handle, 'dark');
-    await evidenceShot(handle, 'sequence-picker-second-of-three-dark');
-    await setTheme(handle, 'light');
     transcript.step('the chosen non-first request opened with its heading focused');
 
     transcript.section('Answer it once; continue to the next on the same owner');
@@ -151,7 +144,6 @@ test('several waiting decisions: pick one, answer once, continue on the same own
     ).toBeVisible({ timeout: 30_000 });
     // Nothing is chosen for the reader while another decision remains.
     await expect(request.getByRole('button', { name: 'Allow once', exact: true })).toHaveCount(0);
-    await evidenceShot(handle, 'sequence-resolved-elsewhere');
     transcript.step('an outside resolution paused at Resolved elsewhere without advancing');
 
     transcript.section('Finish the owner; the other feature still waits');
@@ -171,7 +163,6 @@ test('several waiting decisions: pick one, answer once, continue on the same own
       },
     );
     await expect(bell).toHaveAccessibleName('Attention inbox, 1 pending');
-    await evidenceShot(handle, 'sequence-owner-done');
     transcript.step('the owner ended on its result; Solo Decision still counted');
 
     const log = fs.readFileSync(world.providerInvocationLog, 'utf8');

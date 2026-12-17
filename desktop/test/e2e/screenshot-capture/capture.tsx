@@ -70,9 +70,7 @@ import type { AttentionItem } from '../../../src/shared/ipc';
 import { currentResult } from '../../../src/renderer/src/features/attention/attentionRead';
 import { ChangesScene, FeedbackScene, installFeedbackFixture } from './changes-feedback-scenes';
 import { installOperationsFixture, OperationsScene } from './operations-scenes';
-import { DeliveryScene, installDeliveryFixture } from './delivery-scenes';
 import { installPassesFixture, PassesScene } from './passes-scenes';
-import { installRecoveryFixture, RecoveryScene } from './recovery-scenes';
 import { ConnectionScene, installConnectionFixture } from './connection-scenes';
 import { installSetupFixture, SetupScene } from './setup-scenes';
 import { installReviewDocumentFixture, ReviewDocumentScene } from './review-document-scenes';
@@ -758,14 +756,8 @@ function CaptureApp() {
   if (scene === 'settings') {
     return <SettingsWindow />;
   }
-  if (scene === 'operations') {
-    return <OperationsScene />;
-  }
-  if (scene === 'delivery') {
-    return <DeliveryScene />;
-  }
-  if (scene === 'recovery') {
-    return <RecoveryScene />;
+  if (scene === 'operations' || scene === 'delivery' || scene === 'recovery') {
+    return <OperationsScene scene={scene} />;
   }
   if (scene === 'passes') {
     return <PassesScene />;
@@ -793,10 +785,9 @@ if (!container) throw new Error('#root missing');
 const mockControls = installMockApi(getScene());
 (window as typeof window & { __agenticoMock?: typeof mockControls }).__agenticoMock = mockControls;
 if (getScene() === 'review-feedback') installFeedbackFixture();
-if (getScene() === 'operations') installOperationsFixture();
-if (getScene() === 'delivery') installDeliveryFixture();
+if (['operations', 'delivery', 'recovery'].includes(getScene()))
+  installOperationsFixture(getScene());
 if (getScene() === 'passes') installPassesFixture();
-if (getScene() === 'recovery') installRecoveryFixture();
 if (getScene() === 'connection') installConnectionFixture();
 if (getScene() === 'setup') installSetupFixture();
 if (getScene() === 'review-document') installReviewDocumentFixture();

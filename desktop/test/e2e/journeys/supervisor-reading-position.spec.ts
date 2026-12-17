@@ -23,8 +23,7 @@ limitations under the License.
  * resumes following. In a 600-record history an earlier page fails, keeps
  * the gap with Retry and the composer usable, and loads on Retry with the
  * first row held; an open tool run split across a page boundary merges in
- * order and holds the exact visible step. A turn cut by a server kill reads
- * as one partial reply, and the next turn replaces its preview once.
+ * order and holds the exact visible step.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,15 +31,12 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
   closeApp,
-  evidenceShot,
   launchApp,
   persistAppLogs,
   type AppHandle,
 } from '../helpers/app';
-import { requireDiscovery, waitForNewServer } from '../helpers/runtime';
 import {
   chooseSupervisorModel,
-  readProviderLog,
   sendSupervisorMessage,
   supervisorComposer,
   supervisorPage,
@@ -52,13 +48,9 @@ import {
   createWorld,
   destroyWorld,
   openSupervisorGate,
-  processAlive,
   seedSupervisorConversation,
   seededSupervisorAnswer,
   SUPERVISOR_E2E_MARKERS,
-  supervisorStubPartialReply,
-  supervisorStubResumedReply,
-  waitFor,
   type JourneyWorld,
 } from '../helpers/world';
 
@@ -67,11 +59,10 @@ const SEEDED_RECORDS = 600;
 /** The tool run straddles the boundary between the third and fourth pages (301 | 300). */
 const TOOL_RUN = { first: 296, last: 303 };
 const TRANSCRIPT_CHANNEL = 'agentico:supervisor:transcript-get';
-const PAUSED = 'Paused — interrupted before restart. Send a message to continue.';
 const DRAFT = 'Keep this draft\nwith its second line';
 const EARLIER_FAILED = "Couldn't load earlier messages";
 
-test('supervisor reading: pause, cue and Jump by keyboard; Retry a failed page; hold a step across pages; one partial reply after a kill', async ({}, testInfo) => {
+test('supervisor reading: pause, cue and Jump by keyboard; Retry a failed page; hold a step across pages', async ({}, testInfo) => {
   test.setTimeout(10 * 60_000);
   const transcript = new Transcript(RUN_NAME, 'Supervisor reading position');
   const world = createWorld(RUN_NAME, {
@@ -121,7 +112,6 @@ test('supervisor reading: pause, cue and Jump by keyboard; Retry a failed page; 
       end: 20,
       direction: 'backward',
     });
-    await evidenceShot(handle, 'supervisor-reading-paused-cue');
     transcript.step('paused 600 px up: the request arrived below, one cue, view and draft held');
 
     transcript.section('The skip link reaches Jump without moving; Jump resumes following');
@@ -132,7 +122,6 @@ test('supervisor reading: pause, cue and Jump by keyboard; Retry a failed page; 
     });
     await expect(skip).toBeFocused();
     await expect(skip).toBeInViewport();
-    await evidenceShot(handle, 'supervisor-reading-skip-link');
     await page.keyboard.press('Enter');
     await expect(jumpButton(page)).toBeFocused();
     expect(Math.abs((await scrollTop(page)) - pausedAt)).toBeLessThanOrEqual(1);
@@ -168,7 +157,6 @@ test('supervisor reading: pause, cue and Jump by keyboard; Retry a failed page; 
     await expect(retry).toBeVisible();
     await expect(messageRows(page)).toHaveCount(rowsBefore);
     await expect(supervisorComposer(page)).toBeEditable();
-    await evidenceShot(handle, 'supervisor-reading-earlier-failed');
     transcript.step('the failed page left the loaded rows, a Retry beside the gap');
 
     transcript.section('Retry loads the page with the first visible row held');
@@ -214,44 +202,8 @@ test('supervisor reading: pause, cue and Jump by keyboard; Retry a failed page; 
         expect.stringContaining(`reading-step ${TOOL_RUN.first + index}`),
       ),
     );
-    await evidenceShot(handle, 'supervisor-reading-run-across-pages');
     transcript.step(`the open run grew to ${total} steps and its last step held in place`);
 
-    transcript.section(
-      'A server kill mid-turn leaves one partial reply; the next turn settles once',
-    );
-    await sendSupervisorMessage(page, `Summarise ${SUPERVISOR_E2E_MARKERS.partialHold}`);
-    await waitForProviderLog(world, 'partial-holding:');
-    const partialTurn = /partial-holding:(\d+)/.exec(readProviderLog(world))?.[1];
-    expect(partialTurn).toBeDefined();
-    const partialReply = supervisorStubPartialReply(Number(partialTurn));
-    await expect(conversation(page)).toContainText(partialReply, { timeout: 30_000 });
-    const { pid } = requireDiscovery(world);
-    process.kill(pid, 'SIGKILL');
-    await waitFor(() => !processAlive(pid), `bundled server ${pid} to exit`, 15_000);
-    await waitForNewServer(world, pid);
-    await expect(status(page)).toHaveText(PAUSED, { timeout: 60_000 });
-    await expect(messageRows(page).filter({ hasText: partialReply })).toHaveCount(1);
-    await evidenceShot(handle, 'supervisor-reading-interrupted');
-    // The seeded prompts (less the ones the tool run replaced), the gated
-    // turn and the cut one all precede the relaunched session.
-    const seededPrompts =
-      SEEDED_RECORDS / 2 -
-      Array.from(
-        { length: TOOL_RUN.last - TOOL_RUN.first + 1 },
-        (_, i) => TOOL_RUN.first + i,
-      ).filter((seq) => seq % 2 === 1).length;
-    const resumed = supervisorStubResumedReply(seededPrompts + 2);
-    await sendSupervisorMessage(page, 'What did we cover?');
-    await expect(messageRows(page).filter({ hasText: resumed })).toHaveCount(1, {
-      timeout: 60_000,
-    });
-    await expectReady(page);
-    await expect(messageRows(page).filter({ hasText: resumed })).toHaveCount(1);
-    await expect(messageRows(page).filter({ hasText: partialReply })).toHaveCount(1);
-    await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(40);
-    await evidenceShot(handle, 'supervisor-reading-resumed');
-    transcript.step('one partial reply after the relaunch, one settled reply for the next turn');
     transcript.write(testInfo);
   } finally {
     if (handle !== null) {

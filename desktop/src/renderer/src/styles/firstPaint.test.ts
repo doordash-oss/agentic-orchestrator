@@ -19,136 +19,70 @@ limitations under the License.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-
-/*
- * The document's earliest frames are painted before the module script that
- * marks <html data-theme> has run: a stylesheet in <head> blocks rendering,
- * a deferred module does not. Those frames must already wear the saved
- * appearance. Chromium's prefers-color-scheme follows nativeTheme's
- * themeSource, which main sets from the stored preference before any window
- * exists, so the CSS alone can pick the right canvas — as long as the HTML
- * carries no hard-coded theme and the unmarked root answers to the query.
- */
+import { contrastRatio, THEME_CANVAS } from './accentContrast';
 
 function read(relative: string): string {
   return readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8');
 }
 
-const tokens = read('./tokens.css');
-const html = read('../../index.html');
+const sheet = new CSSStyleSheet();
+sheet.replaceSync(read('./tokens.css'));
 
-/** Strips comments so braces and selectors inside them never confuse the scan. */
-function withoutComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, '');
+function media(condition: string): CSSRuleList {
+  for (const rule of sheet.cssRules) {
+    if (rule instanceof CSSMediaRule && rule.conditionText === condition) return rule.cssRules;
+  }
+  throw new Error('Missing @media ' + condition);
 }
 
-interface Rule {
-  prelude: string;
-  body: string;
-}
-
-/** Top-level rules (or at-rules) of a stylesheet, with brace-matched bodies. */
-function rules(css: string): Rule[] {
-  const source = withoutComments(css);
-  const found: Rule[] = [];
-  let start = 0;
-  let index = 0;
-  while (index < source.length) {
-    const open = source.indexOf('{', index);
-    if (open === -1) break;
-    let depth = 1;
-    let cursor = open + 1;
-    while (depth > 0 && cursor < source.length) {
-      if (source[cursor] === '{') depth += 1;
-      if (source[cursor] === '}') depth -= 1;
-      cursor += 1;
+function palette(selector: string, rules = sheet.cssRules): Record<string, string> {
+  for (const rule of rules) {
+    if (!(rule instanceof CSSStyleRule)) continue;
+    const selectors = rule.selectorText.split(',').map((part) => part.trim().replace(/"/g, "'"));
+    if (selectors.includes(selector) && rule.style.getPropertyValue('--material')) {
+      return Object.fromEntries(
+        Array.from(rule.style, (name) => [name, rule.style.getPropertyValue(name)]),
+      );
     }
-    found.push({
-      prelude: source.slice(start, open).trim(),
-      body: source.slice(open + 1, cursor - 1),
-    });
-    start = cursor;
-    index = cursor;
   }
-  return found;
-}
-
-function selectors(prelude: string): string[] {
-  return prelude.split(',').map((selector) => selector.trim().replace(/"/g, "'"));
-}
-
-/** Custom-property declarations of a rule body, as a name → value map. */
-function declarations(body: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const [, name, value] of body.matchAll(/(--[A-Za-z0-9-]+)\s*:\s*([^;]+);/g)) {
-    if (name !== undefined && value !== undefined) result[name] = value.trim();
-  }
-  return result;
-}
-
-function ruleFor(css: string, selector: string): Rule | undefined {
-  return rules(css).find((rule) => selectors(rule.prelude).includes(selector));
-}
-
-function mediaBlocks(css: string, condition: RegExp): Rule[] {
-  return rules(css).filter(
-    (rule) => rule.prelude.startsWith('@media') && condition.test(rule.prelude),
-  );
+  throw new Error('Missing palette for ' + selector);
 }
 
 describe('first paint before the renderer marks the theme', () => {
-  it('ships no hard-coded appearance in the HTML', () => {
-    // A static data-theme would win over the OS-resolved query and paint the
-    // wrong canvas for a saved Light (or Dark) choice until the script runs.
-    expect(html).not.toMatch(/<html[^>]*data-theme/);
-  });
-
-  it('paints the unmarked root dark by default', () => {
-    const dark = ruleFor(tokens, ":root[data-theme='dark']");
-    expect(dark).toBeDefined();
-    expect(selectors(dark!.prelude)).toContain(':root');
-    expect(declarations(dark!.body)['--content']).toBe('#1a1d27');
-  });
-
-  it('paints the unmarked root with the full paper set when the resolved scheme is light', () => {
-    const light = ruleFor(tokens, ":root[data-theme='light']");
-    expect(light).toBeDefined();
-    const media = mediaBlocks(tokens, /prefers-color-scheme:\s*light/);
-    const unmarked = media
-      .flatMap((block) => rules(block.body))
-      .find((rule) => selectors(rule.prelude).includes(':root:not([data-theme])'));
-    expect(unmarked).toBeDefined();
-    // Every paper token, with the same values: the two sets can never drift.
-    expect(declarations(unmarked!.body)).toEqual(declarations(light!.body));
-    expect(unmarked!.body).toMatch(/color-scheme:\s*light/);
+  it('uses the dark palette by default and follows a light system appearance', () => {
+    expect(read('../../index.html')).not.toMatch(/<html[^>]*data-theme/);
+    expect(palette(':root')).toEqual(palette(":root[data-theme='dark']"));
+    expect(palette(':root')['color-scheme']).toBe('dark');
+    const light = palette(':root:not([data-theme])', media('(prefers-color-scheme: light)'));
+    expect(light).toEqual(palette(":root[data-theme='light']"));
+    expect(light['color-scheme']).toBe('light');
   });
 });
 
-describe('sidebar material when transparency is reduced', () => {
-  const OPAQUE = /^#[0-9a-f]{6}$/i;
+describe.each(['light', 'dark'] as const)('%s palette', (theme) => {
+  const selector = `:root[data-theme='${theme}']`;
+  const linux = palette(`:root[data-platform='linux'][data-theme='${theme}']`);
 
-  function reducedRule(selector: string): Rule | undefined {
-    return mediaBlocks(tokens, /prefers-reduced-transparency:\s*reduce/)
-      .flatMap((block) => rules(block.body))
-      .find((rule) => selectors(rule.prelude).includes(selector));
-  }
-
-  it.each([
-    [':root', 'dark'],
-    [":root[data-theme='dark']", 'dark'],
-    [":root[data-theme='light']", 'light'],
-  ])('makes the material opaque for %s', (selector) => {
-    const rule = reducedRule(selector);
-    expect(rule).toBeDefined();
-    const values = declarations(rule!.body);
-    expect(values['--material']).toMatch(OPAQUE);
-    expect(values['--material-edge']).toMatch(OPAQUE);
+  it('uses opaque Linux sidebar colors when transparency is reduced', () => {
+    const reduced = media('(prefers-reduced-transparency: reduce)');
+    expect(palette(selector, reduced)).toEqual(linux);
+    if (theme === 'dark') expect(palette(':root', reduced)).toEqual(linux);
+    expect(linux['--material']).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(linux['--material-edge']).toMatch(/^#[0-9a-f]{6}$/i);
   });
 
-  it('uses the same flattened tones as the solid Linux panes', () => {
-    const linux = (theme: string): Record<string, string> =>
-      declarations(ruleFor(tokens, `:root[data-platform='linux'][data-theme='${theme}']`)!.body);
-    expect(declarations(reducedRule(":root[data-theme='dark']")!.body)).toEqual(linux('dark'));
-    expect(declarations(reducedRule(":root[data-theme='light']")!.body)).toEqual(linux('light'));
+  it('keeps actions, supporting text and essential boundaries legible', () => {
+    const colors = { ...palette(selector), ...linux };
+    expect(colors['--content']).toBe(THEME_CANVAS[theme]);
+    expect(contrastRatio(colors['--accent']!, colors['--accent-ink']!)).toBeGreaterThanOrEqual(4.5);
+    for (const surface of ['--content', '--material', '--raised', '--selected']) {
+      expect(contrastRatio(colors['--muted']!, colors[surface]!), surface).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(
+        contrastRatio(colors['--boundary']!, colors[surface]!),
+        surface,
+      ).toBeGreaterThanOrEqual(3);
+    }
   });
 });

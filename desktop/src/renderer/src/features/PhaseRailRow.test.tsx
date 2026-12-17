@@ -184,10 +184,6 @@ describe('PhaseRail handoff at a phase transition', () => {
     expect(marksIn('Plan, completed')).toHaveLength(0);
     expect(marksIn('Review, upcoming')).toHaveLength(0);
     for (const mark of allMarks()) expect(mark).toHaveAttribute('aria-hidden', 'true');
-  });
-
-  it('keeps the accessible phase names and current step unchanged', () => {
-    render(<PhaseRail segments={track(2, 'active')} hold={null} trio={[]} />);
     expect(screen.getByRole('group', { name: 'Run phases' })).toBeInTheDocument();
     expect(screen.getByRole('listitem', { name: 'Implement, current' })).toHaveAttribute(
       'aria-current',
@@ -202,7 +198,7 @@ describe('PhaseRail handoff at a phase transition', () => {
     expect(kinds).toEqual(['active']);
   });
 
-  it('adds the stationary amber notch beside the existing Waiting label while held', () => {
+  it('shows a waiting mark and label instead of active work while held', () => {
     const segments = track(2, 'waiting').map((segment) =>
       segment.state === 'current'
         ? { ...segment, held: true, accessibleName: 'Implement, held' }
@@ -217,51 +213,28 @@ describe('PhaseRail handoff at a phase transition', () => {
     );
     const current = screen.getByRole('listitem', { name: 'Implement, held' });
     const status = current.querySelector('svg.handoff-mark[data-kind="waiting"]');
-    expect(status?.querySelector('.handoff-mark__notch')).not.toBeNull();
+    expect(status).toBeInTheDocument();
     expect(document.querySelector('svg.handoff-mark[data-kind="active"]')).toBeNull();
     const trio = document.querySelector('.phase-rail__trio') as HTMLElement;
     expect(within(trio).getByText('Waiting')).toBeInTheDocument();
   });
 
-  it('gives pause and failure their own shapes, never the check', () => {
+  it('switches from paused to failed without signaling completion', () => {
     const { rerender } = render(
       <PhaseRail segments={track(2, 'paused')} hold={{ kind: 'paused' }} trio={[]} />,
     );
-    expect(document.querySelector('.handoff-mark__pause')).not.toBeNull();
-    expect(document.querySelector('.handoff-mark__check')).toBeNull();
+    expect(document.querySelector('svg.handoff-mark[data-kind="paused"]')).toBeInTheDocument();
     rerender(<PhaseRail segments={track(2, 'failed')} hold={null} trio={[]} tone="error" />);
-    expect(document.querySelector('.handoff-mark__cross')).not.toBeNull();
-    expect(document.querySelector('.handoff-mark__check')).toBeNull();
-    expect(document.querySelector('.handoff-mark__pause')).toBeNull();
-  });
-
-  it('settles to the check only on a confirmed completion, without a moving stroke', () => {
-    render(<PhaseRail segments={atRest()} hold={null} trio={[]} />);
-    const kinds = Array.from(allMarks()).map((mark) => mark.dataset.kind);
-    expect(kinds).toEqual(['complete']);
-    expect(marksIn('Review, completed')).toHaveLength(1);
-  });
-
-  it('keeps the metrics trio alongside the marks', () => {
-    render(
-      <PhaseRail
-        segments={track(2, 'active')}
-        hold={null}
-        trio={[{ kind: 'elapsed', label: 'Elapsed', value: '4m 02s', attention: false }]}
-      />,
-    );
-    expect(screen.getByText('Elapsed')).toBeInTheDocument();
-    expect(screen.getByText('4m 02s')).toBeInTheDocument();
-  });
-
-  it('does not animate or announce the phase it mounted on', () => {
-    render(<PhaseRail segments={track(2, 'active')} hold={null} trio={[]} />);
-    expect(document.querySelector('[data-arrived="true"]')).toBeNull();
-    expect(announcement()).toBe('');
+    expect(document.querySelector('svg.handoff-mark[data-kind="failed"]')).toBeInTheDocument();
+    expect(document.querySelector('svg.handoff-mark[data-kind="complete"]')).toBeNull();
   });
 
   it('draws the meeting once and announces it once when the phase actually changes', () => {
-    const { rerender } = render(<PhaseRail segments={track(1, 'active')} hold={null} trio={[]} />);
+    const { rerender, unmount } = render(
+      <PhaseRail segments={track(1, 'active')} hold={null} trio={[]} />,
+    );
+    expect(document.querySelector('[data-arrived="true"]')).toBeNull();
+    expect(announcement()).toBe('');
     rerender(<PhaseRail segments={track(2, 'active')} hold={null} trio={[]} />);
     const arrived = document.querySelectorAll('[data-arrived="true"]');
     expect(arrived).toHaveLength(1);
@@ -279,12 +252,9 @@ describe('PhaseRail handoff at a phase transition', () => {
     // A hold on the same phase changes the cue, not the transition.
     rerender(<PhaseRail segments={track(2, 'waiting')} hold={{ kind: 'waiting' }} trio={[]} />);
     expect(announcement()).toBe('Now in Implement');
-  });
 
-  it('does not replay the meeting after a remount on the same phase', () => {
-    const first = render(<PhaseRail segments={track(1, 'active')} hold={null} trio={[]} />);
-    first.rerender(<PhaseRail segments={track(2, 'active')} hold={null} trio={[]} />);
-    first.unmount();
+    // Remounting the current phase must also stay quiet.
+    unmount();
     render(<PhaseRail segments={track(2, 'active')} hold={null} trio={[]} />);
     expect(document.querySelector('[data-arrived="true"]')).toBeNull();
     expect(announcement()).toBe('');
@@ -294,8 +264,9 @@ describe('PhaseRail handoff at a phase transition', () => {
     const { rerender } = render(<PhaseRail segments={track(3, 'active')} hold={null} trio={[]} />);
     rerender(<PhaseRail segments={atRest()} hold={null} trio={[]} />);
     expect(announcement()).toBe('Completed through Review');
-    const check = document.querySelector('svg.handoff-mark[data-kind="complete"]');
-    expect(check?.closest('[data-arrived="true"]')).not.toBeNull();
+    expect(Array.from(allMarks(), (mark) => mark.dataset.kind)).toEqual(['complete']);
+    const check = marksIn('Review, completed')[0];
+    expect(check?.closest('[data-arrived="true"]')).toBeInTheDocument();
   });
 
   it('moves without the arrival animation under reduced motion', () => {

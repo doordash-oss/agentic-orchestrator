@@ -15,10 +15,7 @@ limitations under the License.
 */
 
 /**
- * Deterministic Phase 18 setup scenes the packaged journeys cannot reach on
- * demand: a remote host with many providers and long commands, the models
- * step, and the sheet over a configuration remedy. `variant` picks the
- * fixture; Check again is held pending so the busy state can be captured.
+ * Remote provider setup and the configuration remedy in a compact sheet.
  */
 import React, { useState } from 'react';
 import { SetupWizard } from '../../../src/renderer/src/components/wizard/SetupWizard';
@@ -57,15 +54,6 @@ function snapshot(variant: string): RuntimeReadinessSnapshot {
     'No usable provider exposes any model.',
     'claude models refresh',
   );
-  if (variant === 'models') {
-    return {
-      ready: false,
-      providers: [{ name: 'claude', installed: true, version: '2.99.0', ready: true }],
-      models: { available: false, issue: noModels },
-      configuration: { valid: true },
-      issues: [noModels],
-    };
-  }
   if (variant === 'sheet-config') {
     const config = issue(
       'invalid_configuration',

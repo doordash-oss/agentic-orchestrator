@@ -28,7 +28,6 @@ import {
   assertNoLeakedProcesses,
   closeApp,
   createFeatureViaForm,
-  evidenceShot,
   launchApp,
   persistAppLogs,
   setWindowSize,
@@ -298,7 +297,6 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
       'aria-label',
       pageBefore ?? '',
     );
-    await evidenceShot(handle, 'workspace-sidebar-drawer-640');
     // Innermost first: the highlighted row's details, then the drawer.
     for (let attempt = 0; attempt < 2 && (await drawer.isVisible()); attempt += 1) {
       await handle.page.keyboard.press('Escape');
@@ -335,7 +333,6 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     await setWindowSize(handle, 700, 900);
     await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '300px');
     await expect(dockDivider).toHaveAttribute('aria-valuemax', '300');
-    await evidenceShot(handle, 'workspace-sidebar-dock-700');
     await setWindowSize(handle, 1440, 900);
     await expect(handle.page.locator('nav.sidebar')).toHaveCSS('width', '350px');
     expect(

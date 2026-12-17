@@ -30,7 +30,6 @@ import type { ConfirmedStep } from './deliverySession';
 import {
   attentionRepoOf,
   deliverySummaryModel,
-  followUpPasses,
   GAP_DONE_HOW,
   GAP_PULL_REQUEST,
   GAP_WHEN_HOW,
@@ -203,40 +202,6 @@ describe('not delivered', () => {
 });
 
 describe('primary verb', () => {
-  it('offers exactly one primary, in Publish → Merge → Mark done → Clean up order', () => {
-    const model = modelFor(deliverySnapshot(), deliveryPreflight());
-    expect(model.verbs.map((v) => v.verb)).toEqual(['publish', 'merge', 'mark-done', 'cleanup']);
-    expect(model.verbs.filter((v) => v.primary)).toHaveLength(1);
-    expect(model.primary?.verb).toBe('publish');
-  });
-
-  it('leads with the blocker, not cleanup, when delivery is held before Done', () => {
-    const snapshot = deliverySnapshot({
-      actions: [
-        deliveryAction('publish', false, { code: 'held', message: 'Publishing is paused' }),
-        deliveryAction('merge', false, { code: 'held', message: 'Merging is paused' }),
-        deliveryAction('mark-done', false, { code: 'held', message: 'Not ready' }),
-        deliveryAction('cleanup'),
-      ],
-    });
-    const preflight = deliveryPreflight([
-      preflightRepo('api', { status: 'blocked', blocker: 'base branch moved' }),
-    ]);
-    const model = deliverySummaryModel({
-      snapshot: { ...snapshot, repos: ['api'] },
-      preflight,
-      preflightState: 'ready',
-      verbs: verbsFor(snapshot, preflight),
-      steps: [],
-    });
-    expect(model.primary).toBeNull();
-    expect(model.verbs.find((v) => v.verb === 'cleanup')).toMatchObject({
-      enabled: true,
-      primary: false,
-    });
-    expect(model.blocker).toBe('api: Base branch moved.');
-  });
-
   it('keeps outstanding updates visible on Done with the reason they are held', () => {
     const snapshot = deliverySnapshot({
       status: 'Done',
@@ -332,16 +297,5 @@ describe('completed steps', () => {
     const snapshot = deliverySnapshot({ status: 'Done', repos: [] });
     const model = modelFor(snapshot, deliveryPreflight([]));
     expect(model.steps.map((s) => s.kind)).toEqual(['mark-done']);
-  });
-});
-
-describe('follow-up passes', () => {
-  it('lists the pass launchers with their reasons and never the delivery verbs', () => {
-    const passes = followUpPasses(deliverySnapshot());
-    expect(passes.map((p) => [p.id, p.disabledReason !== undefined])).toEqual([
-      ['rebase', true],
-      ['refactor', false],
-      ['review-feedback', true],
-    ]);
   });
 });

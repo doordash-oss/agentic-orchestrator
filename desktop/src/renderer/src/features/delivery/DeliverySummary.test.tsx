@@ -202,7 +202,9 @@ describe('DeliverySummary', () => {
     expect(within(actions).getByRole('button', { name: 'Merge' })).toHaveAccessibleDescription(
       'No repository has work to merge.',
     );
-    await user.click(within(actions).getByRole('button', { name: 'Publish' }));
+    const publish = within(actions).getByRole('button', { name: 'Publish' });
+    expect(buttons.filter((button) => button.closest('[data-primary]'))).toEqual([publish]);
+    await user.click(publish);
     expect(props.onVerb).toHaveBeenCalledWith('publish');
   });
 
@@ -237,6 +239,7 @@ describe('DeliverySummary', () => {
       within(passes).getByRole('button', { name: /Bring branches up to date/ }),
     ).toBeDisabled();
     expect(within(passes).getByText('No repository is behind.')).toBeVisible();
+    expect(within(passes).getByRole('button', { name: /Address review feedback/ })).toBeDisabled();
     expect(within(passes).queryByRole('button', { name: /Publish|Merge/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Publish' })).toHaveLength(1);
     await user.click(within(passes).getByRole('button', { name: /Start a refactor pass/ }));

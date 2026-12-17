@@ -444,7 +444,6 @@ test('remote degradation: gated affordances, copy-path completion, server-valida
         `No repository in the catalogue is at or below ${world.workspaceRoot}/no-such-folder.`,
       ),
     ).toBeVisible();
-    await evidenceShot(handle, 'remote-degradation-root-lookup', settings);
     await lookup.getByRole('button', { name: 'Clear' }).click();
     await expect(lookupField).toHaveValue('');
     // Unrelated background writes may share the window; none may touch config.

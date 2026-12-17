@@ -20,7 +20,6 @@ import {
   assertNoLeakedProcesses,
   closeApp,
   createFeatureViaForm,
-  evidenceShot,
   launchApp,
   persistAppLogs,
   type AppHandle,
@@ -44,17 +43,6 @@ import {
   readDiscovery,
   waitFor,
 } from '../helpers/world';
-
-/**
- * A delivery evidence capture with the pointer parked in the window's lower
- * corner, so a sidebar hover card left by the last click does not cover the
- * view being recorded.
- */
-async function deliveryShot(handle: AppHandle, name: string): Promise<void> {
-  const corner = await handle.page.evaluate(() => [window.innerWidth - 4, window.innerHeight - 4]);
-  await handle.page.mouse.move(corner[0]!, corner[1]!);
-  await evidenceShot(handle, name);
-}
 
 test('zero-gap completion and global parity: diff, irreversible impact, recovery, and keyboard', async ({}, testInfo) => {
   test.setTimeout(300_000);
@@ -134,8 +122,6 @@ test('zero-gap completion and global parity: diff, irreversible impact, recovery
     await expect(notRead.getByRole('listitem')).toContainText('Couldn’t read changes');
     await expect(notRead.getByRole('button', { name: /Retry/ })).toBeEnabled();
 
-    await deliveryShot(handle, 'delivery-packaged-evidence-partial-subtotal');
-
     // The Merge review names the remote-capable member it would also visit;
     // with cleanliness unreported, Merge waits for explicit consent.
     await merge.focus();
@@ -152,7 +138,6 @@ test('zero-gap completion and global parity: diff, irreversible impact, recovery
       mergeModal.getByRole('checkbox', { name: 'Commit uncommitted changes before merging' }),
     ).not.toBeChecked();
     await expect(mergeModal.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
-    await deliveryShot(handle, 'delivery-packaged-merge-mixed-scope');
     await page.keyboard.press('Escape');
     await expect(mergeModal).toHaveCount(0);
     await expect(merge).toBeFocused();

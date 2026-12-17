@@ -29,24 +29,6 @@ describe('contrastRatio', () => {
   });
 });
 
-describe('the design palette', () => {
-  it('keeps both cobalt actions readable with their inks', () => {
-    expect(contrastRatio('#4355d9', '#ffffff')!).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio('#98aaff', '#1a1d27')!).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it('keeps supporting text and essential boundaries legible on every surface', () => {
-    for (const surface of ['#fbfcff', '#f1f3f9', '#ffffff', '#e0e4f7']) {
-      expect(contrastRatio('#505c76', surface)!).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio('#738198', surface)!).toBeGreaterThanOrEqual(3);
-    }
-    for (const surface of ['#1a1d27', '#141720', '#242835', '#272f4a']) {
-      expect(contrastRatio('#b0b7ca', surface)!).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio('#7487a6', surface)!).toBeGreaterThanOrEqual(3);
-    }
-  });
-});
-
 describe('readableAccent', () => {
   it('honours a readable system accent with the better foreground', () => {
     expect(readableAccent('#0a5ad6', 'light')).toEqual({ accent: '#0a5ad6', ink: '#ffffff' });

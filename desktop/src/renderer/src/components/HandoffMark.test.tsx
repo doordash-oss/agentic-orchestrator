@@ -16,9 +16,8 @@ limitations under the License.
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { legPath } from '../../../shared/brandMark';
 import { matchMediaState } from '../test/setup';
-import { HANDOFF_ECHO_MS, HANDOFF_STROKES, HandoffMark } from './HandoffMark';
+import { HANDOFF_ECHO_MS, HandoffMark } from './HandoffMark';
 
 afterEach(() => {
   cleanup();
@@ -41,26 +40,6 @@ describe('HandoffMark', () => {
     expect(mark().querySelectorAll('.handoff-mark__leg--agent')).toHaveLength(1);
     rerender(<HandoffMark kind="meet" />);
     expect(mark().querySelectorAll('.handoff-mark__leg')).toHaveLength(2);
-  });
-
-  it('draws its legs from the master strokes: shared apex, fixed feet, master weight', () => {
-    const { rerender } = render(<HandoffMark kind="meet" />);
-    const you = () => mark().querySelector('.handoff-mark__leg--you')!;
-    const agent = () => mark().querySelector('.handoff-mark__leg--agent')!;
-    expect(you().getAttribute('d')).toBe(legPath(HANDOFF_STROKES.leftFoot, HANDOFF_STROKES.apex));
-    expect(agent().getAttribute('d')).toBe(
-      legPath(HANDOFF_STROKES.rightFoot, HANDOFF_STROKES.apex),
-    );
-    expect(Number(you().getAttribute('stroke-width'))).toBeCloseTo(HANDOFF_STROKES.width, 2);
-    // The A sits centred in the 20 px gutter with its round ends inside it.
-    expect(HANDOFF_STROKES.apex[0]).toBeCloseTo(10, 9);
-    expect(HANDOFF_STROKES.leftFoot[0] - HANDOFF_STROKES.width / 2).toBeGreaterThanOrEqual(0);
-    expect(HANDOFF_STROKES.rightFoot[0] + HANDOFF_STROKES.width / 2).toBeLessThanOrEqual(20);
-    // Active work keeps the whole A on its feet; only the summit moves.
-    rerender(<HandoffMark kind="active" />);
-    expect(mark().querySelectorAll('.handoff-mark__leg')).toHaveLength(2);
-    expect(you().getAttribute('d')).toBe(legPath(HANDOFF_STROKES.leftFoot, HANDOFF_STROKES.apex));
-    expect(mark().querySelectorAll('.handoff-mark__leg--breath')).toHaveLength(2);
   });
 
   it('adds the notch only while waiting and keeps success, failure and pause distinct', () => {

@@ -260,14 +260,12 @@ test('configuration, workspace, and restart journey against the packaged app', a
     await expect(rootReview).toContainText(`${world.workspaceRoot}/extra-dir`);
     await expect(rootReview).toContainText(/stays saved even if you cancel/);
     await expect(rootList).not.toContainText('extra-dir');
-    await evidenceShot(handle, 'settings-root-review-l-1440x900', settings);
     await rootReview.getByRole('button', { name: 'Add this folder' }).click();
     await expect(rootList).toContainText('extra-dir', { timeout: 15_000 });
     // An empty folder offers the next actions instead of implying success.
     await expect(
       settings.getByRole('region', { name: 'No repository in this folder' }),
     ).toBeVisible();
-    await evidenceShot(handle, 'settings-root-empty-next-l-1440x900', settings);
     transcript.step('workspace root reviewed, then added through the native picker');
 
     // Order: named actions keep focus on the moved folder and announce it;
@@ -298,7 +296,6 @@ test('configuration, workspace, and restart journey against the packaged app', a
       name: new RegExp(`^Remove ${extraPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} from `),
     });
     await expect(removal).toContainText(/files stay on disk and existing features keep working/);
-    await evidenceShot(handle, 'settings-root-removal-review-l-1440x900', settings);
     await removal.getByRole('button', { name: 'Cancel' }).click();
     await expect(removal).toHaveCount(0);
     await expect(rootList).toContainText('extra-dir');

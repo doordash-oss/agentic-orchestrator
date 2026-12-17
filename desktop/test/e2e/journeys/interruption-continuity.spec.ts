@@ -422,7 +422,6 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     expect(await composerState(page)).toEqual(drafted);
     // Typing must not have moved the reader.
     expect(await settledVisibleRecord(page)).toEqual(readingPlace);
-    await evidenceShot(handle, 'continuity-draft-selected');
     transcript.step(
       `typed a ${DRAFT_LINES.length}-line draft and selected [${SELECTION.start}, ${SELECTION.end}) backward while "${OLDER_RECORD}" leads the view`,
     );
@@ -447,7 +446,6 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(await composerState(page)).toEqual(drafted);
     expect(await settledVisibleRecord(page)).toEqual(readingPlace);
-    await evidenceShot(handle, 'continuity-request-arrived-quietly');
     transcript.step('the request raised the inbox count only: focus, selection and view held');
 
     transcript.section('The request is followed from the inbox and answered');
@@ -468,7 +466,6 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     const request = page.getByRole('region', { name: 'Agent request' }).last();
     await expect(request).toBeVisible({ timeout: 30_000 });
     await expect(request.getByText(/printf allow-once/).first()).toBeVisible();
-    await evidenceShot(handle, 'continuity-request-followed');
     await request.getByRole('button', { name: 'Allow once', exact: true }).click();
     await waitForProviderLog(world, 'response:perm-allow-once:');
     await waitForAttention(
@@ -536,7 +533,6 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     expect(thirdOffsets.left, 'the third patch scrolls horizontally').toBeGreaterThan(0);
     await page.waitForTimeout(400);
     transcript.json('third patch offsets', thirdOffsets);
-    await evidenceShot(handle, 'continuity-changes-third-file');
     transcript.step(
       `inspected ${API_REPO}/README.md, ${API_REPO}/src/routes.ts, then ${WEB_REPO}/src/page.tsx`,
     );
@@ -551,7 +547,6 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     await expect(composer).toBeFocused();
     await expect.poll(() => composerState(page)).toEqual(drafted);
     await expect.poll(() => firstVisibleRecord(page), { timeout: 30_000 }).toEqual(readingPlace);
-    await evidenceShot(handle, 'continuity-back-supervisor-restored');
     transcript.step(
       'one Back: draft, backward range, composer focus and the visible record all came back',
     );
@@ -578,7 +573,6 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
         { timeout: 15_000 },
       )
       .toEqual(thirdOffsets);
-    await evidenceShot(handle, 'continuity-forward-third-file');
     transcript.step(`one Forward: ${WEB_REPO}/src/page.tsx is the open comparison again`);
 
     transcript.section('Native Navigate ▸ Back / Forward clicks each move one stop');
@@ -587,12 +581,10 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     await expectHistoryTitles(page, `Back to ${FEATURE_NAME}`, `Forward to ${FEATURE_NAME}`);
     await expect(composer).toHaveValue(DRAFT);
     await expect.poll(() => composerState(page)).toEqual(drafted);
-    await evidenceShot(handle, 'continuity-menu-back');
     await clickHistoryMenuItem(handle, 'global.forward');
     await expect(cockpit).toBeVisible({ timeout: 30_000 });
     await expectHistoryTitles(page, 'Back to Supervisor', 'Nothing to go forward to');
     await expect(thirdDiff).toBeVisible({ timeout: 30_000 });
-    await evidenceShot(handle, 'continuity-menu-forward');
     transcript.step('menu Back and menu Forward each moved exactly one stop');
 
     transcript.section('A same-feature request taken from Changes, answered, then Return to diff');
@@ -620,7 +612,6 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     const returnToDiff = page.getByRole('button', { name: 'Return to diff' });
     await expect(returnToDiff).toBeVisible({ timeout: 30_000 });
     await expect(changesTab).not.toHaveAttribute('aria-selected', 'true');
-    await evidenceShot(handle, 'continuity-return-to-diff-offered');
     await returnToDiff.click();
     await expect(changesTab).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
     await expect(thirdDiff).toBeVisible({ timeout: 30_000 });
@@ -637,7 +628,6 @@ test('one Back resumes the Supervisor draft and reading place after a followed r
     await expect(returnToDiff).toHaveCount(0);
     // Neither history direction moved.
     await expectHistoryTitles(page, 'Back to Supervisor', 'Nothing to go forward to');
-    await evidenceShot(handle, 'continuity-return-to-diff');
     transcript.step('answered perm-stale; Return to diff reopened the third comparison in place');
 
     // Nothing was ever sent from the draft.
@@ -812,7 +802,6 @@ test('a review keystroke survives an immediate Back, a concurrent revision and a
     let mine = `${serverText}Q`;
     await expectEditorAt(page, mine, true);
     await expectHistoryTitles(page, 'Back to Supervisor', 'Nothing to go forward to');
-    await evidenceShot(handle, 'continuity-review-keystroke-returned');
     transcript.step('the last character, the caret after it and editor focus came back');
 
     transcript.section('A concurrent server revision made while away is reconciled on return');
@@ -841,7 +830,6 @@ test('a review keystroke survives an immediate Back, a concurrent revision and a
     for (const choice of ['Cancel', 'Take server draft', 'Keep mine', 'Replace server']) {
       await expect(reconcile.getByRole('button', { name: choice, exact: true })).toBeEnabled();
     }
-    await evidenceShot(handle, 'continuity-review-reconcile');
     await reconcile.getByRole('button', { name: 'Keep mine', exact: true }).click();
     await expect(reconcile).toHaveCount(0);
     await expectEditorAt(page, mine, false);
@@ -856,7 +844,6 @@ test('a review keystroke survives an immediate Back, a concurrent revision and a
       timeout: 30_000,
     });
     expect((await readReviewSession(page, featureId)).text).toBe(mine);
-    await evidenceShot(handle, 'continuity-review-kept-mine');
     transcript.step('the newer server draft was offered explicitly; keeping mine saved it whole');
 
     transcript.section('A reload keeps history and the unsaved draft');
@@ -866,7 +853,6 @@ test('a review keystroke survives an immediate Back, a concurrent revision and a
     await expectEditorAt(page, mine, false);
     await expect(page.getByText('Unsaved changes restored.', { exact: true })).toBeVisible();
     await expectHistoryTitles(page, 'Back to Supervisor', 'Nothing to go forward to');
-    await evidenceShot(handle, 'continuity-review-after-reload');
     await historyButton(page, 'Back').click();
     await expect(supervisorPage(page)).toBeVisible({ timeout: 30_000 });
     await expectHistoryTitles(page, 'Nothing to go back to', `Forward to ${REVIEW_FEATURE}`);

@@ -18,7 +18,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { contrast, noHorizontalOverflow, targetAtLeast24, visibleFocusRing } from './layout-checks';
 
 async function openChanges(page: Page, theme: string): Promise<Locator> {
-  await page.goto(`/?scene=changes&variant=patch&theme=${theme}`);
+  await page.goto(`/?scene=changes&theme=${theme}`);
   const changes = page.getByRole('region', { name: 'Changes', exact: true });
   await expect(changes).toBeVisible();
   return changes;

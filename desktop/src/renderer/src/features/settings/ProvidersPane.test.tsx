@@ -151,7 +151,7 @@ describe('ProvidersPane rows', () => {
 
     const row = await providerRow('claude');
     const issue = within(row).getByRole('group', { name: 'Blocking issue' });
-    expect(within(issue).getByText('unauthenticated')).toBeVisible();
+    expect(within(issue).getByRole('alert')).toHaveTextContent('unauthenticated');
     expect(within(issue).getByText('claude login', { selector: 'code' })).toBeVisible();
     expect(issue).toHaveTextContent(/remote host that runs “build-box”/);
 
@@ -169,7 +169,10 @@ describe('ProvidersPane rows', () => {
     expect(within(row).queryByRole('group', { name: 'Blocking issue' })).toBeNull();
     const advisory = within(row).getByRole('group', { name: 'Advisory' });
     expect(advisory).toHaveTextContent('does not block');
-    expect(within(advisory).getByText('provider_endpoint_unreachable')).toBeVisible();
+    const warning = within(advisory).getByRole('status');
+    expect(warning).toHaveTextContent('provider_endpoint_unreachable');
+    expect(warning).toHaveTextContent('gw.example.team');
+    expect(within(row).getByRole('button', { name: 'Recheck' })).toBeEnabled();
     expect(fact(row, 'Endpoint')).toBe('unreachable');
   });
 
@@ -252,6 +255,7 @@ describe('ProvidersPane recheck', () => {
 
     const row = await providerRow('claude');
     const failure = await within(row).findByRole('group', { name: 'Recheck failed' });
+    expect(within(failure).getByRole('alert')).toHaveTextContent('E_INTERNAL');
     expect(failure).toHaveTextContent('Model refresh failed');
     expect(failure).toHaveTextContent(/still the result read at/);
     expect(within(row).getByText('Needs attention')).toBeVisible();

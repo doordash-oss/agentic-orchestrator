@@ -34,7 +34,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
   closeApp,
-  evidenceShot,
   launchApp,
   persistAppLogs,
   type AppHandle,
@@ -129,7 +128,6 @@ test('supervisor queue switch: a provider change holds the queue through a faile
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
     await dialog.getByRole('button', { name: 'Switch', exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    await evidenceShot(handle, 'supervisor-queue-switch-pending');
 
     // The turn completes and the switch commits; the queue stays.
     openSupervisorGate(world, 1);
@@ -151,7 +149,6 @@ test('supervisor queue switch: a provider change holds the queue through a faile
     await expect(
       queue(page).getByRole('button', { name: 'Resume queue with Codex' }),
     ).toBeVisible();
-    await evidenceShot(handle, 'supervisor-queue-switch-held');
 
     // A fresh message to Codex fails to launch and rolls back: no fallback.
     await sendSupervisorMessage(page, 'Fresh message to Codex');
@@ -167,7 +164,6 @@ test('supervisor queue switch: a provider change holds the queue through a faile
     await page.waitForTimeout(2_000);
     expect(laterTurns(world)).toEqual([]);
     await expect(rows).toHaveCount(2);
-    await evidenceShot(handle, 'supervisor-queue-switch-rolled-back');
 
     // A reload keeps both rows queued and still delivers nothing.
     await page.reload();
@@ -178,7 +174,6 @@ test('supervisor queue switch: a provider change holds the queue through a faile
     await page.waitForTimeout(2_000);
     expect(laterTurns(world)).toEqual([]);
     expect(readProviderLog(world)).not.toMatch(/interrupted:/);
-    await evidenceShot(handle, 'supervisor-queue-switch-reloaded');
   } finally {
     if (handle !== null) {
       persistAppLogs(handle, RUN_NAME);

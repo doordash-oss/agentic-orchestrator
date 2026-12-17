@@ -35,7 +35,6 @@ import {
   assertNoLeakedProcesses,
   closeApp,
   createFeatureViaForm,
-  evidenceShot,
   launchApp,
   persistAppLogs,
   type AppHandle,
@@ -128,7 +127,6 @@ test('supervisor queue detour: a reset confirmation pauses delivery, and follow-
     await waitFor(() => supervisorIdle(page), 'the first gated turn to complete', 30_000);
     await page.waitForTimeout(1_500);
     expect(readProviderLog(world)).not.toContain('turn:2');
-    await evidenceShot(handle, 'supervisor-queue-reset-paused');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(composer(page)).toHaveValue('/new fresh start');
     // The completion seen while paused releases the follow-up once.
@@ -175,7 +173,6 @@ test('supervisor queue detour: a reset confirmation pauses delivery, and follow-
       'turn:4',
       'turn:5',
     ]);
-    await evidenceShot(handle, 'supervisor-queue-detour-feature');
 
     // Back on Supervisor the transcript matches the provider's order.
     await row.click();
@@ -192,7 +189,6 @@ test('supervisor queue detour: a reset confirmation pauses delivery, and follow-
     expect(users.filter((text) => text.includes('Kept through the cancelled reset'))).toHaveLength(
       1,
     );
-    await evidenceShot(handle, 'supervisor-queue-detour-return');
   } finally {
     if (handle !== null) {
       persistAppLogs(handle, RUN_NAME);

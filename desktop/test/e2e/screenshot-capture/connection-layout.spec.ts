@@ -18,7 +18,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { contrast, noHorizontalOverflow, targetAtLeast24 } from './layout-checks';
 
 async function openFailedSwitch(page: Page): Promise<Locator> {
-  await page.goto('/?scene=connection&variant=switch-failed&theme=dark');
+  await page.goto('/?scene=connection&theme=dark');
   const card = page.getByRole('region', { name: 'Agentico connection' });
   await expect(card).toBeVisible();
   return card;

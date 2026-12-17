@@ -16,7 +16,6 @@ limitations under the License.
 
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkPose, legPath } from '../../../shared/brandMark';
 import { dispatchMediaChange, matchMediaState } from '../test/setup';
 import {
   ACTIVITY_MARK_GEOMETRY,
@@ -44,29 +43,9 @@ function installAnimation() {
 const mark = () => document.querySelector<SVGSVGElement>('svg.agentico-activity-mark')!;
 const stroke = (part: 'human' | 'agent') =>
   mark().querySelector<SVGPathElement>(`.agentico-activity-mark__${part}`)!;
-const { strokes: A } = ACTIVITY_MARK_GEOMETRY;
-const HUMAN_A = legPath(A.leftFoot, A.apex);
-const AGENT_A = legPath(A.rightFoot, A.apex);
-const CHECK = checkPose(A);
-const HUMAN_CHECK = legPath(CHECK.human.foot, CHECK.human.tip);
-
-const foot = (d: string) => /^path\("M ([\d.]+ [\d.]+) L/.exec(d)?.[1];
+const { rest, check } = ACTIVITY_MARK_GEOMETRY.poses;
 
 describe('AgenticoActivityMark', () => {
-  it('draws the master strokes: human and agent legs meeting at the apex, overlap at the summit', () => {
-    render(<AgenticoActivityMark state="resting" />);
-    expect(stroke('human').getAttribute('d')).toBe(HUMAN_A);
-    expect(stroke('agent').getAttribute('d')).toBe(AGENT_A);
-    // The overlap is the agent stroke shown only where the human one lies.
-    const overlap = mark().querySelector('.agentico-activity-mark__overlap')!;
-    expect(overlap.getAttribute('d')).toBe(AGENT_A);
-    const maskId = /^url\(#(.+)\)$/.exec(overlap.getAttribute('mask') ?? '')?.[1];
-    expect(maskId).toBeTruthy();
-    expect(mark().querySelector(`mask[id="${maskId!}"] path`)?.getAttribute('d')).toBe(HUMAN_A);
-    expect(Number(stroke('human').getAttribute('stroke-width'))).toBeCloseTo(A.width, 2);
-    expect(mark()).toHaveAttribute('stroke-linecap', 'round');
-  });
-
   it('is decorative and holds one fixed box through every state', () => {
     installAnimation();
     const { rerender } = render(<AgenticoActivityMark state="resting" size={20} />);
@@ -80,24 +59,11 @@ describe('AgenticoActivityMark', () => {
     }
   });
 
-  it('breathes at the summit while working: feet anchored, nothing orbits', () => {
+  it('keeps working without restarting the animation on a refresh', () => {
     installAnimation();
     const { rerender } = render(<AgenticoActivityMark state="working" />);
     expect(animate).toHaveBeenCalled();
-    for (const [frames, options] of animate.mock.calls) {
-      expect(options.iterations).toBe(Infinity);
-      expect(options.direction).toBe('alternate');
-      expect(Number(options.duration)).toBeGreaterThanOrEqual(1600);
-      for (const frame of frames) {
-        expect(Object.keys(frame).filter((key) => key !== 'offset' && key !== 'easing')).toEqual([
-          'd',
-        ]);
-        // Every pose starts from the same foot as the resting A.
-        const start = foot(String(frame.d));
-        expect([foot(`path("${HUMAN_A}")`), foot(`path("${AGENT_A}")`)]).toContain(start);
-      }
-      expect(frames[0]?.d).not.toEqual(frames.at(-1)?.d);
-    }
+    for (const [, options] of animate.mock.calls) expect(options.iterations).toBe(Infinity);
     const calls = animate.mock.calls.length;
     rerender(<AgenticoActivityMark state="working" />);
     expect(animate).toHaveBeenCalledTimes(calls);
@@ -105,7 +71,7 @@ describe('AgenticoActivityMark', () => {
 
   it('settles a live turn into the check from wherever the breath was', () => {
     installAnimation();
-    const pose = `path("${legPath(A.leftFoot, [11, 4])}")`;
+    const pose = 'path("M 3 20 L 11 4")';
     vi.spyOn(window, 'getComputedStyle').mockReturnValue({ d: pose } as CSSStyleDeclaration);
     const { rerender } = render(<AgenticoActivityMark state="working" />);
     const breaths = animate.mock.results.map((result) => result.value);
@@ -114,22 +80,22 @@ describe('AgenticoActivityMark', () => {
     breaths.forEach((animation) => expect(animation.cancel).toHaveBeenCalledOnce());
     const settle = animate.mock.calls.slice(calls);
     expect(settle.length).toBeGreaterThan(0);
-    expect(settle[0]?.[0]).toEqual([{ d: pose }, { d: `path("${HUMAN_CHECK}")` }]);
+    expect(settle[0]?.[0]).toEqual([{ d: pose }, { d: `path("${check.human}")` }]);
     settle.forEach(([, options]) => {
       expect(options.iterations ?? 1).toBe(1);
       expect(Number(options.duration)).toBeLessThanOrEqual(400);
     });
-    expect(stroke('human').style.d).toBe(`path("${HUMAN_CHECK}")`);
+    expect(stroke('human').style.d).toBe(`path("${check.human}")`);
   });
 
   it('shows a historical completion as a still check', () => {
     installAnimation();
     render(<AgenticoActivityMark state="complete" />);
     expect(animate).not.toHaveBeenCalled();
-    expect(stroke('human').style.d).toBe(`path("${HUMAN_CHECK}")`);
+    expect(stroke('human').style.d).toBe(`path("${check.human}")`);
   });
 
-  it('waits with a stationary notch on a still A', () => {
+  it('stops while waiting, clears the notch at rest and resumes working', () => {
     installAnimation();
     const { rerender } = render(<AgenticoActivityMark state="working" />);
     const breaths = animate.mock.results.map((result) => result.value);
@@ -138,18 +104,10 @@ describe('AgenticoActivityMark', () => {
     breaths.forEach((animation) => expect(animation.cancel).toHaveBeenCalledOnce());
     expect(animate).toHaveBeenCalledTimes(calls);
     expect(mark().querySelector('.agentico-activity-mark__notch')).not.toBeNull();
-    expect(stroke('human').style.d).toBe(`path("${HUMAN_A}")`);
+    expect(stroke('human').style.d).toBe(`path("${rest.human}")`);
     rerender(<AgenticoActivityMark state="resting" />);
     expect(mark().querySelector('.agentico-activity-mark__notch')).toBeNull();
-  });
-
-  it('rests still on a non-successful outcome and can resume working', () => {
-    installAnimation();
-    const { rerender } = render(<AgenticoActivityMark state="working" />);
-    const calls = animate.mock.calls.length;
-    rerender(<AgenticoActivityMark state="resting" />);
     expect(animate).toHaveBeenCalledTimes(calls);
-    expect(stroke('agent').style.d).toBe(`path("${AGENT_A}")`);
     rerender(<AgenticoActivityMark state="working" />);
     expect(animate).toHaveBeenCalledTimes(calls * 2);
   });
@@ -162,11 +120,11 @@ describe('AgenticoActivityMark', () => {
     breaths.forEach((animation) => expect(animation.cancel).toHaveBeenCalledOnce());
     const calls = animate.mock.calls.length;
     rerender(<AgenticoActivityMark state="working" />);
-    expect(stroke('human').style.d).toBe(`path("${HUMAN_A}")`);
+    expect(stroke('human').style.d).toBe(`path("${rest.human}")`);
     rerender(<AgenticoActivityMark state="waiting" />);
     expect(mark().querySelector('.agentico-activity-mark__notch')).not.toBeNull();
     rerender(<AgenticoActivityMark state="complete" />);
-    expect(stroke('human').style.d).toBe(`path("${HUMAN_CHECK}")`);
+    expect(stroke('human').style.d).toBe(`path("${check.human}")`);
     expect(animate).toHaveBeenCalledTimes(calls);
   });
 

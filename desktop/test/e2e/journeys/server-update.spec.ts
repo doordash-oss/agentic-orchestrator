@@ -36,7 +36,6 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   assertNoLeakedProcesses,
   closeApp,
-  evidenceShot,
   launchApp,
   openSettings,
   persistAppLogs,
@@ -162,7 +161,6 @@ test('external server updates: bound choices, direct and confirmed cancels, move
     await expect(server.getByRole('heading', { name: /^Server: .*\(v0\.9\.0\)$/ })).toBeVisible();
     await expect(server).toContainText('Available');
     await expect(server).toContainText('1.0.0');
-    await evidenceShot(handle, 'server-update-available', settings);
     transcript.step('desktop and server render as separate targets with their own status');
 
     transcript.section('Install when idle carries the reviewed version');
@@ -198,7 +196,6 @@ test('external server updates: bound choices, direct and confirmed cancels, move
     const skip = settings.getByRole('dialog', { name: 'Cancel server update confirmation' });
     await expect(skip).toContainText(/may skip 1\.0\.0 until a newer release/);
     await expect(skip.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
-    await evidenceShot(handle, 'server-update-cancel-skip', settings);
     await settings.keyboard.press('Escape');
     await expect(skip).toHaveCount(0);
     expect((await fixtureCalls(handle)).some((call) => call.method === 'DELETE')).toBe(false);
@@ -231,7 +228,6 @@ test('external server updates: bound choices, direct and confirmed cancels, move
     for (const name of ['Cancel install', 'Install now', 'Install when idle', 'Check now']) {
       await expect(server.getByRole('button', { name, exact: true })).toHaveCount(0);
     }
-    await evidenceShot(handle, 'server-update-draining', settings);
 
     persistAppLogs(handle, 'server-update');
   } finally {

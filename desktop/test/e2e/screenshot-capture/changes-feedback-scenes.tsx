@@ -14,12 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/**
- * Deterministic Phase 13 scenes: the Changes comparison (in-run snapshot,
- * Unified/Split, file drawer, content exceptions, newer work) and the
- * review-feedback workspace (rail, drawer, file scope, detail, selection
- * review, save recovery, unknown gate). `variant` picks the fixture.
- */
+/** Changes and feedback fixtures for keyboard and layout regressions. */
 import React from 'react';
 import { ChangesSurface } from '../../../src/renderer/src/features/completion/ChangesSurface';
 import { ReviewFeedbackWorkspace } from '../../../src/renderer/src/features/reviewFeedback/ReviewFeedbackWorkspace';
@@ -117,13 +112,6 @@ function patchText(): string {
 }
 
 export function ChangesScene(): React.ReactElement {
-  const kind = variant();
-  const [marker, setMarker] = React.useState('run-1|implement');
-  React.useEffect(() => {
-    if (kind !== 'newer') return;
-    const timer = setTimeout(() => setMarker('run-1|review'), 600);
-    return () => clearTimeout(timer);
-  }, [kind]);
   const getRepositoryDiff = React.useCallback(
     (featureId: string, repo: string, filePath?: string): Promise<RepositoryDiffResult> => {
       const files = fileList();
@@ -132,18 +120,14 @@ export function ChangesScene(): React.ReactElement {
         repo,
         sourceRevision: 'rev-1',
         files,
-        ...(kind === 'truncated' ? { truncated: true } : {}),
       };
       if (filePath === undefined) return Promise.resolve(base);
-      if (kind === 'binary') return Promise.resolve({ ...base, fileBinary: true });
-      if (kind === 'unavailable') return Promise.resolve({ ...base, fileUnavailable: true });
       return Promise.resolve({
         ...base,
         fileDiff: patchText(),
-        ...(kind === 'truncated' ? { fileTruncated: true } : {}),
       });
     },
-    [kind],
+    [],
   );
   return (
     <div className="app-shell" style={{ height: '100vh', overflow: 'hidden' }}>
@@ -160,7 +144,7 @@ export function ChangesScene(): React.ReactElement {
             revealPath={() => Promise.resolve({ ok: true })}
             copyText={() => Promise.resolve({ ok: true })}
             runNumber={1}
-            workMarker={marker}
+            workMarker="run-1|implement"
             inRun
             feedbackForFile={{ available: true, onOpen: () => undefined }}
           />
@@ -287,7 +271,6 @@ function feedbackRepos(): { repo: string; prUrl?: string; comments: SceneComment
 
 /** Rebinds the review-feedback preload calls for the chosen variant. */
 export function installFeedbackFixture(): void {
-  const kind = variant();
   const api = window.agentico as unknown as Record<string, unknown>;
   let revision = 4;
   api['getFeature'] = () => Promise.resolve(FEEDBACK_SNAPSHOT);
@@ -299,15 +282,9 @@ export function installFeedbackFixture(): void {
       repos: feedbackRepos(),
     });
   api['updateReviewFeedbackSelection'] = () => {
-    if (kind === 'save-failed') {
-      return Promise.reject(new Error('Save failed: the server did not answer.'));
-    }
     revision += 1;
     return Promise.resolve({ revision, repos: feedbackRepos() });
   };
-  if (kind === 'gate-unknown') {
-    api['getFeatureConfig'] = () => Promise.reject(new Error('Settings could not be read.'));
-  }
 }
 
 export function FeedbackScene(): React.ReactElement {

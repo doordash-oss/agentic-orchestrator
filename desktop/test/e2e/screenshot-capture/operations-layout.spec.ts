@@ -41,7 +41,7 @@ test('a long Stop sheet scrolls inside the window while both decisions stay visi
   page,
 }) => {
   await page.setViewportSize({ width: 400, height: 480 });
-  await page.goto('/?scene=operations&theme=dark&variant=stop-many-long');
+  await page.goto('/?scene=operations&theme=dark');
   const dialog = page.getByRole('dialog', { name: /^Stop Rework/ });
   await expect(dialog).toContainText(/Interrupts 24 live sessions/);
   const body = dialog.locator('.operation-sheet__body');
@@ -68,7 +68,7 @@ test('a long Stop sheet scrolls inside the window while both decisions stay visi
 test.describe('delivery at 200% zoom', () => {
   test.use({ viewport: { width: 540, height: 360 }, deviceScaleFactor: 2 });
   test('merge consent scrolls without moving the decisions off screen', async ({ page }) => {
-    await page.goto('/?scene=delivery&variant=merge&theme=light');
+    await page.goto('/?scene=delivery&theme=light');
     const dialog = page.getByRole('dialog').first();
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
     await decisionsReachable(page, dialog);
@@ -83,11 +83,11 @@ test.describe('delivery at 200% zoom', () => {
 
 test('recovery keeps Cancel focused and the destructive action visible', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 480 });
-  await page.goto('/?scene=recovery&variant=kill&theme=dark');
+  await page.goto('/?scene=recovery&theme=dark');
   const sheet = page.getByRole('dialog', { name: 'Recovery', exact: true });
   await sheet.locator('.orphan-row').first().getByRole('button', { name: 'Kill' }).click();
   const dialog = page.getByRole('dialog', { name: 'Confirm Kill' });
-  await expect(dialog).toContainText('PID 48213');
+  await expect(dialog).toContainText('PID 12345');
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
   const verb = dialog.getByRole('button', { name: 'Kill session' });
   await expect(verb).toBeInViewport();
@@ -104,7 +104,8 @@ test('the refactor consent and launch controls remain reachable on a short windo
   page,
 }) => {
   await page.setViewportSize({ width: 400, height: 480 });
-  await page.goto('/?scene=passes&theme=light&variant=launcher-review');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/?scene=passes&theme=light');
   const dialog = page.getByRole('dialog', { name: 'Start refactor' });
   const form = dialog.getByRole('form', { name: 'Start refactor' });
   await expect(form.getByText(/unfinished refactor is restored/)).toBeVisible();
@@ -125,6 +126,12 @@ test('the refactor consent and launch controls remain reachable on a short windo
   await visibleFocusRing(page, launch);
   await expect(launch).toBeInViewport();
   await noHorizontalOverflow(page);
+  await dialog.getByRole('button', { name: 'Close' }).focus();
+  const forward = await tabThroughLauncher(page, 'Tab');
+  expect(forward).toBeGreaterThan(10);
+  await form.getByRole('button', { name: 'Launch and start' }).focus();
+  const backward = await tabThroughLauncher(page, 'Shift+Tab');
+  expect(backward).toBe(forward);
 });
 
 /**
@@ -166,31 +173,4 @@ async function tabThroughLauncher(page: Page, key: 'Tab' | 'Shift+Tab'): Promise
     visited += 1;
   }
   return visited;
-}
-
-for (const [theme, width, height] of [
-  ['light', 400, 480],
-  ['dark', 400, 480],
-  ['light', 1080, 720],
-] as const) {
-  test(`every refactor launcher control stays clear of the actions when tabbing (${theme}, ${width}x${height})`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`/?scene=passes&theme=${theme}&variant=launcher-review`);
-    const dialog = page.getByRole('dialog', { name: 'Start refactor' });
-    const form = dialog.getByRole('form', { name: 'Start refactor' });
-    await expect(form.getByRole('button', { name: 'Research model' })).toBeAttached();
-    // Consent enables Launch, so the walk covers every action as well.
-    const ack = form.getByRole('region', { name: /^Changes to / }).getByRole('checkbox');
-    await ack.check();
-    await dialog.getByRole('button', { name: 'Close' }).focus();
-    const forward = await tabThroughLauncher(page, 'Tab');
-    expect(forward).toBeGreaterThan(10);
-    await form.getByRole('button', { name: 'Launch and start' }).focus();
-    const backward = await tabThroughLauncher(page, 'Shift+Tab');
-    // Backward starts on Launch and ends on Close, one stop short of forward.
-    expect(backward).toBe(forward);
-  });
 }

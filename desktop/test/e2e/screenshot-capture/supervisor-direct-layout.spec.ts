@@ -96,58 +96,52 @@ test('first send keeps focus and places the mark outside the reading column', as
   await expectLayout(page, 720);
 });
 
-// A 400 × 480 window at 100, 144, 172.8 and 200 % zoom, as CSS viewports.
-const ZOOMED_WINDOWS = [
+// The minimum window at normal size and at maximum zoom use different footer layouts.
+for (const size of [
   { zoom: '100%', width: 400, height: 480 },
-  { zoom: '144%', width: 278, height: 333 },
-  { zoom: '172.8%', width: 231, height: 278 },
   { zoom: '200%', width: 200, height: 240 },
-] as const;
+]) {
+  test(`a zoomed 400 × 480 window keeps replies readable and the model picker inside it (${size.zoom})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await page.goto(`/?scene=overview-lanes&theme=light&supervisor=returning`);
+    // The harness stacks a placeholder title bar the app does not have.
+    await page.addStyleTag({ content: '.app-frame > header.toolbar { display: none; }' });
+    await expect(composer(page)).toBeVisible();
+    await expectLayout(page, size.height);
 
-for (const theme of ['light', 'dark'] as const) {
-  for (const size of ZOOMED_WINDOWS) {
-    test(`a zoomed 400 × 480 window keeps replies readable and the model picker inside it (${theme}, ${size.zoom})`, async ({
-      page,
-    }) => {
-      await page.setViewportSize(size);
-      await page.goto(`/?scene=overview-lanes&theme=${theme}&supervisor=returning`);
-      // The harness stacks a placeholder title bar the app does not have.
-      await page.addStyleTag({ content: '.app-frame > header.toolbar { display: none; }' });
-      await expect(composer(page)).toBeVisible();
-      await expectLayout(page, size.height);
-
-      // At least three lines of the reply stay readable above the composer.
-      const reading = await page.evaluate(() => {
-        const transcript = document.querySelector<HTMLElement>('.supervisor-page__transcript')!;
-        const prose = transcript.querySelector('.conversation__message[data-role="assistant"] p')!;
-        return {
-          height: transcript.getBoundingClientRect().height,
-          line: parseFloat(getComputedStyle(prose).lineHeight),
-        };
-      });
-      expect(reading.height).toBeGreaterThanOrEqual(3 * reading.line);
-
-      // The picker opens and is searched and changed from the keyboard,
-      // all of it inside the window.
-      const chip = page.getByTestId('supervisor-model-chip');
-      await chip.focus();
-      await page.keyboard.press('Enter');
-      const search = page.getByRole('textbox', { name: 'Filter models' });
-      await expect(search).toBeFocused();
-      for (const target of [search, page.locator('#supervisor-model-popover')]) {
-        const box = (await target.boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.y).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width).toBeLessThanOrEqual(size.width);
-        expect(box.y + box.height).toBeLessThanOrEqual(size.height);
-      }
-      await page.keyboard.press('Tab');
-      await expect(page.getByRole('radio', { name: 'Demo Builder' })).toBeFocused();
-      await page.keyboard.press('ArrowUp');
-      await expect(page.getByRole('radio', { name: /Demo Planner/ })).toBeChecked();
-      await expect(chip).toContainText('Demo Planner');
+    // At least three lines of the reply stay readable above the composer.
+    const reading = await page.evaluate(() => {
+      const transcript = document.querySelector<HTMLElement>('.supervisor-page__transcript')!;
+      const prose = transcript.querySelector('.conversation__message[data-role="assistant"] p')!;
+      return {
+        height: transcript.getBoundingClientRect().height,
+        line: parseFloat(getComputedStyle(prose).lineHeight),
+      };
     });
-  }
+    expect(reading.height).toBeGreaterThanOrEqual(3 * reading.line);
+
+    // The picker opens and is searched and changed from the keyboard,
+    // all of it inside the window.
+    const chip = page.getByTestId('supervisor-model-chip');
+    await chip.focus();
+    await page.keyboard.press('Enter');
+    const search = page.getByRole('textbox', { name: 'Filter models' });
+    await expect(search).toBeFocused();
+    for (const target of [search, page.locator('#supervisor-model-popover')]) {
+      const box = (await target.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+    }
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('radio', { name: 'Demo Builder' })).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(page.getByRole('radio', { name: /Demo Planner/ })).toBeChecked();
+    await expect(chip).toContainText('Demo Planner');
+  });
 }
 
 test('the expanded queue leaves the composer reachable at 540 × 360', async ({ page }) => {

@@ -14,13 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/**
- * Deterministic Phase 16 scenes: the refactor launcher's Review step with
- * changes that land on the parent (a restored session draft, so the scene
- * opens straight on Review), and the same step while another pass holds the
- * parent. The parent lock and closure result ride the delivery scene's
- * `summary-pass-*` variants.
- */
+/** Restore a refactor draft with changes that require parent consent. */
 import React from 'react';
 import type { FeatureConfigSnapshot, FeatureSnapshot } from '../../../src/shared/ipc';
 import { RefactorLauncher } from '../../../src/renderer/src/features/refactor/RefactorLauncher';
@@ -30,10 +24,6 @@ import { parentShared } from '../../../src/renderer/src/features/refactor/refact
 const SERVER = 'local';
 const FEATURE_ID = 'abcd1234ef567890';
 const RUN = 3;
-
-export function passesVariant(): string {
-  return new URLSearchParams(window.location.search).get('variant') ?? 'launcher-review';
-}
 
 const CONFIG: FeatureConfigSnapshot = {
   featureId: FEATURE_ID,
@@ -71,7 +61,6 @@ const CONFIG: FeatureConfigSnapshot = {
 } as unknown as FeatureConfigSnapshot;
 
 function parent(): FeatureSnapshot {
-  const busy = passesVariant() === 'launcher-locked';
   return {
     id: FEATURE_ID,
     name: 'Search revamp with a deliberately long name to test wrapping',
@@ -85,24 +74,7 @@ function parent(): FeatureSnapshot {
     activeRun: RUN,
     riskLevel: 'medium',
     exitCriteria: 'Search results rank by recency and relevance.',
-    actions: [{ id: 'refactor', enabled: !busy, disabledReasons: [] }],
-    ...(busy
-      ? {
-          activeChild: {
-            id: 'rebase1234ef5678',
-            name: 'Rebase onto main',
-            kind: 'rebase',
-            displayToken: 'rebase:x',
-            displayState: 'Active — Implementing',
-            pipeline: 'medium',
-            status: 'Implementing',
-            startedAt: '2026-12-15T10:00:00Z',
-            cost: { totalUsd: 0.42, byPhase: {} },
-            integrationState: 'pending',
-            warnings: [],
-          },
-        }
-      : {}),
+    actions: [{ id: 'refactor', enabled: true, disabledReasons: [] }],
   } as unknown as FeatureSnapshot;
 }
 

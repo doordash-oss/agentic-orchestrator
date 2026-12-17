@@ -105,21 +105,7 @@ export function installReviewDocumentFixture(): void {
   api['getFeature'] = () => Promise.resolve(SNAPSHOT);
   api['openReview'] = () => Promise.resolve(current);
   api['readReview'] = () => Promise.resolve(current);
-  // `?variant=recovered` reopens with a local copy left from a previous session.
-  const recovered = new URLSearchParams(window.location.search).get('variant') === 'recovered';
-  api['loadLocalReviewDraft'] = () =>
-    Promise.resolve(
-      recovered
-        ? {
-            runtimeId: 'capture',
-            featureId: FEATURE_ID,
-            reviewId: current.reviewId,
-            baseDraftRevision: current.draftRevision,
-            text: `${PLAN}\nRecovered after relaunch.\n`,
-            savedAt: '2026-07-14T10:05:00Z',
-          }
-        : null,
-    );
+  api['loadLocalReviewDraft'] = async () => null;
   api['saveLocalReviewDraft'] = (request: { text: string }) =>
     Promise.resolve({
       runtimeId: 'capture',

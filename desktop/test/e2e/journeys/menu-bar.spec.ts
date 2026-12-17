@@ -149,35 +149,30 @@ function readMenuState(handle: AppHandle): Promise<MenuState> {
 
 /** Clicks a real application-menu item by id, against the main window. */
 async function clickMenuItem(handle: AppHandle, id: string): Promise<void> {
+  const click = () =>
+    handle.app.evaluate(
+      ({ BrowserWindow, Menu, app }, { commandId, mainId }) => {
+        const main = BrowserWindow.getAllWindows().find((win) => win.webContents.id === mainId);
+        if (!main) throw new Error('main window missing');
+        // A parallel journey may own the foreground. Check focus and click in
+        // one main-process call, retrying only before a command is dispatched.
+        const history = commandId === 'global.back' || commandId === 'global.forward';
+        if (history && !main.isFocused()) {
+          if (process.platform === 'darwin') app.focus({ steal: true });
+          main.focus();
+          if (!main.isFocused()) return false;
+        }
+        const item = Menu.getApplicationMenu()?.getMenuItemById(commandId);
+        if (item == null) throw new Error(`menu item ${commandId} missing`);
+        if (!item.enabled) throw new Error(`menu item ${commandId} is disabled`);
+        item.click(undefined, main, undefined);
+        return true;
+      },
+      { commandId: id, mainId: handle.mainWebContentsId },
+    );
   await probe(`the click on menu item ${id}`, () =>
-    handle.app.evaluate(({ BrowserWindow, Menu }, commandId) => {
-      const item = Menu.getApplicationMenu()?.getMenuItemById(commandId);
-      if (item == null) throw new Error(`menu item ${commandId} missing`);
-      if (!item.enabled) throw new Error(`menu item ${commandId} is disabled`);
-      const main = BrowserWindow.getAllWindows()[0];
-      item.click(undefined, main, undefined);
-    }, id),
+    waitFor(click, `the main window to accept menu item ${id}`, 15_000),
   );
-}
-
-/**
- * Back and Forward act only while the main window owns focus (a real menu
- * click implies it). Under a loaded Xvfb the window can lose focus between
- * steps, so focus it and wait before the click.
- */
-async function clickHistoryMenuItem(handle: AppHandle, id: string): Promise<void> {
-  await waitFor(
-    () =>
-      handle.app.evaluate(({ BrowserWindow }) => {
-        const main = BrowserWindow.getAllWindows()[0];
-        if (main === undefined) return false;
-        if (!main.isFocused()) main.focus();
-        return main.isFocused();
-      }),
-    'the main window to own focus before a history menu click',
-    15_000,
-  );
-  await clickMenuItem(handle, id);
 }
 
 async function featureItem(handle: AppHandle, id: string): Promise<boolean> {
@@ -497,10 +492,10 @@ test(
         'Navigate ▸ Back to enable with a stop behind',
         15_000,
       );
-      await clickHistoryMenuItem(handle, 'global.back');
+      await clickMenuItem(handle, 'global.back');
       await expect(cockpit).toBeVisible({ timeout: 30_000 });
       await expect(titleForward).toHaveAttribute('title', 'Forward to Supervisor');
-      await clickHistoryMenuItem(handle, 'global.forward');
+      await clickMenuItem(handle, 'global.forward');
       await expect(supervisorRow).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
       await expect(cockpit).toHaveCount(0);
 

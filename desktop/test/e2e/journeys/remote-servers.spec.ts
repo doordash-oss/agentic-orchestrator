@@ -1105,13 +1105,17 @@ exec /usr/bin/git "$@"
         ).toBeVisible();
         expect(catalogSettled).toBe(false);
         await selectSettingsPane(settings, 'Workspace roots');
-        await expect(
-          settings.getByText(`Reading workspace roots from ${local.serverName!}…`, { exact: true }),
-        ).toBeVisible();
+        // A previously opened roots pane keeps the last snapshot for this
+        // server while refreshing. Both states must identify the pending read.
+        const pendingRoots = settings
+          .getByText(`Reading workspace roots from ${local.serverName!}…`, { exact: true })
+          .or(settings.getByText(`Refreshing from ${local.serverName!}…`, { exact: true }));
+        await expect(pendingRoots).toBeVisible();
         expect(catalogSettled).toBe(false);
 
         fs.unlinkSync(blocked);
         await catalog;
+        await expect(pendingRoots).toBeHidden();
         await expect(
           settings
             .getByRole('region', { name: 'Repositories', exact: true })

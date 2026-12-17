@@ -41,6 +41,7 @@ limitations under the License.
  * collapsed).
  */
 import { expect, test } from '@playwright/test';
+import { THEME_CANVAS } from '../../../src/renderer/src/styles/accentContrast';
 import {
   assertNoLeakedProcesses,
   closeApp,
@@ -184,6 +185,8 @@ test(
       // before the module script sets data-theme. With the attribute
       // removed, the canvas token must still be the saved choice — resolved
       // by Chromium's prefers-color-scheme, which follows nativeTheme.
+      // Let Chromium follow Electron’s native theme instead of Playwright’s default light scheme.
+      await handle.page.emulateMedia({ colorScheme: null });
       const unmarkedCanvas = (): Promise<string> =>
         handle!.page.evaluate(() => {
           const root = document.documentElement;
@@ -193,9 +196,9 @@ test(
           if (theme !== undefined) root.dataset['theme'] = theme;
           return content;
         });
-      expect(await unmarkedCanvas()).toBe('#f9fafc');
+      await expect.poll(unmarkedCanvas).toBe(THEME_CANVAS.light);
       await setTheme(handle, 'dark');
-      expect(await unmarkedCanvas()).toBe('#111722');
+      await expect.poll(unmarkedCanvas).toBe(THEME_CANVAS.dark);
       await setTheme(handle, 'light');
       transcript.step('the unmarked document resolves paper for Light and ink for Dark');
 

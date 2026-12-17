@@ -403,10 +403,8 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(aftercare).toBeVisible();
     expect(screen.queryByRole('tablist', { name: 'Stage view' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'View run record' })).toBeVisible();
-    expect(await screen.findByRole('heading', { name: 'Everything is delivered' })).toBeVisible();
-    expect(
-      await within(aftercare).findByText(/^Run #8 finished after 4h 05m of work\./),
-    ).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Changes published' })).toBeVisible();
+    expect(await within(aftercare).findByText(/^Run #8 · 4h 05m/)).toBeVisible();
   });
 
   it('keeps feature-scoped attention actionable from published aftercare', async () => {
@@ -546,7 +544,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     // The card reads the new "Start rebase pass" label and reworded description.
     const card = within(aftercare).getByRole('button', { name: /Start rebase pass/ });
     expect(card).toBeVisible();
-    expect(card).toHaveTextContent(/merges each behind repository/);
+    expect(card).toHaveTextContent(/Immediately merge target branches/);
     await user.click(card);
 
     // Exactly one zero-input launch call; no dialog is mounted at any point.
@@ -2189,9 +2187,7 @@ describe('FeatureCockpit convergence', () => {
 
     expect(await screen.findByRole('region', { name: 'Feature aftercare' })).toBeVisible();
     expect(screen.queryByRole('tablist', { name: 'Stage view' })).not.toBeInTheDocument();
-    expect(
-      await screen.findByRole('heading', { name: 'The work is ready to go out' }),
-    ).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Ready for delivery' })).toBeVisible();
   });
 
   it('refetches on invalidations for this feature and on resync, ignoring others', async () => {

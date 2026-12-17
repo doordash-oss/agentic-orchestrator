@@ -191,18 +191,14 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
     const cockpit = await openCompletion(handle, featureName);
     const summary = page.getByRole('region', { name: 'Feature aftercare' });
     await expect(
-      summary.getByRole('heading', { level: 2, name: 'The work is ready to go out' }),
+      summary.getByRole('heading', { level: 2, name: 'Ready for delivery' }),
     ).toBeVisible({ timeout: 30_000 });
     await expect(summary.getByText(/^Run #\d+ /)).toContainText('2 repositories still to deliver');
     const verbs = summary.getByRole('group', { name: 'Delivery actions' });
     const publishVerb = verbs.getByRole('button', { name: 'Publish', exact: true });
     await expect(publishVerb).toBeEnabled({ timeout: 30_000 });
-    // A publishable feature cannot merge locally; the reason is visible text
-    // linked to the native-disabled control.
-    const mergeVerb = verbs.getByRole('button', { name: 'Merge', exact: true });
-    await expect(mergeVerb).toBeDisabled();
-    await expect(mergeVerb).toHaveAccessibleDescription(/only available for local-only features/);
-    await expect(verbs.getByText(/only available for local-only features/)).toBeVisible();
+    // No local merge work is in scope.
+    await expect(verbs.getByRole('button', { name: 'Merge', exact: true })).toHaveCount(0);
     await expect(verbs.getByRole('button', { name: 'Clean up', exact: true })).toBeEnabled();
     // Wide window during aftercare: delivery verbs live on the summary, not in the toolbar.
     const toolbar = page.getByRole('group', { name: 'Feature actions' });
@@ -336,9 +332,10 @@ test('packaged publish partial retry: mixed result, repository-owned failure, an
     await expect(attention.getByRole('code').filter({ hasText: 'publish-web' })).toBeVisible();
     await expect(attention.getByText('Publishing publish-web failed')).toBeVisible();
     await expect(attention.getByRole('button', { name: 'Retry publish' })).toBeEnabled();
-    await summary.getByText('1 delivered', { exact: true }).click();
     await expect(
-      summary.getByRole('list', { name: 'Delivered' }).getByText('publish-api', { exact: true }),
+      summary
+        .getByRole('list', { name: 'Pull requests' })
+        .getByText('publish-api', { exact: true }),
     ).toBeVisible();
     const failedSnapshot = await page.evaluate((id) => window.agentico.getFeature(id), featureId);
     transcript.json('getFeature response after the mixed publish', failedSnapshot);
@@ -458,7 +455,7 @@ test('packaged publish existing pull-request updates omit title and narrative fi
     await openCompletion(handle, featureName);
     const summary = page.getByRole('region', { name: 'Feature aftercare' });
     await expect(
-      summary.getByRole('heading', { level: 2, name: 'New work is waiting to be delivered' }),
+      summary.getByRole('heading', { level: 2, name: 'Updates ready for delivery' }),
     ).toBeVisible({ timeout: 30_000 });
     await expect(
       summary.getByRole('list', { name: 'Later work' }).getByText(existingPrRepo, { exact: true }),

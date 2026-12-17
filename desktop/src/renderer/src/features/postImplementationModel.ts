@@ -145,24 +145,21 @@ function aftercareAction(id: CatalogActionId): AftercareAction {
         id,
         label: 'Start rebase pass',
         title: 'Bring branches up to date',
-        description:
-          'Starts a pass immediately that merges each behind repository’s target branch into the feature. No setup needed.',
+        description: 'Immediately merge target branches into any branches that are behind.',
       };
     case 'refactor':
       return {
         id,
         label: 'Plan refactor',
         title: 'Start a refactor pass',
-        description:
-          'Describe the improvement and run it as a separate pass that merges back on approval.',
+        description: 'Plan a separate change and merge it back after approval.',
       };
     case 'review-feedback':
       return {
         id,
         label: 'Address review feedback',
         title: 'Address review feedback',
-        description:
-          'Launch a child pass to address unaddressed pull-request review comments across the parent repositories.',
+        description: 'Choose which pull request comments to work on.',
       };
   }
 }

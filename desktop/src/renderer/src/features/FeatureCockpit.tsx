@@ -2889,7 +2889,12 @@ export function FeatureCockpit({
               </>
             );
           })();
-  const aftercareCompletionControls = isNarrow ? deliveryMenu : null;
+  const aftercareCompletionControls = (
+    <>
+      {runSwitcher}
+      {isNarrow ? deliveryMenu : null}
+    </>
+  );
   /** Cancel or Close: focus returns to the control that opened it, or the summary. */
   const closeDeliveryDialog = (): void => {
     setDeliveryDialog(null);
@@ -2923,7 +2928,8 @@ export function FeatureCockpit({
         cockpitRoot?.querySelector<HTMLElement>(`#delivery-step-${stepIndex}`) ??
         cockpitRoot?.querySelector<HTMLElement>('.aftercare-workspace__headline');
       if (record !== null && record !== undefined) {
-        record.focus();
+        record.focus({ preventScroll: true });
+        record.scrollIntoView?.({ block: 'nearest' });
         return;
       }
       // A held reading view keeps the reader where they were; the result
@@ -3263,11 +3269,6 @@ export function FeatureCockpit({
                 inspectorOpen={inspectorOpen}
                 onToggleInspector={toggleInspector}
               />
-              {runSwitcher === null ? null : (
-                <div className="cockpit__stage-bar cockpit__stage-bar--aftercare">
-                  <div className="cockpit__stage-bar-trailing">{runSwitcher}</div>
-                </div>
-              )}
               {standaloneAttention}
               {isNarrow && inspectorOpen ? (
                 <InspectorDrawer onClose={closeInspector}>

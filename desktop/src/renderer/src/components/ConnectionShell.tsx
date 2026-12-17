@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { AgenticoMonogram } from './icons';
 import {
   useCallback,
   useEffect,
@@ -275,7 +276,10 @@ export function ConnectionShell() {
   return (
     <section className="shell-card" aria-label="Agentico connection">
       <header className="shell-card__identity">
-        <h1 className="shell-card__title">Agentico</h1>
+        <h1 className="shell-card__title">
+          <AgenticoMonogram width={36} height={36} />
+          Agentico
+        </h1>
         <span className="shell-card__version">v{__APP_VERSION__}</span>
         {state.serverBuild !== undefined ? (
           <span className="shell-card__version shell-card__version--server">

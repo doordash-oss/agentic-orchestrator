@@ -363,6 +363,13 @@ export function ModelEffortRow({
   const pipelineLabel =
     pipeline === 'medium' ? 'Medium' : pipeline === 'moonshot' ? 'Moonshot' : 'Large';
 
+  const inherited = controlledEffort === '' ? defaultEffort : controlledEffort;
+  const effectiveEffort = inherited === 'auto' ? pipelineEffort : inherited;
+  const source = field.key === 'utilities' ? 'Utilities' : pipelineLabel;
+  const autoLabel = `Auto — ${source} default (${pipelineEffort})`;
+  const defaultLabel =
+    defaultEffort === undefined ? '' : `Default — ${EFFORT_LABELS[defaultEffort]}`;
+
   const changeModel = (nextModel: string) => {
     const nextEffectiveModel = nextModel === '' ? defaultModel : nextModel;
     const nextCapabilities = modelEffortCapabilities(catalogue, nextEffectiveModel);
@@ -394,6 +401,21 @@ export function ModelEffortRow({
         className="config-editor__pick config-editor__pick--effort"
         aria-label={`${field.label} effort`}
         value={controlledEffort}
+        onKeyDown={(event) => {
+          // Chromium dispatches Escape from the highlighted option before
+          // closing a base-select picker. Let the native picker handle it.
+          if (event.key === 'Escape' && event.currentTarget.matches(':open'))
+            event.stopPropagation();
+        }}
+        data-level={effectiveEffort}
+        data-unavailable={unavailableEffort !== undefined || undefined}
+        title={
+          controlledEffort === ''
+            ? defaultLabel
+            : controlledEffort === 'auto'
+              ? autoLabel
+              : EFFORT_LABELS[controlledEffort]
+        }
         onChange={(event) => {
           const next = event.target.value;
           setResetNotice(false);
@@ -401,21 +423,36 @@ export function ModelEffortRow({
         }}
       >
         {defaultEffort === undefined ? null : (
-          <option key="default" value="">
-            Default — {EFFORT_LABELS[defaultEffort]}
+          <option
+            key="default"
+            value=""
+            data-level={defaultEffort === 'auto' ? pipelineEffort : defaultEffort}
+            aria-label={defaultLabel}
+            data-note="Workspace"
+          >
+            Default · {EFFORT_LABELS[defaultEffort]}
           </option>
         )}
-        <option key="auto" value="auto">
-          Auto — {field.key === 'utilities' ? 'Utilities' : pipelineLabel} default ({pipelineEffort}
-          )
+        <option
+          key="auto"
+          value="auto"
+          aria-label={autoLabel}
+          data-level={pipelineEffort}
+          data-note={field.key === 'utilities' ? source : `${source} pipeline`}
+        >
+          Auto · {EFFORT_LABELS[pipelineEffort]}
         </option>
         {unavailableEffort !== undefined ? (
-          <option key={`unavailable:${unavailableEffort}`} value={unavailableEffort}>
+          <option
+            key={`unavailable:${unavailableEffort}`}
+            value={unavailableEffort}
+            data-unavailable="true"
+          >
             {EFFORT_LABELS[unavailableEffort]} (unavailable)
           </option>
         ) : null}
         {capabilities.map((level) => (
-          <option key={level} value={level}>
+          <option key={level} value={level} data-level={level}>
             {EFFORT_LABELS[level]}
           </option>
         ))}

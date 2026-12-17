@@ -94,13 +94,15 @@ export function MonacoBuffer({
         value: defaultValue,
         language,
         theme: monacoThemeFor(theme),
+        fontFamily:
+          getComputedStyle(host.current).getPropertyValue('--bench-font-mono').trim() ||
+          'monospace',
+        fontSize: 14,
+        lineHeight: 22,
+        padding: { top: 12, bottom: 12 },
         minimap: { enabled: false },
         automaticLayout: true,
         wordWrap: 'on',
-        // Monaco takes a plain font list, not a custom property, so the Bench
-        // mono stack is spelled out here to match --bench-font-mono.
-        fontFamily: 'ui-monospace, SF Mono, Menlo, monospace',
-        fontSize: 14,
         scrollBeyondLastLine: false,
         readOnly: readOnlyRef.current,
         ariaLabel,
@@ -169,6 +171,12 @@ export function MonacoDiff({
       diff = monaco.editor.createDiffEditor(host.current, {
         automaticLayout: true,
         readOnly: true,
+        fontFamily:
+          getComputedStyle(host.current).getPropertyValue('--bench-font-mono').trim() ||
+          'monospace',
+        fontSize: 14,
+        lineHeight: 22,
+        padding: { top: 12, bottom: 12 },
         minimap: { enabled: false },
         renderSideBySide: true,
         theme: monacoThemeFor(theme),

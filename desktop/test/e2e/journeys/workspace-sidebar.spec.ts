@@ -65,8 +65,13 @@ test('workspace sidebar: pointer, keyboard, ⌘2-9, and collapse against the pac
     await expect(supervisorRow).toHaveAttribute('aria-selected', 'true');
     await expect(supervisorPage).toBeVisible();
     await expect(handle.page.getByRole('option', { name: 'Overview' })).toHaveCount(0);
-    // At rest (never started) the row carries no sub-line: just its name.
-    await expect(supervisorRow).toHaveText('Supervisor');
+    // The shortcut hint is separate from the name and the at-rest state
+    // still has no sub-line.
+    await expect(supervisorRow.locator('.sidebar__row-body')).toHaveText('Supervisor');
+    await expect(supervisorRow.locator('.sidebar__row-subline')).toHaveCount(0);
+    await supervisorRow.hover();
+    await expect(supervisorRow.locator('kbd')).toBeVisible();
+    await expect(supervisorRow.locator('kbd')).toHaveText(/1$/);
     transcript.step('Supervisor is the only pinned row, first and selected, its page mounted');
 
     transcript.section('Resize the sidebar with pointer and keyboard');

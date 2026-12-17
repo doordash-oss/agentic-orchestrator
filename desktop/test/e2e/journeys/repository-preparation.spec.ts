@@ -532,13 +532,21 @@ test('settings create: chooser-added root persists across relaunch and survives 
       timeout: 30_000,
     });
     await cloneForm.getByLabel('Destination root').selectOption(secondRoot);
-    await cloneForm.getByLabel('Repository URL').fill('http://127.0.0.1:9/dead.git');
-    await cloneForm.getByLabel('Folder name').fill('never-made');
-    await cloneForm.getByRole('button', { name: 'Clone repository' }).click();
-    const failedCard = settings.locator('.settings-panel__clone-operation', {
-      hasText: 'never-made',
-    });
-    await expect(failedCard.first()).toContainText('Failed', { timeout: 120_000 });
+    // An unused port can drop packets for longer than the assertion timeout.
+    // Exercise a real failed clone against a missing path on a local server.
+    const remote = await serveGitRemote(path.join(world.root, 'clone-fixture'), 'available', 0);
+    try {
+      const missing = new URL('dead.git', remote.url);
+      await cloneForm.getByLabel('Repository URL').fill(missing.href);
+      await cloneForm.getByLabel('Folder name').fill('never-made');
+      await cloneForm.getByRole('button', { name: 'Clone repository' }).click();
+      const failedCard = settings.locator('.settings-panel__clone-operation', {
+        hasText: 'never-made',
+      });
+      await expect(failedCard.first()).toContainText('Failed', { timeout: 120_000 });
+    } finally {
+      remote.close();
+    }
     const rootsAfterFailure = await ctx.handle.page.evaluate(() =>
       window.agentico
         .getReadiness()

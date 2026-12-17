@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 /**
- * The window-chrome control cluster modeled on Claude Desktop's macOS window:
+ * The window-chrome control cluster:
  * the sidebar collapse/expand toggle plus a magnifier that opens the Command
  * Palette (the same surface ⌘K opens), anchored immediately to the right of
  * the traffic lights. The shell renders exactly one instance and moves it
@@ -42,6 +42,7 @@ export function SidebarChromeControls({
         type="button"
         className="toolbar__sidebar-toggle"
         aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+        title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
         aria-pressed={sidebarCollapsed}
         onClick={onToggleSidebar}
       >
@@ -63,6 +64,11 @@ export function SidebarChromeControls({
         type="button"
         className="toolbar__palette-search"
         aria-label="Search features"
+        title={
+          window.agentico.platform === 'darwin'
+            ? 'Search features and commands (⌘K)'
+            : 'Search features and commands (Ctrl+K)'
+        }
         onClick={onOpenPalette}
       >
         <svg

@@ -210,7 +210,9 @@ describe('Question answers', () => {
     await user.type(within(turn).getByLabelText('Project direction free text'), 'Plan 2{Enter}');
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.getByText('1 of 2 answered')).toBeVisible();
     await user.type(within(turn).getByLabelText('Notes free text'), 'Ship 3 fixes');
+    expect(screen.getByText('2 of 2 answered')).toBeVisible();
     expect(questionAnswersRequest(questionItem, latestDrafts).answers).toEqual({
       '1': 'Plan 2',
       '2': 'Ship 3 fixes',

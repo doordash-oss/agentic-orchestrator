@@ -299,3 +299,73 @@ export function AgenticoMonogram(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+export function PlusIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="M5 12h14M12 5v14" />
+    </Icon>
+  );
+}
+export function SettingsIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="m10 3 .6-1h2.8L15 5l2 .9 3.2-.3 1.4 2.5-1.8 2.6V13l1.8 2.8-1.5 2.6-3.2-.3-2 .9-1.5 3h-2.8L9 19l-2-.9-3.2.3-1.4-2.6L4.2 13v-2.3L2.4 8l1.4-2.5 3.2.4 2-.9Z" />
+      <circle cx="12" cy="12" r="3.3" />
+    </Icon>
+  );
+}
+export function StackIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />
+    </Icon>
+  );
+}
+export function RouteIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <circle cx="5" cy="5" r="2.5" />
+      <circle cx="19" cy="19" r="2.5" />
+      <path d="M7.5 5h9a3.5 3.5 0 0 1 0 7h-9a3.5 3.5 0 0 0 0 7h9" />
+    </Icon>
+  );
+}
+export function InspectIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <circle cx="10" cy="10" r="7" />
+      <path d="m15.5 15.5 5 5M7 10l2 2 4-4" />
+    </Icon>
+  );
+}
+export function ArrowUpRightIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="M6 18 18 6M6 6h12v12" />
+    </Icon>
+  );
+}
+
+export function RefreshIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="M21 4v6h-6M3 20v-6h6M20.5 10a8.6 8.6 0 0 0-15.9-2M3.5 14a8.6 8.6 0 0 0 15.9 2" />
+    </Icon>
+  );
+}
+
+const stagePaths = {
+  live: 'M2 12h5l3-9 4 18 3-9h5',
+  files: 'M3 5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11H3z',
+  changes: 'M4 7h6M7 4v6M14 17h6M4 20 20 4',
+  document: 'M5 3h10l4 4v14H5z M9 12h6M9 16h4',
+};
+
+export function StageIcon({ stage }: { stage: keyof typeof stagePaths }) {
+  return (
+    <Icon>
+      <path d={stagePaths[stage]} />
+    </Icon>
+  );
+}

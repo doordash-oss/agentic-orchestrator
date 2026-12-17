@@ -29,6 +29,7 @@ limitations under the License.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { ServerListRow, ServerListSnapshot } from '../../../shared/ipc';
+import { ServersIcon } from './icons';
 import { ToolbarPopover, ToolbarPopoverAnchor } from './ToolbarPopover';
 
 const HEALTH_LABEL: Record<ServerListRow['health'], string> = {
@@ -224,6 +225,7 @@ export function ServerSwitcher({
         ref={anchorRef}
         type="button"
         className={variant === 'recovery' ? 'setup-wizard__action' : 'sidebar__server-control'}
+        title={variant === 'recovery' ? undefined : `${currentLabel} — switch server`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={
@@ -236,6 +238,7 @@ export function ServerSwitcher({
           'Choose another server'
         ) : (
           <>
+            <ServersIcon width={16} height={16} className="sidebar__server-icon" />
             <span className="sidebar__server-dot" aria-hidden="true" data-tone={tone}>
               ●
             </span>

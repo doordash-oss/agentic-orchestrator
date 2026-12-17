@@ -336,6 +336,11 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(
       await screen.findByRole('region', { name: 'Current run inspection' }),
     ).toBeInTheDocument();
+    await user.keyboard('{ArrowRight}');
+    expect(documentTab).toHaveFocus();
+    expect(documentTab).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{Home}');
+    expect(liveTab).toHaveFocus();
   });
 
   it('defaults a resting feature to Aftercare fed by its active run record', async () => {

@@ -76,7 +76,12 @@ import {
   type ShellPatch,
 } from '../../../shared/ipc';
 import type { CanonicalError } from '../../../shared/api/parse';
-import { featureCommandEnablement, isFeatureCommandId } from '../../../shared/commands';
+import {
+  commandById,
+  displayAccelerator,
+  featureCommandEnablement,
+  isFeatureCommandId,
+} from '../../../shared/commands';
 import { runFeatureCommand, toggleActiveInspector } from './featureCommands';
 import { parseIpcError } from '../wizard/ipcError';
 import { ErrorSurface } from '../components/ErrorSurface';
@@ -86,7 +91,14 @@ import { CreateFeatureForm } from './CreateFeatureForm';
 import { useCreationDrafts, useCreationDraftEntry } from './creationDrafts';
 import { FeatureCockpit } from './FeatureCockpit';
 import { PipRail } from '../components/Pip';
-import { NewConversationIcon, SupervisorIcon } from '../components/icons';
+import {
+  AgenticoMonogram,
+  ChevronDownIcon,
+  NewConversationIcon,
+  SupervisorIcon,
+  SettingsIcon,
+  StackIcon,
+} from '../components/icons';
 import { updateNoticePending } from '../components/UpdatePopover';
 import {
   emptyAttentionDrafts,
@@ -213,6 +225,7 @@ export function WorkspaceShell({
   onOpenUpdatesSettings = () => {},
   onInstallUpdateWhenIdle = async () => {},
   onOpenPalette = () => {},
+  onOpenSettings,
   setupReadiness = null,
 }: {
   attentionItems?: AttentionItem[];
@@ -236,6 +249,7 @@ export function WorkspaceShell({
   onInstallUpdateWhenIdle?(): Promise<void>;
   /** Owned by App: dispatches the same 'palette' routeRequest ⌘K resolves to. */
   onOpenPalette?(): void;
+  onOpenSettings?(): void;
   /**
    * Owned by ReadinessGate: non-null while the runtime has a ready provider
    * but setup is incomplete. The latest snapshot drives the banner and the
@@ -265,8 +279,7 @@ export function WorkspaceShell({
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
   // A named server introduces itself by name; a name-less (older) server
-  // keeps the generic ready label. Display-only — the footer row still owns
-  // exactly one interactive element.
+  // keeps the generic ready label.
   const runtimeLabel = runtimeReady
     ? (connection.serverName ?? 'Runtime ready')
     : isConnectionErrorState(connection)
@@ -827,6 +840,8 @@ export function WorkspaceShell({
   // actually showing, the Supervisor row included.)
   const featureOrder = LANES.flatMap((lane) => laneGroups[lane].map((feature) => feature.id));
 
+  const shortcuts = new Map(featureOrder.slice(0, 8).map((id, index) => [id, index + 2]));
+  const priorityFeature = laneGroups.waiting[0] ?? laneGroups.failed[0] ?? laneGroups.running[0];
   const selectedFeature =
     selection.kind === 'feature'
       ? features.find((feature) => feature.id === selection.featureId)
@@ -895,7 +910,7 @@ export function WorkspaceShell({
 
   /**
    * One ServerSwitcher instance, homed where it stays visible: the sidebar
-   * footer while the sidebar shows, a dock under the toolbar once the
+   * footer while the sidebar shows, the toolbar beside Search once the
    * sidebar is collapsed (a narrow window's auto-collapse or the user's
    * explicit choice hides the whole footer — and with it the only landing
    * spot for the routed "Switch Server…" command — otherwise).
@@ -927,9 +942,16 @@ export function WorkspaceShell({
         aria-label="Feature sidebar"
         data-collapsed={effectiveSidebarCollapsed}
       >
-        <div className="sidebar__header">{effectiveSidebarCollapsed ? null : chromeControls}</div>
+        <div className="sidebar__header">
+          <div className="sidebar__brand">
+            <AgenticoMonogram width={30} height={30} />
+            <span>Agentico</span>
+          </div>
+          {effectiveSidebarCollapsed ? null : chromeControls}
+        </div>
         <div
           className="sidebar__list"
+          data-empty={list.phase === 'loaded' && features.length === 0}
           role="listbox"
           aria-label="Features"
           onKeyDown={onSidebarListKeyDown}
@@ -949,6 +971,7 @@ export function WorkspaceShell({
                 onToggle={(event) => toggleLane(lane, event.currentTarget.open)}
               >
                 <summary className="sidebar__lane-summary">
+                  <ChevronDownIcon aria-hidden="true" />
                   <span>{laneLabel(lane)}</span>
                   <span className="sidebar__lane-count" aria-hidden="true">
                     {counts[lane]}
@@ -959,6 +982,7 @@ export function WorkspaceShell({
                     <SidebarFeatureRow
                       key={feature.id}
                       lane={lane}
+                      shortcut={shortcuts.get(feature.id)}
                       feature={feature}
                       attentionKinds={attentionKindsByFeature.get(feature.id)}
                       selected={selection.kind === 'feature' && selection.featureId === feature.id}
@@ -970,6 +994,19 @@ export function WorkspaceShell({
             );
           })}
         </div>
+        {list.phase === 'loaded' && features.length === 0 ? (
+          <section className="sidebar__empty">
+            <StackIcon width={21} height={21} />
+            <strong>No features yet</strong>
+            <p>Start a feature to track its progress and review decisions here.</p>
+            <button type="button" onClick={() => openCreation()}>
+              Create first feature
+              <kbd aria-hidden="true">
+                {displayAccelerator(commandById('global.new-feature').accelerator ?? '')}
+              </kbd>
+            </button>
+          </section>
+        ) : null}
         {/* Only a failed LIST is surfaced: the Supervisor page stays usable
          * beneath it, and Retry reloads the list in place. */}
         {list.phase === 'error' ? (
@@ -991,11 +1028,20 @@ export function WorkspaceShell({
               <span aria-hidden="true">●</span> {runtimeLabel}
             </span>
           )}
-          {/* Indicator only, never a target: the toolbar button stays the one
-           * way into the update popover, and the footer keeps exactly one
-           * interactive element. */}
+          {/* Updates open from the toolbar. */}
           {updatePending ? (
             <span className="sidebar__update-dot" role="img" aria-label="Update available" />
+          ) : null}
+          {onOpenSettings ? (
+            <button
+              type="button"
+              className="sidebar__settings"
+              title="Settings"
+              aria-label="Settings"
+              onClick={onOpenSettings}
+            >
+              <SettingsIcon width={17} height={17} />
+            </button>
           ) : null}
         </div>
         {!effectiveSidebarCollapsed && (
@@ -1011,13 +1057,15 @@ export function WorkspaceShell({
       </nav>
 
       <div className="content-column">
-        {/* The collapsed-sidebar home of the switcher above: out of flow so
-         * the column's toolbar/content-pane layout never shifts. */}
-        {effectiveSidebarCollapsed && serverSwitcher !== null ? (
-          <div className="server-switcher-dock">{serverSwitcher}</div>
-        ) : null}
         <Toolbar
-          leading={effectiveSidebarCollapsed ? chromeControls : undefined}
+          leading={
+            effectiveSidebarCollapsed ? (
+              <>
+                {chromeControls}
+                {serverSwitcher}
+              </>
+            ) : undefined
+          }
           title={toolbarTitle}
           subline={toolbarSubline}
           showTrailing={showTrailingToolbar}
@@ -1088,6 +1136,19 @@ export function WorkspaceShell({
             <SupervisorPage
               key={scopeKey}
               serverKey={scopeKey}
+              overview={
+                priorityFeature
+                  ? {
+                      name: priorityFeature.name,
+                      action: counts.waiting
+                        ? 'Needs your input'
+                        : counts.failed
+                          ? 'Failed'
+                          : 'Running',
+                      onSelect: () => selectFeature(priorityFeature.id),
+                    }
+                  : undefined
+              }
               attentionDrafts={activeAttentionDrafts}
               setAttentionDrafts={updateAttentionDrafts}
               refreshAttention={refreshAttention}
@@ -1303,6 +1364,9 @@ function SidebarSupervisorRow({ selected, onSelect }: { selected: boolean; onSel
           </span>
         ) : null}
       </span>
+      <kbd className="sidebar__key" aria-hidden="true">
+        {displayAccelerator(commandById('global.home').accelerator ?? '')}
+      </kbd>
     </div>
   );
 }
@@ -1313,6 +1377,7 @@ function SidebarRow({
   label,
   subline,
   glyphTone,
+  shortcut,
   pip,
   selected,
   onSelect,
@@ -1320,7 +1385,8 @@ function SidebarRow({
   id: string;
   label: string;
   subline?: string;
-  /** The status dot's tone; decorative — the row's name is the label and sub-line. */
+  shortcut: number | undefined;
+  /** The status glyph's tone; decorative — the row's name is the label and sub-line. */
   glyphTone?: 'danger' | 'attention' | 'progress' | 'ok' | 'quiet';
   pip?: {
     stageCount: number;
@@ -1334,6 +1400,7 @@ function SidebarRow({
   return (
     <div
       id={id}
+      title={subline ? `${label} — ${subline}` : label}
       role="option"
       aria-selected={selected}
       tabIndex={selected ? 0 : -1}
@@ -1341,19 +1408,57 @@ function SidebarRow({
       data-selected={selected}
       onClick={onSelect}
     >
-      <span className="sidebar__row-glyph" data-tone={glyphTone ?? 'quiet'} aria-hidden="true" />
+      <span className="sidebar__row-glyph" data-tone={glyphTone ?? 'quiet'} aria-hidden="true">
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.55"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          {glyphTone === 'progress' ? (
+            <>
+              <circle cx="8" cy="8" r="6" opacity=".24" />
+              <path d="M8 2a6 6 0 0 1 5.2 9" />
+            </>
+          ) : (
+            <>
+              <circle cx="8" cy="8" r="6" />
+              <path
+                d={
+                  glyphTone === 'ok'
+                    ? 'm5.5 8 1.7 1.8 3.6-3.7'
+                    : glyphTone === 'danger'
+                      ? 'M8 5v3.5 M8 11v.1'
+                      : glyphTone === 'attention'
+                        ? 'M8 4.8V8l2 1.2'
+                        : 'M6.5 6v4M9.5 6v4'
+                }
+              />
+            </>
+          )}
+        </svg>
+      </span>
       <span className="sidebar__row-body">
         <span className="sidebar__row-name">{label}</span>
         {subline !== undefined ? <span className="sidebar__row-subline">{subline}</span> : null}
+        {pip !== undefined ? (
+          <PipRail
+            stageCount={pip.stageCount}
+            activeIndex={pip.activeIndex}
+            atRest={pip.atRest}
+            tone={pip.tone}
+            label={`${label} progress`}
+          />
+        ) : null}
       </span>
-      {pip !== undefined ? (
-        <PipRail
-          stageCount={pip.stageCount}
-          activeIndex={pip.activeIndex}
-          atRest={pip.atRest}
-          tone={pip.tone}
-          label={`${label} progress`}
-        />
+      {shortcut !== undefined ? (
+        <kbd className="sidebar__key" aria-hidden="true">
+          {displayAccelerator('CommandOrControl+' + shortcut)}
+        </kbd>
       ) : null}
     </div>
   );
@@ -1373,12 +1478,14 @@ const LANE_GLYPH_TONE: Readonly<
 /** Renders a feature row's mono sub-line and progress pip strictly from lane rules. */
 function SidebarFeatureRow({
   lane,
+  shortcut,
   feature,
   attentionKinds,
   selected,
   onSelect,
 }: {
   lane: Lane;
+  shortcut: number | undefined;
   feature: FeatureSnapshot;
   attentionKinds: Record<AttentionItem['kind'], number> | undefined;
   selected: boolean;
@@ -1393,6 +1500,7 @@ function SidebarFeatureRow({
       label={feature.name}
       subline={subline}
       glyphTone={LANE_GLYPH_TONE[lane]}
+      shortcut={shortcut}
       selected={selected}
       onSelect={onSelect}
       pip={

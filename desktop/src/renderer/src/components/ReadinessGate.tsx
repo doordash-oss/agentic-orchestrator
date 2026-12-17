@@ -58,6 +58,7 @@ export function ReadinessGate({
   onOpenUpdatesSettings = () => {},
   onInstallUpdateWhenIdle = async () => {},
   onOpenPalette = () => {},
+  onOpenSettings = () => {},
   onSetupIncompleteChange = () => {},
 }: {
   attentionDrafts?: AttentionDrafts;
@@ -81,6 +82,7 @@ export function ReadinessGate({
   onInstallUpdateWhenIdle?(): Promise<void>;
   /** Owned by App: dispatches the same 'palette' routeRequest ⌘K resolves to. */
   onOpenPalette?(): void;
+  onOpenSettings?(): void;
   /**
    * Owned by App: true while the shell is mounted in partial-readiness mode,
    * so the palette can offer Setup…; false otherwise and on unmount.
@@ -141,6 +143,7 @@ export function ReadinessGate({
         onOpenUpdatesSettings={onOpenUpdatesSettings}
         onInstallUpdateWhenIdle={onInstallUpdateWhenIdle}
         onOpenPalette={onOpenPalette}
+        onOpenSettings={onOpenSettings}
         setupReadiness={setupIncomplete ? { snapshot, onSnapshot: replace } : null}
       />
     );

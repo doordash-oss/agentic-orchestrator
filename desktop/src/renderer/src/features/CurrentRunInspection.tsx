@@ -46,7 +46,7 @@ import {
   isTerminalSessionStatus,
 } from './liveCohort';
 import { renderSanitizedMarkdown } from './sanitizedMarkdown';
-import { CloseIcon, MaximizeIcon, MinimizeIcon } from '../components/icons';
+import { CloseIcon, MaximizeIcon, MinimizeIcon, RefreshIcon } from '../components/icons';
 import { useModalDismiss } from '../components/useModalDismiss';
 import { defined } from '../../../shared/defined';
 
@@ -189,7 +189,7 @@ function artifactStageLabel(id: string): string {
       return 'Plan';
     default: {
       const phasePlan = /^phase-(\d+)-plan$/.exec(normalized);
-      return phasePlan !== null ? `Phase ${Number(phasePlan[1])}` : id;
+      return phasePlan !== null ? `Phase ${Number(phasePlan[1])}` : id.split('/').at(-1) || id;
     }
   }
 }
@@ -429,6 +429,11 @@ function LogChannelGroup({
       ) : null}
     </li>
   );
+}
+
+function activityLabel(activity: string) {
+  if (activity === 'WaitingPermission') return 'Waiting for permission';
+  return activity === 'WaitingHelp' ? 'Waiting for your response' : activity;
 }
 
 export function CurrentRunInspection({
@@ -702,7 +707,7 @@ export function CurrentRunInspection({
           live.refresh();
         }}
       >
-        <span aria-hidden="true">↻</span>
+        <RefreshIcon />
       </button>
     </>
   );
@@ -755,8 +760,9 @@ export function CurrentRunInspection({
       ) : (
         <div className="current-inspection__preview">
           {liveTranscript}
-          {preview !== null ? (
-            <p className="current-inspection__activity">{preview.activity}</p>
+          {preview !== null &&
+          (preview.activity !== 'WaitingPermission' || attentionFooter === undefined) ? (
+            <p className="current-inspection__activity">{activityLabel(preview.activity)}</p>
           ) : null}
           {attentionFooter !== undefined && !fullscreen ? (
             <section className="live-preview__attention" aria-label="Agent request">
@@ -1211,9 +1217,10 @@ function LivePreviewOverlay({
         )}
         {preview !== null || attentionFooter !== undefined ? (
           <footer className="live-preview__overlay-footer">
-            {preview !== null ? (
+            {preview !== null &&
+            (preview.activity !== 'WaitingPermission' || attentionFooter === undefined) ? (
               <div className="live-preview__overlay-status">
-                <p className="current-inspection__activity">{preview.activity}</p>
+                <p className="current-inspection__activity">{activityLabel(preview.activity)}</p>
               </div>
             ) : null}
             {attentionFooter !== undefined ? (

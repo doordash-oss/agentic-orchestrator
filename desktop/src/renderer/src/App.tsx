@@ -275,6 +275,7 @@ export default function App() {
                     requestRoute({ target: 'settings', settingsSection: 'updates' })
                   }
                   onOpenPalette={() => requestRoute({ target: 'palette' })}
+                  onOpenSettings={() => requestRoute({ target: 'settings' })}
                   onSetupIncompleteChange={setSetupIncomplete}
                   onInstallUpdateWhenIdle={async () => {
                     try {

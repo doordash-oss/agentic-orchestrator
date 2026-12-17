@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 /**
- * The 52px translucent toolbar spanning the content side of the shell (never
+ * The workspace toolbar spanning the content side of the shell (never
  * the sidebar): a leading slot (empty while the sidebar is visible — the
  * sidebar header owns the window-chrome control cluster then — and hosting
  * that cluster once the sidebar collapses), a center-leading title
@@ -27,11 +27,8 @@ limitations under the License.
  * the "New feature" button that closes the group on every page. A shell-owned
  * page-action slot sits where the cockpit's actions slot would: the shell
  * fills it for a non-feature page (the Supervisor's "New conversation").
- * Both cockpit slots are chrome-owned mount points the cockpit portals its own controls
- * into: at wide widths the cockpit mounts a toggle button here for its
- * trailing split-view pane, and mounts nothing at narrow widths, where the
- * cockpit's own in-content "Inspector" button opens its drawer instead — so
- * exactly one inspector control ever shows at a time.
+ * The inspector button stays in the same position when its pane moves
+ * into a drawer on narrow windows.
  *
  * The bell is a permanent fixture on every selection (Supervisor or a
  * feature) so its popover always has an anchor and ⌘⇧A, the tray, and
@@ -53,7 +50,7 @@ import {
 import type { AttentionItem, UpdateState } from '../../../shared/ipc';
 import { AttentionInbox, type AttentionDrafts } from './AttentionInbox';
 import { UpdatePopover } from '../components/UpdatePopover';
-import { RecoveryIcon } from '../components/icons';
+import { PlusIcon, RecoveryIcon } from '../components/icons';
 
 export interface ToolbarAttentionProps {
   items: AttentionItem[];
@@ -138,8 +135,14 @@ export function Toolbar({
     <header className="toolbar" aria-label="Workspace toolbar">
       <div className="toolbar__leading">{leading}</div>
       <div className="toolbar__title">
-        <p className="toolbar__title-name">{title}</p>
-        {subline !== undefined ? <p className="toolbar__title-subline">{subline}</p> : null}
+        <p className="toolbar__title-name" title={title}>
+          {title}
+        </p>
+        {subline !== undefined ? (
+          <p className="toolbar__title-subline" title={subline}>
+            {subline}
+          </p>
+        ) : null}
       </div>
       <div className="toolbar__trailing">
         {recovery !== undefined ? (
@@ -188,9 +191,10 @@ export function Toolbar({
             ref={newFeatureButtonRef}
             type="button"
             className="toolbar__new-feature"
+            title="New feature"
             onClick={onNewFeature}
           >
-            New feature
+            <PlusIcon /> <span>New feature</span>
           </button>
         ) : null}
       </div>

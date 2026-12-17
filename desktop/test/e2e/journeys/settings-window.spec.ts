@@ -174,6 +174,12 @@ test(
           'and the app process never entered the quit-decision flow',
       );
 
+      await handle.page.getByRole('button', { name: 'Settings', exact: true }).click();
+      const fromSidebar = await awaitSettingsWindow(handle);
+      await expectPane(handle, fromSidebar, 'Notifications');
+      await closeSettings(handle);
+      transcript.step('the sidebar reopens Settings on the last-viewed pane');
+
       persistAppLogs(handle, 'settings-window-relaunch');
       transcript.write(testInfo);
     } finally {

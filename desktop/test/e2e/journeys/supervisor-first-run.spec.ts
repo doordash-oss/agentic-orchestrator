@@ -122,6 +122,7 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     await expect(chip(page)).toHaveAccessibleName(CHIP_LABEL);
     await expect(claude.getByRole('radio', { name: 'Haiku' })).toBeChecked();
     await expect(popover.getByRole('group', { name: 'Effort' })).toBeVisible();
+    await evidenceShot(handle, 'supervisor-model-picker');
     await page.keyboard.press('Escape');
     await expect(popover).toHaveCount(0);
     await expect(composer(page)).toHaveAttribute('placeholder', 'Message the supervisor');
@@ -174,6 +175,15 @@ test('supervisor first run: choose a model, converse, approve inline, and stop a
     await expect(status(page)).toHaveAttribute('data-lifecycle', 'waiting_permission');
     await waitForProviderLog(world, 'pending:supervisor-perm-3');
     await evidenceShot(handle, 'supervisor-first-run-permission');
+    const moreOptions = conversation(page).getByRole('button', {
+      name: 'More options',
+      exact: true,
+    });
+    await moreOptions.click();
+    await expect(conversation(page).getByRole('group', { name: 'Future approvals' })).toBeVisible();
+    await evidenceShot(handle, 'supervisor-permission-options');
+    await page.keyboard.press('Escape');
+    await expect(moreOptions).toHaveAttribute('aria-expanded', 'false');
 
     // The inbox carries the same request under the Supervisor context and
     // routes back to the Supervisor page from anywhere: open a feature (the

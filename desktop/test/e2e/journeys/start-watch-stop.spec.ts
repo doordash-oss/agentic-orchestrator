@@ -200,7 +200,10 @@ test('packaged real-server start, semantic watch, history, and authoritative sto
     await setTheme(handle, 'dark');
     await expect(handle.page.getByRole('button', { name: 'Stop' })).toBeEnabled();
     await expect(handle.page.getByLabel('Current feature status')).toBeVisible();
-    await cockpit.getByRole('button', { name: 'Inspector' }).click();
+    await handle.page
+      .getByLabel('Workspace toolbar')
+      .getByRole('button', { name: 'Inspector', exact: true })
+      .click();
     const inspector = handle.page.getByRole('dialog', { name: 'Feature inspector' });
     await expect(inspector).toBeVisible();
     await expect(inspector.getByText('Packaged Signal Journey')).toBeVisible();

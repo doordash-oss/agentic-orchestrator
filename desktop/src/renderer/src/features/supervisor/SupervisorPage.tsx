@@ -69,7 +69,14 @@ import type {
   SupervisorState,
 } from '../../../../shared/ipc';
 import { ErrorSurface } from '../../components/ErrorSurface';
-import { AgenticoMonogram, StopIcon } from '../../components/icons';
+import { Horizon } from '../../components/Horizon';
+import {
+  RouteIcon,
+  InspectIcon,
+  StackIcon,
+  ArrowUpRightIcon,
+  StopIcon,
+} from '../../components/icons';
 import { retryAction, useConnectionState } from '../../hooks';
 import { parseIpcError } from '../../wizard/ipcError';
 import {
@@ -155,7 +162,26 @@ export interface SupervisorNewConversationRequest {
   id: number;
 }
 
+const STARTERS = [
+  {
+    title: 'Plan a feature',
+    icon: RouteIcon,
+    text: 'Help me turn this idea into a feature plan. Ask about the scope and how we’ll verify it before starting work. My idea is ',
+  },
+  {
+    title: 'Explore a repository',
+    icon: StackIcon,
+    text: 'Walk me through the architecture, entry points and test setup of ',
+  },
+  {
+    title: 'Review progress',
+    icon: InspectIcon,
+    text: 'Summarize my active features. Which decisions are waiting on me, and what should I review next?',
+  },
+];
+
 interface SupervisorPageProps {
+  overview?: { name: string; action: string; onSelect(): void } | undefined;
   /** The connection key the page's draft and queue are stored under. */
   serverKey?: string;
   attentionDrafts: AttentionDrafts;
@@ -221,6 +247,7 @@ function userRecordText(record: SupervisorRecord): string | undefined {
 }
 
 export function SupervisorPage({
+  overview,
   serverKey = DEFAULT_SERVER_KEY,
   attentionDrafts,
   setAttentionDrafts,
@@ -648,6 +675,12 @@ export function SupervisorPage({
   const waitingOnRequest = isWaitingOnRequest(lifecycle);
   const transcriptWaiting =
     sending || (turnActive && !waitingOnRequest && !requestPending && provisional.size === 0);
+  const showWelcome =
+    state !== null &&
+    conversation.length === 0 &&
+    !transcriptWaiting &&
+    !requestPending &&
+    transcriptError === null;
   const latestUserRecord = records.findLast((record) => record.kind === 'user');
   const activityState =
     sending || (turnActive && !waitingOnRequest && !requestPending)
@@ -1124,7 +1157,12 @@ export function SupervisorPage({
   ) : undefined;
 
   return (
-    <section className="supervisor-page" aria-label={SUPERVISOR_COPY.title} ref={pageRef}>
+    <section
+      className="supervisor-page"
+      data-welcome={showWelcome}
+      aria-label={SUPERVISOR_COPY.title}
+      ref={pageRef}
+    >
       <ConversationTranscript
         className="supervisor-page__transcript"
         ariaLabel="Supervisor conversation"
@@ -1189,15 +1227,26 @@ export function SupervisorPage({
           </>
         }
         emptyState={
-          state === null ? null : (
+          showWelcome ? (
             <div className="supervisor-page__welcome">
-              <div className="supervisor-page__welcome-heading">
-                <AgenticoMonogram className="supervisor-page__welcome-mark" />
-                <h2 className="supervisor-page__welcome-greeting">{welcome.greeting}</h2>
-              </div>
-              <p className="supervisor-page__welcome-line">{welcome.inspiration}</p>
+              <Horizon />
+              <h2 className="supervisor-page__welcome-greeting">{welcome.greeting}</h2>
+              {overview ? (
+                <button
+                  type="button"
+                  className="welcome-jump"
+                  onClick={overview.onSelect}
+                  title={overview.name}
+                >
+                  <span>{overview.action}</span>
+                  <strong>{overview.name}</strong>
+                  <ArrowUpRightIcon />
+                </button>
+              ) : (
+                <p className="supervisor-page__welcome-line">{welcome.inspiration}</p>
+              )}
             </div>
-          )
+          ) : null
         }
       />
       <div className="supervisor-page__dock">
@@ -1414,6 +1463,27 @@ export function SupervisorPage({
             }
           />
         </div>
+        {showWelcome ? (
+          <div className="starters" role="group" aria-label="Draft a message">
+            {STARTERS.map(({ title, icon: Icon, text }) => (
+              <button
+                key={title}
+                className="starter"
+                type="button"
+                disabled={draft !== ''}
+                title={draft ? 'Clear your draft to use a suggestion' : text}
+                onClick={() => {
+                  drafts.setText(serverKey, text);
+                  setFocusToken((token) => token + 1);
+                }}
+              >
+                <Icon />
+                {title}
+                <ArrowUpRightIcon />
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
       {resetConfirm !== null ? (
         <SupervisorResetDialog

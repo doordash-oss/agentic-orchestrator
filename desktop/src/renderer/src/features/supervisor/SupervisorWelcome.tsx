@@ -18,7 +18,7 @@ limitations under the License.
  * feature, or the setup prompt when the workspace needs attention. */
 import { Horizon } from '../../components/Horizon';
 import { ArrowUpRightIcon } from '../../components/icons';
-import type { WelcomeDaypart } from './supervisorWelcome';
+import type { WelcomeDaypart } from './supervisorWelcomeModel';
 
 export interface WelcomeOverview {
   name: string;

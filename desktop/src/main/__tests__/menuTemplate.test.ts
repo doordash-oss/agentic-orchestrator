@@ -121,14 +121,14 @@ describe('application menu structure', () => {
     ]);
   });
 
-  it('gives every catalogue entry a menu command bound to its catalogue accelerator', () => {
-    const template = buildApplicationMenuTemplate(deps(disabledMainWindowUiState()));
+  it.each([true, false])('binds every catalogue accelerator (isMac=%s)', (isMac) => {
+    const template = buildApplicationMenuTemplate(deps(disabledMainWindowUiState(), { isMac }));
     for (const command of COMMAND_CATALOGUE) {
       const item = itemById(template, command.id);
       expect(item, `${command.id} is missing from the menu bar`).not.toBe(undefined);
       // A platform role (Close Window) brings its own native binding.
       if (item?.role === undefined) {
-        expect(item?.accelerator, command.id).toBe(commandAccelerator(command, false));
+        expect(item?.accelerator, command.id).toBe(commandAccelerator(command, isMac));
       }
     }
   });

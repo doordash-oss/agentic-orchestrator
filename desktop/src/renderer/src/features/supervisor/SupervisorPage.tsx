@@ -105,7 +105,7 @@ import {
   welcomeEligible,
   welcomeSetupCue,
   WELCOME_QUESTION,
-} from './supervisorWelcome';
+} from './supervisorWelcomeModel';
 import { Horizon } from '../../components/Horizon';
 import { RouteIcon, StackIcon, InspectIcon, ArrowUpRightIcon } from '../../components/icons';
 import { SupervisorWelcome, type WelcomeOverview } from './SupervisorWelcome';

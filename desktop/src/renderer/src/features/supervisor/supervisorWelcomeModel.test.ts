@@ -20,7 +20,7 @@ import {
   greetingFor,
   welcomeEligible,
   type WelcomeEligibilityInput,
-} from './supervisorWelcome';
+} from './supervisorWelcomeModel';
 
 const at = (hour: number, minute = 0) => new Date(2026, 9, 8, hour, minute);
 

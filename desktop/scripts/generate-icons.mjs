@@ -38,7 +38,7 @@ import {
   rasterize,
   trayScene,
 } from './lib/brand-icons.mjs';
-import { encodePng } from './lib/png-icns.mjs';
+import { encodePng, matchesIcon } from './lib/png-icns.mjs';
 
 export const BUILD_DIR = path.join(import.meta.dirname, '../build');
 
@@ -52,12 +52,13 @@ export function writeAssets(buildDir = BUILD_DIR, files = generateAssets()) {
   return [...files.keys()];
 }
 
-/** Relative paths whose committed bytes differ from a fresh generation. */
+/** Relative paths whose committed assets differ from a fresh generation. */
 export function staleAssets(buildDir = BUILD_DIR, files = generateAssets()) {
   const stale = [];
   for (const [relative, bytes] of files) {
     const target = path.join(buildDir, relative);
-    if (!fs.existsSync(target) || !fs.readFileSync(target).equals(bytes)) stale.push(relative);
+    if (!fs.existsSync(target) || !matchesIcon(relative, fs.readFileSync(target), bytes))
+      stale.push(relative);
   }
   return stale;
 }

@@ -16,8 +16,8 @@ limitations under the License.
 
 /**
  * Minimal, dependency-free PNG and ICNS writers (and readers for tests) for
- * the icon pipeline. PNGs are 8-bit RGBA with no ancillary chunks, so the
- * bytes depend only on the pixels.
+ * the icon pipeline. PNGs are 8-bit RGBA with no ancillary chunks, so only the
+ * DEFLATE encoding can vary between zlib builds for the same pixels.
  */
 
 import zlib from 'node:zlib';
@@ -45,7 +45,7 @@ function chunk(type, data) {
 }
 
 /** Encodes 8-bit straight-alpha RGBA as a PNG with no timestamps or metadata. */
-export function encodePng(width, height, rgba) {
+export function encodePng(width, height, rgba, level = 9) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
@@ -64,7 +64,7 @@ export function encodePng(width, height, rgba) {
   return Buffer.concat([
     PNG_SIGNATURE,
     chunk('IHDR', header),
-    chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    chunk('IDAT', zlib.deflateSync(raw, { level })),
     chunk('IEND', Buffer.alloc(0)),
   ]);
 }
@@ -145,4 +145,41 @@ export function parseIcns(buffer) {
     offset += length;
   }
   return entries;
+}
+
+// Our writer emits one IDAT immediately after IHDR. Recompress only that
+// chunk with the local zlib, preserving every other byte for comparison.
+function normalizePng(buffer) {
+  const start = PNG_SIGNATURE.length + 12 + 13;
+  const length = buffer.readUInt32BE(start);
+  const end = start + 12 + length;
+  const data = buffer.subarray(start + 8, end - 4);
+  if (!chunk('IDAT', data).equals(buffer.subarray(start, end))) {
+    throw new Error('invalid IDAT chunk');
+  }
+  const raw = zlib.inflateSync(data, { maxOutputLength: (1024 * 4 + 1) * 1024 });
+  return Buffer.concat([
+    buffer.subarray(0, start),
+    chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    buffer.subarray(end),
+  ]);
+}
+
+/** Compare with a fresh local render, allowing only PNG compression differences. */
+export function matchesIcon(name, actual, expected) {
+  if (actual.equals(expected)) return true;
+  try {
+    if (name.endsWith('.png')) return normalizePng(actual).equals(expected);
+    if (name.endsWith('.icns')) {
+      const entries = parseIcns(actual).map(({ type, data }) => ({
+        type,
+        png: normalizePng(data),
+      }));
+      return buildIcns(entries).equals(expected);
+    }
+  } catch {
+    // A malformed asset needs regeneration too.
+    return false;
+  }
+  return false;
 }

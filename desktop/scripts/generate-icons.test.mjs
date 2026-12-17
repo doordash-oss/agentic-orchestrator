@@ -32,7 +32,14 @@ import {
   trayScene,
 } from './lib/brand-icons.mjs';
 import { RUNTIME_ICON_RESOURCES } from './lib/package-layout.mjs';
-import { decodePng, parseIcns, pngSize } from './lib/png-icns.mjs';
+import {
+  buildIcns,
+  decodePng,
+  encodePng,
+  matchesIcon,
+  parseIcns,
+  pngSize,
+} from './lib/png-icns.mjs';
 
 const brand = loadBrand();
 const read = (relative) => fs.readFileSync(path.join(BUILD_DIR, relative));
@@ -44,9 +51,33 @@ beforeAll(() => {
 }, 60_000);
 
 describe('generated icon assets', () => {
-  it('match a fresh render of src/shared/brandMark.json byte for byte', () => {
-    // Regenerating is deterministic, and the committed set is not stale.
+  it('match a fresh render of src/shared/brandMark.json', () => {
     expect(staleAssets(BUILD_DIR, generated)).toEqual([]);
+  });
+
+  it('accept different DEFLATE encodings in standalone and embedded PNGs', () => {
+    const png = generated.get('icons/16x16.png');
+    const { width, height, rgba } = decodePng(png);
+    const stored = encodePng(width, height, rgba, 0);
+    expect(stored.equals(png)).toBe(false);
+    expect(matchesIcon('icon.png', stored, png)).toBe(true);
+    const bundle = (data) => buildIcns([{ type: 'icp4', png: data }]);
+    expect(matchesIcon('icon.icns', bundle(stored), bundle(png))).toBe(true);
+  });
+
+  it('reject changed pixels, damaged checksums and changed ICNS element types', () => {
+    const png = generated.get('icons/16x16.png');
+    const { width, height, rgba } = decodePng(png);
+    rgba[0] ^= 1;
+    const changed = encodePng(width, height, rgba);
+    expect(matchesIcon('icon.png', changed, png)).toBe(false);
+    const damaged = Buffer.from(png);
+    damaged[damaged.length - 13] ^= 1;
+    expect(matchesIcon('icon.png', damaged, png)).toBe(false);
+    const bundle = (type, data) => buildIcns([{ type, png: data }]);
+    const expected = bundle('icp4', png);
+    expect(matchesIcon('icon.icns', bundle('icp4', changed), expected)).toBe(false);
+    expect(matchesIcon('icon.icns', bundle('icp5', png), expected)).toBe(false);
   });
 
   it('ship the default, both themed 1024 masters and the full macOS iconset', () => {

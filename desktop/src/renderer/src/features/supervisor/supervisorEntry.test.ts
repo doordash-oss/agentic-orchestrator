@@ -21,7 +21,7 @@ import {
   resetSupervisorEntriesForTest,
   type EntryFocusInput,
 } from './supervisorEntry';
-import { welcomeSetupCue } from './supervisorWelcome';
+import { welcomeSetupCue } from './supervisorWelcomeModel';
 
 const ready: EntryFocusInput = {
   stateLoaded: true,

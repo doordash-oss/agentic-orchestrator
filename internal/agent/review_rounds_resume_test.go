@@ -76,7 +76,7 @@ func TestRunFeatureFinalReviewLoop_ResumeAtCapRunsTheOwedRound(t *testing.T) {
 }
 
 // A confirmation owed past the cap survives a verdict that comes back
-// unclear: the round reruns instead of ending at the cap.
+// unclear: only the failed confirmation reruns, still within the round.
 func TestRunFeatureFinalReviewLoop_UnclearOwedRoundPastCapReruns(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
@@ -84,11 +84,18 @@ func TestRunFeatureFinalReviewLoop_UnclearOwedRoundPastCapReruns(t *testing.T) {
 	env := newFRLoopEnv(t)
 	store, f, repo, artDir := newFRGitFeature(t, env, "fr-cap-unclear")
 	script := frAxisVerdictScript(artDir, map[string]string{"iteration-01/craft": "CSV export is missing", "iteration-03/cleanliness": "unclear"})
-	script = strings.Replace(script, `_verdict=CHANGES_REQUESTED; _findings="- **High**: unclear"`, `_verdict=MAYBE`, 1)
+	script = strings.Replace(script, `_verdict=CHANGES_REQUESTED; _findings="- **High**: unclear"`, `if [ ! -f "$_dir/unclear-once" ]; then _verdict=MAYBE; fi`, 1)
+	script = strings.Replace(script, `mv "$_tmp" "$_fb"`, `mv "$_tmp" "$_fb"; if [ "$_verdict" = MAYBE ]; then touch "$_dir/unclear-once"; fi`, 1)
 	reviewScript := testutil.WriteScript(t, env.scriptsDir, "review.sh", testutil.JSONLInit+"\n"+script+"\n"+testutil.JSONLSuccess+"\n")
 	result, _ := runFRLoop(t, f, store, env, reviewScript, frFixerScript(t, env, artDir, frCommitChange(repo), ":"), 1, nil)
-	if result.FinalStatus != finalStatusReviewPassed || result.Iterations != 4 {
-		t.Fatalf("result = %+v, want review_passed in iteration 4", result)
+	if result.FinalStatus != finalStatusReviewPassed || result.Iterations != 3 {
+		t.Fatalf("result = %+v, want review_passed in iteration 3", result)
+	}
+	for slug, retried := range map[string]bool{"cleanliness": true, "qa": false} {
+		receipt, err := readCompletionReceipt(filepath.Join(artDir, "iteration-03", slug))
+		if err != nil || strings.Contains(receipt.SessionID, "-attempt-") != retried {
+			t.Fatalf("%s receipt=%+v err=%v, want retried=%t", slug, receipt, err, retried)
+		}
 	}
 }
 

@@ -24,6 +24,8 @@ Read the approved roadmap end-to-end. Focus on **Phase N** (the phase number nam
 
 If the prompt includes a Research Document, use it opportunistically after the roadmap: skim for sections relevant to Phase N, read those end-to-end before relying on them, and read the whole document if its structure is unclear, Phase N depends broadly on it, or a skim surfaces a conflict. The approved roadmap remains the source of phase scope and desired behavior — don't expand the phase just because research mentions adjacent possibilities.
 
+Escalate conflicts that would change scope.
+
 ### 2. Explore the Codebase Tactically (optional)
 
 Use sub-agents (`codebase-locator`, `codebase-analyzer`, `codebase-pattern-finder`) for **targeted** lookups only. You are not re-discovering the architecture. You are confirming:
@@ -40,7 +42,7 @@ Slices may be 'HITL' or 'AFK'. HITL slices require human interaction, such as an
 
 <vertical-slice-rules>
 - Each task delivers a narrow but complete repo-local behavior.
-- A completed task is demoable or verifiable through its acceptance criteria.
+- State observable outcomes in acceptance criteria. Put test procedures in `## Verification`.
 - Prefer many thin tasks over few thick ones.
 - If a roadmap-assigned deliverable does not fit this phase, stop and escalate for roadmap revision; do not create a plan-level deferral.
 </vertical-slice-rules>
@@ -59,9 +61,9 @@ Set the plan metadata field `**Frontend:** true` when the phase adds or changes 
 
 Do not add a grounding table, file inventory, stub inventory, testing strategy section, or deferrals section. Exact file selection, code-level grounding, and implementation ceremony belong to the implementer.
 
-Derive verification from the phase and repository instead of interviewing the user about bookkeeping choices. Do not ask whether to include verification, whether an already-sequenced phase depends on its predecessor, or whether a fully specified task is AFK/HITL. Ask only when an unresolved product or scope decision would materially change the plan.
+Ask only about unresolved product or scope decisions that would materially change the plan. Resolve verification, dependencies and AFK/HITL labels without interviewing the user.
 
-Write the `## Verification` section for the person who will check the phase: the commands to run and what to look at to confirm the acceptance criteria. Prefer commands for anything deterministic, and describe what to look at for behavior a command cannot show, such as a rendered screen or a user journey. When the phase spans several repos, say which repo each command runs in. Keep it short and do not restate checks.
+Derive `## Verification` from this phase's changes and regression risks. Do not inherit checklists from earlier plans. Choose focused checks that prove the acceptance criteria. `Overall Exit Criteria` apply to the assembled feature. Include broader checks only when the user, repository or roadmap requires them for this phase or when focused checks miss a concrete risk. Prefer commands for deterministic checks and describe what to observe otherwise.
 
 ## Plan Template
 

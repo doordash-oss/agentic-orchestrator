@@ -1,14 +1,6 @@
 {{- /*
   phase_plan.user: the per-phase plan-creation user prompt. Inputs:
-  approved roadmap path, phase metadata (number/name/type/goal), prior
-  phase plans, upstream Q&A files, and stubs to retire.
-
-  Visual references live with the design/roadmap — they are NOT
-  re-injected here. Q&A files (inquire/research/design/roadmap
-  qa-answers.md) ARE re-injected so the planner reads the user's prior
-  decisions verbatim and does not re-litigate them. The
-  worktree-exploration discipline for prior phases lives in
-  skills/plan-phase/SKILL.md, not the prompt.
+  Roadmap scope, design constraints, research, Q&A and phase commitments.
 */ -}}
 {{- define "phase_plan.user" -}}
 # Phase {{ .Phase.Number }}: {{ .Phase.Name }}
@@ -17,7 +9,7 @@
 
 Roadmap: {{ .RoadmapPath }} (focus on Phase {{ .Phase.Number }})
 
-{{ end }}{{ if .ResearchArtifactPath }}## Research Context
+{{ end }}{{ template "phase_design" .DesignArtifactPath }}{{ if .ResearchArtifactPath }}## Research Context
 
 Research Document: {{ .ResearchArtifactPath }}
 

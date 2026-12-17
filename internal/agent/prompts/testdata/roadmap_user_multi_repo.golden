@@ -2,6 +2,15 @@
 
 Design Document: /state/feat-x/run-1/design/design.md
 
+## Feature
+
+**Name**: OAuth login
+
+**Description**:
+> Sign in with Google.
+
+Use the original request to preserve the owner's priorities. The approved design defines the solution and acceptance, subject to later explicit owner decisions. Flag material conflicts.
+
 ## User Decisions
 
 The user answered clarifying questions during earlier phases. Read these Q&A files for important context about their intent and preferences — do not re-ask questions that have already been answered:

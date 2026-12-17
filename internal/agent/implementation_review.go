@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -215,6 +216,9 @@ func runImplementationReviewAxes(cfg ImplementConfig, sm ports.SessionManager, i
 		cfg.Observer.ValidatorStarted(axisCtx, run.Axis.Name)
 
 		status, feedback, err := runImplementationReviewAxis(cfg, sm, iteration, iterDir, reviewDir, run, axisCtx, input)
+		if dir, err := filepath.Rel(iterDir, filepath.Join(reviewDir, run.Axis.Slug)); err == nil {
+			feedback = rebaseAxisEvidence(feedback, filepath.ToSlash(dir))
+		}
 		results[i] = reviewAxisResult{Axis: run.Axis.Name, Status: status, Feedback: feedback, Error: err}
 
 		verdict := status.String()
@@ -415,12 +419,26 @@ func composeImplementationReviewFeedback(results []reviewAxisResult, selectedCou
 	return composeMultiAxisReviewFeedback("Multi-Axis Implementation Review", results, selectedCount)
 }
 
+// Live reviewers write relative links next to their own evidence directory.
+// Rebase those links as reports move up to the aggregate and handoff.
+var reviewEvidenceLink = regexp.MustCompile("\\]\\((?:\\./)?((?:[\\w-]+/)*evidence/)")
+
+func rebaseAxisEvidence(feedback, dir string) string {
+	return strings.NewReplacer("](evidence/", "]("+dir+"/evidence/", "](./evidence/", "]("+dir+"/evidence/").Replace(feedback)
+}
+
 func composeMultiAxisReviewFeedback(title string, results []reviewAxisResult, selectedCount int) (reviewStatus, string, error) {
 	status := strictMultiAxisReviewStatus(results, selectedCount)
 	firstErr := firstMultiAxisReviewError(results)
 	var findings strings.Builder
 	var suggestions strings.Builder
 	for _, result := range results {
+		for _, axis := range implementationReviewAxisRegistry {
+			if axis.Name == result.Axis {
+				result.Feedback = rebaseAxisEvidence(result.Feedback, axis.Slug)
+				break
+			}
+		}
 		fmt.Fprintf(&findings, "### %s\n", result.Axis)
 		axisFindings := strings.TrimSpace(extractMarkdownSection(result.Feedback, "## Findings"))
 		if result.Error != nil {

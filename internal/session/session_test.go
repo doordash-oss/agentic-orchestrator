@@ -3360,6 +3360,42 @@ func TestTaskActivities_CorrelatesToolUseFallbackWithLaterProviderTaskID(t *test
 	}
 }
 
+func TestRootOutputResultSeq_TracksOnlyDistinctRootAssistantOutput(t *testing.T) {
+	t.Parallel()
+	s := NewSession("root-output", "feat-1", feature.PhaseImplement)
+	s.keepAliveOnTurnResult = true
+	s.protocol = claude.NewProtocol(llm.ProtocolOpts{})
+	const result = `{"type":"result","subtype":"success","stop_reason":"end_turn"}`
+	const tool = `{"type":"assistant","parent_tool_use_id":null,"message":{"id":"root-1","role":"assistant","content":[{"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"go test ./..."}}]}}`
+	const text = `{"type":"assistant","message":{"id":"root-2","role":"assistant","content":[{"type":"text","text":"Checking the test results."}]}}`
+	const idless = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Re-running the failing tests."}]}}`
+	const newTool = `{"type":"assistant","message":{"id":"root-3","role":"assistant","content":[{"type":"tool_use","id":"tool-2","name":"Bash","input":{"command":"go test ./internal/session"}}]}}`
+	const child = `{"type":"assistant","parent_tool_use_id":"agent-tool","message":{"id":"child-1","role":"assistant","content":[{"type":"text","text":"<agentico-outcome>{\"status\":\"success\"}</agentico-outcome>"}]}}`
+	const raw = `<agentico-outcome>{"status":"success"}</agentico-outcome>`
+	const progress = `{"type":"system","subtype":"task_progress","task_id":"task-1","summary":"Checking tests"}`
+	const partial = `{"type":"assistant","subtype":"partial","message":{"id":"root-partial","role":"assistant","content":[{"type":"text","text":"Partial output."}]}}`
+
+	lines := []string{tool, result, tool, child, raw, progress, partial, text, result, text, idless, result, idless, newTool}
+	wantSeq := []uint64{0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3}
+	var seen int
+	runSessionWithStdoutLines(t, s, lines, func(msg llm.SDKMessage) {
+		if got := s.RootOutputResultSeq(); got != wantSeq[seen] {
+			t.Errorf("output Result sequence after %s = %d, want %d", lines[seen], got, wantSeq[seen])
+		}
+		if (seen == 3 && msg.Origin.Kind != llm.EventOriginTask) ||
+			(seen == 4 && msg.Origin.Kind != llm.EventOriginDiagnostic) {
+			t.Errorf("unexpected origin after %s: %+v", lines[seen], msg.Origin)
+		}
+		if got := s.RootCompletionIntent(); got.Found {
+			t.Errorf("unexpected root intent after %s: %+v", lines[seen], got)
+		}
+		seen++
+	})
+	if seen != len(lines) {
+		t.Fatalf("observed %d records, want %d", seen, len(lines))
+	}
+}
+
 func TestRootCompletionIntent_IgnoresDelegatedTaskOutput(t *testing.T) {
 	s := NewSession("completion-origin-test", "feat-1", feature.PhaseImplement)
 	outcomeText := `<agentico-outcome>{"status":"success"}</agentico-outcome>`

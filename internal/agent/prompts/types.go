@@ -73,9 +73,8 @@ type RoleSystemInput struct {
 	// permission denial attempt a task spawn the handler rejects.
 	SubagentsAvailable bool
 
-	// RetryOutcomeAllowed advertises the "retry" completion outcome. Only
-	// roles that allow retry may see it; offering it to any other role
-	// invites a protocol violation the harness will reject at commit time.
+	// RetryOutcomeAllowed omits the prohibition for roles that can receive
+	// an explicit context handoff. Routine prompts only offer success.
 	RetryOutcomeAllowed bool
 
 	AskingClause   string

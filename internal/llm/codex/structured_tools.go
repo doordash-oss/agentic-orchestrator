@@ -116,14 +116,16 @@ func (p *Protocol) dynamicTools() *[]map[string]interface{} {
 		"inputSchema": askUserSchema,
 	}}
 	if p.UsesStructuredCompletion() {
+		// Name only the normal status here. The harness supplies the exact
+		// status for context handoffs, and the handler validates both.
 		tools = append(tools, map[string]interface{}{
 			"name":        llm.CompletePhaseToolName,
-			"description": "Request phase completion after all blocking questions are answered and required artifacts are ready. The harness validates completion; a rejected request returns corrections to address before retrying.",
+			"description": "Request phase completion after all blocking questions are answered and required artifacts are ready. Address any corrections returned by the harness before calling again.",
 			"inputSchema": map[string]interface{}{
 				"type": "object", "additionalProperties": false,
 				"required": []string{"status"},
 				"properties": map[string]interface{}{
-					"status":  map[string]interface{}{"type": "string", "enum": []string{"success", "retry"}},
+					"status":  map[string]interface{}{"type": "string", "description": "Use success when the assignment is complete."},
 					"summary": map[string]interface{}{"type": "string"},
 				},
 			},
@@ -249,7 +251,7 @@ func (p *Protocol) handleDynamicToolCall(id int, raw json.RawMessage) (llm.SDKMe
 			return p.rejectDynamicTool(id, "Invalid complete_phase arguments: "+err.Error())
 		}
 		if intent.Status != llm.CompletionIntentSuccess && intent.Status != llm.CompletionIntentRetry {
-			return p.rejectDynamicTool(id, "status must be success or retry")
+			return p.rejectDynamicTool(id, "Use the status specified in your completion instructions")
 		}
 		if pendingQuestion || pendingCompletion {
 			return p.rejectDynamicTool(id, "Answer every pending question before requesting completion")

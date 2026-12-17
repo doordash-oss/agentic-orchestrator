@@ -447,6 +447,7 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 			// Build prompt
 			prompt := buildImplementPrompt(
 				cfg.PlanPath,
+				cfg.Feature.DesignArtifactPath(),
 				cfg.ExitCriteria,
 				reviewerFeedback,
 				helpAnswers,
@@ -758,7 +759,7 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 		// absorbed by the next round, mirroring the crash-recovery policy.
 		// An accepted handoff ends the round whatever the session's outcome,
 		// so its edits commit and reach the review the gate may still owe.
-		if asked := gatePending(gate); asked != nil && classifyHandoffAnswer(asked.Answer) == handoffAccept {
+		if asked := gatePending(gate); asked != nil && asked.choice() == handoffAccept {
 			agentStatus, waitResult.Err = agentStatusSuccess, nil
 		}
 		if agentStatus == agentStatusSuccess {
@@ -806,7 +807,7 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 		// A pending handoff is settled by the user's answer, whatever the
 		// asking session's outcome; without one it stays pending.
 		if asked := gatePending(gate); asked != nil {
-			switch choice := classifyHandoffAnswer(asked.Answer); {
+			switch choice := asked.choice(); {
 			case choice == handoffAccept && !gate.changedSinceReview():
 				gate.resolveHandoff(handoffAccept)
 				meta.Handoff = reviewHandoffAccepted
@@ -1410,14 +1411,15 @@ func runReviewGate(cfg ImplementConfig, sm ports.SessionManager, iteration int, 
 // iteration. Role-internal artifact paths, resource catalogs, and static
 // verification discovery live in the RoleSpec-backed system prompt and
 // skills/implement/SKILL.md.
-func buildImplementPrompt(planPath, exitCriteria, feedback, helpAnswers string, iteration int, repos []prompts.RepoView) string {
+func buildImplementPrompt(planPath, designPath, exitCriteria, feedback, helpAnswers string, iteration int, repos []prompts.RepoView) string {
 	return prompts.MustRender(prompts.TemplateImplementUser, implementUserInput{
-		PlanPath:     planPath,
-		Repos:        repos,
-		ExitCriteria: exitCriteria,
-		Feedback:     feedback,
-		HelpAnswers:  helpAnswers,
-		Iteration:    iteration,
+		PlanPath:           planPath,
+		DesignArtifactPath: designPath,
+		Repos:              repos,
+		ExitCriteria:       exitCriteria,
+		Feedback:           feedback,
+		HelpAnswers:        helpAnswers,
+		Iteration:          iteration,
 	})
 }
 
@@ -1439,7 +1441,7 @@ const maxAutoResumeAttempts = 3
 // autoResumeMessage is the user-facing continuation sent to the session
 // when the CLI truncated an invocation mid-work. It reminds the agent of
 // the completion protocol so a genuinely-finished agent can exit cleanly.
-const autoResumeMessage = `Continue where you left off. If the task is complete, validate any required artifacts and finish with exactly one <agentico-outcome>{"status":"success"}</agentico-outcome> or <agentico-outcome>{"status":"retry"}</agentico-outcome> tag.`
+const autoResumeMessage = `Continue where you left off. If the task is complete, validate any required artifacts and finish with the agentico-outcome tag specified in your instructions.`
 
 func autoResumeMessageForSession(sess ports.SessionView) string {
 	if phaseCompletionRequests(sess) != nil {
@@ -1476,16 +1478,167 @@ func newAtomicDuration(d time.Duration) *atomicDuration {
 func (d *atomicDuration) get() time.Duration { return time.Duration(d.v.Load()) }
 
 // backgroundTaskStallGrace is how long live background tasks may stay silent
-// (no stdout, which carries all task activity) after the root outcome is
-// already present before the waiter stops the session — killing runaway
-// monitors with the process group — and commits the outcome. Var for tests.
+// (no novel stdout, which carries all task activity). With the root outcome
+// already present, the waiter then stops the session — killing runaway
+// monitors with the process group — and commits the outcome. Without an
+// outcome, the parked root gets a check-in nudge instead. Var for tests.
 var backgroundTaskStallGrace = newAtomicDuration(10 * time.Minute)
 
-// backgroundTaskDeferralCeiling bounds how long a turn may be deferred for live
-// background tasks, however chatty they are. Past it the tasks are killed with
-// the session and any present outcome is committed, so a never-true poll loop
-// cannot hold a finished phase open indefinitely. Var for tests.
+// backgroundTaskDeferralCeiling bounds a single parked wait for background
+// tasks even while they keep producing output. With an outcome present it is
+// the cleanup deadline; without one it only triggers a check-in nudge, so the
+// root periodically looks at long-running work.
 var backgroundTaskDeferralCeiling = newAtomicDuration(25 * time.Minute)
+
+// backgroundTaskCheckInBudget is the backstop for a parked root without an
+// outcome: the number of consecutive check-ins it may receive while no
+// background task finishes. A check-in that goes unanswered, or is answered by
+// another park, still counts; a finished task resets the count. Once spent,
+// the next due check-in becomes a protocol violation instead. Three check-ins
+// allow ~100 minutes of chatty tasks (four ceilings) or ~40 minutes of silent
+// ones (four stall graces) without a single task finishing. Var for tests.
+var backgroundTaskCheckInBudget = func() *atomic.Int64 {
+	var v atomic.Int64
+	v.Store(3)
+	return &v
+}()
+
+// A yield parks the root while background tasks run. Root assistant output
+// after that Result ends the parked turn. Keep the prior wait record for
+// cleanup if the active turn emits an outcome while tasks are still running.
+type backgroundTaskWait struct {
+	first, latest time.Time
+	seq           uint64
+}
+
+func (w *backgroundTaskWait) yield(sess ports.SessionView, now time.Time) {
+	seq, _ := resultSequence(sess)
+	if !w.first.IsZero() && seq <= w.seq {
+		return
+	}
+	if w.first.IsZero() || (w.resumed(sess) && !rootCompletionIntent(sess).Found) {
+		w.first = now
+	}
+	w.latest, w.seq = now, seq
+}
+
+func rootOutputAfterResult(sess ports.SessionView, seq uint64) bool {
+	output, ok := sess.(ports.RootOutputSequencer)
+	return ok && seq != 0 && output.RootOutputResultSeq() >= seq
+}
+
+func (w backgroundTaskWait) resumed(sess ports.SessionView) bool {
+	return rootOutputAfterResult(sess, w.seq)
+}
+
+// The Result can reach the waiter after the root has already restarted and
+// the background task count has fallen to zero.
+func resumedAfterEndTurn(sess ports.SessionView, result *llm.ResultMessage) bool {
+	if result == nil || result.StopReason != "end_turn" {
+		return false
+	}
+	seq, _ := resultSequence(sess)
+	return rootOutputAfterResult(sess, seq)
+}
+
+// Let the status path classify any newer Result before enforcing a prior
+// yield's deadline or sending its fallback continuation.
+func (w backgroundTaskWait) superseded(sess ports.SessionView) bool {
+	seq, _ := resultSequence(sess)
+	return seq > w.seq
+}
+
+func (w backgroundTaskWait) expired(now time.Time, hasOutcome bool) bool {
+	limit := backgroundTaskDeferralCeiling.get()
+	// Keep the original cleanup deadline once an outcome exists. Even a
+	// loop that yields new results cannot buy more than one extra window.
+	if hasOutcome {
+		return now.Sub(w.first) >= limit
+	}
+	return now.Sub(w.latest) >= limit || now.Sub(w.first) >= 2*limit
+}
+
+// backgroundTaskCheckIns tracks the check-in nudges sent to a root that
+// parked without an outcome while its background tasks were live. It spans
+// parked waits: a nudge ends one wait (the root's reply counts as resumed) and
+// a later park starts a fresh one, but the count only resets when a task
+// finishes.
+type backgroundTaskCheckIns struct {
+	sent     int64
+	finished int
+	at       time.Time
+}
+
+// checkIn sends the parked root a check-in once its live tasks have been
+// silent for the stall grace, or once the deferral ceiling has passed even if
+// they are still producing output. Timing restarts after each check-in, so an
+// unanswered one is repeated rather than resent every poll. It reports
+// exhausted when the budget is spent (or the message cannot be delivered) and
+// the waiter should record a protocol violation.
+func (c *backgroundTaskCheckIns) checkIn(sess ports.SessionView, w backgroundTaskWait, now time.Time, silent time.Duration) (exhausted bool) {
+	if finished := finishedBackgroundTasks(sess); finished > c.finished {
+		c.finished, c.sent = finished, 0
+	}
+	ceiling, stall := backgroundTaskDeferralCeiling.get(), backgroundTaskStallGrace.get()
+	// Silence before the park or before the last check-in does not count:
+	// both are root activity the tasks' silence is measured against.
+	sinceCheckIn := now.Sub(c.at)
+	quiet := silent >= stall && now.Sub(w.latest) >= stall && sinceCheckIn >= stall
+	if !(w.expired(now, false) && sinceCheckIn >= ceiling) && !quiet {
+		return false
+	}
+	if c.sent >= backgroundTaskCheckInBudget.Load() {
+		return true
+	}
+	c.sent++
+	c.at = now
+	return sess.SendUserMessage(backgroundTaskCheckInMessage(sess, w, now, silent >= stall)) != nil
+}
+
+// finishedBackgroundTasks counts delegated tasks that reached a terminal state.
+func finishedBackgroundTasks(sess ports.SessionView) int {
+	if sess == nil {
+		return 0
+	}
+	finished := 0
+	for _, activity := range sess.TaskActivities() {
+		if !activity.IsRunning() {
+			finished++
+		}
+	}
+	return finished
+}
+
+// backgroundTaskCheckInMessage asks a parked root to look at its background
+// tasks and decide: keep waiting, stop a stuck task, or finish.
+func backgroundTaskCheckInMessage(sess ports.SessionView, w backgroundTaskWait, now time.Time, silent bool) string {
+	started := w.first
+	for _, activity := range sess.TaskActivities() {
+		if activity.IsRunning() && !activity.StartedAt.IsZero() && activity.StartedAt.Before(started) {
+			started = activity.StartedAt
+		}
+	}
+	state := "are still running"
+	if silent {
+		state = "have produced no new output for " + checkInMinutes(backgroundTaskStallGrace.get())
+	}
+	finish := "finish with the agentico-outcome tag specified in your instructions"
+	if phaseCompletionRequests(sess) != nil {
+		finish = "finish by calling `" + llm.CompletePhaseToolName + "` with an outcome allowed by your role contract"
+	}
+	return fmt.Sprintf("Check-in: your background tasks have been running for %s and %s. Check on them now. If they are making progress, end your turn to keep waiting; stop any task that is stuck; if you already have what you need, %s.",
+		checkInMinutes(now.Sub(started)), state, finish)
+}
+
+func checkInMinutes(d time.Duration) string {
+	if d < time.Minute {
+		return "under a minute"
+	}
+	if d < 2*time.Minute {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", int(d/time.Minute))
+}
 
 // phaseOutcomeReclassifyInterval paces the fallback re-classification tick:
 // a session whose terminal Result status was coalesced away or mis-delivered
@@ -1678,9 +1831,9 @@ const finishOrViolateNudgeFragment = "do not re-investigate"
 // session ended its turn without a committable root outcome.
 func formatFinishOrViolateNudge(missing []string) string {
 	if len(missing) == 0 {
-		return `You ended your turn without a valid completion outcome. Finish any required artifacts, run the artifact preflight if your instructions include one, then emit exactly one <agentico-outcome>{"status":"success"}</agentico-outcome> or <agentico-outcome>{"status":"retry"}</agentico-outcome> tag. Do not start new work, ` + finishOrViolateNudgeFragment + ", and use AskUserQuestion only if the task is genuinely blocked on the user."
+		return `You ended your turn without a valid completion outcome. Finish any required artifacts, run the artifact preflight if your instructions include one, then emit the agentico-outcome tag specified in your instructions. Do not start new work, ` + finishOrViolateNudgeFragment + ", and use AskUserQuestion only if the task is genuinely blocked on the user."
 	}
-	return fmt.Sprintf(`You ended your turn without a committable completion outcome. Still invalid or missing: %s. Fix only those artifacts, rerun the artifact preflight if your instructions include one, then emit exactly one <agentico-outcome>{"status":"success"}</agentico-outcome> or <agentico-outcome>{"status":"retry"}</agentico-outcome> tag. Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
+	return fmt.Sprintf(`You ended your turn without a committable completion outcome. Still invalid or missing: %s. Fix only those artifacts, rerun the artifact preflight if your instructions include one, then emit the agentico-outcome tag specified in your instructions. Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
 		strings.Join(missing, ", "), finishOrViolateNudgeFragment)
 }
 
@@ -1707,11 +1860,8 @@ func sendCompletionNudge(sess ports.SessionView, nudges *int, message string) bo
 	return true
 }
 
-// formatCommitViolationNudge builds the correction sent when a parsed root
-// outcome was rejected at commit time. Unlike the missing-outcome nudge it
-// carries the rejection reasons verbatim and offers only the outcome verbs the
-// role may actually use — re-offering "retry" to a role that cannot ask for
-// another pass would invite the same violation again.
+// A correction preserves the rejection reasons and the current completion
+// instructions, including any explicit context handoff.
 func formatCommitViolationNudge(violations []ProtocolViolation, retryAllowed bool) string {
 	var reasons strings.Builder
 	for _, violation := range violations {
@@ -1721,16 +1871,16 @@ func formatCommitViolationNudge(violations []ProtocolViolation, retryAllowed boo
 		}
 		fmt.Fprintf(&reasons, "- %s: %s\n", artifact, violation.Reason)
 	}
-	verbs := `<agentico-outcome>{"status":"success"}</agentico-outcome> or <agentico-outcome>{"status":"retry"}</agentico-outcome>`
+	outcome := "the agentico-outcome tag specified in your instructions"
 	roleNote := ""
 	if !retryAllowed {
-		verbs = `<agentico-outcome>{"status":"success"}</agentico-outcome>`
+		outcome = `one <agentico-outcome>{"status":"success"}</agentico-outcome> tag`
 		roleNote = ` "retry" is not a valid outcome for your role: record requested changes or findings in your role's artifacts (for reviewers, the feedback verdict), then emit success to complete your assignment.`
 	}
 	return fmt.Sprintf(`Your completion outcome was rejected:
 %s
-Fix only what is listed, rerun the artifact preflight if your instructions include one, then emit exactly one %s tag.%s Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
-		strings.TrimRight(reasons.String(), "\n"), verbs, roleNote, finishOrViolateNudgeFragment)
+Fix only what is listed, rerun the artifact preflight if your instructions include one, then emit %s.%s Do not start new work, %s, and use AskUserQuestion only if the task is genuinely blocked on the user.`,
+		strings.TrimRight(reasons.String(), "\n"), outcome, roleNote, finishOrViolateNudgeFragment)
 }
 
 const (
@@ -1792,7 +1942,7 @@ type PhaseOutcomeWaitOptions struct {
 	// protocol error for a completed autonomous turn.
 	CommitOutcome func(llm.CompletionIntent) ([]ProtocolViolation, error)
 	// RetryOutcomeAllowed mirrors the role's AllowsRetry so a
-	// commit-rejection nudge offers only the outcome verbs the role may use.
+	// commit-rejection nudge preserves explicit handoff instructions.
 	RetryOutcomeAllowed bool
 	// EnableContextHandoff arms the context-utilization wind-down nudge.
 	// The handoff message references the implement progress notes, so
@@ -1943,14 +2093,9 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 		ThresholdPct: defaultContextHandoffThresholdPct,
 	}
 
-	// awaitingBackgroundTasks is set when the agent ended its turn while its
-	// background subagents were still running. The waiter then defers: the CLI
-	// re-invokes the agent when the tasks complete, so no nudge is sent and no
-	// budget is consumed. The bgTicker below provides the fallback paths.
-	awaitingBackgroundTasks := false
-	// awaitingSince stamps when the deferral started so the absolute ceiling is
-	// measured from the yield, not from the last (possibly repeated) output.
-	var awaitingSince time.Time
+	// A provider can wake the root on task completion without a harness nudge.
+	var taskWait backgroundTaskWait
+	var checkIns backgroundTaskCheckIns
 	bgTicker := time.NewTicker(backgroundTaskPollInterval)
 	defer bgTicker.Stop()
 
@@ -2060,13 +2205,14 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 
 		intent := rootCompletionIntent(sess)
 		disposition := llm.ClassifyTurn(llm.TurnSignals{
-			Result:              sess.Cost(),
+			Result:              classifiedResult,
 			RootIntent:          intent,
 			RootQuestionPending: hasPendingRootQuestion(sess),
-			TasksRunning:        liveBackgroundTasks(sess) > 0,
+			TasksRunning:        liveBackgroundTasks(sess) > 0 || (!sessionDone && !intent.Found && resumedAfterEndTurn(sess, classifiedResult)),
 		})
 		switch disposition {
 		case llm.TurnAwaitingUser:
+			taskWait = backgroundTaskWait{}
 			if sessionDone {
 				return PhaseOutcomeWaitResult{
 					Status:  agentStatusFailed,
@@ -2087,14 +2233,11 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 					}},
 				}, true
 			}
-			if !awaitingBackgroundTasks {
-				awaitingSince = time.Now()
-			}
-			awaitingBackgroundTasks = true
+			taskWait.yield(sess, time.Now())
 			return PhaseOutcomeWaitResult{}, false
 
 		case llm.TurnTruncated:
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
 				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {
@@ -2113,12 +2256,12 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			}, true
 
 		case llm.TurnCommitSuccess, llm.TurnCommitRetry:
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			autoResumeAttempts = 0
 			return commitIntent(intent, sessionDone)
 
 		case llm.TurnProtocolViolation:
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			autoResumeAttempts = 0
 			violations := completionIntentViolations(intent, opts.MissingArtifacts)
 			if len(pendingCommitViolations) > 0 {
@@ -2224,39 +2367,49 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			// On send error, leave handoffSent=false so a later tick retries.
 
 		case <-bgTicker.C:
-			if !awaitingBackgroundTasks {
+			if taskWait.first.IsZero() || taskWait.superseded(sess) {
+				continue
+			}
+			intent := rootCompletionIntent(sess)
+			if !intent.Found && taskWait.resumed(sess) {
 				continue
 			}
 			if liveBackgroundTasks(sess) > 0 {
-				// Task ceiling: a present root outcome plus tasks that
-				// produced no novel output for the stall grace is a runaway
-				// monitor, not pending work. The absolute ceiling covers the
-				// chatty case, where output keeps arriving but says nothing
-				// new. Stop kills the process group, taking the monitors
-				// with it; the outcome is committed as normal.
-				ceilingExpired := !awaitingSince.IsZero() &&
-					time.Since(awaitingSince) >= backgroundTaskDeferralCeiling.get()
-				intent := rootCompletionIntent(sess)
-				if intent.Found && !hasPendingRootQuestion(sess) &&
-					(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
-					_ = sess.Stop()
-					if result, done := commitIntent(intent, true); done {
-						return result
+				// With a root outcome present, tasks that produced no novel
+				// output for the stall grace are a runaway monitor, not
+				// pending work, and the absolute ceiling covers the chatty
+				// case, where output keeps arriving but says nothing new.
+				// Stop kills the process group, taking the monitors with it;
+				// the outcome is committed as normal.
+				if intent.Found {
+					ceilingExpired := taskWait.expired(time.Now(), true)
+					if !hasPendingRootQuestion(sess) &&
+						(ceilingExpired || silence() >= backgroundTaskStallGrace.get()) {
+						_ = sess.Stop()
+						if result, done := commitIntent(intent, true); done {
+							return result
+						}
+						continue
 					}
+					if !ceilingExpired {
+						continue
+					}
+				} else if !checkIns.checkIn(sess, taskWait, time.Now(), silence()) {
+					// Without an outcome the tasks may be real work: never
+					// stop them on a timer. Once they go quiet, or the ceiling
+					// passes, ask the root to check on them; its reply ends
+					// this wait. Only a spent check-in budget fails the turn.
 					continue
 				}
-				if ceilingExpired {
-					_ = sess.Stop()
-					return PhaseOutcomeWaitResult{
-						Status:  agentStatusProtocolViolation,
-						Handoff: handoff,
-						ProtocolViolations: []ProtocolViolation{{
-							Artifact: "agentico-outcome",
-							Reason:   "delegated tasks exceeded the deferral ceiling without a completion outcome",
-						}},
-					}
+				_ = sess.Stop()
+				return PhaseOutcomeWaitResult{
+					Status:  agentStatusProtocolViolation,
+					Handoff: handoff,
+					ProtocolViolations: []ProtocolViolation{{
+						Artifact: "agentico-outcome",
+						Reason:   "delegated tasks exceeded the deferral ceiling without a completion outcome",
+					}},
 				}
-				continue
 			}
 			quiet := silence()
 			// All tasks finished but no new result arrived: the CLI did not
@@ -2266,7 +2419,7 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			if quiet < backgroundTaskQuietGrace {
 				continue
 			}
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if autoResumeAttempts < maxAutoResumeAttempts {
 				autoResumeAttempts++
 				if err := sess.SendUserMessage(autoResumeMessageForSession(sess)); err == nil {
@@ -2296,7 +2449,7 @@ func WaitForPhaseOutcome(sess ports.SessionHandle, opts PhaseOutcomeWaitOptions)
 			if !intent.Valid() || hasPendingRootQuestion(sess) || liveBackgroundTasks(sess) > 0 {
 				continue
 			}
-			awaitingBackgroundTasks = false
+			taskWait = backgroundTaskWait{}
 			if result, done := commitIntent(intent, false); done {
 				return result
 			}

@@ -23,7 +23,7 @@ The roadmap is **not** a detailed implementation plan. It defines what each slic
 A roadmap phase is a thin vertical slice through every layer the feature touches — schema, API, business logic, UI, tests, persisted state — not a horizontal pass over one layer.
 
 - Each slice delivers a narrow but **complete** path that is demoable or verifiable on its own.
-- The first slice is the thinnest end-to-end path that proves the riskiest integration questions. It may be a tracer-bullet skeleton when that is the safest way to prove wiring, but do not fabricate stubs for simple or already well-bounded work.
+- The first slice is the thinnest end-to-end path that tests the greatest threat to the intended outcome. It may be a tracer-bullet skeleton when that is the safest way to prove wiring, but do not fabricate stubs for simple or already well-bounded work.
 - Later slices expand the real behavior progressively. If the first slice intentionally leaves named stubs, later slices retire them one concern at a time.
 - **Prefer many thin slices over a few thick ones.** If a slice joins independent concerns with "and", retires more than 3-4 explicit stubs, or you'd describe its goal as "extract most of X", split it.
 
@@ -31,7 +31,7 @@ A roadmap phase is a thin vertical slice through every layer the feature touches
 
 ### 1. Read the Design and Use Research Context
 
-Read the design document end-to-end **yourself** in main context — no sub-agents, no `limit`/`offset`. The design doc is the authoritative source of decisions. As you read, mark:
+Read the original request for priorities. When available, read the design document end-to-end **yourself** in main context — no sub-agents, no `limit`/`offset`. The design defines the solution, subject to explicit later owner choices. Without a design use the brief and its exit criteria. As you read, mark:
 
 - **Explicit out-of-scope decisions** ("out of scope", "deferred", "future work") — these MUST appear verbatim in *What We're NOT Doing*. Do not use that section to defer feature work that belongs in a phase.
 - **Specific mechanisms** (data types, migration strategies, concurrency patterns) — transfer these faithfully, not summarized. If the design says "use a pointer field so nil is distinguishable from explicit false", the roadmap repeats that mechanism, not just the outcome.
@@ -45,7 +45,8 @@ Decide the phase that delivers each requirement the design captures, applying th
 - Each phase cuts end-to-end through every layer the feature touches.
 - Each phase is demoable or verifiable on its own.
 - Each phase has a clear "this phase proves X" statement.
-- Phase 1 picks the **riskiest integration questions** to prove first.
+- Test the biggest uncertainty about success as early as dependencies allow. It may involve product fit, visual quality, performance, behavior or integration. State what evidence would reveal a miss.
+- Show where shared constraints are established and how later slices preserve them. Put feature-wide verification in `Overall Exit Criteria`. Each phase's `Key Tests` cover what it changes, including broader checks only when required for that phase or justified by a specific regression risk.
 - Phase 2 onward expands behavior progressively, smallest independent concern first when the dependency graph allows.
 - For multi-repo features, a roadmap phase may describe a cross-repo vertical slice. The per-phase plan will split that slice into repo-local tasks with `**Repo:** <name>` tags; do not put repo-task routing or `execution-order.yaml` in the roadmap.
 

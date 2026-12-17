@@ -1,21 +1,16 @@
-{{- /*
-  validate_specialized.user: prompt for the per-axis specialized
-  validators (architecture, scope, security, performance, testing,
-  grounding, structural). The DomainName drives the closing verdict
-  ("Evaluate ... from a <axis> perspective"), and a few axis/kind
-  combinations gate optional sub-blocks:
-
-    - The Grounding axis on phase-plan kind injects a "Prior Phase Context"
-      block listing already-shipped prior-phase plans so the critic does
-      not flag legitimate prior-phase symbols as missing on master.
-    - Roadmap kind injects a "Validation Stage" preface that limits the
-      scope of acceptable findings (no per-phase implementation detail).
-
-  The plan body is referenced by path (PlanPath) rather than inlined
-  because plans can be large and the validator reads them via tool use.
-*/ -}}
 {{- define "validate_specialized.user" -}}
-{{ if not .IsRoadmapKind }}## Feature Under Review
+{{ if .IsRoadmapKind }}{{ if .Description }}## Original request
+
+> {{ blockquote .Description }}
+
+{{ end }}{{ if .DesignArtifactPath }}Approved design: {{ .DesignArtifactPath }}
+
+{{ end }}Check the roadmap against the owner's priorities and applicable constraints. Respect later explicit decisions. Judge strategic coverage and sequencing within your axis. Leave implementation details to phase planning.
+{{ if .ExitCriteria }}
+**Exit Criteria**:
+> {{ blockquote .ExitCriteria }}
+{{ end }}
+{{ else }}## Feature Under Review
 
 **Name**: {{ .Name }}
 
@@ -30,13 +25,19 @@
 
 {{ end }}{{ if .RiskLevel }}**Risk Level**: {{ .RiskLevel }}
 
+{{ end }}{{ if .DesignArtifactPath }}Approved design: {{ .DesignArtifactPath }}
+
+{{ end }}{{ if .RoadmapPath }}## Approved Roadmap
+
+Read the approved roadmap at: {{ .RoadmapPath }}{{ if .PhaseNumber }} (focus on Phase {{ .PhaseNumber }}){{ end }}
+Check assigned work and applicable cross-phase constraints within this phase's scope.
+
 {{ end }}{{ end }}{{ if .IncludePriorPhaseContext }}## Prior Phase Context
 
 The worktree is on a feature branch that already contains commits from earlier phases. Symbols introduced by those commits ARE EXPECTED to ground as EXISTS against this worktree — do NOT flag them as missing because they are absent on `master`. Read the prior-phase plans below and treat every symbol their Grounding / Changes Required sections listed as EXISTS on this branch:
 
 {{ range $i, $p := .PriorPhasePlanPaths }}- Phase {{ inc $i }} plan: {{ $p }}
 {{ end }}
-{{ end }}{{ if .IsRoadmapKind }}
 {{ end }}{{ if .ResearchPath }}## Research Findings
 
 Read the research findings at: {{ .ResearchPath }}

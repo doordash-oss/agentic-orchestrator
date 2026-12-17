@@ -22,7 +22,7 @@ This round narrows the scope above. You requested changes in iteration {{ .Since
 
 - Your open findings: {{ .PriorFeedbackPath }}
 {{ template "review_round_delta" . }}
-Report each open finding as resolved or still open. Raise a new finding only for a problem the fix delta introduced on your axis, and leave code outside the delta alone.{{ if .LiveRun }} Rerun the checks behind your open findings on the current commit.{{ end }}
+Keep only unresolved blockers in Findings. Repeat each still-open issue’s original descriptive opening sentence and update the supporting evidence. Note resolutions in Suggestions. Raise a new finding only for a problem the fix delta introduced on your axis, and leave code outside the delta alone.{{ if .LiveRun }} Rerun the checks behind your open findings on the current commit.{{ end }}
 {{ else if eq .Mode "confirm" }}
 ## Round Scope: Confirmation
 

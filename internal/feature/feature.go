@@ -16,6 +16,7 @@ package feature
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -52,20 +53,31 @@ const DesignArtifactKey = "design"
 // researchArtifactKey is the artifact-map key for the Research phase output.
 const researchArtifactKey = "research"
 
-// DesignArtifactPath returns the recorded path of the Design artifact for a feature.
-func (f *Feature) DesignArtifactPath() string {
-	if f == nil || f.Artifacts == nil {
+// ArtifactPath resolves a recorded artifact for use by agents. Rewinds store
+// paths relative to the active run, while newly generated artifacts may use
+// absolute paths. Keep the stored map unchanged for subsequent rewinds.
+func (f *Feature) ArtifactPath(key string) string {
+	if f == nil {
 		return ""
 	}
-	return f.Artifacts[DesignArtifactKey]
+	path := f.Artifacts[key]
+	if path == "" || filepath.IsAbs(path) || f.artifactDir == "" {
+		return path
+	}
+	if !filepath.IsLocal(path) {
+		return ""
+	}
+	return filepath.Join(f.artifactDir, path)
 }
 
-// ResearchArtifactPath returns the recorded path of the Research artifact for a feature.
+// DesignArtifactPath returns the path to the active run's design.
+func (f *Feature) DesignArtifactPath() string {
+	return f.ArtifactPath(DesignArtifactKey)
+}
+
+// ResearchArtifactPath returns the path to the active run's research.
 func (f *Feature) ResearchArtifactPath() string {
-	if f == nil || f.Artifacts == nil {
-		return ""
-	}
-	return f.Artifacts[researchArtifactKey]
+	return f.ArtifactPath(researchArtifactKey)
 }
 
 // LogicalOrder returns the execution/display sequence order for the phase.
@@ -719,7 +731,8 @@ type Feature struct {
 	RoadmapPhaseFrontendByPhase map[int]bool `yaml:"-"`
 
 	// Transient: populated by Store.Load, not serialized. Exposed via Run().
-	run *Run `yaml:"-"`
+	run         *Run   `yaml:"-"`
+	artifactDir string // Active run directory supplied by the store.
 }
 
 // WorkspaceSlug is the stable slug used for generated feature branches and

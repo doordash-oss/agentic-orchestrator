@@ -41,15 +41,17 @@ On Moonshot, each successful iteration is followed by a per-phase review that fo
 
 ### Final Review
 
-Reviews the completed implementation and cycles through fixes until it passes or reaches its limits. The QA reviewer runs the product and the full test suites.
+Reviews the completed implementation and cycles through fixes until it passes or reaches its limits. QA runs the product and the full test suites before approval. If a reviewer fails during Final Review, the server can retry that reviewer alone while the code and review inputs remain unchanged. A round needs a verdict from every scheduled reviewer.
 
-Review rounds (here and in Moonshot's per-phase review) follow these rules:
+Final Review and Moonshot's per-phase review share these rules.
 
 - The first round runs every reviewer over the full diff.
 - Later rounds rerun only the reviewers that requested changes, scoped to their open findings and what changed since.
 - An earlier approval is confirmed once if code changed after it.
-- The fixer (or, per phase, the implementer) may dispute a finding by asking you. Your answer is recorded in a decisions file that later reviewers read, and later approved decisions override the design's acceptance criteria.
-- If a fix round changes nothing, or the same reviewer requests changes three rounds in a row, the loop asks you one question: continue with guidance, accept (Final Review proceeds to Publish), or stop. Stopping parks the feature as `Interrupted`; resuming re-enters the same review.
+- Reviewers work independently. The fixer or phase implementer can ask you to resolve a dispute. Your recorded decisions override conflicting design criteria in later reviews.
+- If a fix changes nothing, the loop asks whether to continue with guidance, accept the reviewed code or stop. Choose the explicit acceptance option to proceed to Publish or finish the phase. Stopping parks the feature as `Interrupted`. Resuming re-enters the same review.
+
+Final Review also asks for guidance when the same reviewer reports the same unresolved finding in three consecutive completed reviews. Moonshot's per-phase review asks when the same reviewer requests changes three rounds in a row.
 
 ### Publish
 

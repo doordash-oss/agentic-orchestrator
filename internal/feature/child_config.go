@@ -77,12 +77,13 @@ func applyPairedConfig(f *Feature, input PairedConfigInput) ConfigSnapshot {
 // configSnapshotOf captures the current Review configuration axes.
 func configSnapshotOf(f *Feature) ConfigSnapshot {
 	return ConfigSnapshot{
-		Models:              f.Models,
-		Effort:              f.Effort,
-		Inquireness:         f.Inquireness,
-		Checkpoints:         f.Checkpoints,
-		InputNotifications:  NormalizeInputNotificationsMode(f.InputNotifications),
-		AutomaticReviewMode: NormalizeAutomaticReviewMode(f.AutomaticReviewMode),
+		AllowRemoteVerification: f.AllowsRemoteVerification(),
+		Models:                  f.Models,
+		Effort:                  f.Effort,
+		Inquireness:             f.Inquireness,
+		Checkpoints:             f.Checkpoints,
+		InputNotifications:      NormalizeInputNotificationsMode(f.InputNotifications),
+		AutomaticReviewMode:     NormalizeAutomaticReviewMode(f.AutomaticReviewMode),
 	}
 }
 

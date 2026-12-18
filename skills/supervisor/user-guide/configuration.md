@@ -413,3 +413,43 @@ The same launch flags are accepted by `agentico server`.
 ```
 
 `knowledge-base/`, `overlays/`, and `child-kb/` directories that older versions created in `~/.agentic-orchestrator/` are not used or cleaned up by Agentico; you can delete them by hand.
+
+## Allow remote verification
+
+Use this feature setting when the approved plan requires CI on a different
+platform. The default is off. Enabling it pins the GitHub.com owner and
+repository of each configured origin, with no remote operation. Enable it
+only on trusted repositories. GitHub runs workflows present in the snapshot,
+so review push triggers, permissions, available secrets, visibility and
+runner budgets first. Workflows must avoid deployment and release actions.
+
+1. Confirm each local clone has one GitHub.com origin for fetch and push.
+   The server needs Git and an authenticated GitHub CLI with permission to
+   push the workflow and source. Use an explicit workflow trigger such as
+   `on: { push: { branches: ['verification/**'] } }`. Use read-only workflow
+   permissions where possible and upload redacted test artifacts.
+2. In the feature configuration turn on **Allow remote verification**. The
+   corresponding API setting is `current.allow_remote_verification`. It
+   stays local to the top-level feature and cannot change during paired edits.
+   Changes take effect for new sessions. Disabling blocks further requests in
+   open sessions. To change the approved origin, first disable and then
+   explicitly opt in to the new destination.
+3. When the plan calls for it, an implementer, final review fixer or QA
+   session runs `"$AGENTICO_BIN" verify-remote <repo>`, using the local
+   repository name. The session asks the orchestrator to push an isolated
+   snapshot to `verification/<feature-id>`. This command is unavailable
+   outside an authorized live session. Direct remote writes remain prohibited.
+4. Use the returned `repository`, `branch`, `sha` and `tree` to identify the
+   exact workflow run. Inspect it with `gh run list -R OWNER/REPO --event push
+   --branch BRANCH --commit SHA`, `gh run view RUN_ID -R OWNER/REPO` and
+   `gh run download RUN_ID -R OWNER/REPO --dir EVIDENCE_DIR`. Review logs
+   and artifacts in the permitted evidence directory. Missing runs, failed
+   checks and mismatched revisions cannot establish verification.
+
+Snapshots include current files and non-ignored additions. Inspect the tree
+for private data before requesting verification. The helper skips known
+credentials, signing keys and local agent files by name, which cannot detect
+all sensitive content. Submodules are unsupported. Snapshots have separate
+history from the worktree and default branch. Repeating a check creates a
+new commit, even when the tree is unchanged. The verification branch remains
+on the remote. Normal publishing, merge and release policies are unchanged.

@@ -464,6 +464,29 @@ export function FeatureConfigEditor({
             }
             onAutoMode={requestAutoMode}
           />
+          {pair === undefined && baseline.allowRemoteVerification !== undefined ? (
+            <fieldset className="config-editor__group" disabled={locked}>
+              <legend className="config-editor__group-title">Verification</legend>
+              <label className="config-editor__gate">
+                <input
+                  type="checkbox"
+                  aria-label="Allow remote verification"
+                  checked={draft.allowRemoteVerification === true}
+                  onChange={(event) =>
+                    setDraft({ ...draft, allowRemoteVerification: event.target.checked })
+                  }
+                />
+                <span className="config-editor__gate-text">
+                  <b>Allow remote verification</b>
+                  <span>
+                    Implementation and QA can ask Agentico to push a snapshot of this feature to{' '}
+                    <code>verification/{featureId}</code> on GitHub. This can include new files and
+                    use Actions minutes. Pull requests and merges stay separate.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          ) : null}
           <GatesGroup
             scope="feature"
             pipeline={pipeline}

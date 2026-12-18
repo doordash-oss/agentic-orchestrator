@@ -210,6 +210,11 @@ export const FEATURE_MERGE_UNITS: ReadonlyArray<MergeUnit<FeatureConfig>> = [
   scalarUnit<FeatureConfig, 'inquireness'>('inquireness', 'inquireness', 'Inquireness'),
   scalarUnit<FeatureConfig, 'inputNotifications'>('inputNotifications', 'alerts', 'Input alerts'),
   scalarUnit<FeatureConfig, 'automaticReviewMode'>('automaticReviewMode', 'autoMode', 'Auto mode'),
+  scalarUnit<FeatureConfig, 'allowRemoteVerification'>(
+    'allowRemoteVerification',
+    'remoteVerification',
+    'Allow remote verification',
+  ),
   ...gateUnits<FeatureConfig>(),
 ];
 

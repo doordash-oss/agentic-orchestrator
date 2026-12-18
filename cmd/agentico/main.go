@@ -54,6 +54,7 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/supervisor/claudesession"
 	"github.com/doordash-oss/agentic-orchestrator/internal/supervisor/codexsession"
 	"github.com/doordash-oss/agentic-orchestrator/internal/supervisor/opencodesession"
+	"github.com/doordash-oss/agentic-orchestrator/internal/verification"
 	"github.com/doordash-oss/agentic-orchestrator/internal/workadmission"
 	"go.uber.org/fx"
 	"golang.org/x/term"
@@ -99,6 +100,7 @@ const (
 	launchModeVersion
 	launchModeValidateArtifacts
 	launchModeAPI
+	launchModeVerifyRemote
 )
 
 type launchOptions struct {
@@ -114,6 +116,7 @@ type launchOptions struct {
 	updatesPolicy     string
 	mode              launchMode
 	validateArtifacts validateArtifactsOptions
+	verificationRepo  string
 	api               apiOptions
 }
 
@@ -187,6 +190,12 @@ func runArgsWithDesktop(args []string, stdout, stderr io.Writer, launchDesktop d
 		return 0
 	case launchModeValidateArtifacts:
 		return runValidateArtifacts(opts.validateArtifacts, stdout, stderr)
+	case launchModeVerifyRemote:
+		if err := verification.Request(os.Getenv(verification.SessionEnv), opts.verificationRepo, stdout); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
 	case launchModeAPI:
 		return runAPI(opts.api, stdout, stderr)
 	case launchModeServer:
@@ -275,6 +284,13 @@ func parseLaunchArgs(args []string) (launchOptions, error) {
 	if len(args) > 0 && args[0] == cliSubcommandValidateArtifacts {
 		opts.mode = launchModeValidateArtifacts
 		return parseValidateArtifactsArgs(opts, args[1:])
+	}
+	if len(args) > 0 && args[0] == "verify-remote" {
+		if len(args) != 2 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
+			return opts, errors.New("usage: agentico verify-remote <repo>")
+		}
+		opts.mode, opts.verificationRepo = launchModeVerifyRemote, args[1]
+		return opts, nil
 	}
 	if len(args) > 0 && args[0] == cliSubcommandAPI {
 		opts.mode = launchModeAPI
@@ -450,6 +466,7 @@ func printUsage(w io.Writer) {
 Usage: agentico
        agentico server [flags]
        agentico validate-artifacts --phase <phase> --role <role> --dir <iteration_dir>
+       agentico verify-remote <repo> (enabled implementation or QA sessions only)
        agentico api [--timeout <duration>] [--after <cursor>] METHOD /api/v1/<path> [json]
 
 Starts or focuses the installed Agentico desktop app. Use the explicit 'server'

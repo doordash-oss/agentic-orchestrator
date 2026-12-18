@@ -285,6 +285,38 @@ func WrapGeneralPhaseHandlerWithSafeCreate(h ports.PermissionHandler, roots []st
 	return &createWithinRootsHandler{Inner: h, Roots: roots}
 }
 
+// WrapRemoteVerification authorizes only an exact harness command for a
+// pinned repository. Never promote explicit block decisions or grant a
+// wildcard git, gh or arbitrary executable rule.
+func WrapRemoteVerification(h ports.PermissionHandler, origins map[string]string) ports.PermissionHandler {
+	original := h
+	if create, ok := h.(*createWithinRootsHandler); ok {
+		original = create.Inner
+	}
+	if !isGeneralPhaseHandler(original) || len(origins) == 0 {
+		return h
+	}
+	return &verificationHandler{h, origins}
+}
+
+type verificationHandler struct {
+	inner   ports.PermissionHandler
+	origins map[string]string
+}
+
+var verificationCommand = regexp.MustCompile(`^"\$AGENTICO_BIN" verify-remote ([A-Za-z0-9_][A-Za-z0-9._-]*)$`)
+
+func (h *verificationHandler) CanUseTool(req ports.ToolPermissionRequest) (ports.PermissionDecision, error) {
+	result, err := h.inner.CanUseTool(req)
+	if err == nil && result.Behavior == "" && req.ToolName == toolNameBash {
+		m := verificationCommand.FindStringSubmatch(extractBashCommand(req.Input))
+		if m != nil && h.origins[m[1]] != "" {
+			result.Behavior = DecisionAllow
+		}
+	}
+	return result, err
+}
+
 // isGeneralPhaseHandler reports whether h is, optionally through a
 // SessionGuardHandler, one of the handler types permHandlerFor builds. Callers
 // outside the permission package use it to scope behavior that must only

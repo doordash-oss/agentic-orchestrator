@@ -112,3 +112,11 @@ In addition to the skill(s) already loaded in your system instructions, the foll
 {{ end }}
 {{ .AskingClause }}
 {{- end -}}
+
+{{- define "remote_verification" -}}
+## Allow remote verification
+
+For this feature the harness grants one verification operation. When the approved plan calls for GitHub Actions, run `"$AGENTICO_BIN" verify-remote <repo>` with the feature's local repository name. The harness pushes a fresh isolated snapshot of the current files to its dedicated verification branch. Check the files for secrets first, including untracked files. The workflow must run on pushes to `verification/**`. No other remote writes are allowed.
+
+Use the receipt's repository, branch and exact SHA with `gh run list -R OWNER/REPO --branch BRANCH --commit SHA --event push`. Match the expected workflow and SHA. Inspect status and logs with `gh run view` and collect artifacts with `gh run download` in the allowed evidence directory. Record the tree, SHA, run URL and result. If the expected run or evidence is missing, report it as unverified. Request a fresh snapshot after fixes. QA may independently request a fresh snapshot and must leave the source checkout unchanged. Never push directly, dispatch or rerun a workflow, open a PR, merge or publish.
+{{- end }}

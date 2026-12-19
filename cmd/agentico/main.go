@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -113,11 +114,12 @@ type launchOptions struct {
 	serverName           string
 	// updatesPolicy carries the raw --updates value (both --updates=v and
 	// --updates v forms normalize here). Empty means the flag was not passed.
-	updatesPolicy     string
-	mode              launchMode
-	validateArtifacts validateArtifactsOptions
-	verificationRepo  string
-	api               apiOptions
+	updatesPolicy        string
+	mode                 launchMode
+	validateArtifacts    validateArtifactsOptions
+	verificationRepo     string
+	cancelVerificationID int64
+	api                  apiOptions
 }
 
 type validateArtifactsOptions struct {
@@ -191,7 +193,14 @@ func runArgsWithDesktop(args []string, stdout, stderr io.Writer, launchDesktop d
 	case launchModeValidateArtifacts:
 		return runValidateArtifacts(opts.validateArtifacts, stdout, stderr)
 	case launchModeVerifyRemote:
-		if err := verification.Request(os.Getenv(verification.SessionEnv), opts.verificationRepo, stdout); err != nil {
+		session := os.Getenv(verification.SessionEnv)
+		var err error
+		if opts.cancelVerificationID != 0 {
+			err = verification.Cancel(session, opts.verificationRepo, opts.cancelVerificationID, stdout)
+		} else {
+			err = verification.Request(session, opts.verificationRepo, stdout)
+		}
+		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -284,6 +293,18 @@ func parseLaunchArgs(args []string) (launchOptions, error) {
 	if len(args) > 0 && args[0] == cliSubcommandValidateArtifacts {
 		opts.mode = launchModeValidateArtifacts
 		return parseValidateArtifactsArgs(opts, args[1:])
+	}
+	if len(args) > 0 && args[0] == "cancel-verification" {
+		usage := errors.New("usage: agentico cancel-verification <repo> <run-id>")
+		if len(args) != 3 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
+			return opts, usage
+		}
+		id, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != args[2] {
+			return opts, usage
+		}
+		opts.mode, opts.verificationRepo, opts.cancelVerificationID = launchModeVerifyRemote, args[1], id
+		return opts, nil
 	}
 	if len(args) > 0 && args[0] == "verify-remote" {
 		if len(args) != 2 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
@@ -467,6 +488,7 @@ Usage: agentico
        agentico server [flags]
        agentico validate-artifacts --phase <phase> --role <role> --dir <iteration_dir>
        agentico verify-remote <repo> (enabled implementation or QA sessions only)
+       agentico cancel-verification <repo> <run-id> (superseded verification only)
        agentico api [--timeout <duration>] [--after <cursor>] METHOD /api/v1/<path> [json]
 
 Starts or focuses the installed Agentico desktop app. Use the explicit 'server'

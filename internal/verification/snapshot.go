@@ -35,10 +35,11 @@ import (
 )
 
 type Receipt struct {
-	Repository string `json:"repository"`
-	Branch     string `json:"branch"`
-	SHA        string `json:"sha"`
-	Tree       string `json:"tree"`
+	Repository            string `json:"repository"`
+	Branch                string `json:"branch"`
+	SHA                   string `json:"sha"`
+	Tree                  string `json:"tree"`
+	CancellationRequested int64  `json:"cancellation_requested,omitempty"`
 }
 
 var (
@@ -106,7 +107,7 @@ func eligible(f *feature.Feature, run int, status feature.Status, repo string) (
 	return feature.FeatureRepo{}, errors.New("repository does not have an eligible feature worktree")
 }
 
-func verify(ctx context.Context, load Load, initial *feature.Feature, repo string) (Receipt, error) {
+func verify(ctx context.Context, load Load, initial *feature.Feature, repo string, cancelID int64) (Receipt, error) {
 	pin := initial.VerificationOrigins[repo]
 	authorize := func() (feature.FeatureRepo, error) {
 		current, err := load(initial.ID)
@@ -147,6 +148,9 @@ func verify(ctx context.Context, load Load, initial *feature.Feature, repo strin
 		return Receipt{}, err
 	}
 	sn := snapshot{ctx: ctx, worktree: path, remote: "https://github.com/" + pin + ".git", branch: "verification/" + initial.ID}
+	if cancelID != 0 {
+		return sn.cancelRun(pin, cancelID, validate)
+	}
 	receipt, err := sn.publish(validate)
 	if err != nil {
 		return Receipt{}, err
@@ -220,6 +224,28 @@ func (s snapshot) tree() (string, error) {
 	return s.git(s.dir, nil, "write-tree")
 }
 
+func (s snapshot) branchTip() (string, error) {
+	ref := "refs/heads/" + s.branch
+	refs, err := s.git(s.dir, nil, "ls-remote", "--symref", s.remote, "HEAD", ref)
+	if err != nil {
+		return "", err
+	}
+	var head, prev string
+	for _, line := range strings.Split(refs, "\n") {
+		sha, name, _ := strings.Cut(line, "\t")
+		if name == "HEAD" && strings.HasPrefix(sha, "ref: refs/heads/") {
+			head = strings.TrimPrefix(sha, "ref: ")
+		}
+		if name == ref {
+			prev = sha
+		}
+	}
+	if head == "" || head == ref {
+		return "", errors.New("cannot verify onto the default branch or a remote with no identifiable default")
+	}
+	return prev, nil
+}
+
 func (s snapshot) publish(validate func() error) (Receipt, error) {
 	dir, err := os.MkdirTemp("", "agentico-snapshot-")
 	if err != nil {
@@ -235,22 +261,9 @@ func (s snapshot) publish(validate func() error) (Receipt, error) {
 		return Receipt{}, err
 	}
 	ref := "refs/heads/" + s.branch
-	refs, err := s.git(dir, nil, "ls-remote", "--symref", s.remote, "HEAD", ref)
+	prev, err := s.branchTip()
 	if err != nil {
 		return Receipt{}, err
-	}
-	var head, prev string
-	for _, line := range strings.Split(refs, "\n") {
-		sha, name, _ := strings.Cut(line, "\t")
-		if name == "HEAD" && strings.HasPrefix(sha, "ref: refs/heads/") {
-			head = strings.TrimPrefix(sha, "ref: ")
-		}
-		if name == ref {
-			prev = sha
-		}
-	}
-	if head == "" || head == ref {
-		return Receipt{}, errors.New("cannot verify onto the default branch or a remote with no identifiable default")
 	}
 	marker := "Agentico verification " + s.branch
 	args := []string{"commit-tree", tree, "-m", marker, "-m", rand.Text()}

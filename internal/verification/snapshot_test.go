@@ -150,6 +150,12 @@ func TestSessionLocalVerification(t *testing.T) {
 	if main != run(remote, "rev-parse", "main") || main != run(work, "rev-parse", "HEAD") || run(work, "status", "--porcelain") != before {
 		t.Fatal("other state changed")
 	}
+	// Exercise both sides of the socket with a real isolated Git history.
+	// The fake gh only accepts the exact pinned reads and one cancellation.
+	testCancellation(t, session, dir, first, third)
+	if got := run(remote, "rev-parse", third.Branch); got != third.SHA {
+		t.Fatal("cancellation created a new snapshot")
+	}
 	run(remote, "symbolic-ref", "HEAD", "refs/heads/"+third.Branch)
 	deny("local", "default branch")
 	run(remote, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -157,11 +163,20 @@ func TestSessionLocalVerification(t *testing.T) {
 	deny("local", "unrelated tip")
 	run(source, "remote", "set-url", "origin", "git@github.com:another/target.git")
 	deny("local", "origin changed")
+	if err := Cancel(session, "local", 13, io.Discard); err == nil || !strings.Contains(err.Error(), "origin changed") {
+		t.Fatalf("cancel after origin change: %v", err)
+	}
 	revoked := *f
 	revoked.VerificationOrigins = nil
 	state.Store(&revoked)
 	deny("local", "grant missing")
+	if err := Cancel(session, "local", 13, io.Discard); err == nil || !strings.Contains(err.Error(), "grant missing") {
+		t.Fatalf("cancel with revoked grant: %v", err)
+	}
 	stop()
+	if err := Cancel(session, "local", 13, io.Discard); err == nil {
+		t.Fatal("cancel with expired session")
+	}
 	if err := Request(session, "local", io.Discard); err == nil {
 		t.Fatal("expired verification session accepted")
 	}

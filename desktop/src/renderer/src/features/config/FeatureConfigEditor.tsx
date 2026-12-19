@@ -481,7 +481,8 @@ export function FeatureConfigEditor({
                   <span>
                     Implementation and QA can ask Agentico to push a snapshot of this feature to{' '}
                     <code>verification/{featureId}</code> on GitHub. This can include new files and
-                    use Actions minutes. Pull requests and merges stay separate.
+                    use Actions minutes. New snapshots can cancel older runs of the same workflow on
+                    this branch. Pull requests and merges stay separate.
                   </span>
                 </span>
               </label>

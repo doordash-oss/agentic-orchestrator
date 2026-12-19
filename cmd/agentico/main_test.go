@@ -1855,3 +1855,16 @@ func TestClaudeCatalogCacheInvalidatesInferenceDiscovery(t *testing.T) {
 		t.Fatalf("cached=%+v err=%v", cached, err)
 	}
 }
+
+func TestCancelVerificationCLI(t *testing.T) {
+	t.Parallel()
+	opts, err := parseLaunchArgs([]string{"cancel-verification", "sample", "50450166190"})
+	if err != nil || opts.mode != launchModeVerifyRemote || opts.verificationRepo != "sample" || opts.cancelVerificationID != 50450166190 {
+		t.Fatalf("unexpected cancellation options: %v %v", opts, err)
+	}
+	for _, args := range [][]string{{}, {"sample"}, {"sample", "0"}, {"sample", "-1"}, {"sample", "123;true"}, {"sample", "+1"}, {"sample", "1", "extra"}, {"sample", "99999999999999999999"}, {"-repo", "123"}} {
+		if _, err := parseLaunchArgs(append([]string{"cancel-verification"}, args...)); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}

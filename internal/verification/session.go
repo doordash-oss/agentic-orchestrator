@@ -30,12 +30,21 @@ import (
 )
 
 // A short-lived socket avoids exposing push privileges through the general API.
-// The agent chooses only a configured repository name. It never supplies a
-// path, branch, revision, remote URL, workflow or shell command.
+// The agent chooses a configured repository and, for cancellation, a run ID.
+// It never supplies a path, branch, revision, URL, workflow or shell command.
 const SessionEnv = "AGENTICO_VERIFICATION_SESSION"
 const timeout = 3 * time.Minute
 
-type request struct{ Token, Repo string }
+type request struct {
+	Token, Repo string
+	// Keep Repo empty on cancellation. A pre-cancellation server must reject
+	// this message instead of treating it as a request to push a snapshot.
+	Cancel *cancelRequest
+}
+type cancelRequest struct {
+	Repository string
+	RunID      int64
+}
 type reply struct {
 	Receipt Receipt
 	Error   string
@@ -77,7 +86,18 @@ func serveOne(parent context.Context, conn net.Conn, load Load, initial *feature
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	receipt, err := verify(ctx, load, initial, req.Repo)
+	repo := req.Repo
+	var cancelID int64
+	if req.Cancel != nil {
+		if repo != "" || req.Cancel.RunID <= 0 {
+			return
+		}
+		repo, cancelID = req.Cancel.Repository, req.Cancel.RunID
+	}
+	if repo == "" {
+		return
+	}
+	receipt, err := verify(ctx, load, initial, repo, cancelID)
 	resp := reply{Receipt: receipt}
 	if err != nil {
 		resp.Error = err.Error()
@@ -88,9 +108,21 @@ func serveOne(parent context.Context, conn net.Conn, load Load, initial *feature
 // Request is the client side used by the verify-remote CLI. No server
 // discovery credentials or GitHub authentication are passed in the request.
 func Request(session, repo string, stdout io.Writer) error {
+	return send(session, request{Repo: repo}, stdout)
+}
+
+// Cancel requests normal cancellation of an older verification run.
+func Cancel(session, repo string, id int64, stdout io.Writer) error {
+	if id <= 0 {
+		return errors.New("invalid verification run ID")
+	}
+	return send(session, request{Cancel: &cancelRequest{Repository: repo, RunID: id}}, stdout)
+}
+
+func send(session string, req request, stdout io.Writer) error {
 	path, token, ok := strings.Cut(session, ":")
 	if !ok || token == "" {
-		return errors.New("verify-remote requires an enabled implementation or QA session")
+		return errors.New("remote verification requires an enabled implementation or QA session")
 	}
 	conn, err := net.DialTimeout("unix", path, 3*time.Second)
 	if err != nil {
@@ -98,7 +130,8 @@ func Request(session, repo string, stdout io.Writer) error {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout + 10*time.Second))
-	if err = json.NewEncoder(conn).Encode(request{Token: token, Repo: repo}); err != nil {
+	req.Token = token
+	if err = json.NewEncoder(conn).Encode(req); err != nil {
 		return err
 	}
 	var resp reply

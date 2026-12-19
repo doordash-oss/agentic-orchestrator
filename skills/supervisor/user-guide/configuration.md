@@ -446,6 +446,34 @@ runner budgets first. Workflows must avoid deployment and release actions.
    and artifacts in the permitted evidence directory. Missing runs, failed
    checks and mismatched revisions cannot establish verification.
 
+### Superseded verification runs
+
+Use workflow-level concurrency in each verification workflow. The workflow
+ref includes the workflow file and the branch. Other features and workflows
+remain independent. Keep `strategy.fail-fast: false` on a matrix when you want
+diagnostics from every job on the same snapshot.
+
+```yaml
+on:
+  push:
+    branches: ['verification/**']
+concurrency:
+  group: ${{ github.workflow_ref }}
+  cancel-in-progress: true
+```
+
+For older runs outside this group, an authorized session can request
+`"$AGENTICO_BIN" cancel-verification <repo> <run-id>`. The server checks the
+origin, feature branch ancestry, push metadata and a newer run of the same workflow
+at the branch tip. Only an active original attempt on an older snapshot is
+eligible. Use the numeric run ID, never a job ID. The receipt identifies the
+older snapshot and reports the requested run ID in `cancellation_requested`.
+Confirm the final state with `gh run view`. There is no force cancellation or
+permission to cancel directly. A cancelled run cannot verify the new tree.
+Both the CLI and server must support cancellation. The server’s GitHub CLI
+needs Actions write access to request cancellation. Workflow tokens can
+retain read-only permissions.
+
 Snapshots include current files and non-ignored additions. Inspect the tree
 for private data before requesting verification. The helper skips known
 credentials, signing keys and local agent files by name, which cannot detect

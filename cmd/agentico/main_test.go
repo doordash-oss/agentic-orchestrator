@@ -1868,3 +1868,16 @@ func TestCancelVerificationCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestVerificationStatusCLI(t *testing.T) {
+	t.Parallel()
+	opts, err := parseLaunchArgs([]string{"verification-status", "sample", "50467196064"})
+	if err != nil || opts.mode != launchModeVerifyRemote || opts.verificationRepo != "sample" || opts.verificationStatusID != 50467196064 || opts.cancelVerificationID != 0 {
+		t.Fatalf("unexpected status options: %v %v", opts, err)
+	}
+	for _, args := range [][]string{{"sample"}, {"sample", "0"}, {"sample", "-3"}, {"sample", "1;true"}, {"sample", "2", "extra"}} {
+		if _, err := parseLaunchArgs(append([]string{"verification-status"}, args...)); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}

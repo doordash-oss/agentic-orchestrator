@@ -306,7 +306,7 @@ type verificationHandler struct {
 
 var verificationCommand = regexp.MustCompile(`^"\$AGENTICO_BIN" verify-remote ([A-Za-z0-9_][A-Za-z0-9._-]*)$`)
 
-var cancelVerificationCommand = regexp.MustCompile(`^"\$AGENTICO_BIN" cancel-verification ([A-Za-z0-9_][A-Za-z0-9._-]*) [1-9][0-9]{0,18}$`)
+var verificationRunCommand = regexp.MustCompile(`^"\$AGENTICO_BIN" (?:cancel-verification|verification-status) ([A-Za-z0-9_][A-Za-z0-9._-]*) [1-9][0-9]{0,18}$`)
 
 func (h *verificationHandler) CanUseTool(req ports.ToolPermissionRequest) (ports.PermissionDecision, error) {
 	result, err := h.inner.CanUseTool(req)
@@ -314,7 +314,7 @@ func (h *verificationHandler) CanUseTool(req ports.ToolPermissionRequest) (ports
 		command := extractBashCommand(req.Input)
 		m := verificationCommand.FindStringSubmatch(command)
 		if m == nil {
-			m = cancelVerificationCommand.FindStringSubmatch(command)
+			m = verificationRunCommand.FindStringSubmatch(command)
 		}
 		if m != nil && h.origins[m[1]] != "" {
 			result.Behavior = DecisionAllow

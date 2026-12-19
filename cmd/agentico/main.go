@@ -119,6 +119,7 @@ type launchOptions struct {
 	validateArtifacts    validateArtifactsOptions
 	verificationRepo     string
 	cancelVerificationID int64
+	verificationStatusID int64
 	api                  apiOptions
 }
 
@@ -195,7 +196,9 @@ func runArgsWithDesktop(args []string, stdout, stderr io.Writer, launchDesktop d
 	case launchModeVerifyRemote:
 		session := os.Getenv(verification.SessionEnv)
 		var err error
-		if opts.cancelVerificationID != 0 {
+		if opts.verificationStatusID != 0 {
+			err = verification.Status(session, opts.verificationRepo, opts.verificationStatusID, stdout)
+		} else if opts.cancelVerificationID != 0 {
 			err = verification.Cancel(session, opts.verificationRepo, opts.cancelVerificationID, stdout)
 		} else {
 			err = verification.Request(session, opts.verificationRepo, stdout)
@@ -294,8 +297,8 @@ func parseLaunchArgs(args []string) (launchOptions, error) {
 		opts.mode = launchModeValidateArtifacts
 		return parseValidateArtifactsArgs(opts, args[1:])
 	}
-	if len(args) > 0 && args[0] == "cancel-verification" {
-		usage := errors.New("usage: agentico cancel-verification <repo> <run-id>")
+	if len(args) > 0 && (args[0] == "cancel-verification" || args[0] == "verification-status") {
+		usage := fmt.Errorf("usage: agentico %s <repo> <run-id>", args[0])
 		if len(args) != 3 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
 			return opts, usage
 		}
@@ -303,7 +306,12 @@ func parseLaunchArgs(args []string) (launchOptions, error) {
 		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != args[2] {
 			return opts, usage
 		}
-		opts.mode, opts.verificationRepo, opts.cancelVerificationID = launchModeVerifyRemote, args[1], id
+		opts.mode, opts.verificationRepo = launchModeVerifyRemote, args[1]
+		if args[0] == "verification-status" {
+			opts.verificationStatusID = id
+		} else {
+			opts.cancelVerificationID = id
+		}
 		return opts, nil
 	}
 	if len(args) > 0 && args[0] == "verify-remote" {
@@ -488,6 +496,7 @@ Usage: agentico
        agentico server [flags]
        agentico validate-artifacts --phase <phase> --role <role> --dir <iteration_dir>
        agentico verify-remote <repo> (enabled implementation or QA sessions only)
+       agentico verification-status <repo> <run-id> (read progress during remote verification)
        agentico cancel-verification <repo> <run-id> (superseded verification only)
        agentico api [--timeout <duration>] [--after <cursor>] METHOD /api/v1/<path> [json]
 

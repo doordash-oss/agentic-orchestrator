@@ -30,6 +30,8 @@ func testCancellation(t *testing.T, session, dir string, old, tip Receipt) {
 set -eu
 case "$*" in
  "api --hostname github.com --method GET repos/team/sample/actions/runs/13") cat "$TEST_RUNS/old";;
+ "api --hostname github.com --method GET repos/team/sample/actions/runs/13/attempts/1/jobs?per_page=100") cat "$TEST_RUNS/jobs";;
+ "api --hostname github.com --method GET repos/team/sample/actions/runs/13/artifacts?per_page=100") cat "$TEST_RUNS/artifacts";;
  "api --hostname github.com --method GET repos/team/sample/actions/workflows/7/runs?head_sha=$TEST_TIP&event=push") cat "$TEST_RUNS/latest";;
  "api --hostname github.com --method GET repos/team/sample/compare/$TEST_OLD...$TEST_TIP?per_page=1") cat "$TEST_RUNS/comparison";;
  "api --hostname github.com --method POST repos/team/sample/actions/runs/13/cancel") echo "$*" >> "$TEST_RUNS/writes";;
@@ -103,6 +105,53 @@ esac
 		}
 	}
 	writeRuns(target, latest)
+	t.Run("read live verification without writes", func(t *testing.T) {
+		job := map[string]any{"id": 23, "run_id": 13, "run_attempt": 1, "head_sha": old.SHA, "name": "simulator", "status": "in_progress",
+			"steps": []map[string]string{
+				{"name": "compile", "status": "completed", "conclusion": "success"},
+				{"name": "package tests", "status": "completed", "conclusion": "failure"},
+				{"name": "journeys", "status": "in_progress", "started_at": "2026-12-19T08:48:43Z"},
+			}}
+		save("jobs", map[string]any{"total_count": 1, "jobs": []any{job}})
+		save("artifacts", map[string]any{"total_count": 101, "artifacts": []any{
+			map[string]any{"name": "checkpoint"}, map[string]any{"name": "expired", "expired": true}}})
+		var buf bytes.Buffer
+		if err := Status(session, "local", 13, &buf); err != nil {
+			t.Fatal(err)
+		}
+		var receipt Receipt
+		if err := json.Unmarshal(buf.Bytes(), &receipt); err != nil {
+			t.Fatal(err)
+		}
+		p := receipt.Progress
+		if receipt.SHA != old.SHA || receipt.Tree != old.Tree || receipt.CancellationRequested != 0 ||
+			p == nil || !p.Truncated || p.RunID != 13 || len(p.Jobs) != 1 || strings.Join(p.Artifacts, ",") != "checkpoint" {
+			t.Fatalf("unexpected progress: %s", buf.String())
+		}
+		if j := p.Jobs[0]; j.Active != "journeys" || j.Started == nil || j.FirstFailure != "package tests" || j.Total != 3 || j.Finished != 2 {
+			t.Fatalf("unexpected job: %+v", j)
+		}
+		job["head_sha"] = tip.SHA
+		save("jobs", map[string]any{"jobs": []any{job}})
+		if err := Status(session, "local", 13, io.Discard); err == nil {
+			t.Fatal("accepted foreign job")
+		}
+		foreign := target
+		foreign.Branch = "verification/other"
+		writeRuns(foreign)
+		if err := Status(session, "local", 13, io.Discard); err == nil || !strings.Contains(err.Error(), "original verification") {
+			t.Fatalf("wrong branch: %v", err)
+		}
+		writeRuns(target, latest)
+		for _, req := range []request{{Status: &runRequest{"local", 0}}, {Status: &runRequest{"local", 13}, Cancel: &runRequest{"local", 13}}, {Repo: "local", Status: &runRequest{"local", 13}}} {
+			if err := send(session, req, io.Discard); err == nil {
+				t.Fatal("accepted ambiguous or invalid request")
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, "writes")); !os.IsNotExist(err) {
+			t.Fatal("unexpected remote write")
+		}
+	})
 	save("comparison", map[string]any{"status": "diverged"})
 	if err := Cancel(session, "local", 13, io.Discard); err == nil || !strings.Contains(err.Error(), "history") {
 		t.Fatalf("unrelated history: %v", err)

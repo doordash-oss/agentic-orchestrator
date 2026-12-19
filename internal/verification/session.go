@@ -30,18 +30,19 @@ import (
 )
 
 // A short-lived socket avoids exposing push privileges through the general API.
-// The agent chooses a configured repository and, for cancellation, a run ID.
+// The agent chooses a configured repository and, for status or cancellation, a run ID.
 // It never supplies a path, branch, revision, URL, workflow or shell command.
 const SessionEnv = "AGENTICO_VERIFICATION_SESSION"
 const timeout = 3 * time.Minute
 
 type request struct {
 	Token, Repo string
-	// Keep Repo empty on cancellation. A pre-cancellation server must reject
+	// Keep Repo empty on status and cancellation. Older servers must reject
 	// this message instead of treating it as a request to push a snapshot.
-	Cancel *cancelRequest
+	Cancel *runRequest
+	Status *runRequest
 }
-type cancelRequest struct {
+type runRequest struct {
 	Repository string
 	RunID      int64
 }
@@ -87,8 +88,13 @@ func serveOne(parent context.Context, conn net.Conn, load Load, initial *feature
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	repo := req.Repo
-	var cancelID int64
-	if req.Cancel != nil {
+	var cancelID, statusID int64
+	if req.Status != nil {
+		if repo != "" || req.Cancel != nil || req.Status.RunID <= 0 {
+			return
+		}
+		repo, statusID = req.Status.Repository, req.Status.RunID
+	} else if req.Cancel != nil {
 		if repo != "" || req.Cancel.RunID <= 0 {
 			return
 		}
@@ -97,7 +103,7 @@ func serveOne(parent context.Context, conn net.Conn, load Load, initial *feature
 	if repo == "" {
 		return
 	}
-	receipt, err := verify(ctx, load, initial, repo, cancelID)
+	receipt, err := verify(ctx, load, initial, repo, cancelID, statusID)
 	resp := reply{Receipt: receipt}
 	if err != nil {
 		resp.Error = err.Error()
@@ -116,7 +122,15 @@ func Cancel(session, repo string, id int64, stdout io.Writer) error {
 	if id <= 0 {
 		return errors.New("invalid verification run ID")
 	}
-	return send(session, request{Cancel: &cancelRequest{Repository: repo, RunID: id}}, stdout)
+	return send(session, request{Cancel: &runRequest{Repository: repo, RunID: id}}, stdout)
+}
+
+// Status reads the current job steps and checkpoint names without dispatching a run.
+func Status(session, repo string, id int64, stdout io.Writer) error {
+	if id <= 0 {
+		return errors.New("invalid verification run ID")
+	}
+	return send(session, request{Status: &runRequest{Repository: repo, RunID: id}}, stdout)
 }
 
 func send(session string, req request, stdout io.Writer) error {
@@ -135,7 +149,7 @@ func send(session string, req request, stdout io.Writer) error {
 		return err
 	}
 	var resp reply
-	if err = json.NewDecoder(io.LimitReader(conn, 16384)).Decode(&resp); err != nil {
+	if err = json.NewDecoder(io.LimitReader(conn, 512<<10)).Decode(&resp); err != nil {
 		return err
 	}
 	if resp.Error != "" {

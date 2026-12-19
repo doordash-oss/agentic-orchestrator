@@ -446,6 +446,24 @@ runner budgets first. Workflows must avoid deployment and release actions.
    and artifacts in the permitted evidence directory. Missing runs, failed
    checks and mismatched revisions cannot establish verification.
 
+### Monitor verification in progress
+
+Use `"$AGENTICO_BIN" verification-status <repo> <run-id>` during an enabled
+session. The read-only command checks the pinned origin, verification branch
+and snapshot identity. Compare its SHA, tree and workflow with the expected
+run. It lists active steps, their start times, the first unsuccessful step
+per job and available artifact names. If the result is truncated, inspect
+the remaining jobs and artifacts with the GitHub CLI. A missing update
+alone cannot distinguish slow work from a stalled process.
+
+Give long stages distinct workflow step names. Stream sanitized test
+names and durations, track elapsed time since real progress, and enforce
+inactivity limits calibrated to each stage. Upload small, uniquely named
+checkpoints after each stage, including failures. Count them against the
+artifact budget. Investigate failures as they appear while independent jobs
+finish. Checkpoints aid diagnosis only. Keep final evidence separate and
+require the full suite on the same verified snapshot.
+
 ### Superseded verification runs
 
 Use workflow-level concurrency in each verification workflow. The workflow

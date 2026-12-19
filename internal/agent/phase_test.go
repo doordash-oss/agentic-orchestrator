@@ -2294,20 +2294,22 @@ func TestRemoteVerificationRoles(t *testing.T) {
 				t.Cleanup(clean)
 			}
 			available := strings.Contains(strings.Join(env, "\n"), "AGENTICO_VERIFICATION_SESSION=")
-			if available != test.want || strings.Contains(session.DebugSystemPrompt, "verify-remote") != test.want || strings.Contains(session.DebugSystemPrompt, "cancel-verification") != test.want ||
+			if available != test.want || strings.Contains(session.DebugSystemPrompt, "verify-remote") != test.want || strings.Contains(session.DebugSystemPrompt, "cancel-verification") != test.want || strings.Contains(session.DebugSystemPrompt, "verification-status") != test.want ||
 				strings.Contains(session.DebugSystemPrompt, `${{ github.workflow_ref }}`) != test.want {
 				t.Fatalf("%s %s: availability %t, want %t", model, test.role, available, test.want)
 			}
 			for _, command := range []string{
 				`"$AGENTICO_BIN" verify-remote sample`, `"$AGENTICO_BIN" verify-remote other`,
 				`"$AGENTICO_BIN" verify-remote sample; git push`, `git push`,
+				`"$AGENTICO_BIN" verification-status sample 123`, `"$AGENTICO_BIN" verification-status other 123`,
+				`"$AGENTICO_BIN" verification-status sample 0`, `"$AGENTICO_BIN" verification-status sample 123; git push`,
 				`"$AGENTICO_BIN" cancel-verification sample 123`, `"$AGENTICO_BIN" cancel-verification other 123`,
 				`"$AGENTICO_BIN" cancel-verification sample 0`, `"$AGENTICO_BIN" cancel-verification sample 123; git push`,
 				`gh run cancel 123`,
 			} {
 				body, _ := json.Marshal(map[string]string{"command": command})
 				decision, err := session.PermHandler.CanUseTool(ports.ToolPermissionRequest{ToolName: "Bash", Input: string(body)})
-				want := test.want && (command == `"$AGENTICO_BIN" verify-remote sample` || command == `"$AGENTICO_BIN" cancel-verification sample 123`)
+				want := test.want && (command == `"$AGENTICO_BIN" verify-remote sample` || command == `"$AGENTICO_BIN" verification-status sample 123` || command == `"$AGENTICO_BIN" cancel-verification sample 123`)
 				if err != nil || (decision.Behavior == "allow") != want {
 					t.Fatalf("%s: %s: got %v, %v", test.role, command, decision, err)
 				}

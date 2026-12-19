@@ -35,11 +35,12 @@ import (
 )
 
 type Receipt struct {
-	Repository            string `json:"repository"`
-	Branch                string `json:"branch"`
-	SHA                   string `json:"sha"`
-	Tree                  string `json:"tree"`
-	CancellationRequested int64  `json:"cancellation_requested,omitempty"`
+	Progress              *Progress `json:"progress,omitempty"`
+	Repository            string    `json:"repository"`
+	Branch                string    `json:"branch"`
+	SHA                   string    `json:"sha"`
+	Tree                  string    `json:"tree"`
+	CancellationRequested int64     `json:"cancellation_requested,omitempty"`
 }
 
 var (
@@ -107,7 +108,7 @@ func eligible(f *feature.Feature, run int, status feature.Status, repo string) (
 	return feature.FeatureRepo{}, errors.New("repository does not have an eligible feature worktree")
 }
 
-func verify(ctx context.Context, load Load, initial *feature.Feature, repo string, cancelID int64) (Receipt, error) {
+func verify(ctx context.Context, load Load, initial *feature.Feature, repo string, cancelID, statusID int64) (Receipt, error) {
 	pin := initial.VerificationOrigins[repo]
 	authorize := func() (feature.FeatureRepo, error) {
 		current, err := load(initial.ID)
@@ -148,6 +149,9 @@ func verify(ctx context.Context, load Load, initial *feature.Feature, repo strin
 		return Receipt{}, err
 	}
 	sn := snapshot{ctx: ctx, worktree: path, remote: "https://github.com/" + pin + ".git", branch: "verification/" + initial.ID}
+	if statusID != 0 {
+		return sn.runStatus(pin, statusID, validate)
+	}
 	if cancelID != 0 {
 		return sn.cancelRun(pin, cancelID, validate)
 	}

@@ -122,6 +122,36 @@ const inquireness = (name: string) =>
     name: new RegExp(`^${name}`),
   });
 
+describe('feature-only verification permission', () => {
+  it('requires an explicit change and Save, and permits revocation', async () => {
+    const mock = setup(target({ allowRemoteVerification: false }));
+    const user = userEvent.setup();
+    render(<FeatureConfigEditor featureId="feat-1" />);
+    await ready();
+    const allow = () => screen.getByRole('checkbox', { name: 'Allow remote verification' });
+    expect(allow()).not.toBeChecked();
+    expect(screen.getByText('verification/feat-1')).toBeVisible();
+    await user.click(allow());
+    expect(sent(mock)).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(sent(mock)[0]?.config.allowRemoteVerification).toBe(true));
+    await waitFor(() => expect(allow()).toBeEnabled());
+    await user.click(allow());
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(sent(mock)[1]?.config.allowRemoteVerification).toBe(false));
+  });
+
+  it.each([target(), paired({ allowRemoteVerification: false })])(
+    'hides the option on old servers and in paired edits (%#)',
+    async (snapshot) => {
+      setup(snapshot);
+      render(<FeatureConfigEditor featureId="feat-1" />);
+      await ready();
+      expect(screen.queryByText('Allow remote verification')).toBeNull();
+    },
+  );
+});
+
 describe('models and effort (feature scope)', () => {
   it('falls back to the catalogue and offers the workspace model once, explaining the copy', async () => {
     setup(target({}, {}, mockWorkspaceDefaults({ models: { implementation: 'opus' } })));

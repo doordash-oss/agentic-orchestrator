@@ -5272,6 +5272,10 @@ components:
         input_notifications:
           type: string
           enum: [default, enabled, muted]
+        allow_remote_verification:
+          type: boolean
+          x-omitempty: false
+          description: Allow implementation and QA sessions to request a verification-only snapshot push to the feature's pinned GitHub origins. Disabled by default. Omit on updates to preserve the choice.
         automatic_review_mode:
           type: string
           enum: [default, enabled, disabled, dangerously_skip_permissions]

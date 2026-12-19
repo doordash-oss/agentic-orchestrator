@@ -101,6 +101,7 @@ export const ServerFeatureConfigSchema = z.object({
   pipeline: z.string().optional(),
   input_notifications: z.string().optional(),
   automatic_review_mode: z.string().optional(),
+  allow_remote_verification: z.boolean().optional(),
 });
 export const FeatureConfigResponseSchema = z.object({
   api_version: z.string(),

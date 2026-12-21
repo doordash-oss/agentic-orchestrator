@@ -300,6 +300,7 @@ func TestSaveWritesCheckpointFieldsExplicitly(t *testing.T) {
 	for _, needle := range []string{
 		"inquiry_review: false",
 		"research_review: true",
+		"pick_look: false",
 		"design_review: false",
 		"roadmap_review: true",
 		"phase_plan_review: false",
@@ -321,6 +322,7 @@ func TestSaveWritesCheckpointFieldsExplicitly(t *testing.T) {
 	wantKeys := map[string]bool{
 		"inquiry_review":    true,
 		"research_review":   true,
+		"pick_look":         true,
 		"design_review":     true,
 		"roadmap_review":    true,
 		"phase_plan_review": true,
@@ -358,6 +360,32 @@ func TestLoadConfigWithoutManualPublishDefaultsToTrue(t *testing.T) {
 	}
 	if !cfg.Defaults.Checkpoints.PhasePlanReview {
 		t.Error("expected PhasePlanReview to default to true")
+	}
+}
+
+func TestLoadConfigPickLook(t *testing.T) {
+	for name, tt := range map[string]struct {
+		content string
+		want    bool
+	}{
+		"absent key":     {"defaults:\n  checkpoints:\n    design_review: false\n", true},
+		"absent section": {"defaults:\n  max_iterations: 5\n", true},
+		"explicit false": {"defaults:\n  checkpoints:\n    pick_look: false\n", false},
+		"explicit true":  {"defaults:\n  checkpoints:\n    pick_look: true\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tt.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Defaults.Checkpoints.PickLook != tt.want {
+				t.Fatalf("PickLook = %v, want %v", cfg.Defaults.Checkpoints.PickLook, tt.want)
+			}
+		})
 	}
 }
 

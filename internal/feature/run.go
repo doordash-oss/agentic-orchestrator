@@ -138,6 +138,9 @@ type Run struct {
 	// marked as frontend work. Missing phases default to false.
 	RoadmapPhaseFrontendByPhase map[int]bool `yaml:"roadmap_phase_frontend,omitempty"`
 
+	// Look tracks the Pick a look step. Nil when the run has no such step.
+	Look *LookState `yaml:"look,omitempty"`
+
 	// Artifacts (moved from Feature) — entries are run-relative paths.
 	Artifacts map[string]string `yaml:"artifacts,omitempty"`
 

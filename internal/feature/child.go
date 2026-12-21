@@ -936,8 +936,9 @@ func (m *Manager) CreateRefactorChild(parentID string, spec RefactorChildSpec) (
 // applyResolvedReviewConfig preserves the paired-config invariant at child
 // creation: every shared review axis is committed to both records under the
 // store's creation lock, while the child-specific pipeline remains separate.
+// The parent keeps its own Pick a look gate, which is always off on a child.
 func applyResolvedReviewConfig(parent, child *Feature) {
-	parent.Checkpoints = child.Checkpoints
+	parent.Checkpoints = child.Checkpoints.withPickLook(parent.Checkpoints.PickLook)
 	parent.Models = child.Models
 	parent.Effort = child.Effort
 	parent.RiskLevel = child.RiskLevel
@@ -1060,6 +1061,8 @@ func (m *Manager) buildRefactorChild(parent *Feature, spec RefactorChildSpec, ba
 	if spec.Checkpoints != nil {
 		checkpoints = *spec.Checkpoints
 	}
+	// Children work on screens that already exist, so they never pick a look.
+	checkpoints.PickLook = false
 	inquireness := spec.Inquireness
 	if inquireness == "" {
 		inquireness = parent.Inquireness

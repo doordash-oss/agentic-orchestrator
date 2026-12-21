@@ -59,6 +59,9 @@ func buildRewindPlan(f *Feature, sealedRunDir string, request RewindRequest, upg
 	if err != nil {
 		return plan, err
 	}
+	if carryForwardLook(f.Look, request.TargetPhase) != nil {
+		plan.CarriedPhases = append(plan.CarriedPhases, PhaseLook.DirName())
+	}
 
 	if f.IsPublishable() {
 		for repo, url := range f.PRURLs() {

@@ -215,6 +215,19 @@ type ReviewUserInput struct {
 	FeedbackPath string
 }
 
+type PickLookUserInput struct {
+	Name                 string
+	Description          string
+	Images               []string
+	Attachments          []string
+	Repos                []RepoView
+	ResearchArtifactPath string
+	QAFiles              QAFilesInput
+	Round                int
+	Notes                string
+	PreviousRounds       []string
+}
+
 type FinalFixUserInput struct {
 	VisualReferences VisualReferencesInput
 
@@ -362,6 +375,47 @@ func TestGoldenSnapshots(t *testing.T) {
 					Inquireness: GrillMeInquirenessInput{Level: "medium"},
 				}
 				return MustRender(TemplateDesignUser, in)
+			},
+		},
+		{
+			name: "approved_look",
+			render: func() string {
+				return MustRender(TemplateApprovedLook, ApprovedLookInput{
+					LookPath: "/state/feat-x/run-1/look/approved/look.md",
+					Files:    []string{"/state/feat-x/run-1/look/approved/plan.html", "/state/feat-x/run-1/look/approved/plan.png"},
+					Label:    "designing",
+				})
+			},
+		},
+		{
+			name: "pick_look_user_first_round",
+			render: func() string {
+				return MustRender(TemplatePickLookUser, PickLookUserInput{
+					Name:        "Trip planner",
+					Description: "Plan a trip.\nShow the weather.",
+					Repos:       []RepoView{{Name: "app", Path: "/repos/app"}},
+					Round:       1,
+				})
+			},
+		},
+		{
+			name: "pick_look_user_another_round",
+			render: func() string {
+				return MustRender(TemplatePickLookUser, PickLookUserInput{
+					Name:                 "Trip planner",
+					Description:          "Plan a trip.",
+					Images:               []string{"/tmp/logo.png"},
+					Attachments:          []string{"/tmp/notes.pdf"},
+					Repos:                []RepoView{{Name: "app", Path: "/repos/app"}},
+					ResearchArtifactPath: "/state/feat-x/run-1/research/research.md",
+					QAFiles: QAFilesInput{
+						Paths: []string{"/state/feat-x/run-1/inquire/qa-answers.md"},
+						Lead:  "Read these Q&A files for important context about their intent and preferences:",
+					},
+					Round:          3,
+					Notes:          "B, but warmer.\nBigger numbers.",
+					PreviousRounds: []string{"/state/feat-x/run-1/look/round-01", "/state/feat-x/run-1/look/round-02"},
+				})
 			},
 		},
 		{

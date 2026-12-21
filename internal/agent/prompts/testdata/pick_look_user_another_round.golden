@@ -1,0 +1,36 @@
+# Mockup Round 3
+
+The user saw the mockups below and asked for another round.
+
+**The user's notes for this round**:
+
+> B, but warmer.
+> Bigger numbers.
+
+Earlier rounds, oldest first:
+- /state/feat-x/run-1/look/round-01
+- /state/feat-x/run-1/look/round-02
+
+## Feature Request
+
+**Name**: Trip planner
+
+**Description**:
+
+> Plan a trip.
+
+Attached Images:
+- [Image #1]: /tmp/logo.png
+
+Attached Files:
+- [notes.pdf]: /tmp/notes.pdf
+
+Target Repositories:
+- app (/repos/app)
+
+Research Document: /state/feat-x/run-1/research/research.md
+
+## User Decisions
+
+The user answered clarifying questions during earlier phases. Read these Q&A files for important context about their intent and preferences:
+- /state/feat-x/run-1/inquire/qa-answers.md

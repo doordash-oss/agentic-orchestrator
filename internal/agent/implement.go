@@ -454,15 +454,12 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 				i,
 				featureRepoViews(cfg.Feature),
 			)
-			// Re-inject user-attached visual references (mockups, design
-			// comps, desired-state screenshots) on every implement
-			// iteration. They communicate intent that text-only phase
-			// plans can't carry; without this they die at Design.
-			if cfg.Feature != nil {
-				if block := visualReferencesSection(cfg.Feature.Images, "implementing this iteration"); block != "" {
-					prompt = block + prompt
-				}
-			}
+			// Re-inject the approved look and user-attached visual
+			// references (mockups, design comps, desired-state
+			// screenshots) on every implement iteration. They communicate
+			// intent that text-only phase plans can't carry; without this
+			// they die at Design.
+			prompt = visualContextSections(cfg.Feature, "implementing this iteration") + prompt
 			if gate != nil {
 				prompt = gate.implementContext() + prompt
 			}
@@ -477,7 +474,6 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 				GuidelinesDir:  cfg.GuidelinesDir,
 				AskingClause:   sessionConfig.AskingClause,
 				CompletionTool: sessionConfig.CompletionTool,
-				Frontend:       cfg.Feature != nil && cfg.Feature.RoadmapPhaseFrontend(cfg.Feature.CurrentRoadmapPhase),
 			})
 
 			// Derive repo name for permission scoping. cfg.RepoName is empty for

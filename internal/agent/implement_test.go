@@ -137,7 +137,7 @@ func TestRunImplementationLoop_GrantsOnlyActiveRunState(t *testing.T) {
 	}
 }
 
-func TestFrontendImplementationRequiresFrontendDesignAndKeepsVisualReferences(t *testing.T) {
+func TestFrontendImplementationKeepsLookAndVisualReferences(t *testing.T) {
 	tmpDir := t.TempDir()
 	workDir := filepath.Join(tmpDir, "work")
 	artifactDir := filepath.Join(tmpDir, "artifacts")
@@ -166,6 +166,7 @@ func TestFrontendImplementationRequiresFrontendDesignAndKeepsVisualReferences(t 
 		Slug:                "test-feature",
 		Description:         "Frontend feature",
 		Images:              []string{"/tmp/mockup.png"},
+		Artifacts:           map[string]string{feature.LookArtifactKey: "/run/look/approved/look.md"},
 		Status:              feature.StatusImplementing,
 		CurrentPhase:        feature.PhaseImplement,
 		CurrentRoadmapPhase: 1,
@@ -215,18 +216,6 @@ func TestFrontendImplementationRequiresFrontendDesignAndKeepsVisualReferences(t 
 
 	t.Logf("frontend implement prompt:\n%s", (*captured)[0].Prompt)
 
-	implementSystemPrompt := (*captured)[0].SystemPrompt
-	for _, want := range []string{
-		"## Required Skills",
-		"frontend-design",
-		filepath.Join(tmpDir, "skills", "frontend-design", "SKILL.md"),
-		"mandatory",
-	} {
-		if !strings.Contains(implementSystemPrompt, want) {
-			t.Errorf("implement system prompt missing required frontend skill guidance %q:\n%s", want, implementSystemPrompt)
-		}
-	}
-
 	capturedPrompts := []struct {
 		name   string
 		prompt string
@@ -244,7 +233,11 @@ func TestFrontendImplementationRequiresFrontendDesignAndKeepsVisualReferences(t 
 	}
 
 	for _, got := range capturedPrompts {
-		if !strings.Contains(got.prompt, "## Visual References") {
+		look, images := strings.Index(got.prompt, "- /run/look/approved/look.md"), strings.Index(got.prompt, "## Visual References")
+		if look < 0 || images < look {
+			t.Errorf("%s prompt does not put the approved look before the attached images:\n%s", got.name, got.prompt)
+		}
+		if images < 0 {
 			t.Errorf("%s prompt missing visual references:\n%s", got.name, got.prompt)
 		}
 		if !strings.Contains(got.prompt, "/tmp/mockup.png") {

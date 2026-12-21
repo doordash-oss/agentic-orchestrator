@@ -68,7 +68,7 @@ Write a markdown file with a numbered list of questions to `{phase_dir}`. The fi
 
 **CRITICAL: Do NOT include the feature name, title, or description in the output file.** The questions file will be handed to a research agent who must answer objectively without knowing the feature intent.
 
-Completion requires one of the section layouts below, with at least one nonempty numbered research question in each section. Resolve pending user clarifications before completing; an interview progress note is not the research-questions deliverable.
+Completion requires one of the section layouts below, with at least one nonempty numbered research question in each question section, followed by the `# Pick a look` section. Resolve pending user clarifications before completing; an interview progress note is not the research-questions deliverable.
 
 **Codebase-only format** (when no external research is needed):
 ```markdown
@@ -94,3 +94,20 @@ Completion requires one of the section layouts below, with at least one nonempty
 2. [Question about standards, best practices, or documentation]
 ...
 ```
+
+**Pick a look** (always the last section):
+```markdown
+# Pick a look
+
+**Needed:** yes
+
+New main screens and no approved mockup.
+```
+
+This records whether the user should choose between mockups before the design is written. `**Needed:**` is exactly `yes` or `no`, followed by a one-line reason:
+
+- `yes`: a new app, new main screens, or a redesign.
+- `no`: no UI, small additions to existing screens, or the user already attached a mockup or picture of the look they want.
+- Unclear: ask the user.
+
+The researcher reads this file too, so the reason must not name or describe the feature.

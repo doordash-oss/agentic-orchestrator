@@ -383,8 +383,8 @@ func carryForwardRoadmapPhaseFrontend(old map[int]bool, target Phase, targetRoad
 		for phase, frontend := range old {
 			// A partial rewind carries the target phase's approved plan so it
 			// can be reimplemented. Keep its frontend classification with that
-			// plan; otherwise the implementation prompt treats a frontend phase
-			// as non-frontend and makes frontend-design optional.
+			// plan; otherwise the per-phase review treats a frontend phase as
+			// non-frontend and skips its Design axis.
 			if phase <= targetRoadmapPhase {
 				out[phase] = frontend
 			}

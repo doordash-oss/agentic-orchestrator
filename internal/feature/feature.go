@@ -80,6 +80,14 @@ func (f *Feature) ResearchArtifactPath() string {
 	return f.ArtifactPath(researchArtifactKey)
 }
 
+// LookArtifactKey is the artifact-map key for the look the user approved.
+const LookArtifactKey = "look"
+
+// LookArtifactPath returns the path to the active run's approved look.
+func (f *Feature) LookArtifactPath() string {
+	return f.ArtifactPath(LookArtifactKey)
+}
+
 // LogicalOrder returns the execution/display sequence order for the phase.
 // This avoids breaking existing serialized Phase values (iota-based) while
 // providing the correct ordering for progress bar display and done checks.

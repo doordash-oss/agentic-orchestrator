@@ -239,6 +239,7 @@ func TestServerMutationTargetPickLookConfigAndPreference(t *testing.T) {
 	for _, tt := range []struct {
 		name           string
 		current        bool
+		child          bool
 		remembered     *bool
 		checkpoints    string
 		want           bool
@@ -250,6 +251,7 @@ func TestServerMutationTargetPickLookConfigAndPreference(t *testing.T) {
 		{name: "omitted keeps a remembered off", current: true, remembered: new(bool), checkpoints: allFalseCheckpointsJSON, want: true},
 		{name: "turning it off is remembered", current: true, checkpoints: withPickLook("false")},
 		{name: "turning it on is remembered", remembered: new(bool), checkpoints: withPickLook("true"), want: true, wantRemembered: true},
+		{name: "turning it on for a child is not remembered", child: true, remembered: new(bool), checkpoints: withPickLook("true")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			target, store, parent := newChildLaunchTarget(t)
@@ -268,14 +270,22 @@ func TestServerMutationTargetPickLookConfigAndPreference(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			id := parent.ID
+			if tt.child {
+				resp, err := target.RefactorFeature(parent.ID, serverruntime.RefactorFeatureRequest{Name: "Rework"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				id = resp.FeatureID
+			}
 			var req serverruntime.FeatureConfigMutationRequest
 			if err := json.Unmarshal([]byte(`{"pipeline":"large","checkpoints":`+tt.checkpoints+`}`), &req); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := target.UpdateFeatureConfig(parent.ID, req); err != nil {
+			if _, err := target.UpdateFeatureConfig(id, req); err != nil {
 				t.Fatal(err)
 			}
-			updated, err := store.Load(parent.ID)
+			updated, err := store.Load(id)
 			if err != nil {
 				t.Fatal(err)
 			}

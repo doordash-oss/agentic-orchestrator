@@ -334,6 +334,10 @@ func (t *mutationTarget) UpdateFeatureConfig(featureID string, req serverruntime
 	if err != nil {
 		return serverruntime.FeatureActionResponse{}, err
 	}
+	if f.IsChild() {
+		// The gate is forced off here, whatever was asked.
+		pickLook = nil
+	}
 	pipeline := req.Pipeline
 	if pipeline == "" {
 		pipeline = f.EffectivePipeline()

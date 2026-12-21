@@ -35,7 +35,7 @@ Stubs are a tactic, not a universal roadmap requirement.
 - Later phases may include **Retires Stubs** only when they retire named stubs from an earlier **Stub Inventory**.
 - If the feature is simple, already well-bounded, or safer to implement without fake behavior, omit both sections.
 
-A phase that joins independent concerns with "and", retires more than 3-4 explicit stubs, or whose goal reads as "extract most of X" is too large and should be split.
+A phase that joins independent concerns with "and", retires more than 3-4 explicit stubs, or whose goal reads as "extract most of X" is too large and should be split. The exception is the first UI phase that builds all new main screens to an approved look or attached mockup: it stays one phase, and its **Stub Inventory** lists everything that shows sample data.
 
 ## Phase Header Rule
 

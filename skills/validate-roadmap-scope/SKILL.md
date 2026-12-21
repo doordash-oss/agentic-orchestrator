@@ -53,6 +53,8 @@ Explicit human decisions are **binding** within the question answered. Apply the
 - When the roadmap uses explicit stubs, are those stubs retired progressively rather than all at the end?
 - Is each phase a meaningful increment?
 - Is any phase so large or compound that it is unlikely to converge?
+- When the feature adds new main screens with an approved look or attached mockup, does the first phase with UI build all of them to match it, with one real path working and the sample data listed in its Stub Inventory? That shape is required, so do not reject it as horizontal, oversized or stubbed. Spreading those screens over later phases is a high-severity issue.
+- Does a later phase add a control to a main screen that neither the look or mockup shows nor a human decision covers? That is a high-severity issue.
 
 ### 3. Requirement Coverage
 - Would delivering the roadmap meet the original request's primary objective and qualitative priorities, subject to explicit decisions? Judge results and evidence, never phase counts or keyword frequency.

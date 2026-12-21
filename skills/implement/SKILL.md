@@ -53,6 +53,12 @@ You and your workers verify each change with focused checks as you go. Save broa
 
 Never report a result you did not observe. Document any check you could not run and why. If you need authorization or a decision to proceed, use the formal AskUserQuestion control and continue after the answer.
 
+## Check the Screens
+
+For a plan with `**Frontend:** true`, finish by taking screenshots of every screen you changed in the real app. Compare them side by side with the approved look or attached mockup, or with the surrounding app when there is neither. Fix the visible differences and anything that looks unfinished, then take them again. Save the final ones under `{iteration_dir}/screenshots`.
+
+The design's Testing Decisions name how to take them. If you can't, and no earlier answer (design, roadmap, or the run's `qa-answers.md` files) says what to do instead, ask the user how to proceed. Never skip this silently.
+
 ## Completion
 
 Record what changed, what you verified, the results and any remaining limitations in `{phase_dir}/progress.md`. Replace stale notes.

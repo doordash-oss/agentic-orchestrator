@@ -141,7 +141,7 @@ export function LookViewer({
           ) : picture.state === 'loading' ? (
             <p role="status">Loading picture…</p>
           ) : (
-            <div className="look-viewer__failed" role="alert">
+            <div className="look-viewer__failed" role="status">
               <p>This picture couldn’t be loaded.</p>
               <button
                 type="button"

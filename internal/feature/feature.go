@@ -192,13 +192,14 @@ func (p Phase) DirName() string {
 }
 
 // RequiresGrilling reports whether a phase relies on the [grill-me] directive
-// — i.e. whether its prompt expects the agent to interview the user. Used by
+// — i.e. whether its prompt expects the agent to interview the user — or, for
+// Look, must be able to ask when it can't make the mockups. Used by
 // session builders to override the user's Claude Code "auto" default mode,
 // which would otherwise inject a "work without stopping for clarifying
 // questions" system-reminder that suppresses grilling.
 func (p Phase) RequiresGrilling() bool {
 	switch p {
-	case PhaseInquire, PhaseDesign, PhasePlan:
+	case PhaseInquire, PhaseLook, PhaseDesign, PhasePlan:
 		return true
 	default:
 		return false

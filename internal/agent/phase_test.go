@@ -1042,6 +1042,7 @@ func TestBuildSession_PinsPermissionModeForGrillingPhases(t *testing.T) {
 		wantFlagValue string
 	}{
 		{name: "inquire pins default", phase: feature.PhaseInquire, wantHasFlag: true, wantFlagValue: "default"},
+		{name: "look pins default", phase: feature.PhaseLook, wantHasFlag: true, wantFlagValue: "default"},
 		{name: "design pins default", phase: feature.PhaseDesign, wantHasFlag: true, wantFlagValue: "default"},
 		{name: "plan pins default", phase: feature.PhasePlan, wantHasFlag: true, wantFlagValue: "default"},
 		{name: "research does not pin", phase: feature.PhaseResearch, wantHasFlag: false},

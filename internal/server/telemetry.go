@@ -101,6 +101,16 @@ func telemetryRoute(r *http.Request) (string, bool) {
 						}
 						parts = parts[:8]
 					}
+				case routeSegmentLook:
+					switch {
+					case parts[6] == routeSegmentDecision:
+						parts = parts[:7]
+					case parts[6] == "rounds":
+						parts = append(parts[:7], "{round}", "options", "{option}", "screens", "{screen}")
+					default:
+						parts[6] = "{other}"
+						parts = parts[:7]
+					}
 				case "repositories":
 					parts[6] = "{repo_name}"
 					if len(parts) > 7 {
@@ -129,7 +139,7 @@ func telemetryRoute(r *http.Request) (string, bool) {
 				parts[5] = "{other}"
 				parts = parts[:6]
 			}
-			if len(parts) > 6 && parts[5] != "actions" && parts[5] != "reviews" && parts[5] != "repositories" && parts[5] != "runs" {
+			if len(parts) > 6 && parts[5] != "actions" && parts[5] != "reviews" && parts[5] != "repositories" && parts[5] != "runs" && parts[5] != routeSegmentLook {
 				valid := (parts[5] == "completion" && parts[6] == "preflight") || (parts[5] == "rewind" && parts[6] == "preview")
 				if !valid {
 					parts[6] = "{other}"
@@ -163,7 +173,7 @@ func telemetryRoute(r *http.Request) (string, bool) {
 
 func knownFeatureRouteSegment(segment string) bool {
 	switch segment {
-	case "actions", "completion", "config", "live-preview", "repositories", "reviews", "rewind", "runs":
+	case "actions", "completion", "config", "live-preview", routeSegmentLook, "repositories", "reviews", "rewind", "runs":
 		return true
 	default:
 		return false

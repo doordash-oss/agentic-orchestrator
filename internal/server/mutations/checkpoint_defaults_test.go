@@ -17,6 +17,7 @@ package mutations
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/config"
@@ -43,12 +44,31 @@ func TestServerMutationTargetCreateFeatureResolvesCheckpoints(t *testing.T) {
 			name:     "omitted follows configured defaults",
 			pipeline: feature.PipelineLarge,
 			defaults: func(c *config.Checkpoints) { c.DesignReview = false; c.DraftPublish = true },
-			want:     feature.Checkpoints{InquiryReview: true, ResearchReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true, DraftPublish: true},
+			want:     feature.Checkpoints{InquiryReview: true, ResearchReview: true, PickLook: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true, DraftPublish: true},
+		},
+		{
+			name:        "omitted pick_look takes the default",
+			pipeline:    feature.PipelineLarge,
+			checkpoints: allFalseCheckpointsJSON,
+			want:        feature.Checkpoints{PickLook: true},
+		},
+		{
+			name:        "omitted pick_look follows a configured off",
+			pipeline:    feature.PipelineLarge,
+			checkpoints: allFalseCheckpointsJSON,
+			defaults:    func(c *config.Checkpoints) { c.PickLook = false },
+			want:        feature.Checkpoints{},
+		},
+		{
+			name:        "omitted pick_look stays off for medium",
+			pipeline:    feature.PipelineMedium,
+			checkpoints: allFalseCheckpointsJSON,
+			want:        feature.Checkpoints{},
 		},
 		{
 			name:        "explicit all false stays off",
 			pipeline:    feature.PipelineLarge,
-			checkpoints: allFalseCheckpointsJSON,
+			checkpoints: strings.Replace(allFalseCheckpointsJSON, "{", `{"pick_look":false,`, 1),
 			want:        feature.Checkpoints{},
 		},
 	}
@@ -208,5 +228,64 @@ func TestServerMutationTargetUpdateFeatureConfigResolvesCheckpoints(t *testing.T
 				}
 			})
 		}
+	}
+}
+
+func TestServerMutationTargetPickLookConfigAndPreference(t *testing.T) {
+	pipeline := string(feature.PipelineLarge)
+	withPickLook := func(value string) string {
+		return strings.Replace(allFalseCheckpointsJSON, "{", `{"pick_look":`+value+`,`, 1)
+	}
+	for _, tt := range []struct {
+		name           string
+		current        bool
+		remembered     *bool
+		checkpoints    string
+		want           bool
+		wantRemembered bool
+	}{
+		{name: "omitted keeps on", current: true, checkpoints: allFalseCheckpointsJSON, want: true, wantRemembered: true},
+		{name: "omitted on an old feature does not turn new ones off", checkpoints: allFalseCheckpointsJSON, wantRemembered: true},
+		{name: "unchanged off on an old feature does not turn new ones off", checkpoints: withPickLook("false"), wantRemembered: true},
+		{name: "omitted keeps a remembered off", current: true, remembered: new(bool), checkpoints: allFalseCheckpointsJSON, want: true},
+		{name: "turning it off is remembered", current: true, checkpoints: withPickLook("false")},
+		{name: "turning it on is remembered", remembered: new(bool), checkpoints: withPickLook("true"), want: true, wantRemembered: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target, store, parent := newChildLaunchTarget(t)
+			target.configPath = filepath.Join(t.TempDir(), "config.yaml")
+			target.cfg = config.NewDefault()
+			repo := parent.Repos[0].Name
+			rc := config.RepoConfig{Path: parent.Repos[0].Path}
+			if tt.remembered != nil {
+				rc.PipelineGates = map[string]config.Checkpoints{pipeline: {PickLook: *tt.remembered}}
+			}
+			target.cfg.Repos[repo] = rc
+			if err := store.Modify(parent.ID, func(f *feature.Feature) error {
+				f.Pipeline = feature.PipelineLarge
+				f.Checkpoints = feature.Checkpoints{PickLook: tt.current}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var req serverruntime.FeatureConfigMutationRequest
+			if err := json.Unmarshal([]byte(`{"pipeline":"large","checkpoints":`+tt.checkpoints+`}`), &req); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := target.UpdateFeatureConfig(parent.ID, req); err != nil {
+				t.Fatal(err)
+			}
+			updated, err := store.Load(parent.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if updated.Checkpoints.PickLook != tt.want {
+				t.Errorf("feature pick_look = %v, want %v", updated.Checkpoints.PickLook, tt.want)
+			}
+			gates, ok := target.cfg.Repos[repo].PipelineGates[pipeline]
+			if !ok || gates.PickLook != tt.wantRemembered {
+				t.Errorf("remembered pick_look = %v (saved %v), want %v", gates.PickLook, ok, tt.wantRemembered)
+			}
+		})
 	}
 }

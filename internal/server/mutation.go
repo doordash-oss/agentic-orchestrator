@@ -78,6 +78,9 @@ type MutationTarget interface {
 	// ReviewDecision applies a review-gate decision; the live caller is the
 	// review-session decision endpoint, which uses the request only.
 	ReviewDecision(featureID string, req ReviewDecisionRequest) error
+	// DecideLook applies the user's decision on a round of mockups. It returns
+	// feature.ErrLookNotWaiting when the feature is not waiting on that round.
+	DecideLook(featureID string, req LookDecisionRequest) (LookDecisionResponse, error)
 	UpdateFeatureConfig(featureID string, req FeatureConfigMutationRequest) (FeatureActionResponse, error)
 	AnswerPermission(req PermissionAnswerRequest) (PermissionAnswerResponse, error)
 	AnswerAskUser(req AskUserAnswerRequest) (AskUserAnswerResponse, error)
@@ -129,6 +132,24 @@ func (e *ActionConflictError) Unwrap() error {
 	return e.Err
 }
 
+// CheckpointsRequest is a submitted set of review gates. PickLook is a pointer
+// because clients older than the Pick a look step omit it.
+type CheckpointsRequest struct {
+	feature.Checkpoints
+	PickLook *bool `json:"pick_look,omitempty"`
+}
+
+// Resolve returns the submitted gates, with pickLook when the client omitted
+// that one.
+func (c CheckpointsRequest) Resolve(pickLook bool) feature.Checkpoints {
+	resolved := c.Checkpoints
+	resolved.PickLook = pickLook
+	if c.PickLook != nil {
+		resolved.PickLook = *c.PickLook
+	}
+	return resolved
+}
+
 type CreateFeatureRequest struct {
 	Name                    string                  `json:"name"`
 	Description             string                  `json:"description,omitempty"`
@@ -142,7 +163,7 @@ type CreateFeatureRequest struct {
 	UseCurrentBranch        bool                    `json:"use_current_branch,omitempty"`
 	UseCurrentBranchPerRepo map[string]bool         `json:"use_current_branch_per_repo,omitempty"`
 	RepositorySources       []RepositorySource      `json:"repository_sources,omitempty"`
-	Checkpoints             *feature.Checkpoints    `json:"checkpoints,omitempty"`
+	Checkpoints             *CheckpointsRequest     `json:"checkpoints,omitempty"`
 	Attachments             []string                `json:"attachments,omitempty"`
 	AttachmentUploads       []string                `json:"attachment_uploads,omitempty"`
 	RiskLevel               feature.RiskLevel       `json:"risk_level,omitempty"`
@@ -168,7 +189,7 @@ type FeatureConfigMutationRequest struct {
 	Models                  config.ModelConfig      `json:"models,omitempty"`
 	Effort                  config.EffortConfig     `json:"effort,omitempty"`
 	Inquireness             string                  `json:"inquireness,omitempty"`
-	Checkpoints             *feature.Checkpoints    `json:"checkpoints,omitempty"`
+	Checkpoints             *CheckpointsRequest     `json:"checkpoints,omitempty"`
 	Pipeline                feature.PipelineProfile `json:"pipeline,omitempty"`
 	InputNotifications      string                  `json:"input_notifications,omitempty"`
 	AutomaticReviewMode     *string                 `json:"automatic_review_mode,omitempty"`
@@ -223,7 +244,7 @@ type RuntimeDefaultsMutation struct {
 	MaxConsecutiveFailures     int                                  `json:"max_consecutive_failures,omitempty"`
 	MaxConsecutiveNoProgress   int                                  `json:"max_consecutive_no_progress,omitempty"`
 	MaxPhasePlanIterations     int                                  `json:"max_phase_plan_iterations,omitempty"`
-	Checkpoints                *config.Checkpoints                  `json:"checkpoints,omitempty"`
+	Checkpoints                *CheckpointsRequest                  `json:"checkpoints,omitempty"`
 	DangerouslySkipPermissions *bool                                `json:"dangerously_skip_permissions,omitempty"`
 	AutomaticReviewEnabled     *bool                                `json:"automatic_review_enabled,omitempty"`
 }
@@ -397,6 +418,10 @@ func writeMutationError(w http.ResponseWriter, err error) {
 		}
 		opts = append(opts, conflict.Options...)
 		writeAPIError(w, http.StatusConflict, code, opts...)
+		return
+	}
+	if errors.Is(err, feature.ErrLookNotWaiting) {
+		writeAPIError(w, http.StatusConflict, errcat.Conflict, errcat.WithDiagnostics(err.Error()))
 		return
 	}
 	if errors.Is(err, feature.ErrPipelineMismatch) {
@@ -665,6 +690,10 @@ func mutationRouteMethods(path string) ([]string, bool) {
 			case "decision":
 				return []string{http.MethodPost}, true
 			}
+		}
+	case routeSegmentLook:
+		if len(parts) == 3 && parts[2] == routeSegmentDecision {
+			return []string{http.MethodPost}, true
 		}
 	case "actions":
 		if len(parts) < 3 || len(parts) > 4 {

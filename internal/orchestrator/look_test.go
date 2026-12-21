@@ -485,3 +485,28 @@ func TestDecideLook(t *testing.T) {
 		}
 	})
 }
+
+func TestTurningTheGateOffKeepsARunningRound(t *testing.T) {
+	fx := newLookFixture(t, lookNeededQuestions, nil)
+	fx.start(t)
+	if err := fx.store.Modify(lookFeatureID, func(f *feature.Feature) error {
+		f.Checkpoints.PickLook = false
+		f.Status = feature.StatusInterrupted
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fx.cpr.sm.FeatureSessionsFn = func(string) []ports.SessionView {
+		view := mocks.NewMockSessionView("look-1", lookFeatureID)
+		view.PhaseVal = feature.PhaseLook
+		view.IsActiveVal = true
+		return []ports.SessionView{view}
+	}
+	fx.start(t)
+	if f := fx.load(t); f.Look == nil || f.Look.State != feature.LookMaking || f.Look.Round != 1 {
+		t.Errorf("look = %+v, want round 1 still being made", f.Look)
+	}
+	if look, design := fx.sessions(feature.PhaseLook), fx.sessions(feature.PhaseDesign); look != 1 || design != 0 {
+		t.Errorf("sessions: look %d, design %d; want the running look only", look, design)
+	}
+}

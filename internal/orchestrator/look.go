@@ -48,7 +48,8 @@ func (o *Orchestrator) pendingLook(f *feature.Feature) (*feature.LookState, erro
 		case feature.LookReady:
 			return f.Look, nil
 		case feature.LookMaking:
-			if f.Checkpoints.PickLook {
+			// A session still making the round would run beside Design.
+			if f.Checkpoints.PickLook || o.activePhaseSessionID(f.ID, feature.PhaseLook) != "" {
 				return f.Look, nil
 			}
 			// The user turned the gate off instead of retrying the round.

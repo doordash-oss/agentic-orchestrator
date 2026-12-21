@@ -43,7 +43,7 @@ import { parseIpcError } from '../../wizard/ipcError';
 import {
   GATE_FIELDS,
   ModelEffortRow,
-  applicableGates,
+  applicablePassGates,
   applicablePhaseFields,
   useModelCatalogue,
   type PhaseKey,
@@ -400,7 +400,7 @@ export function RefactorLauncher({
     );
 
   const currentStep = STEPS[stepIndex];
-  const gates = applicableGates(pipeline);
+  const gates = applicablePassGates(pipeline);
   const visibleGates = GATE_FIELDS.filter((gate) => gates.has(gate.key));
   const modelDefaults = seed.data.defaults.models;
   const effortDefaults = seed.data.defaults.effort;

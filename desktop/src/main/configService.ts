@@ -154,6 +154,7 @@ function toCheckpoints(cp: z.output<typeof ServerCheckpointsSchema>): Checkpoint
   return {
     inquiryReview: cp.inquiry_review ?? false,
     researchReview: cp.research_review ?? false,
+    ...defined('pickLook', cp.pick_look),
     designReview: cp.design_review ?? false,
     roadmapReview: cp.roadmap_review ?? false,
     phasePlanReview: cp.phase_plan_review ?? false,
@@ -166,6 +167,7 @@ function toServerCheckpoints(cp: Checkpoints): Record<string, boolean> {
   return {
     inquiry_review: cp.inquiryReview,
     research_review: cp.researchReview,
+    ...defined('pick_look', cp.pickLook),
     design_review: cp.designReview,
     roadmap_review: cp.roadmapReview,
     phase_plan_review: cp.phasePlanReview,
@@ -334,6 +336,10 @@ export class ConfigService {
       this.getFeatureConfig(featureId),
       this.getWorkspaceDefaults(),
     ]);
+    // A pass inherits its parent's look, so it has no Pick a look stop to edit.
+    if (detail.parent_id !== undefined && detail.parent_id !== '') {
+      delete snapshot.current.checkpoints.pickLook;
+    }
     let pair: FeatureConfigTarget['pair'];
     let pairBlocked: FeatureConfigTarget['pairBlocked'];
     let parentId: string | undefined;
@@ -709,6 +715,7 @@ function sameRecord(a: object, b: object): boolean {
 const ALL_GATES: ReadonlyArray<keyof Checkpoints> = [
   'inquiryReview',
   'researchReview',
+  'pickLook',
   'designReview',
   'roadmapReview',
   'phasePlanReview',
@@ -724,6 +731,7 @@ function comparableGates(pipeline: string, manualPublishAvailable: boolean) {
       : [
           'inquiryReview',
           'researchReview',
+          'pickLook',
           'designReview',
           'roadmapReview',
           'phasePlanReview',
@@ -750,6 +758,8 @@ function sameFeatureConfig(
   }
   if (compare.checkpoints) {
     for (const gate of comparableGates(current.pipeline, record.manualPublishAvailable)) {
+      // Paired editors leave Pick a look out, so there is nothing to compare.
+      if (gate === 'pickLook' && config.checkpoints.pickLook === undefined) continue;
       if (current.checkpoints[gate] !== config.checkpoints[gate]) return false;
     }
   }

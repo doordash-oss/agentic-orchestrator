@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Look } from '../../../../shared/ipc';
@@ -56,17 +56,27 @@ afterEach(cleanup);
 function renderLook(navigation = new SessionNavigation()) {
   const onDecided = vi.fn();
   const onResolved = vi.fn(() => Promise.resolve());
-  const view = render(
+  const surface = (workSeconds: number) => (
     <SessionNavigationContext.Provider value={navigation}>
       <LookSurface
         serverKey="local"
         featureId={FEATURE_ID}
+        workSeconds={workSeconds}
         onDecided={onDecided}
         onResolved={onResolved}
       />
-    </SessionNavigationContext.Provider>,
+    </SessionNavigationContext.Provider>
   );
-  return { ...view, navigation, onDecided, onResolved, user: userEvent.setup() };
+  const view = render(surface(60));
+  return {
+    ...view,
+    navigation,
+    onDecided,
+    onResolved,
+    user: userEvent.setup(),
+    /** The feature was refreshed; the run has worked this long now. */
+    refresh: (workSeconds: number) => act(async () => view.rerender(surface(workSeconds))),
+  };
 }
 
 const notes = () => screen.getByRole('textbox', { name: 'Anything to change?' });
@@ -161,6 +171,88 @@ describe('LookSurface', () => {
     expect(notes()).toHaveValue('Less orange.');
     expect(screen.getByRole('radio', { name: /^B/ })).not.toBeChecked();
     expect(readLookImage).toHaveBeenLastCalledWith(expect.objectContaining({ round: 2 }));
+  });
+
+  it('shows the error and refreshes when the round can’t be read after a conflict', async () => {
+    const { user, onDecided, onResolved } = renderLook();
+    await user.click(await screen.findByRole('radio', { name: /^B/ }));
+    await user.type(notes(), 'Less orange.');
+    decideLook.mockResolvedValue({ type: 'conflict' });
+    readLook.mockRejectedValueOnce(
+      ipcError('E_HTTP_REJECTED', 'The runtime rejected the request.'),
+    );
+    await user.click(button('Use this look'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The mockups couldn’t be loaded again',
+    );
+    expect(screen.getByText('That didn’t go through. Your notes are still here.')).toBeVisible();
+    expect(onResolved).toHaveBeenCalledTimes(1);
+    expect(onDecided).not.toHaveBeenCalled();
+    expect(notes()).toHaveValue('Less orange.');
+
+    readLook.mockResolvedValue({ ...LOOK, round: 2 });
+    await user.click(button('Try again'));
+    expect(await screen.findByText(/Round 2 replaced the one you were looking at/)).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('reads the round again only when the run has worked, and keeps notes and focus', async () => {
+    const { user, refresh } = renderLook();
+    await user.click(await screen.findByRole('radio', { name: /^B/ }));
+    await user.type(notes(), 'Less orange.');
+    await refresh(60);
+    expect(readLook).toHaveBeenCalledTimes(1);
+
+    let settle: (value: Look) => void = () => undefined;
+    readLook.mockReturnValue(new Promise<Look>((resolve) => (settle = resolve)));
+    await refresh(400);
+    expect(readLook).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Loading the mockups…')).toBeNull();
+    await user.type(notes(), ' Bigger map.');
+    await act(async () => settle({ ...LOOK, round: 2 }));
+
+    expect(screen.getByText('Round 2')).toBeVisible();
+    expect(screen.getByText(/Round 2 replaced the one you were looking at/)).toBeVisible();
+    expect(notes()).toHaveValue('Less orange. Bigger map.');
+    expect(notes()).toHaveFocus();
+    expect(screen.getByRole('radio', { name: /^B/ })).not.toBeChecked();
+    expect(button('Use this look')).toBeDisabled();
+    expect(readLook).toHaveBeenCalledTimes(2);
+  });
+
+  it('closes the large view when its round is replaced', async () => {
+    const { user, refresh } = renderLook();
+    await user.click(await screen.findByRole('button', { name: 'Open Plan, option A' }));
+    readLook.mockResolvedValue({ ...LOOK, round: 2, screens: [{ id: 'log', name: 'Log' }] });
+    await refresh(400);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.style.overflow).not.toBe('hidden');
+  });
+
+  it('comes back from a round that was still being made, pictures included', async () => {
+    readLook.mockResolvedValue({ ...LOOK, state: 'making', round: 2, screens: [], options: [] });
+    const { refresh } = renderLook();
+    expect(await screen.findByText(/This is no longer waiting for you/)).toBeVisible();
+    readLook.mockResolvedValue({ ...LOOK, round: 2 });
+    await refresh(400);
+    expect(await screen.findAllByRole('img')).toHaveLength(6);
+    expect(screen.queryByText(/This is no longer waiting for you/)).toBeNull();
+    expect(button('Make another round')).toBeEnabled();
+    expect(readLookImage).toHaveBeenCalledTimes(6);
+  });
+
+  it('never lets an older answer replace a newer round', async () => {
+    const { refresh } = renderLook();
+    await screen.findByRole('radiogroup');
+    let settleOld: (value: Look) => void = () => undefined;
+    readLook.mockReturnValueOnce(new Promise<Look>((resolve) => (settleOld = resolve)));
+    await refresh(400);
+    readLook.mockResolvedValue({ ...LOOK, round: 3 });
+    await refresh(800);
+    expect(await screen.findByText('Round 3')).toBeVisible();
+    await act(async () => settleOld({ ...LOOK, round: 2 }));
+    expect(screen.getByText('Round 3')).toBeVisible();
   });
 
   it('says so when the look was decided somewhere else', async () => {

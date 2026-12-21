@@ -344,6 +344,35 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(mock.api.readReview).not.toHaveBeenCalled();
   });
 
+  it('shows a newer round when the feature worked while its changes were missed', async () => {
+    const waiting = (totalSeconds: number) =>
+      featureSnapshot({
+        status: 'LookNeedsReview',
+        currentPhase: 'Design',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [],
+        timing: { totalSeconds },
+      });
+    const mock = installAgenticoMock({ feature: waiting(60) });
+    const look = {
+      featureId: FEATURE_ID,
+      runNumber: 1,
+      state: 'ready' as const,
+      round: 1,
+      screens: [{ id: 'plan', name: 'Plan' }],
+      options: [{ id: 'A' as const, summary: 'Map first.' }],
+    };
+    vi.mocked(mock.api.readLook).mockResolvedValue(look);
+    renderCockpit(mock);
+    await screen.findByRole('radiogroup', { name: 'Pick a look' });
+
+    vi.mocked(mock.api.readLook).mockResolvedValue({ ...look, round: 2 });
+    mock.api.getFeature.mockResolvedValue(waiting(400));
+    mock.emitAppEvent({ type: 'invalidated', kind: 'resync' });
+    expect(await screen.findByText('Round 2')).toBeVisible();
+    expect(mock.api.readLook).toHaveBeenCalledTimes(2);
+  });
+
   it('offers the fixed Review doc and Live segments during a pending review', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({

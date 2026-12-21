@@ -57,6 +57,7 @@ function outcomeText(decision: Decision, option: LookOptionId | null): string {
 export function LookSurface({
   serverKey,
   featureId,
+  workSeconds,
   focusOnOpen = false,
   onOpened,
   onDecided,
@@ -64,6 +65,11 @@ export function LookSurface({
 }: {
   serverKey: string;
   featureId: string;
+  /**
+   * How long the run has worked. It stands still while a round waits for a
+   * pick, so a new value means this round may have been replaced.
+   */
+  workSeconds: number | undefined;
   focusOnOpen?: boolean;
   onOpened?(): void;
   /** What was decided, in words, for the page that replaces this one. */
@@ -84,16 +90,37 @@ export function LookSurface({
   const [confirmingSkip, setConfirmingSkip] = useState(false);
   const sendingRef = useRef(false);
   const mountedRef = useRef(false);
+  const shownRef = useRef<Look | null>(null);
+  const requestRef = useRef(0);
+  const shownRequestRef = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const pictures = useLookPictures(look);
   const id = useId();
 
   /** Reads the round. The draft's notes outlive a new round; its choice does not. */
   const load = useCallback(async (): Promise<Look | null> => {
+    const request = ++requestRef.current;
     setLoadError(null);
     try {
       const next = await window.agentico.readLook({ featureId });
       if (!mountedRef.current) return null;
+      const shown = shownRef.current;
+      // Reads can overlap: an older answer never replaces a newer one.
+      if (request < shownRequestRef.current) return shown;
+      shownRequestRef.current = request;
+      shownRef.current = next;
+      setLoadError(null);
+      if (next.state !== 'ready') setNotice(null);
+      if (shown !== null && shown.round !== next.round) {
+        // Whatever is open on top is about the round that is gone.
+        setViewing(null);
+        setConfirmingSkip(false);
+        if (next.state === 'ready') {
+          setNotice(
+            `Round ${String(next.round)} replaced the one you were looking at. Choose again.`,
+          );
+        }
+      }
       const stored = navigation.recallView(serverKey, destination, LOOK_DRAFT_SLOT) as
         LookDraft | undefined;
       const draft = stored?.runNumber === next.runNumber ? stored : undefined;
@@ -103,7 +130,9 @@ export function LookSurface({
       setNotes(draft?.notes ?? (next.option === undefined ? '' : (next.notes ?? '')));
       return next;
     } catch (cause) {
-      if (mountedRef.current) setLoadError(parseIpcError(cause));
+      if (mountedRef.current && request >= shownRequestRef.current) {
+        setLoadError(parseIpcError(cause));
+      }
       return null;
     }
   }, [destination, featureId, navigation, serverKey]);
@@ -114,7 +143,7 @@ export function LookSurface({
     return () => {
       mountedRef.current = false;
     };
-  }, [load]);
+  }, [load, workSeconds]);
 
   const loaded = look !== null;
   useEffect(() => {
@@ -161,15 +190,12 @@ export function LookSurface({
   /** The round was replaced or decided somewhere else. Nothing typed is lost. */
   const explainConflict = async (): Promise<void> => {
     const fresh = await load();
-    if (fresh === null) return;
-    if (fresh.state === 'ready') {
-      setNotice(
-        fresh.round === look.round
-          ? 'That didn’t go through because the feature was changing. Try again.'
-          : `Round ${String(fresh.round)} replaced the one you were looking at. Choose again.`,
-      );
-    } else {
+    if (fresh === null) {
+      if (mountedRef.current) setNotice('That didn’t go through. Your notes are still here.');
+    } else if (fresh.state !== 'ready') {
       onDecided('This was already decided somewhere else.');
+    } else if (fresh.round === look.round) {
+      setNotice('That didn’t go through because the feature was changing. Try again.');
     }
     await onResolved();
   };
@@ -234,6 +260,16 @@ export function LookSurface({
               error={error}
               variant="compact"
               caption="That didn’t go through. Your notes are still here."
+            />
+          </div>
+        ) : null}
+        {loadError !== null ? (
+          <div className="look__error">
+            <ErrorSurface
+              error={loadError}
+              variant="compact"
+              caption="The mockups couldn’t be loaded again"
+              localAction={{ label: 'Try again', onAction: () => void load() }}
             />
           </div>
         ) : null}

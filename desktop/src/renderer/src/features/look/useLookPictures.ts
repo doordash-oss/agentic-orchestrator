@@ -33,11 +33,16 @@ export interface LookPictures {
   retryFailed(): void;
 }
 
-/** Loads every picture of one round. A new round starts over. */
+/**
+ * Loads every picture of one round. A new round starts over, and so does a
+ * round that was first read before its screens existed.
+ */
 export function useLookPictures(look: Look | null): LookPictures {
   const [pictures, setPictures] = useState<Readonly<Record<string, LookPicture>>>({});
   const roundKey =
-    look === null ? null : `${look.featureId}:${String(look.runNumber)}:${String(look.round)}`;
+    look === null
+      ? null
+      : [look.featureId, look.runNumber, look.round, ...pictureIds(look).map(pictureKey)].join(':');
   const roundKeyRef = useRef<string | null>(null);
   const lookRef = useRef(look);
   lookRef.current = look;

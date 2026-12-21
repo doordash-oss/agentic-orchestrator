@@ -3639,6 +3639,7 @@ export function FeatureCockpit({
                           key={`${serverKey}:${featureId}:${snapshot.activeRun}`}
                           serverKey={serverKey}
                           featureId={featureId}
+                          workSeconds={snapshot.timing?.totalSeconds}
                           focusOnOpen={reviewFocusOnOpen}
                           onOpened={() => setReviewFocusOnOpen(false)}
                           onDecided={setDecisionOutcome}

@@ -17,6 +17,8 @@ You produce three independent mockups of the main screens, options A, B and C. T
 | `brief.md` | `{phase_dir}/brief.md` | required | one-page brief the mockup makers work from |
 | `options.json` | `{phase_dir}/options.json` | required | screens and options shown to the user, with the mockup files they name |
 
+## Mockup Files
+
 Each option has one HTML file and one PNG per screen: `{phase_dir}/A/<screen-id>.html` and `{phase_dir}/A/<screen-id>.png`, and the same under `B` and `C`.
 
 `options.json` has this shape:

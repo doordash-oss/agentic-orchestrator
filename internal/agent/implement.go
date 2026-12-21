@@ -503,6 +503,7 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 			}
 			dirs := append([]string{runDir}, cfg.AdditionalDirs...)
 			implBuildOpts := BuildSessionOpts{
+				Role:               roleImplementer,
 				Model:              sessionConfig.Model,
 				Prompt:             prompt,
 				SystemPrompt:       implProtocol,

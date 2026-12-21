@@ -285,12 +285,13 @@ func (t *mutationTarget) ReviewDecision(featureID string, req serverruntime.Revi
 
 func (t *mutationTarget) UpdateFeatureConfig(featureID string, req serverruntime.FeatureConfigMutationRequest) (serverruntime.FeatureActionResponse, error) {
 	input := orchestrator.UpdateFeatureConfigInput{
-		Models:             req.Models,
-		Effort:             req.Effort,
-		Inquireness:        feature.Inquireness(req.Inquireness),
-		Checkpoints:        req.Checkpoints,
-		InputNotifications: feature.InputNotificationsMode(req.InputNotifications),
-		Pipeline:           req.Pipeline,
+		AllowRemoteVerification: req.AllowRemoteVerification,
+		Models:                  req.Models,
+		Effort:                  req.Effort,
+		Inquireness:             feature.Inquireness(req.Inquireness),
+		Checkpoints:             req.Checkpoints,
+		InputNotifications:      feature.InputNotificationsMode(req.InputNotifications),
+		Pipeline:                req.Pipeline,
 	}
 	if req.AutomaticReviewMode != nil {
 		mode, err := feature.ParseAutomaticReviewMode(*req.AutomaticReviewMode)

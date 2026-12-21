@@ -1612,13 +1612,14 @@ func beforeByKnownTime(a, b time.Time) bool {
 func featureConfigDTO(f *feature.Feature) FeatureConfig {
 	pipeline := f.Pipeline
 	return FeatureConfig{
-		Models:              f.Models,
-		Effort:              f.Effort,
-		Inquireness:         FeatureConfigInquireness(f.Inquireness),
-		Checkpoints:         checkpointsDTO(pipeline.NormalizeCheckpoints(f.Checkpoints, f.IsPublishable())),
-		Pipeline:            string(pipeline),
-		InputNotifications:  FeatureConfigInputNotifications(feature.NormalizeInputNotificationsMode(f.InputNotifications)),
-		AutomaticReviewMode: FeatureConfigAutomaticReviewMode(feature.NormalizeAutomaticReviewMode(f.AutomaticReviewMode)),
+		AllowRemoteVerification: f.AllowsRemoteVerification(),
+		Models:                  f.Models,
+		Effort:                  f.Effort,
+		Inquireness:             FeatureConfigInquireness(f.Inquireness),
+		Checkpoints:             checkpointsDTO(pipeline.NormalizeCheckpoints(f.Checkpoints, f.IsPublishable())),
+		Pipeline:                string(pipeline),
+		InputNotifications:      FeatureConfigInputNotifications(feature.NormalizeInputNotificationsMode(f.InputNotifications)),
+		AutomaticReviewMode:     FeatureConfigAutomaticReviewMode(feature.NormalizeAutomaticReviewMode(f.AutomaticReviewMode)),
 	}
 }
 

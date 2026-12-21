@@ -2255,3 +2255,65 @@ func TestStartLoop(t *testing.T) {
 		}
 	})
 }
+
+func TestRemoteVerificationRoles(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("CODEX_HOME", filepath.Join(dir, ".codex"))
+	store := feature.NewStore(filepath.Join(dir, "state"))
+	pr := NewPhaseRunner(nil, store, dir)
+	pr.Registry = newRegistryWithProviders()
+	for _, test := range []struct {
+		role          Role
+		phase         feature.Phase
+		enabled, want bool
+	}{
+		{roleImplementer, feature.PhaseImplement, true, true},
+		{roleFinalReviewFixer, feature.PhaseReview, true, true},
+		{roleImplementationReviewQA, feature.PhaseFinalReview, true, true},
+		{roleImplementationReviewDesign, feature.PhaseFinalReview, true, false},
+		{roleImplementationReviewQA, feature.PhasePlan, true, false},
+		{roleImplementer, feature.PhaseImplement, false, false},
+	} {
+		for _, model := range []string{"opus", "gpt-5.4"} {
+			f := &feature.Feature{ID: "remote-check", SchemaVersion: feature.SchemaVersionCurrent, ActiveRun: 1, Status: feature.StatusImplementing}
+			if test.enabled {
+				f.VerificationOrigins = map[string]string{"sample": "owner/repo"}
+			}
+			if err := store.Save(f); err != nil {
+				t.Fatal(err)
+			}
+			_, env, session, err := pr.buildSessionForFeature(f)(BuildSessionOpts{
+				Role: test.role, Phase: test.phase, Model: model, WorkDir: dir, PermHandler: permHandlerFor(false, nil, ""),
+				SystemPrompt: "System", Prompt: "test", PIDDir: dir,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, clean := range session.Cleanups {
+				t.Cleanup(clean)
+			}
+			available := strings.Contains(strings.Join(env, "\n"), "AGENTICO_VERIFICATION_SESSION=")
+			if available != test.want || strings.Contains(session.DebugSystemPrompt, "verify-remote") != test.want || strings.Contains(session.DebugSystemPrompt, "cancel-verification") != test.want || strings.Contains(session.DebugSystemPrompt, "verification-status") != test.want ||
+				strings.Contains(session.DebugSystemPrompt, `${{ github.workflow_ref }}`) != test.want {
+				t.Fatalf("%s %s: availability %t, want %t", model, test.role, available, test.want)
+			}
+			for _, command := range []string{
+				`"$AGENTICO_BIN" verify-remote sample`, `"$AGENTICO_BIN" verify-remote other`,
+				`"$AGENTICO_BIN" verify-remote sample; git push`, `git push`,
+				`"$AGENTICO_BIN" verification-status sample 123`, `"$AGENTICO_BIN" verification-status other 123`,
+				`"$AGENTICO_BIN" verification-status sample 0`, `"$AGENTICO_BIN" verification-status sample 123; git push`,
+				`"$AGENTICO_BIN" cancel-verification sample 123`, `"$AGENTICO_BIN" cancel-verification other 123`,
+				`"$AGENTICO_BIN" cancel-verification sample 0`, `"$AGENTICO_BIN" cancel-verification sample 123; git push`,
+				`gh run cancel 123`,
+			} {
+				body, _ := json.Marshal(map[string]string{"command": command})
+				decision, err := session.PermHandler.CanUseTool(ports.ToolPermissionRequest{ToolName: "Bash", Input: string(body)})
+				want := test.want && (command == `"$AGENTICO_BIN" verify-remote sample` || command == `"$AGENTICO_BIN" verification-status sample 123` || command == `"$AGENTICO_BIN" cancel-verification sample 123`)
+				if err != nil || (decision.Behavior == "allow") != want {
+					t.Fatalf("%s: %s: got %v, %v", test.role, command, decision, err)
+				}
+			}
+		}
+	}
+}

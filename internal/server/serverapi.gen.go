@@ -2991,13 +2991,15 @@ type FeatureActionResult struct {
 
 // FeatureConfig defines model for FeatureConfig.
 type FeatureConfig struct {
-	AutomaticReviewMode FeatureConfigAutomaticReviewMode `json:"automatic_review_mode,omitempty"`
-	Checkpoints         Checkpoints                      `json:"checkpoints"`
-	Effort              EffortConfig                     `json:"effort,omitempty"`
-	InputNotifications  FeatureConfigInputNotifications  `json:"input_notifications,omitempty"`
-	Inquireness         FeatureConfigInquireness         `json:"inquireness"`
-	Models              ModelDefaults                    `json:"models"`
-	Pipeline            string                           `json:"pipeline,omitempty"`
+	// AllowRemoteVerification Allow implementation and QA sessions to request a verification-only snapshot push to the feature's pinned GitHub origins. Disabled by default. Omit on updates to preserve the choice.
+	AllowRemoteVerification bool                             `json:"allow_remote_verification"`
+	AutomaticReviewMode     FeatureConfigAutomaticReviewMode `json:"automatic_review_mode,omitempty"`
+	Checkpoints             Checkpoints                      `json:"checkpoints"`
+	Effort                  EffortConfig                     `json:"effort,omitempty"`
+	InputNotifications      FeatureConfigInputNotifications  `json:"input_notifications,omitempty"`
+	Inquireness             FeatureConfigInquireness         `json:"inquireness"`
+	Models                  ModelDefaults                    `json:"models"`
+	Pipeline                string                           `json:"pipeline,omitempty"`
 }
 
 // FeatureConfigAutomaticReviewMode defines model for FeatureConfig.AutomaticReviewMode.

@@ -1077,6 +1077,7 @@ func (s *featureFinalReviewLoopState) runFix(run finalFixRun) finalFixResult {
 	additionalDirs = append(additionalDirs, guidelineAdditionalDirs(cfg.GuidelinesDir)...)
 
 	command, env, sessOpts, buildErr := cfg.BuildSession(BuildSessionOpts{
+		Role:               roleFinalReviewFixer,
 		Model:              cfg.Model,
 		Prompt:             prompt,
 		SystemPrompt:       systemPrompt,

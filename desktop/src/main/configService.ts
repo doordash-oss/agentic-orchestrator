@@ -199,6 +199,9 @@ function toFeatureConfig(cfg: z.output<typeof ServerFeatureConfigSchema>): Featu
     pipeline: cfg.pipeline ?? '',
     inputNotifications: normalizeInputNotifications(cfg.input_notifications),
     automaticReviewMode: normalizeAutomaticReviewMode(cfg.automatic_review_mode),
+    ...(cfg.allow_remote_verification === undefined
+      ? {}
+      : { allowRemoteVerification: cfg.allow_remote_verification }),
   };
 }
 
@@ -253,6 +256,9 @@ export class ConfigService {
           ...definedNonEmpty('pipeline', req.config.pipeline),
           input_notifications: req.config.inputNotifications,
           automatic_review_mode: req.config.automaticReviewMode,
+          ...(req.config.allowRemoteVerification === undefined
+            ? {}
+            : { allow_remote_verification: req.config.allowRemoteVerification }),
         },
       },
     );
@@ -439,6 +445,11 @@ export class ConfigService {
       ...(omit.automaticReviewMode
         ? {}
         : { automatic_review_mode: req.config.automaticReviewMode }),
+      ...(req.pair === undefined &&
+      req.config.allowRemoteVerification !== undefined &&
+      req.config.allowRemoteVerification !== req.expected.allowRemoteVerification
+        ? { allow_remote_verification: req.config.allowRemoteVerification }
+        : {}),
     };
     const written = await this.dispatchWrite(
       `/api/v1/features/${encodeURIComponent(req.featureId)}/config`,
@@ -476,7 +487,11 @@ export class ConfigService {
           readback.pair.childId === req.pair.childId &&
           sameFeatureConfig(
             readback.pair.other,
-            { ...req.config, pipeline: req.pair.otherExpected.pipeline },
+            {
+              ...req.config,
+              pipeline: req.pair.otherExpected.pipeline,
+              allowRemoteVerification: req.pair.otherExpected.allowRemoteVerification,
+            },
             compare,
           )));
     return { outcome: matches ? 'saved' : 'mismatch', target: readback };
@@ -729,6 +744,7 @@ function sameFeatureConfig(
   if (!sameRecord(current.effort, config.effort)) return false;
   if (current.inquireness !== config.inquireness) return false;
   if (current.inputNotifications !== config.inputNotifications) return false;
+  if (current.allowRemoteVerification !== config.allowRemoteVerification) return false;
   if (compare.automaticReviewMode && current.automaticReviewMode !== config.automaticReviewMode) {
     return false;
   }

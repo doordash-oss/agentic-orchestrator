@@ -45,6 +45,7 @@ func TestBuildImplementPrompt(t *testing.T) {
 		"Relevant tests pass",
 		"Fix the auth bug",
 		"Use JWT",
+		[]string{"/tmp/run/design/qa-answers.md"},
 		3,
 		nil,
 	)
@@ -55,6 +56,7 @@ func TestBuildImplementPrompt(t *testing.T) {
 		"Relevant tests pass",
 		"Fix the auth bug",
 		"Use JWT",
+		"**User's earlier answers**:\n- /tmp/run/design/qa-answers.md",
 	}
 
 	for _, c := range checks {
@@ -299,6 +301,7 @@ func TestBuildImplementPromptWithHelpAnswers(t *testing.T) {
 		"criteria",
 		"",
 		"Q: What auth?\nA: Use JWT",
+		nil,
 		1,
 		nil,
 	)

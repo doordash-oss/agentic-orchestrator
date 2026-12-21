@@ -36,7 +36,7 @@ func TestImplementPromptBranchBehavior(t *testing.T) {
 				Iteration:    1,
 			},
 			wantContains: []string{"**Plan**: /plan.md"},
-			wantOmit:     []string{"Reviewer feedback"},
+			wantOmit:     []string{"Reviewer feedback", "earlier answers"},
 		},
 		{
 			name: "optional_feedback_sections_emitted_when_inputs_populated",

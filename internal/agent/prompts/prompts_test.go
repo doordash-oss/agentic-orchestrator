@@ -187,6 +187,7 @@ type ImplementUserInput struct {
 	ExitCriteria       string
 	Feedback           string
 	HelpAnswers        string
+	UserAnswerPaths    []string
 	Iteration          int
 }
 
@@ -682,6 +683,7 @@ func TestGoldenSnapshots(t *testing.T) {
 					Repos:              []RepoView{{Name: "api", Path: "/state/worktrees/feat-x/api"}, {Name: "web", Path: "/state/worktrees/feat-x/web"}},
 					ExitCriteria:       "Relevant tests pass.",
 					Feedback:           "## Findings\n- **High**: retry loop has no backoff.",
+					UserAnswerPaths:    []string{"/state/feat-x/run-1/design/qa-answers.md", "/state/feat-x/run-1/phase-01/implement/iteration-01/qa-answers.md"},
 					Iteration:          2,
 				})
 			},

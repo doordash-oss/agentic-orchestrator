@@ -167,6 +167,26 @@ func (g *phaseReviewGate) recordSession(iteration int, iterDir string, sess port
 	return note
 }
 
+// ordinaryAnswers returns the user's own answers that recordSession does not
+// keep in the decisions file. A nil gate keeps none there.
+func (g *phaseReviewGate) ordinaryAnswers(qa []ports.QAPair) []ports.QAPair {
+	var decisions []ports.QAPair
+	if g != nil {
+		question := ""
+		if g.pending != nil {
+			question = g.pending.Question
+		}
+		decisions = reviewDecisionPairs(qa, question)
+	}
+	var answers []ports.QAPair
+	for _, pair := range qa {
+		if !pair.AutoPicked && strings.TrimSpace(pair.Answer) != "" && !slices.Contains(decisions, pair) {
+			answers = append(answers, pair)
+		}
+	}
+	return answers
+}
+
 func (g *phaseReviewGate) label() string {
 	if g.cfg.Feature != nil && g.cfg.Feature.CurrentRoadmapPhase > 0 {
 		return fmt.Sprintf("Phase %d review", g.cfg.Feature.CurrentRoadmapPhase)

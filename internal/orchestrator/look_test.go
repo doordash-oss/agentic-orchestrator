@@ -18,6 +18,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -508,5 +509,36 @@ func TestTurningTheGateOffKeepsARunningRound(t *testing.T) {
 	}
 	if look, design := fx.sessions(feature.PhaseLook), fx.sessions(feature.PhaseDesign); look != 1 || design != 0 {
 		t.Errorf("sessions: look %d, design %d; want the running look only", look, design)
+	}
+}
+
+func TestPhaseStartedNamesTheLook(t *testing.T) {
+	fx := newLookFixture(t, lookNeededQuestions, nil)
+	started := func(typ ports.EventType) []feature.Phase {
+		var phases []feature.Phase
+		for _, ev := range drainEvents(fx.o) {
+			if ev.Type == typ {
+				phases = append(phases, ev.Phase)
+			}
+		}
+		return phases
+	}
+	fx.start(t)
+	if got := started(ports.PhaseStarted); !slices.Equal(got, []feature.Phase{feature.PhaseLook}) {
+		t.Errorf("started = %v, want Look", got)
+	}
+	fx.finishRound(t, 1)
+	if err := fx.o.DecideLook(lookFeatureID, orchestrator.LookDecision{Round: 1, Decision: orchestrator.LookDecisionAnotherRound}); err != nil {
+		t.Fatal(err)
+	}
+	if got := started(ports.FeatureAdvanced); !slices.Equal(got, []feature.Phase{feature.PhaseLook}) {
+		t.Errorf("advanced to %v after another round, want Look", got)
+	}
+	fx.finishRound(t, 2)
+	if err := fx.o.DecideLook(lookFeatureID, orchestrator.LookDecision{Round: 2, Decision: orchestrator.LookDecisionSkip}); err != nil {
+		t.Fatal(err)
+	}
+	if got := started(ports.PhaseStarted); !slices.Equal(got, []feature.Phase{feature.PhaseDesign}) {
+		t.Errorf("started after a skip = %v, want Design", got)
 	}
 }

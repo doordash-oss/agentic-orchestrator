@@ -174,6 +174,8 @@ const (
 // work (PhaseStarted) or short-circuited with no work (PhaseNoOp).
 type phaseStartResult struct {
 	Outcome phaseStartOutcome
+	// Look marks a Design start that launched a round of mockups instead.
+	Look bool
 }
 
 // Orchestrator coordinates feature lifecycle and external operations.
@@ -568,8 +570,8 @@ func (o *Orchestrator) startFeatureLocked(featureID string) error {
 
 // startPhase dispatches to the phase-specific starter. On PhaseStarted it
 // emits a PhaseStarted event, fires OnPhaseStarted, and returns (phase,
-// true, nil) — the requested phase that actually launched work. On
-// PhaseNoOp it returns
+// true, nil) — the phase that actually launched work, which is Look when a
+// Design start makes a round of mockups first. On PhaseNoOp it returns
 // (0, false, nil) so callers can distinguish "nothing started" from an
 // error.
 //
@@ -613,6 +615,9 @@ func (o *Orchestrator) startPhase(featureID string, phase feature.Phase) (featur
 
 	switch result.Outcome {
 	case PhaseStarted:
+		if result.Look {
+			phase = feature.PhaseLook
+		}
 		o.emitPhaseStarted(featureID, phase)
 		return phase, true, nil
 	case PhaseNoOp:
@@ -769,13 +774,15 @@ func (o *Orchestrator) startDesign(featureID string) (phaseStartResult, error) {
 	// Design's own qa does not exist yet.
 	qaFilePaths := o.qaFilePathsIn(f, qaDirsBeforeDesign(f))
 	if look != nil {
-		return o.runSingleShotArtifactPhase(featureID, f, feature.PhaseLook, agent.LookRoundDir("", look.Round), nil, func() (string, error) {
+		result, err := o.runSingleShotArtifactPhase(featureID, f, feature.PhaseLook, agent.LookRoundDir("", look.Round), nil, func() (string, error) {
 			sessionID, err := o.deps.PhaseRunner.RunLook(f, researchPath, qaFilePaths, look.Round, look.Notes)
 			if err != nil {
 				return "", fmt.Errorf("run look: %w", err)
 			}
 			return sessionID, nil
 		})
+		result.Look = true
+		return result, err
 	}
 	return o.runSingleShotArtifactPhase(featureID, f, feature.PhaseDesign, "design", nil, func() (string, error) {
 		sessionID, err := o.deps.PhaseRunner.RunDesign(f, researchPath, qaFilePaths)

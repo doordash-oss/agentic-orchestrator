@@ -95,10 +95,10 @@ func TestApprovedLookReachesPlanningPrompts(t *testing.T) {
 		{"phase plan revision", true, func(f *feature.Feature) string {
 			return buildPhasePlanRevisionPrompt(f, "", "/phase-plan.md", "feedback", phase, 2, nil)
 		}},
-		{"roadmap validator", false, func(f *feature.Feature) string {
+		{"roadmap validator", true, func(f *feature.Feature) string {
 			return buildSpecializedValidationPromptForArtifact(f, "/roadmap.md", "", "", axis, validationArtifactRoadmap, planValidationExtras{})
 		}},
-		{"phase plan validator", false, func(f *feature.Feature) string {
+		{"phase plan validator", true, func(f *feature.Feature) string {
 			return buildSpecializedValidationPromptForArtifact(f, "/phase-plan.md", "", "", axis, validationArtifactPhasePlan, planValidationExtras{})
 		}},
 	}

@@ -120,6 +120,8 @@ func (o *Orchestrator) onLookCompleted(featureID string, input PhaseCompletionIn
 		o.emitPhaseCompleted(featureID, input.Phase, errors.New(errMsg))
 		return o.markFailedWithEvent(featureID, failureRecord(errcat.ProtocolViolation, input.Phase, errMsg))
 	}
+	// Later rounds and Design read these, so the user isn't asked twice.
+	_ = o.writeQAFile(input.SessionID, roundDir)
 	o.emitPhaseCompleted(featureID, input.Phase, nil)
 	return o.openLookGate(featureID)
 }

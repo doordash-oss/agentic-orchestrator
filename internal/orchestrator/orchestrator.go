@@ -766,19 +766,8 @@ func (o *Orchestrator) startDesign(featureID string) (phaseStartResult, error) {
 	if researchPath == "" {
 		return phaseStartResult{}, errors.New("research phase did not produce an artifact; cannot proceed to design")
 	}
-	// QA file paths from inquire/research specifically (design's own qa
-	// does not exist yet).
-	var qaFilePaths []string
-	baseDir := o.stateDir()
-	if baseDir != "" {
-		runDir := agent.ActiveRunDir(baseDir, f)
-		for _, phase := range []string{"inquire", "research"} {
-			qaPath := filepath.Join(runDir, phase, "qa-answers.md")
-			if _, statErr := os.Stat(qaPath); statErr == nil {
-				qaFilePaths = append(qaFilePaths, qaPath)
-			}
-		}
-	}
+	// Design's own qa does not exist yet.
+	qaFilePaths := o.qaFilePathsIn(f, qaDirsBeforeDesign(f))
 	if look != nil {
 		return o.runSingleShotArtifactPhase(featureID, f, feature.PhaseLook, agent.LookRoundDir("", look.Round), nil, func() (string, error) {
 			sessionID, err := o.deps.PhaseRunner.RunLook(f, researchPath, qaFilePaths, look.Round, look.Notes)

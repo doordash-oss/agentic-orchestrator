@@ -1016,7 +1016,7 @@ func buildSpecializedValidationPromptForArtifact(f *feature.Feature, planPath, r
 		roadmapPath = f.ArtifactPath("roadmap")
 	}
 
-	return approvedLookSection(f, "evaluating the plan") + prompts.MustRender(prompts.TemplateValidateSpecializedUser, validateSpecializedUserInput{
+	return visualContextSections(f, "evaluating the plan") + prompts.MustRender(prompts.TemplateValidateSpecializedUser, validateSpecializedUserInput{
 		Name:                f.Name,
 		Description:         intent.Description,
 		ExitCriteria:        intent.ExitCriteria,

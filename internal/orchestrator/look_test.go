@@ -30,6 +30,7 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/ports"
 	"github.com/doordash-oss/agentic-orchestrator/internal/workadmission"
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil"
+	"github.com/doordash-oss/agentic-orchestrator/test/testutil/mocks"
 )
 
 const (
@@ -197,6 +198,49 @@ func TestLookCompletionOpensGate(t *testing.T) {
 	if !completed || !required {
 		t.Fatalf("events: look completed %v, review required %v; want both", completed, required)
 	}
+}
+
+// Answers given to a mockup session reach the next round and Design, so the
+// user isn't asked twice.
+func TestLookAnswersReachLaterSessions(t *testing.T) {
+	fx := newLookFixture(t, lookNeededQuestions, nil)
+	fx.start(t)
+	testutil.WriteLookRound(t, agent.LookRoundDir(fx.runDir, 1))
+	fx.cpr.sm.GetSessionFn = func(id string) ports.SessionView {
+		if id != "look-1" {
+			return nil
+		}
+		view := mocks.NewMockSessionView(id, lookFeatureID)
+		view.QALogVal = []ports.QAPair{{Question: "Which phone?", Answer: "iPhone"}}
+		return view
+	}
+	if err := fx.o.HandlePhaseCompletion(lookFeatureID, orchestrator.PhaseCompletionInput{
+		Phase: feature.PhaseLook, Success: true, SessionID: "look-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	answers := filepath.Join(agent.LookRoundDir(fx.runDir, 1), "qa-answers.md")
+	if _, err := os.Stat(answers); err != nil {
+		t.Fatal(err)
+	}
+
+	decide := func(d orchestrator.LookDecision, next feature.Phase) {
+		t.Helper()
+		before := len(fx.cpr.capturedByPhase(next))
+		if err := fx.o.DecideLook(lookFeatureID, d); err != nil {
+			t.Fatal(err)
+		}
+		calls := fx.cpr.capturedByPhase(next)
+		if len(calls) != before+1 {
+			t.Fatalf("%s sessions = %d, want %d", next, len(calls), before+1)
+		}
+		if prompt := calls[before].Prompt; !strings.Contains(prompt, answers) {
+			t.Errorf("%s prompt does not list %s:\n%s", next, answers, prompt)
+		}
+	}
+	decide(orchestrator.LookDecision{Round: 1, Decision: orchestrator.LookDecisionAnotherRound}, feature.PhaseLook)
+	fx.finishRound(t, 2)
+	decide(orchestrator.LookDecision{Round: 2, Decision: orchestrator.LookDecisionSkip}, feature.PhaseDesign)
 }
 
 func TestLookFailureAndRetryRepeatTheRound(t *testing.T) {

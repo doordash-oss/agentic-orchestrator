@@ -26,6 +26,7 @@ import {
   isSubagentAttentionItem,
   isSupervisorAttentionItem,
   isSyntheticHelpItem,
+  reviewRequestLabel,
   SUPERVISOR_CONTEXT_LABEL,
   type AttentionItem,
 } from '../../../../shared/ipc';
@@ -170,7 +171,7 @@ export function attentionIdentifyingLine(item: AttentionItem): string {
     case 'help':
       return firstLine(item.prompt) || 'Reply requested';
     case 'review':
-      return `${item.reviewKind} review`;
+      return reviewRequestLabel(item.reviewKind);
     case 'error':
       return firstLine(item.title);
     case 'recovery':

@@ -23,7 +23,12 @@ limitations under the License.
  * not depend on the order rows arrived in.
  */
 import type { AttentionItem, FeatureSnapshot } from '../../../../shared/ipc';
-import { attentionOwnerFeatureId, isSyntheticHelpItem } from '../../../../shared/ipc';
+import {
+  attentionOwnerFeatureId,
+  isSyntheticHelpItem,
+  LOOK_NEEDS_REVIEW_STATUS,
+  PICK_A_LOOK,
+} from '../../../../shared/ipc';
 import { classifyLane, type Lane } from '../laneClassification';
 import {
   displayPhaseLabel,
@@ -239,13 +244,17 @@ const plural = (count: number, one: string, many: string): string =>
   `${count} ${count === 1 ? one : many}`;
 
 /** What a feature's requests ask of a person, most urgent kind first. */
-export function requestSummary(requests: RequestCounts | undefined): string | undefined {
+export function requestSummary(
+  requests: RequestCounts | undefined,
+  status?: string,
+): string | undefined {
   if (requests === undefined) return undefined;
   if (requests.questions > 0)
     return `Answer ${plural(requests.questions, 'question', 'questions')}`;
   if (requests.permission > 0)
     return `Approve ${plural(requests.permission, 'request', 'requests')}`;
   if (requests.help > 0) return `Respond to ${plural(requests.help, 'prompt', 'prompts')}`;
+  if (requests.review > 0 && status === LOOK_NEEDS_REVIEW_STATUS) return PICK_A_LOOK;
   if (requests.review > 0) return `Review ${plural(requests.review, 'item', 'items')}`;
   if (requests.error > 0) return `Resolve ${plural(requests.error, 'error', 'errors')}`;
   return undefined;
@@ -277,7 +286,7 @@ export function rowPresentation(row: SidebarRow): RowPresentation {
     }
     case 'waiting': {
       const detail =
-        requestSummary(row.requests) ??
+        requestSummary(row.requests, feature.status) ??
         highestSeverityError(feature.errors)?.error.title ??
         displayStatusLabel(feature.status);
       return { compact: 'Waiting', detail };

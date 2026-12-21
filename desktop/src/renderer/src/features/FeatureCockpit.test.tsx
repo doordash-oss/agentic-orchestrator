@@ -313,6 +313,37 @@ describe('FeatureCockpit snapshot rendering', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows the mockups instead of a review document while a look waits to be picked', async () => {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({
+        status: 'LookNeedsReview',
+        currentPhase: 'Design',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [],
+      }),
+    });
+    vi.mocked(mock.api.readLook).mockResolvedValue({
+      featureId: FEATURE_ID,
+      runNumber: 1,
+      state: 'ready',
+      round: 1,
+      screens: [{ id: 'plan', name: 'Plan' }],
+      options: [
+        { id: 'A', summary: 'Map first.' },
+        { id: 'B', summary: 'One clear answer.' },
+        { id: 'C', summary: 'A timeline.' },
+      ],
+    });
+    renderCockpit(mock);
+    expect(await screen.findByRole('radiogroup', { name: 'Pick a look' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Pick a look' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(mock.api.openReview).not.toHaveBeenCalled();
+    expect(mock.api.readReview).not.toHaveBeenCalled();
+  });
+
   it('offers the fixed Review doc and Live segments during a pending review', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({

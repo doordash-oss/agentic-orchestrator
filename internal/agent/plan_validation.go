@@ -1505,7 +1505,7 @@ func roadmapPlanKind() planArtifactKind {
 			return buildRoadmapPromptWithResearch(cfg.Feature, cfg.DesignArtifactPath, cfg.initialPlanningResearchArtifactPath(), cfg.QAFilePaths)
 		},
 		revisionPrompt: func(cfg planLoopConfig, previousPath, criticFeedback string, attempt int, approvals []axisApproval) string {
-			return approvedLookSection(cfg.Feature, "revising the roadmap") + buildRoadmapRevisionPrompt(cfg.SkillsDir, previousPath, criticFeedback, attempt, approvals)
+			return visualContextSections(cfg.Feature, "revising the roadmap") + buildRoadmapRevisionPrompt(cfg.SkillsDir, previousPath, criticFeedback, attempt, approvals)
 		},
 		validate: runRoadmapMultiValidatorPlanValidation,
 		recordApproved: func(cfg planLoopConfig, planArtifactPath string) error {

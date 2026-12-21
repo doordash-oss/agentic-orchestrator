@@ -42,7 +42,7 @@ Explicit human decisions are **binding** within the question answered. Apply the
 ## Evaluation Criteria
 
 ### 1. First Slice Quality (multi-phase roadmaps only)
-- Does Phase 1 define a thin end-to-end vertical slice?
+- Does Phase 1 define a thin end-to-end vertical slice? (Section 2 has an exception for new main screens with an agreed look.)
 - Does it test the biggest risk to the owner's outcome as early as dependencies allow, whether technical, functional, visual or otherwise?
 - Does it include roadmap-level verification intent that exercises the full path it claims to prove?
 - If Phase 1 intentionally leaves stubs, is the stub inventory clear enough for later phases to retire them? Do not require stubs when the roadmap deliberately implements the first slice with real behavior.
@@ -54,7 +54,7 @@ Explicit human decisions are **binding** within the question answered. Apply the
 - Is each phase a meaningful increment?
 - Is any phase so large or compound that it is unlikely to converge?
 - When the feature adds new main screens with an approved look or attached mockup, does the first phase with UI build all of them to match it, with one real path working and the sample data listed in its Stub Inventory? That shape is required, so do not reject it as horizontal, oversized or stubbed. Spreading those screens over later phases is a high-severity issue.
-- Does a later phase add a control to a main screen that neither the look or mockup shows nor a human decision covers? That is a high-severity issue.
+- Does a later phase add a control to a main screen that the look or mockup doesn't show and the user neither asked for nor agreed to? That is a high-severity issue. Ask for it to be moved to a secondary screen or an existing menu with its behaviour kept.
 
 ### 3. Requirement Coverage
 - Would delivering the roadmap meet the original request's primary objective and qualitative priorities, subject to explicit decisions? Judge results and evidence, never phase counts or keyword frequency.

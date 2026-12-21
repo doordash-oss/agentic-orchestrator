@@ -86,7 +86,7 @@ func TestApprovedLookReachesPlanningPrompts(t *testing.T) {
 	}{
 		{"design", false, func(f *feature.Feature) string { return buildDesignPrompt(f, "", nil) }},
 		{"roadmap", true, func(f *feature.Feature) string { return buildRoadmapPromptWithResearch(f, "", "", nil) }},
-		{"roadmap revision", false, func(f *feature.Feature) string {
+		{"roadmap revision", true, func(f *feature.Feature) string {
 			return roadmapPlanKind().revisionPrompt(planLoopConfig{Feature: f}, "/roadmap.md", "feedback", 2, nil)
 		}},
 		{"phase plan", true, func(f *feature.Feature) string {

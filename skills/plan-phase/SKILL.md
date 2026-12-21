@@ -59,9 +59,11 @@ For multi-repo features, every `### Task N:` heading **must** be followed by a `
 
 Set the plan metadata field `**Frontend:** true` when the phase adds or changes any user-facing UI surface. Otherwise set it to `false`.
 
-Do not add a grounding table, file inventory, stub inventory, testing strategy section, or deferrals section. Exact file selection, code-level grounding, and implementation ceremony belong to the implementer.
+Do not add a grounding table, file inventory, stub inventory, testing strategy section, or deferrals section. When the roadmap's Stub Inventory gives this phase sample data, say in the task which content is sample data. Exact file selection, code-level grounding, and implementation ceremony belong to the implementer.
 
-Ask only about unresolved product or scope decisions that would materially change the plan. Resolve verification, dependencies and AFK/HITL labels without interviewing the user. Always ask before planning a control on a main screen that the approved look or attached mockup doesn't show, unless an earlier answer covers it, and state the user's answer in the task.
+Ask only about unresolved product or scope decisions that would materially change the plan. Resolve verification, dependencies and AFK/HITL labels without interviewing the user.
+
+Always ask before planning a control on a main screen that the approved look or attached mockup doesn't show, unless the user already asked for it or agreed to it. Only the user can decide this, so rate every option below 0.5 confidence: a higher score answers the question without them. State their answer in the task. Controls that belong only to a state the look doesn't show (empty, error, loading, permission) need no question.
 
 Derive `## Verification` from this phase's changes and regression risks. Do not inherit checklists from earlier plans. Choose focused checks that prove the acceptance criteria. `Overall Exit Criteria` apply to the assembled feature. Include broader checks only when the user, repository or roadmap requires them for this phase or when focused checks miss a concrete risk. Prefer commands for deterministic checks and describe what to observe otherwise.
 

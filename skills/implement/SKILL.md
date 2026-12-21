@@ -35,7 +35,7 @@ Never create or edit `phase_complete`.
 
 ## Disputing a Review Finding
 
-Later approved decisions outrank the plan's acceptance criteria: the roadmap's out-of-scope list, the user's recorded answers, and the phase's review decisions file. A reviewer finding that one of them supersedes, or that is wrong on the facts, is not fixed. Follow a decision the decisions file already records; for any other disputed blocking finding, call the formal AskUserQuestion control once per finding. Start the question with "Dispute:", quote the finding, name its axis, and say why you dispute it, citing the decision when there is one. Offer exactly these options:
+Later approved decisions outrank the plan's acceptance criteria: the roadmap's out-of-scope list, the user's recorded answers, and the phase's review decisions file. On appearance, the approved look does too. A reviewer finding that one of them supersedes, or that is wrong on the facts, is not fixed. Follow a decision the decisions file already records; for any other disputed blocking finding, call the formal AskUserQuestion control once per finding. Start the question with "Dispute:", quote the finding, name its axis, and say why you dispute it, citing the decision when there is one. Offer exactly these options:
 
 - "Fix it": you fix the finding as the reviewer asked.
 - "Accept as is": the finding stands accepted and is not raised again.
@@ -55,9 +55,9 @@ Never report a result you did not observe. Document any check you could not run 
 
 ## Check the Screens
 
-For a plan with `**Frontend:** true`, finish by taking screenshots of every screen you changed in the real app. Compare them side by side with the approved look or attached mockup, or with the surrounding app when there is neither. Fix the visible differences and anything that looks unfinished, then take them again. Save the final ones under `{iteration_dir}/screenshots`.
+For a plan with `**Frontend:** true`, finish by taking screenshots of every screen you changed in the real app. Compare them side by side with the approved look or attached mockup; screens it doesn't show use the same style. With neither, compare them with the surrounding app, or with each other in a new app. Fix the visible differences and anything that looks unfinished, then take them again. Save the final ones under `{iteration_dir}/screenshots`.
 
-The design's Testing Decisions name how to take them. If you can't, and no earlier answer (design, roadmap, or the run's `qa-answers.md` files) says what to do instead, ask the user how to proceed. Never skip this silently.
+The design's Testing Decisions name how to take them. If you can't, and neither the design nor the user's earlier answers listed in your prompt say what to do instead, ask the user how to proceed. Never skip this silently.
 
 ## Completion
 

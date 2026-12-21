@@ -60,7 +60,7 @@ Add no palette, type, layout or component ideas of your own. The brief is not th
 
 ### 3. Have Each Option Made
 
-Start one sub-agent per option, in parallel, each with a fresh context. Give it ONLY the brief, the technical rules below, its output directory and how to render. Don't pass on the conversation, the research, another option, or a style you chose for it. If sub-agents aren't available, make the options one at a time from the brief alone.
+Start one sub-agent per option, in parallel, each with a fresh context. Give it ONLY the brief, the technical rules below, its output directory, how to render, and any logo or brand file the user attached. Don't pass on the conversation, the research, another option, or a style you chose for it. If sub-agents aren't available, make the options one at a time from the brief alone.
 
 Don't load the `frontend-design` skill or pass it on; tests showed no benefit.
 
@@ -76,7 +76,9 @@ Render with a browser already on the machine (Playwright, Chrome, Chromium or Ed
 
 ### 4. Check the Pictures
 
-Open every PNG. Each must show all the content the brief gives that screen, without defects. Send a defect back to the maker who made it. Never restyle a mockup toward your own taste, and never make the three alike.
+Open every PNG. Each must show all the content the brief gives that screen, without defects. Send a defect back to the maker who made it. Never restyle a mockup toward your own taste.
+
+Three near-copies give the user no choice. If all three share the same layout or the same main illustration, and the round doesn't build on an earlier option, have one of them made again by a new sub-agent, from the same brief plus one line on what to avoid.
 
 ### 5. Write options.json
 

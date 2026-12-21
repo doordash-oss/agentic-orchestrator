@@ -107,7 +107,7 @@ New main screens and no approved mockup.
 This records whether the user should choose between mockups before the design is written. `**Needed:**` is exactly `yes` or `no`, followed by a one-line reason:
 
 - `yes`: a new app, new main screens, or a redesign.
-- `no`: no UI, small additions to existing screens, or the user already attached a mockup or picture of the look they want.
+- `no`: no UI, small additions to an existing app (including a secondary screen), or the user already attached a mockup or picture of the look they want.
 - Unclear: ask the user.
 
 The researcher reads this file too, so the reason must not name or describe the feature.

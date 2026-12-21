@@ -31,7 +31,7 @@ Every phase is a vertical slice. It MUST contain:
 
 Stubs are a tactic, not a universal roadmap requirement.
 
-- Phase 1 may include **Stub Inventory** only when it intentionally leaves named fake, skeletal, or placeholder behavior for later phases.
+- Phase 1, or the first UI phase, may include **Stub Inventory** only when it intentionally leaves named fake, skeletal, or placeholder behavior for later phases.
 - Later phases may include **Retires Stubs** only when they retire named stubs from an earlier **Stub Inventory**.
 - If the feature is simple, already well-bounded, or safer to implement without fake behavior, omit both sections.
 

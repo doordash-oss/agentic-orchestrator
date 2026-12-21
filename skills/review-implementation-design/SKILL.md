@@ -62,6 +62,10 @@ write interface copy from the user's side of the screen. Its quality floor —
 responsive behavior, visible keyboard focus, and reduced-motion support — is
 mandatory. Cite the specific principle that makes an issue blocking.
 
+The approved look or attached mockup outranks this rubric and the design smells.
+Never ask to change something it shows: report where the app differs from it, and
+judge only what it leaves open. Broken layout and accessibility failures still count.
+
 Use the attached baseline images and the screenshots captured for the plan's verification as judgment material. If a live run succeeds, use your fresh screenshots and interaction notes to supplement that evidence.
 
 ## Blocking Mandate

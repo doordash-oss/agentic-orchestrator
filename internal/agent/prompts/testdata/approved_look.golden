@@ -6,7 +6,7 @@ The user picked this look from mockups of the main screens:
 - /state/feat-x/run-1/look/approved/plan.html
 - /state/feat-x/run-1/look/approved/plan.png
 
-Before designing, read look.md and open the pictures. For the screens they show, the product matches them in layout, colour, type and spacing; the HTML sources have the exact values. The user's notes in look.md win over the pictures, and the look wins over any other attached image.
+Before designing, read look.md and open the pictures. For the screens they show, the product matches them in layout, colour, type and spacing; the HTML sources have the exact values. Other screens use the same colours, type, spacing and component styles. The user's notes in look.md win over the pictures, and the look wins over any other attached image and any style advice in a skill.
 
 The look adds no behaviour, and its sample content is not real data. Where the HTML can't be copied literally, use the platform's own controls and conventions: a native app must not become a web page.
 

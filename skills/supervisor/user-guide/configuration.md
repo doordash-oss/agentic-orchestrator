@@ -264,7 +264,7 @@ When a feature is created, these defaults are projected through the selected pip
 
 Omitted checkpoint fields in `defaults.checkpoints` or repo `pipeline_gates` default to `true` when the checkpoint is compatible with the selected pipeline. Config saves write all checkpoint fields explicitly.
 
-`pick_look` turns on the Pick a look step for Large and Moonshot features. It runs only when Inquire finds that the work adds or reworks a screen: three mockups of the main screens are made before Design, and the feature waits until you pick one, ask for another round or continue without a look. Set it to `false` to always go straight to Design. It is never used on Medium or on refactor, rebase and review-feedback children. Features created by older versions keep running without it.
+`pick_look` turns on the Pick a look step for Large and Moonshot features. It runs only when Inquire finds that the work is a new app, new main screens or a redesign: three mockups of the main screens are made before Design, and the feature waits until you pick one, ask for another round or continue without a look. Set it to `false` to always go straight to Design. It is never used on Medium or on refactor, rebase and review-feedback children. Features created by older versions keep running without it.
 
 The runtime honors `phase_plan_review: true` with `roadmap_review: false`, although the usual configuration keeps Phase Plan Review subordinate to Roadmap Review.
 

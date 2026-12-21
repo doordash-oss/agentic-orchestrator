@@ -37,6 +37,8 @@ function artifactSortKey(id: string): [number, number, string] {
       return [10, 0, normalized];
     case 'research':
       return [20, 0, normalized];
+    case 'look':
+      return [25, 0, normalized];
     case 'design':
       return [30, 0, normalized];
     case 'roadmap':
@@ -74,6 +76,8 @@ export function artifactStageLabel(id: string): string {
       return 'Inquire';
     case 'research':
       return 'Research';
+    case 'look':
+      return 'Approved look';
     case 'design':
       return 'Design';
     case 'roadmap':

@@ -17,6 +17,7 @@ limitations under the License.
 import { describe, expect, it } from 'vitest';
 import { featureConfigSnapshot } from '../../test/agenticoMock';
 import {
+  editableKeys,
   effectiveShared,
   parentShared,
   reconcile,
@@ -45,6 +46,13 @@ const parent = parentShared(
   }),
   { riskLevel: 'medium', exitCriteria: 'Parent criteria' },
 );
+
+describe('editableKeys', () => {
+  it('never offers Pick a look to a pass, which follows its parent’s look', () => {
+    expect(editableKeys('large')).toContain('gate.designReview');
+    expect(editableKeys('large')).not.toContain('gate.pickLook');
+  });
+});
 
 describe('effectiveShared', () => {
   it('keeps the parent’s values for stages and gates a shorter child pipeline skips', () => {

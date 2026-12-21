@@ -19,6 +19,7 @@ limitations under the License.
  * resolves against the server's catalogue. Shared by Workspace defaults, the
  * live feature editor, creation and the refactor launcher.
  */
+import { PICK_A_LOOK } from '../../../../shared/ipc';
 import type {
   Checkpoints,
   EffortLevel,
@@ -90,6 +91,11 @@ export interface GateField {
 export const GATE_FIELDS: ReadonlyArray<GateField> = [
   { key: 'inquiryReview', label: 'Inquiry review', hint: 'Pause after inquiry, before research' },
   { key: 'researchReview', label: 'Research review', hint: 'Pause after research, before design' },
+  {
+    key: 'pickLook',
+    label: PICK_A_LOOK,
+    hint: 'Choose from mockups before the design is written',
+  },
   { key: 'designReview', label: 'Design review', hint: 'Pause after design, before planning' },
   {
     key: 'roadmapReview',
@@ -144,11 +150,28 @@ export function applicableGates(pipeline: string): ReadonlySet<keyof Checkpoints
   return new Set([
     'inquiryReview',
     'researchReview',
+    'pickLook',
     'designReview',
     'roadmapReview',
     'phasePlanReview',
     'manualPublish',
   ]);
+}
+
+/** Gates a refactor pass can stop at: it inherits its parent's look, so it never picks one. */
+export function applicablePassGates(pipeline: string): ReadonlySet<keyof Checkpoints> {
+  return new Set([...applicableGates(pipeline)].filter((key) => key !== 'pickLook'));
+}
+
+/** The gates to offer: Pick a look only when the connected server reports it. */
+export function offeredGates(
+  gates: ReadonlySet<keyof Checkpoints>,
+  checkpoints: Checkpoints,
+): ReadonlyArray<GateField> {
+  return GATE_FIELDS.filter(
+    (gate) =>
+      gates.has(gate.key) && (gate.key !== 'pickLook' || checkpoints.pickLook !== undefined),
+  );
 }
 
 export function pipelineLabel(pipeline: string): string {

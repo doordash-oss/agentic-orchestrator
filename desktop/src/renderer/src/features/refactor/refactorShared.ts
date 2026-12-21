@@ -34,7 +34,7 @@ import type {
   FeatureSnapshot,
   LaunchRefactorChildRequest,
 } from '../../../../shared/ipc';
-import { GATE_FIELDS, applicableGates, applicablePhaseFields } from '../ConfigEditor';
+import { GATE_FIELDS, applicablePassGates, applicablePhaseFields } from '../ConfigEditor';
 
 /** `model.<phase>`, `effort.<phase>`, `gate.<checkpoint>`, `risk`, `inquireness`, `exitCriteria`. */
 export type SharedSettings = Readonly<Record<string, string>>;
@@ -99,7 +99,7 @@ export function editableKeys(pipeline: string): ReadonlySet<string> {
     keys.add(`model.${field.key}`);
     if (field.key !== 'automaticReview') keys.add(`effort.${field.key}`);
   }
-  for (const gate of applicableGates(pipeline)) keys.add(`gate.${gate}`);
+  for (const gate of applicablePassGates(pipeline)) keys.add(`gate.${gate}`);
   return keys;
 }
 

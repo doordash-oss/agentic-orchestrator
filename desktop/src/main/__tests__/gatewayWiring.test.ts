@@ -39,6 +39,28 @@ function withStalledFetch(run: () => Promise<void>): Promise<void> {
 }
 
 describe('fetchJson', () => {
+  it('returns the bytes of an expected media type and still parses a failure as JSON', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    vi.stubGlobal('fetch', fetch);
+    const options = { timeoutMs: 2000, accept: 'image/png', maxResponseBytes: 4 };
+    try {
+      fetch.mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3])));
+      const { body } = await fetchJson('http://server', options);
+      expect([...(body as Uint8Array)]).toEqual([1, 2, 3]);
+      expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ Accept: 'image/png' });
+
+      fetch.mockResolvedValueOnce(new Response(new Uint8Array(5)));
+      await expect(fetchJson('http://server', options)).rejects.toMatchObject({
+        canonical: { code: 'E_PAYLOAD_TOO_LARGE' },
+      });
+
+      fetch.mockResolvedValueOnce(new Response('{}', { status: 404 }));
+      await expect(fetchJson('http://server', options)).resolves.toEqual({ status: 404, body: {} });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('recovers once from interrupted remote reads within the original deadline', async () => {
     const reset = new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
     const fetch = vi.fn<typeof globalThis.fetch>();

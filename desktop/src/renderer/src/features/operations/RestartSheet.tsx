@@ -29,6 +29,7 @@ import {
 } from '../../../../shared/commands';
 import {
   isPendingReviewStatus,
+  LOOK_NEEDS_REVIEW_STATUS,
   type CanonicalError,
   type FeatureActionRequest,
   type FeatureSnapshot,
@@ -72,7 +73,9 @@ function supersededWork(snapshot: FeatureSnapshot): string[] {
   if (snapshot.autoResume !== undefined) {
     closing.push('The scheduled automatic resume is cancelled; the restart replaces it.');
   }
-  if (isPendingReviewStatus(snapshot.status)) {
+  if (snapshot.status === LOOK_NEEDS_REVIEW_STATUS) {
+    closing.push('The mockups waiting for your pick close; the phase makes new ones.');
+  } else if (isPendingReviewStatus(snapshot.status)) {
     closing.push('The open review checkpoint closes; the phase produces a new document to review.');
   }
   return closing;

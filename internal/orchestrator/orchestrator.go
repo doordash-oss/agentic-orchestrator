@@ -870,15 +870,15 @@ func (o *Orchestrator) startRoadmapPhasePlan(featureID string, f *feature.Featur
 		return phaseStartResult{}, fmt.Errorf("phase %d not found in roadmap", f.CurrentRoadmapPhase)
 	}
 
-	qaFilePaths := o.collectQAFilePaths(f)
-
-	var priorPhasePlanPaths []string
+	var priorPlanDirs, priorPhasePlanPaths []string
 	for i := 1; i < currentPhase.Number; i++ {
+		priorPlanDirs = append(priorPlanDirs, filepath.Join(fmt.Sprintf("phase-%02d", i), "plan"))
 		key := fmt.Sprintf("phase-%d-plan", i)
 		if path := o.resolveArtifactPath(f, key); path != "" {
 			priorPhasePlanPaths = append(priorPhasePlanPaths, path)
 		}
 	}
+	qaFilePaths := append(o.collectQAFilePaths(f), o.qaFilePathsIn(f, priorPlanDirs)...)
 
 	if o.deps.PhaseRunner != nil {
 		if err := agent.RecordReadOnlyRepoBaseline(context.Background(), o.deps.CmdRunner, f, o.planReadOnlyGuardDir(f)); err != nil {

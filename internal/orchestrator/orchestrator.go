@@ -734,7 +734,8 @@ func (o *Orchestrator) startResearch(featureID string) (phaseStartResult, error)
 		})
 }
 
-// startDesign starts the Design phase. Fails if the research
+// startDesign starts the Design phase, or the Pick a look step that comes
+// before it when the run still needs one. Fails if the research
 // artifact is missing. Collects QA files from inquire/research. Idempotent
 // for recovery resume: when the feature is already StatusDesigning,
 // StartDesign is skipped because the
@@ -745,7 +746,18 @@ func (o *Orchestrator) startDesign(featureID string) (phaseStartResult, error) {
 	if err != nil {
 		return phaseStartResult{}, fmt.Errorf("loading feature: %w", err)
 	}
-	if f.Status != feature.StatusDesigning {
+	look, err := o.pendingLook(f)
+	if err != nil {
+		return phaseStartResult{}, err
+	}
+	switch {
+	case look != nil && look.State == feature.LookReady:
+		return phaseStartResult{Outcome: PhaseNoOp}, o.openLookGate(featureID)
+	case look != nil:
+		if err := o.deps.Manager.StartLook(featureID, *look); err != nil {
+			return phaseStartResult{}, fmt.Errorf("start look: %w", err)
+		}
+	case f.Status != feature.StatusDesigning:
 		if err := o.deps.Manager.StartPhase(featureID, feature.PhaseDesign); err != nil {
 			return phaseStartResult{}, fmt.Errorf("start design: %w", err)
 		}
@@ -766,6 +778,15 @@ func (o *Orchestrator) startDesign(featureID string) (phaseStartResult, error) {
 				qaFilePaths = append(qaFilePaths, qaPath)
 			}
 		}
+	}
+	if look != nil {
+		return o.runSingleShotArtifactPhase(featureID, f, feature.PhaseLook, agent.LookRoundDir("", look.Round), nil, func() (string, error) {
+			sessionID, err := o.deps.PhaseRunner.RunLook(f, researchPath, qaFilePaths, look.Round, look.Notes)
+			if err != nil {
+				return "", fmt.Errorf("run look: %w", err)
+			}
+			return sessionID, nil
+		})
 	}
 	return o.runSingleShotArtifactPhase(featureID, f, feature.PhaseDesign, "design", nil, func() (string, error) {
 		sessionID, err := o.deps.PhaseRunner.RunDesign(f, researchPath, qaFilePaths)
@@ -1168,6 +1189,8 @@ func (o *Orchestrator) HandlePhaseCompletion(featureID string, input PhaseComple
 		return o.onArtifactPhaseCompleted(featureID, input, "inquire", func(id string) error { return o.deps.Manager.Transition(id, feature.StatusInquireReady) })
 	case feature.PhaseResearch:
 		return o.onArtifactPhaseCompleted(featureID, input, "research", func(id string) error { return o.deps.Manager.Transition(id, feature.StatusDesignReady) })
+	case feature.PhaseLook:
+		return o.onLookCompleted(featureID, input)
 	case feature.PhaseDesign:
 		// Validate against the legacy "design" on-disk subdirectory but
 		// persist the canonical Design artifact key so downstream consumers

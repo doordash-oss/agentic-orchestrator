@@ -73,9 +73,7 @@ function supersededWork(snapshot: FeatureSnapshot): string[] {
   if (snapshot.autoResume !== undefined) {
     closing.push('The scheduled automatic resume is cancelled; the restart replaces it.');
   }
-  if (snapshot.status === LOOK_NEEDS_REVIEW_STATUS) {
-    closing.push('The mockups waiting for your pick close; the phase makes new ones.');
-  } else if (isPendingReviewStatus(snapshot.status)) {
+  if (isPendingReviewStatus(snapshot.status) && snapshot.status !== LOOK_NEEDS_REVIEW_STATUS) {
     closing.push('The open review checkpoint closes; the phase produces a new document to review.');
   }
   return closing;
@@ -355,6 +353,18 @@ export function RestartSheet({
           heading="Closes"
           rail="warning"
           entries={closing.map((line) => ({ key: line, primary: line }))}
+        />
+      ) : null}
+      {shown.status === LOOK_NEEDS_REVIEW_STATUS ? (
+        <ConsequenceGroup
+          heading="Mockups"
+          entries={[
+            {
+              key: 'mockups',
+              primary:
+                'The same mockups open again. To get new ones, use Make another round instead.',
+            },
+          ]}
         />
       ) : null}
       <UnsentReviewEditsGroup

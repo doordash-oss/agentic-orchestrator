@@ -105,6 +105,7 @@ import {
 } from './settingsWindow';
 import { LocalDraftStore } from './localDraftStore';
 import { OperationCheckStore } from './operationChecks';
+import { LookService } from './look';
 import { ReviewService } from './reviews';
 import { ConfigService } from './configService';
 import { RunHistoryService } from './runHistory';
@@ -738,6 +739,7 @@ if (!hasSingleInstanceLock) {
       locality: () => gateway.connectedLocality,
     });
     const reviews = new ReviewService(gateway);
+    const look = new LookService(gateway);
     // Verified configuration saves are bound to the connected server and
     // connection generation the editor read from.
     const configService = new ConfigService(gateway, {
@@ -2070,6 +2072,9 @@ if (!hasSingleInstanceLock) {
           ? result
           : { type: 'saved' as const, result: result.session.result };
       },
+      readLook: (request) => look.read(request),
+      readLookImage: (request) => look.readImage(request),
+      decideLook: (request) => look.decide(request),
       getFeatureConfig: (featureId) => configService.getFeatureConfig(featureId),
       updateFeatureConfig: (request) => configService.updateFeatureConfig(request),
       getWorkspaceDefaults: () => configService.getWorkspaceDefaults(),

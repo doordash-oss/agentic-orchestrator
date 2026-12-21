@@ -229,6 +229,89 @@ paths:
         "409":
           $ref: "#/components/responses/ErrorResponse"
 
+  /api/v1/features/{feature_id}/look:
+    get:
+      operationId: getFeatureLook
+      tags: [features]
+      summary: Read the active run's mockup round and its state. 404 when the run has no Pick a look step.
+      parameters:
+        - $ref: "#/components/parameters/FeatureID"
+      responses:
+        "200":
+          description: The active run's mockup round.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LookResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/features/{feature_id}/look/rounds/{round}/options/{option}/screens/{screen}:
+    get:
+      operationId: getFeatureLookImage
+      tags: [features]
+      summary: One mockup picture as image/png.
+      parameters:
+        - $ref: "#/components/parameters/FeatureID"
+        - name: round
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: option
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: screen
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The mockup picture.
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/features/{feature_id}/look/decision:
+    post:
+      operationId: decideFeatureLook
+      tags: [features]
+      summary: Pick an option, ask for another round, or continue without a look. 409 when the feature is not waiting for a pick or the round is stale.
+      parameters:
+        - $ref: "#/components/parameters/FeatureID"
+        - $ref: "#/components/parameters/TrustedMutationHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LookDecisionRequest"
+      responses:
+        "200":
+          description: The recorded decision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LookDecisionResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
   /api/v1/features/{feature_id}/rewind/preview:
     get:
       operationId: getRewindPreview
@@ -6252,6 +6335,84 @@ components:
     # --- Feature/session payload types backing FeatureListResponse,
     # FeatureDetailResponse, SessionListResponse, SessionDetailResponse.
     # Mirror internal/server/types.go field-for-field.
+    LookScreen:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    LookOption:
+      type: object
+      required: [id, summary]
+      properties:
+        id:
+          type: string
+          enum: [A, B, C]
+        summary:
+          type: string
+    LookResponse:
+      type: object
+      required: [api_version, feature_id, run_number, state, round, screens, options]
+      properties:
+        api_version:
+          type: string
+        feature_id:
+          type: string
+        run_number:
+          type: integer
+        state:
+          type: string
+          enum: [making, ready, picked, skipped]
+        round:
+          type: integer
+          minimum: 1
+        screens:
+          type: array
+          description: Empty while the round is being made.
+          items:
+            $ref: "#/components/schemas/LookScreen"
+        options:
+          type: array
+          description: Empty while the round is being made.
+          items:
+            $ref: "#/components/schemas/LookOption"
+        option:
+          type: string
+          description: The picked option, or the earlier pick after a rewind to Design.
+        notes:
+          type: string
+    LookDecisionRequest:
+      type: object
+      required: [round, decision]
+      properties:
+        round:
+          type: integer
+          minimum: 1
+        decision:
+          type: string
+          enum: [pick, another_round, skip]
+        option:
+          type: string
+          enum: [A, B, C]
+          description: Required for pick, rejected otherwise.
+        notes:
+          type: string
+          maxLength: 4000
+          description: For pick and another_round.
+    LookDecisionResponse:
+      type: object
+      required: [api_version, feature_id, decision, result]
+      properties:
+        api_version:
+          type: string
+        feature_id:
+          type: string
+        decision:
+          type: string
+        result:
+          type: string
     Checkpoints:
       type: object
       required:
@@ -6266,6 +6427,8 @@ components:
         inquiry_review:
           type: boolean
         research_review:
+          type: boolean
+        pick_look:
           type: boolean
         design_review:
           type: boolean

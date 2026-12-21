@@ -1721,6 +1721,9 @@ function makeMockApi(
     saveReview: () => Promise.reject(new Error('unused')),
     validateReview: () => Promise.reject(new Error('unused')),
     decideReview: () => Promise.reject(new Error('unused')),
+    readLook: () => Promise.reject(new Error('unused')),
+    readLookImage: () => Promise.reject(new Error('unused')),
+    decideLook: () => Promise.reject(new Error('unused')),
     getFeatureConfig: () =>
       Promise.resolve({
         featureId: 'feat-demo',

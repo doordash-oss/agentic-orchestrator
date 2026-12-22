@@ -311,13 +311,9 @@ export function MarkDoneSheet({
   return (
     <OperationSheet
       name="Mark done"
-      eyebrow="Mark done"
-      title={`Mark ${snapshot.name} done?`}
-      target={[
-        { label: 'Feature', value: snapshot.name },
-        { label: 'Run', value: `Run ${run}` },
-        { label: 'Change', value: 'Status to Done' },
-      ]}
+      eyebrow={`Run #${run}`}
+      title="Mark this feature done?"
+      target={[{ label: 'Feature', value: snapshot.name }]}
       busy={busy}
       announcement={announcement}
       onDismiss={onDismiss}
@@ -452,9 +448,8 @@ export function MarkDoneSheet({
       {shownReading !== null && !reviewHidden ? (
         <>
           <p className="delivery-sheet__lede">
-            Mark done changes the feature’s status to Done. It changes status only: it does not
-            push, merge or remove anything. Branches, pull requests and working copies stay as they
-            are.
+            Only the feature status changes. Agentico won’t push, merge or remove anything. Your
+            branches, pull requests and working copies stay as they are.
           </p>
           {marked !== null && hasMarks(marked) ? (
             <p className="operation-sheet__notice" role="status">
@@ -463,7 +458,7 @@ export function MarkDoneSheet({
             </p>
           ) : null}
           {rows.length === 0 && (marked === null || !hasMarks(marked)) ? (
-            <p>No repository has delivery outstanding.</p>
+            <p className="delivery-sheet__clear">Nothing left to publish or merge.</p>
           ) : (
             <ConsequenceGroup heading={`Delivery outstanding (${rows.length})`} rail="warning">
               <p>

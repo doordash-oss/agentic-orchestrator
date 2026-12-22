@@ -132,8 +132,7 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
     const mergeVerb = verbs.getByRole('button', { name: 'Merge', exact: true });
     await expect(mergeVerb).toBeEnabled({ timeout: 30_000 });
     const publishVerb = verbs.getByRole('button', { name: 'Publish', exact: true });
-    await expect(publishVerb).toBeDisabled();
-    await expect(publishVerb).toHaveAccessibleDescription(/local-only repo/);
+    await expect(publishVerb).toHaveCount(0);
     // Wide window during aftercare: no delivery verbs in the toolbar.
     const toolbar = page.getByRole('group', { name: 'Feature actions' });
     await expect(toolbar.getByRole('button', { name: 'Merge', exact: true })).toHaveCount(0);
@@ -289,14 +288,14 @@ test('packaged local-merge-rebase completion: blocker, partial stop, rebase, mer
     await expect(stopRecord.getByRole('listitem').filter({ hasText: 'local-tail' })).toContainText(
       'Not attempted.',
     );
-    await expect(
-      summary.getByRole('heading', { level: 2, name: 'This feature is closed out' }),
-    ).toBeVisible({ timeout: 30_000 });
+    await expect(summary.getByRole('heading', { level: 2, name: 'Feature complete' })).toBeVisible({
+      timeout: 30_000,
+    });
     const markDone = verbs.getByRole('button', { name: 'Mark done', exact: true });
-    await expect(markDone).toBeDisabled();
-    await expect(markDone).toHaveAccessibleDescription(/.+/);
-    await expect(verbs.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
-    transcript.step('Mark done and Merge are held after Done, each with its visible reason');
+    await expect(markDone).toHaveCount(0);
+    await expect(verbs.getByRole('button', { name: 'Merge', exact: true })).toHaveCount(0);
+    await expect(summary.getByRole('region', { name: 'Follow-up actions' })).toHaveCount(0);
+    transcript.step('Done retires finished delivery actions and follow-up passes');
 
     transcript.section('Clean up: Cancel first, Escape removes nothing');
     const cleanUp = verbs.getByRole('button', { name: 'Clean up', exact: true });

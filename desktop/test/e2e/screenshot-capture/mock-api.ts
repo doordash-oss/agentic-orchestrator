@@ -1523,6 +1523,14 @@ function makeMockApi(
           return Promise.resolve(snapshot);
         }
       }
+      if (scene === 'aftercare-unpublished') {
+        return Promise.resolve({
+          ...AFTERCARE_FEATURE_SNAPSHOT,
+          actions: AFTERCARE_FEATURE_SNAPSHOT.actions.map((action) =>
+            action.id === 'publish' ? { ...action, enabled: true, disabledReasons: [] } : action,
+          ),
+        });
+      }
       if (scene.startsWith('aftercare')) {
         return Promise.resolve(AFTERCARE_FEATURE_SNAPSHOT);
       }

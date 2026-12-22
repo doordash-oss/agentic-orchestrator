@@ -89,7 +89,7 @@ test('zero-gap completion and global parity: diff, irreversible impact, recovery
     const aftercare = page.getByRole('region', { name: 'Feature aftercare' });
     await expect(aftercare).toBeVisible({ timeout: 30_000 });
     await expect(
-      aftercare.getByRole('heading', { level: 2, name: 'The work is ready to go out' }),
+      aftercare.getByRole('heading', { level: 2, name: 'Ready for delivery' }),
     ).toBeVisible({ timeout: 30_000 });
 
     // A feature mixing a local and a publishable repository cannot publish

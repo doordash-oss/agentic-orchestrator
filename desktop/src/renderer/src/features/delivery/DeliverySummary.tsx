@@ -14,17 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/**
- * The delivery summary for a finished feature: unfinished work first, as a
- * routing slip per repository (where it goes, what is wrong, what to do),
- * one primary delivery verb, what is delivered and what was never in scope,
- * the completed steps as read-only records, the evidence, and the follow-up
- * passes.
- *
- * Everything shown is computed by `deliverySummaryModel` from the shared
- * classification and verb gate; this component only lays it out. The verbs
- * dispatch through `onVerb`, so the cockpit owns every sheet.
- */
+/** Delivery decisions and evidence share one column, with passes and history alongside. */
+import { ChevronRightIcon } from '../../components/icons';
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type {
   CanonicalError,
@@ -150,8 +141,40 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
     [preflight, preflightState],
   );
   // A locked parent never offers a second launch.
-  const passes = lock === null ? followUpPasses(snapshot) : [];
-  const publish = model.verbs.find((verb) => verb.verb === 'publish');
+  const passes =
+    lock === null
+      ? followUpPasses(snapshot).filter(
+          (action) => snapshot.status !== 'Done' || action.disabledReason === undefined,
+        )
+      : [];
+  // Keep the reason beside work that is actually on hold. Irrelevant verbs
+  // remain discoverable (with their reasons) in the command palette.
+  const controls =
+    lock === null
+      ? model.verbs
+          .filter(
+            (verb) =>
+              verb.enabled ||
+              verb.pendingWork ||
+              busyVerb === verb.verb ||
+              (verb.verb === 'mark-done' &&
+                snapshot.status !== 'Done' &&
+                preflightState === 'ready' &&
+                model.primary !== null),
+          )
+          .sort((a, b) => Number(a.primary) - Number(b.primary))
+      : [];
+  const deliveredWithoutLink = model.delivered.filter(
+    (row) => row.destination?.kind !== 'pull-request',
+  );
+  const attention =
+    preflightState === 'failed' || model.outstanding.some((group) => group.id === 'attention');
+  const settled = !model.checking && model.outstanding.length === 0 && !attention;
+  const hasRail = passes.length > 0 || model.steps.length > 0;
+  const publish = controls.find((verb) => verb.verb === 'publish');
+  const feedback = passes.find(
+    (action) => action.id === 'review-feedback' && action.disabledReason === undefined,
+  );
   const ids = { outstanding: useId(), notDelivered: useId(), steps: useId() };
 
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(new Set());
@@ -168,6 +191,39 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
       return next;
     });
 
+  // Keep the focused receipt near the heading after a delivery. On a return
+  // visit, give follow-up actions the first position in the side column.
+  const passList =
+    passes.length === 0 ? null : (
+      <section className="delivery-summary__passes" aria-label="Follow-up actions">
+        <h3 className="delivery-summary__section-title">Follow-up passes</h3>
+        <ul className="delivery-summary__pass-rows">
+          {passes.map((action) => {
+            const busy = busyAction?.id === action.id;
+            const blocked = action.disabledReason !== undefined;
+            return (
+              <li key={action.id}>
+                <button
+                  type="button"
+                  className="delivery-summary__pass"
+                  disabled={busy || blocked}
+                  aria-busy={busy || undefined}
+                  onClick={() => props.onPassAction(action)}
+                >
+                  <AftercareSymbol id={action.id} />
+                  <span className="delivery-summary__pass-body">
+                    <strong>{busy ? `${busyAction?.label ?? action.label}…` : action.label}</strong>
+                    <small>{action.disabledReason ?? action.description}</small>
+                  </span>
+                  {blocked ? null : <ChevronRightIcon />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    );
+
   return (
     <section
       className="post-workspace aftercare-workspace delivery-summary"
@@ -175,11 +231,28 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
     >
       <div className="delivery-summary__main">
         <header className="delivery-summary__header">
-          {/* Focusable so a "delivery summary" route can land on it. */}
-          <h2 className="aftercare-workspace__headline delivery-summary__headline" tabIndex={-1}>
-            {model.headline}
-          </h2>
-          <p className="delivery-summary__subline">{model.subline}</p>
+          <DeliveryMark state={attention ? 'attention' : settled ? 'settled' : 'pending'} />
+          <div className="delivery-summary__identity">
+            {/* Focusable so a "delivery summary" route can land on it. */}
+            <h2 className="aftercare-workspace__headline delivery-summary__headline" tabIndex={-1}>
+              {model.headline}
+            </h2>
+            <p className="delivery-summary__subline" role={model.checking ? 'status' : undefined}>
+              {model.subline}
+            </p>
+          </div>
+          {lock === null ? (
+            <div className="delivery-summary__verbs" role="group" aria-label="Delivery actions">
+              {controls.map((verb) => (
+                <VerbControl
+                  key={verb.verb}
+                  verb={verb}
+                  busy={busyVerb === verb.verb}
+                  onVerb={props.onVerb}
+                />
+              ))}
+            </div>
+          ) : null}
         </header>
 
         {outcome === null ? null : (
@@ -209,7 +282,7 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
           )
         ) : null}
 
-        {model.blocker === null ? null : (
+        {model.blocker === null || lock !== null || preflightState !== 'ready' ? null : (
           <p className="delivery-summary__blocker" data-tone="attention">
             <span aria-hidden="true">⊘ </span>
             {model.blocker}
@@ -225,8 +298,8 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
               <strong>
                 {lock.passKind} · {lock.passName}
               </strong>{' '}
-              is {lock.passStatus.toLowerCase()}. {snapshot.name} is locked until it closes, so
-              delivery and new passes wait. This summary stays readable.
+              is {lock.passStatus.toLowerCase()}. Delivery and new passes are on hold until it
+              closes.
             </p>
             <button type="button" className="pass-lock__return" onClick={lock.onReturnToPass}>
               Return to pass
@@ -236,17 +309,6 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
 
         {passResult === null ? null : <PassResultNote result={passResult} />}
 
-        <div className="delivery-summary__verbs" role="group" aria-label="Delivery actions">
-          {model.verbs.map((verb) => (
-            <VerbControl
-              key={verb.verb}
-              verb={verb}
-              busy={busyVerb === verb.verb}
-              onVerb={props.onVerb}
-            />
-          ))}
-        </div>
-
         {actionError === null ? null : (
           <ErrorSurface
             error={actionError.error}
@@ -255,159 +317,197 @@ export function DeliverySummary(props: DeliverySummaryProps): React.ReactElement
           />
         )}
 
-        {model.checking ? (
-          <p className="delivery-summary__quiet" role="status">
-            Checking what can be delivered…
-          </p>
-        ) : null}
+        <div className="delivery-summary__columns" data-split={hasRail}>
+          <div className="delivery-summary__column">
+            {model.outstanding.length === 0 ? null : (
+              <section className="delivery-summary__section" aria-labelledby={ids.outstanding}>
+                <h3 className="delivery-summary__section-title" id={ids.outstanding}>
+                  Still to deliver
+                </h3>
+                {model.outstanding.map((group) => (
+                  <div key={group.id} className="delivery-summary__group">
+                    <h4 className="delivery-summary__group-title">{group.title}</h4>
+                    <ul className="delivery-summary__slips" aria-label={group.title}>
+                      {group.rows.map((row) => (
+                        <SlipRow
+                          key={row.repo}
+                          row={row}
+                          owner={{ featureId: snapshot.id, featureName: snapshot.name }}
+                          onOpenPullRequest={props.onOpenPullRequest}
+                          retry={
+                            row.state !== 'failed'
+                              ? undefined
+                              : publish?.enabled === true
+                                ? { onAction: () => props.onRetryRepo(row.repo) }
+                                : { disabledReason: publish?.reason ?? 'Publish isn’t available.' }
+                          }
+                        />
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </section>
+            )}
 
-        {model.outstanding.length === 0 ? null : (
-          <section className="delivery-summary__section" aria-labelledby={ids.outstanding}>
-            <h3 className="delivery-summary__section-title" id={ids.outstanding}>
-              Still to deliver
-            </h3>
-            {model.outstanding.map((group) => (
-              <div key={group.id} className="delivery-summary__group">
-                <h4 className="delivery-summary__group-title">{group.title}</h4>
-                <ul className="delivery-summary__slips" aria-label={group.title}>
-                  {group.rows.map((row) => (
-                    <SlipRow
-                      key={row.repo}
-                      row={row}
-                      owner={{ featureId: snapshot.id, featureName: snapshot.name }}
-                      onOpenPullRequest={props.onOpenPullRequest}
-                      retry={
-                        row.state !== 'failed'
-                          ? undefined
-                          : publish?.enabled === true
-                            ? { onAction: () => props.onRetryRepo(row.repo) }
-                            : { disabledReason: publish?.reason ?? 'Publish isn’t available.' }
-                      }
-                    />
+            {deliveredWithoutLink.length === 0 ? null : (
+              <section className="delivery-summary__section" aria-label="Delivered">
+                <h3 className="delivery-summary__section-title">Delivered</h3>
+                <ul className="delivery-summary__slips" aria-label="Delivered">
+                  {deliveredWithoutLink.map((row) => (
+                    <SlipRow key={row.repo} row={row} onOpenPullRequest={props.onOpenPullRequest} />
                   ))}
                 </ul>
-              </div>
-            ))}
-          </section>
-        )}
+              </section>
+            )}
 
-        {model.delivered.length === 0 ? null : (
-          <details className="delivery-summary__delivered">
-            <summary className="delivery-summary__disclosure">
-              {model.delivered.length} delivered
-            </summary>
-            <ul className="delivery-summary__slips" aria-label="Delivered">
-              {model.delivered.map((row) => (
-                <SlipRow key={row.repo} row={row} onOpenPullRequest={props.onOpenPullRequest} />
-              ))}
-            </ul>
-          </details>
-        )}
+            <DeliveryEvidence
+              snapshot={snapshot}
+              run={run}
+              repos={repos}
+              evidence={evidence}
+              onRetryRepo={evidence.retryRepo}
+              onRetryReview={evidence.retryReview}
+              {...(feedback ? { onReviewComments: () => props.onPassAction(feedback) } : {})}
+              onOpenRunRecord={props.onOpenRunRecord}
+              onOpenChanges={props.onOpenChanges}
+              onOpenConfiguration={props.onOpenConfiguration}
+              onOpenPullRequest={props.onOpenPullRequest}
+              {...(props.onLoadFullChildHistory === undefined
+                ? {}
+                : { onLoadFullChildHistory: props.onLoadFullChildHistory })}
+              {...(props.passReceiptFor === undefined
+                ? {}
+                : { passReceiptFor: props.passReceiptFor })}
+              focusPassHistoryId={props.focusPassHistoryId ?? null}
+            />
 
-        {model.notDelivered.length === 0 ? null : (
-          <section
-            className="delivery-summary__section delivery-summary__section--quiet"
-            aria-labelledby={ids.notDelivered}
-          >
-            <h3 className="delivery-summary__section-title" id={ids.notDelivered}>
-              Not delivered
-            </h3>
-            <ul className="delivery-summary__slips" aria-label="Not delivered">
-              {model.notDelivered.map((row) => (
-                <SlipRow key={row.repo} row={row} onOpenPullRequest={props.onOpenPullRequest} />
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {model.steps.length === 0 ? null : (
-          <section className="delivery-summary__section" aria-labelledby={ids.steps}>
-            <h3 className="delivery-summary__section-title" id={ids.steps}>
-              Completed steps
-            </h3>
-            <ul className="delivery-summary__steps">
-              {model.steps.map((step) => {
-                const open = openSteps.has(step.id);
-                return (
-                  <li key={step.id} className="delivery-summary__step">
-                    <button
-                      type="button"
-                      className="delivery-summary__step-toggle"
-                      aria-expanded={open}
-                      {...(open ? { 'aria-controls': step.id } : {})}
-                      onClick={() => toggleStep(step.id)}
-                    >
-                      <span aria-hidden="true">{open ? '▾' : '▸'} </span>
-                      {step.title}
-                      {step.source === 'reconstructed' ? (
-                        <span className="delivery-summary__quiet"> · partial record</span>
-                      ) : null}
-                    </button>
-                    {open ? (
-                      <DeliveryStepRecord step={step} onOpenPullRequest={props.onOpenPullRequest} />
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
-
-        <DeliveryEvidence
-          snapshot={snapshot}
-          run={run}
-          repos={repos}
-          evidence={evidence}
-          onRetryRepo={evidence.retryRepo}
-          onRetryReview={evidence.retryReview}
-          onOpenRunRecord={props.onOpenRunRecord}
-          onOpenChanges={props.onOpenChanges}
-          onOpenConfiguration={props.onOpenConfiguration}
-          onOpenPullRequest={props.onOpenPullRequest}
-          {...(props.onLoadFullChildHistory === undefined
-            ? {}
-            : { onLoadFullChildHistory: props.onLoadFullChildHistory })}
-          {...(props.passReceiptFor === undefined ? {} : { passReceiptFor: props.passReceiptFor })}
-          focusPassHistoryId={props.focusPassHistoryId ?? null}
-        />
-
-        {passes.length === 0 ? null : (
-          <section className="delivery-summary__passes" aria-label="Follow-up actions">
-            <h3 className="delivery-summary__section-title">Follow-up passes</h3>
-            <ul className="delivery-summary__pass-rows">
-              {passes.map((action) => {
-                const busy = busyAction?.id === action.id;
-                const blocked = action.disabledReason !== undefined;
-                return (
-                  <li key={action.id}>
-                    <button
-                      type="button"
-                      className="delivery-summary__pass"
-                      disabled={busy || blocked}
-                      aria-busy={busy || undefined}
-                      onClick={() => props.onPassAction(action)}
-                    >
-                      <AftercareSymbol id={action.id} />
-                      <span className="delivery-summary__pass-body">
-                        <strong>{action.title}</strong>
-                        <small>{action.description}</small>
-                      </span>
-                      <span className="delivery-summary__pass-label">
-                        {blocked
-                          ? action.disabledReason
-                          : busy
-                            ? `${busyAction?.label ?? action.label}…`
-                            : action.label}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
+            {model.notDelivered.length === 0 ? null : (
+              <section
+                className="delivery-summary__section delivery-summary__section--quiet"
+                aria-labelledby={ids.notDelivered}
+              >
+                <h3 className="delivery-summary__section-title" id={ids.notDelivered}>
+                  Not delivered
+                </h3>
+                <ul className="delivery-summary__slips" aria-label="Not delivered">
+                  {model.notDelivered.map((row) => (
+                    <SlipRow key={row.repo} row={row} onOpenPullRequest={props.onOpenPullRequest} />
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+          {hasRail ? (
+            <div className="delivery-summary__column delivery-summary__rail">
+              {outcomeStep === undefined ? passList : null}
+              {model.steps.length === 0 ? null : (
+                <section className="delivery-summary__section" aria-labelledby={ids.steps}>
+                  <h3 className="delivery-summary__section-title" id={ids.steps}>
+                    Completed steps
+                  </h3>
+                  <ul className="delivery-summary__steps">
+                    {model.steps.map((step) => {
+                      const open = openSteps.has(step.id);
+                      return (
+                        <li
+                          key={step.id}
+                          className="delivery-summary__step"
+                          data-accepted={step.accepted}
+                        >
+                          <button
+                            type="button"
+                            className="delivery-summary__step-toggle"
+                            aria-expanded={open}
+                            {...(open ? { 'aria-controls': step.id } : {})}
+                            onClick={() => toggleStep(step.id)}
+                          >
+                            <span className="delivery-summary__node" aria-hidden="true">
+                              {step.accepted ? (
+                                <svg viewBox="0 0 16 16" width="14" height="14">
+                                  <path
+                                    d="m4 8 2.5 2.5L12 5"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.8"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                              ) : (
+                                '!'
+                              )}
+                            </span>
+                            <span>{step.title}</span>
+                            {step.source === 'reconstructed' ? (
+                              <span className="delivery-summary__quiet">Partial record</span>
+                            ) : step.confirmedAt ? (
+                              <time aria-hidden="true" dateTime={step.confirmedAt}>
+                                {new Date(step.confirmedAt).toLocaleTimeString(undefined, {
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                })}
+                              </time>
+                            ) : null}
+                            <ChevronRightIcon />
+                          </button>
+                          {open ? (
+                            <DeliveryStepRecord
+                              step={step}
+                              onOpenPullRequest={props.onOpenPullRequest}
+                            />
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+              {outcomeStep === undefined ? null : passList}
+            </div>
+          ) : null}
+        </div>
       </div>
     </section>
+  );
+}
+
+/** A small branch diagram ends at the current decision, never a remote merge claim. */
+function DeliveryMark({ state }: { state: 'pending' | 'settled' | 'attention' }) {
+  return (
+    <svg
+      className="delivery-mark"
+      data-state={state}
+      viewBox="0 0 84 54"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 27H55" />
+      <path d="M15 8h9c15 0 9 19 26 19M23 46h4c13 0 10-19 25-19" />
+      <g fill="var(--content)">
+        <circle cx="5" cy="27" r="3" />
+        <circle cx="15" cy="8" r="3" />
+        <circle cx="23" cy="46" r="3" />
+        <circle cx="24" cy="27" r="3" />
+      </g>
+      <g className="delivery-mark__end">
+        <circle cx="65" cy="27" r="18" fill="currentColor" fillOpacity=".1" stroke="none" />
+        <circle cx="65" cy="27" r="13" fill="var(--content)" />
+        <path
+          strokeWidth="2.5"
+          d={
+            state === 'attention'
+              ? 'M65 21v7m0 5v.1'
+              : state === 'settled'
+                ? 'm59.5 27 3.5 3.5 7.5-8'
+                : 'M60 27h10m-5-5 5 5-5 5'
+          }
+        />
+      </g>
+    </svg>
   );
 }
 
@@ -470,7 +570,11 @@ function VerbControl({
   const reasonId = useId();
   const showReason = !verb.enabled && verb.reason !== undefined;
   return (
-    <div className="delivery-summary__verb" data-primary={verb.primary || undefined}>
+    <div
+      className="delivery-summary__verb"
+      data-verb={verb.verb}
+      data-primary={verb.primary || undefined}
+    >
       <button
         type="button"
         className={
@@ -483,6 +587,21 @@ function VerbControl({
         {...(showReason ? { 'aria-describedby': reasonId } : {})}
         onClick={() => onVerb(verb.verb)}
       >
+        {verb.verb === 'cleanup' ? (
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m11 9 6-7m-6 7 3 3-4 5H2c2-1 3-3 4-6l2-4zM6 11l6 4" />
+          </svg>
+        ) : null}
         {busy ? `${verb.label}…` : verb.label}
       </button>
       {showReason ? (

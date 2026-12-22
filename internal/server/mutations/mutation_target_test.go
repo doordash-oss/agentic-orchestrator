@@ -940,10 +940,10 @@ func TestServerMutationTargetRuntimeConfigPersistsAllowedDefaultsChanges(t *test
 	}
 	target := newMutationTarget(Deps{Config: cfg, ConfigPath: configPath})
 
-	checkpoints := config.Checkpoints{
+	checkpoints := serverruntime.CheckpointsRequest{Checkpoints: feature.Checkpoints{
 		RoadmapReview:   true,
 		PhasePlanReview: true,
-	}
+	}}
 	result, err := target.RuntimeConfig(serverruntime.RuntimeConfigMutationRequest{
 		Defaults: serverruntime.RuntimeDefaultsMutation{
 			Models: &serverruntime.ModelConfigPatch{
@@ -1005,7 +1005,7 @@ func TestServerMutationTargetRuntimeConfigCanDisableAllCheckpoints(t *testing.T)
 	disabled := config.Checkpoints{}
 
 	result, err := target.RuntimeConfig(serverruntime.RuntimeConfigMutationRequest{
-		Defaults: serverruntime.RuntimeDefaultsMutation{Checkpoints: &disabled},
+		Defaults: serverruntime.RuntimeDefaultsMutation{Checkpoints: &serverruntime.CheckpointsRequest{PickLook: new(bool)}},
 	})
 	if err != nil {
 		t.Fatalf("RuntimeConfig() error = %v", err)
@@ -1145,12 +1145,12 @@ func TestServerMutationTargetCreateFeaturePersistsSelectedRESTOptions(t *testing
 		UseCurrentBranchPerRepo: map[string]bool{testRepoAName: true},
 		RiskLevel:               feature.RiskHigh,
 		Pipeline:                feature.PipelineMedium,
-		Checkpoints: &feature.Checkpoints{
+		Checkpoints: &serverruntime.CheckpointsRequest{Checkpoints: feature.Checkpoints{
 			InquiryReview:   true,
 			RoadmapReview:   true,
 			PhasePlanReview: true,
 			ManualPublish:   false,
-		},
+		}},
 	})
 	if err != nil {
 		t.Fatalf("CreateFeature() error = %v", err)
@@ -1554,13 +1554,13 @@ func TestServerMutationTargetUpdateFeatureConfigPersistsRuntimePreferences(t *te
 		},
 		Inquireness: testInquirenessHigh,
 		Pipeline:    feature.PipelineMedium,
-		Checkpoints: &feature.Checkpoints{
+		Checkpoints: &serverruntime.CheckpointsRequest{Checkpoints: feature.Checkpoints{
 			InquiryReview:   true,
 			DesignReview:    true,
 			RoadmapReview:   true,
 			PhasePlanReview: true,
 			ManualPublish:   false,
-		},
+		}},
 		InputNotifications:  string(feature.InputNotificationsMuted),
 		AutomaticReviewMode: &automaticReviewMode,
 	})
@@ -1594,7 +1594,7 @@ func TestServerMutationTargetUpdateFeatureConfigPersistsRuntimePreferences(t *te
 		Effort:             updated.Effort,
 		Inquireness:        string(updated.Inquireness),
 		Pipeline:           updated.Pipeline,
-		Checkpoints:        &updated.Checkpoints,
+		Checkpoints:        &serverruntime.CheckpointsRequest{Checkpoints: updated.Checkpoints},
 		InputNotifications: string(updated.InputNotifications),
 	}); err != nil {
 		t.Fatalf("UpdateFeatureConfig() preserving omitted automatic review mode: %v", err)
@@ -1662,7 +1662,7 @@ func TestServerMutationTargetClosedChildConfigReturnsRelationshipClosed(t *testi
 		Models:      config.ModelConfig{Research: "new-research"},
 		Inquireness: testInquirenessHigh,
 		Pipeline:    feature.PipelineMedium,
-		Checkpoints: &feature.Checkpoints{ManualPublish: true},
+		Checkpoints: &serverruntime.CheckpointsRequest{Checkpoints: feature.Checkpoints{ManualPublish: true}},
 	})
 	if err != nil {
 		t.Fatalf("Marshal request: %v", err)

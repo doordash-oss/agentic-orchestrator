@@ -828,7 +828,7 @@ func completedPhaseFor(f *Feature) (completedUpTo Phase, ok bool) {
 		completedUpTo = PhaseInquire
 	case StatusResearching, StatusDesignReady, StatusInquiryNeedsReview:
 		completedUpTo = PhaseResearch
-	case StatusDesigning, StatusPlanReady, StatusResearchNeedsReview:
+	case StatusDesigning, StatusPlanReady, StatusResearchNeedsReview, StatusLookNeedsReview:
 		completedUpTo = PhaseDesign
 	case StatusDesignNeedsReview:
 		completedUpTo = PhaseDesign
@@ -1110,6 +1110,7 @@ func (m *Manager) RewindWithRequest(featureID string, request RewindRequest) (wa
 			// per the roadmap's State Model.
 			newRun.Artifacts = carryForwardArtifactsMapForRequest(oldRun.Artifacts, targetPhase, sealedRunDir, partial.roadmapPhase)
 			newRun.RoadmapPhaseFrontendByPhase = carryForwardRoadmapPhaseFrontend(oldRun.RoadmapPhaseFrontendByPhase, targetPhase, partial.roadmapPhase)
+			newRun.Look = carryForwardLook(f.Look, targetPhase)
 			carryForwardCostLedgers(oldRun, newRun, targetPhase, partial.roadmapPhase)
 			if partial.enabled {
 				var err error
@@ -1242,6 +1243,9 @@ func (m *Manager) UpgradePipeline(featureID string, newProfile PipelineProfile) 
 		}
 		f.Pipeline = newProfile
 		f.Checkpoints = DefaultCheckpointsForProfile(newProfile)
+		if f.IsChild() {
+			f.Checkpoints.PickLook = false
+		}
 		return nil
 	})
 }

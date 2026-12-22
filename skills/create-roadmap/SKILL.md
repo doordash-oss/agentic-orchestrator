@@ -27,6 +27,12 @@ A roadmap phase is a thin vertical slice through every layer the feature touches
 - Later slices expand the real behavior progressively. If the first slice intentionally leaves named stubs, later slices retire them one concern at a time.
 - **Prefer many thin slices over a few thick ones.** If a slice joins independent concerns with "and", retires more than 3-4 explicit stubs, or you'd describe its goal as "extract most of X", split it.
 
+### Exception: New Main Screens With an Agreed Look
+
+When the feature adds new main screens and there is an approved look or a mockup the user attached (named in the prompt or the design), the first phase with UI builds all of those screens to match it. One real path works end to end; the rest shows sample data, listed in that phase's **Stub Inventory**. Later phases replace the sample data a few entries at a time. Don't split this phase by screen. It need not be Phase 1: the biggest uncertainty still goes first.
+
+A later phase adds a control to a main screen only if the look or mockup shows it, or the user asked for it or agreed to it. Otherwise put it somewhere else or ask, and record the answer in *Human Decisions*.
+
 ## Process
 
 ### 1. Read the Design and Use Research Context

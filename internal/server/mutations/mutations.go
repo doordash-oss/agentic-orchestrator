@@ -127,7 +127,7 @@ func (t *mutationTarget) CreateFeature(req serverruntime.CreateFeatureRequest) (
 	pipeline := effectiveCreatePipeline(req.Pipeline, cfg)
 	requested := feature.CheckpointsFromConfig(cfg.Defaults.Checkpoints)
 	if req.Checkpoints != nil {
-		requested = *req.Checkpoints
+		requested = req.Checkpoints.Resolve(requested.PickLook)
 	}
 	checkpoints := pipeline.ProjectGates(requested, true).Checkpoints
 	sourceExpectations, err := createSourceExpectations(req.RepositorySources)
@@ -167,7 +167,11 @@ func (t *mutationTarget) CreateFeature(req serverruntime.CreateFeatureRequest) (
 		}
 		return serverruntime.CreateFeatureResponse{}, err
 	}
-	if err := t.persistPipelinePreferences(featureRepoNames(f), f.EffectivePipeline(), f.Models, f.Effort, f.Inquireness, f.Checkpoints, true); err != nil {
+	var pickLook *bool
+	if req.Checkpoints != nil {
+		pickLook = req.Checkpoints.PickLook
+	}
+	if err := t.persistPipelinePreferences(featureRepoNames(f), f.EffectivePipeline(), f.Models, f.Effort, f.Inquireness, f.Checkpoints, pickLook, true); err != nil {
 		return serverruntime.CreateFeatureResponse{}, err
 	}
 	return serverruntime.CreateFeatureResponse{
@@ -283,13 +287,24 @@ func (t *mutationTarget) ReviewDecision(featureID string, req serverruntime.Revi
 	return t.orch.HandleReviewDecision(featureID, decision)
 }
 
+func (t *mutationTarget) DecideLook(featureID string, req serverruntime.LookDecisionRequest) (serverruntime.LookDecisionResponse, error) {
+	if err := t.orch.DecideLook(featureID, orchestrator.LookDecision{
+		Round:    req.Round,
+		Decision: string(req.Decision),
+		Option:   string(req.Option),
+		Notes:    req.Notes,
+	}); err != nil {
+		return serverruntime.LookDecisionResponse{}, err
+	}
+	return serverruntime.LookDecisionResponse{FeatureID: featureID, Decision: string(req.Decision), Result: resultReviewed}, nil
+}
+
 func (t *mutationTarget) UpdateFeatureConfig(featureID string, req serverruntime.FeatureConfigMutationRequest) (serverruntime.FeatureActionResponse, error) {
 	input := orchestrator.UpdateFeatureConfigInput{
 		AllowRemoteVerification: req.AllowRemoteVerification,
 		Models:                  req.Models,
 		Effort:                  req.Effort,
 		Inquireness:             feature.Inquireness(req.Inquireness),
-		Checkpoints:             req.Checkpoints,
 		InputNotifications:      feature.InputNotificationsMode(req.InputNotifications),
 		Pipeline:                req.Pipeline,
 	}
@@ -300,15 +315,34 @@ func (t *mutationTarget) UpdateFeatureConfig(featureID string, req serverruntime
 		}
 		input.AutomaticReviewMode = &mode
 	}
+	// Only an actual change of this gate becomes the repositories' preference:
+	// it is off on children and on features older than the Pick a look step,
+	// and saving their other settings must not turn it off for new features.
+	var pickLook *bool
+	if req.Checkpoints != nil {
+		current, err := t.orch.FeatureCheckpoints(featureID)
+		if err != nil {
+			return serverruntime.FeatureActionResponse{}, err
+		}
+		checkpoints := req.Checkpoints.Resolve(current.PickLook)
+		if checkpoints.PickLook != current.PickLook {
+			pickLook = &checkpoints.PickLook
+		}
+		input.Checkpoints = &checkpoints
+	}
 	f, err := t.orch.UpdateFeatureConfig(featureID, input)
 	if err != nil {
 		return serverruntime.FeatureActionResponse{}, err
+	}
+	if f.IsChild() {
+		// The gate is forced off here, whatever was asked.
+		pickLook = nil
 	}
 	pipeline := req.Pipeline
 	if pipeline == "" {
 		pipeline = f.EffectivePipeline()
 	}
-	if err := t.persistPipelinePreferences(featureRepoNames(f), pipeline, f.Models, f.Effort, f.Inquireness, f.Checkpoints, f.IsPublishable()); err != nil {
+	if err := t.persistPipelinePreferences(featureRepoNames(f), pipeline, f.Models, f.Effort, f.Inquireness, f.Checkpoints, pickLook, f.IsPublishable()); err != nil {
 		return serverruntime.FeatureActionResponse{}, err
 	}
 	return serverruntime.FeatureActionResponse{FeatureID: featureID, Result: resultUpdated}, nil
@@ -912,7 +946,7 @@ func mergeRuntimeDefaultsMutation(dst *config.DefaultsConfig, patch serverruntim
 	if patch.MaxPhasePlanIterations > 0 && setIfChanged(&dst.MaxPhasePlanIterations, patch.MaxPhasePlanIterations) {
 		changed = true
 	}
-	if patch.Checkpoints != nil && setCheckpointsIfChanged(&dst.Checkpoints, *patch.Checkpoints) {
+	if patch.Checkpoints != nil && setCheckpointsIfChanged(&dst.Checkpoints, feature.FeatureCheckpointsToConfig(patch.Checkpoints.Resolve(dst.Checkpoints.PickLook))) {
 		changed = true
 	}
 	if len(patch.PipelinePreferences) > 0 {
@@ -931,6 +965,7 @@ func mergeRuntimeDefaultsMutation(dst *config.DefaultsConfig, patch serverruntim
 func setCheckpointsIfChanged(dst *config.Checkpoints, val config.Checkpoints) bool {
 	if dst.InquiryReview == val.InquiryReview &&
 		dst.ResearchReview == val.ResearchReview &&
+		dst.PickLook == val.PickLook &&
 		dst.DesignReview == val.DesignReview &&
 		dst.RoadmapReview == val.RoadmapReview &&
 		dst.PhasePlanReview == val.PhasePlanReview &&
@@ -974,7 +1009,9 @@ func featureRepoNames(f *feature.Feature) []string {
 	return repos
 }
 
-func (t *mutationTarget) persistPipelinePreferences(repos []string, pipeline feature.PipelineProfile, models config.ModelConfig, effort config.EffortConfig, inquireness feature.Inquireness, checkpoints feature.Checkpoints, publishable bool) error {
+// persistPipelinePreferences remembers the settings as the starting point for
+// new features. A nil pickLook keeps each repository's remembered choice.
+func (t *mutationTarget) persistPipelinePreferences(repos []string, pipeline feature.PipelineProfile, models config.ModelConfig, effort config.EffortConfig, inquireness feature.Inquireness, checkpoints feature.Checkpoints, pickLook *bool, publishable bool) error {
 	if t.configPath == "" {
 		return errors.New("config path is not available")
 	}
@@ -994,20 +1031,25 @@ func (t *mutationTarget) persistPipelinePreferences(repos []string, pipeline fea
 	if cfg.Repos == nil {
 		cfg.Repos = make(map[string]config.RepoConfig)
 	}
-	projection := pipeline.ProjectGates(checkpoints, publishable)
 	profileKey := string(pipeline)
 	cfg.Defaults.PipelinePreferences[profileKey] = config.PipelinePreference{
 		Models:      models,
 		Effort:      effort,
 		Inquireness: string(inquireness),
 	}
-	configGates := feature.FeatureCheckpointsToConfig(projection.Checkpoints)
 	for _, repoName := range repos {
 		rc := cfg.Repos[repoName]
 		if rc.PipelineGates == nil {
 			rc.PipelineGates = make(map[string]config.Checkpoints)
 		}
-		rc.PipelineGates[profileKey] = configGates
+		if pickLook != nil {
+			checkpoints.PickLook = *pickLook
+		} else if remembered, ok := rc.PipelineGates[profileKey]; ok {
+			checkpoints.PickLook = remembered.PickLook
+		} else {
+			checkpoints.PickLook = cfg.Defaults.Checkpoints.PickLook
+		}
+		rc.PipelineGates[profileKey] = feature.FeatureCheckpointsToConfig(pipeline.ProjectGates(checkpoints, publishable).Checkpoints)
 		cfg.Repos[repoName] = rc
 	}
 	if err := config.Save(t.configPath, cfg); err != nil {

@@ -68,6 +68,7 @@ import {
   GATE_FIELDS,
   ModelEffortRow,
   applicableGates,
+  offeredGates,
   applicablePhaseFields,
   useModelCatalogue,
   type PhaseKey,
@@ -2593,11 +2594,11 @@ export function CreateFeatureForm({
   }, [repoQuery, repositories, folderScope]);
 
   const gates = applicableGates(pipeline);
-  const visibleGates = GATE_FIELDS.filter((gate) => gates.has(gate.key));
   const modelDefaults = loadedDefaults === null ? {} : defaultModelsByKey(loadedDefaults.defaults);
   const effortDefaults = loadedDefaults === null ? {} : defaultEffortByKey(loadedDefaults.defaults);
   const inherited = inheritedCheckpoints(loadedDefaults?.defaults ?? null, pipeline);
   const checkpoints = effectiveCheckpoints(inherited.values, checkpointOverrides, pipeline);
+  const visibleGates = offeredGates(gates, checkpoints);
   const overriddenGates = visibleGates.filter(
     (gate) => checkpointOverrides[gate.key] !== undefined,
   );
@@ -3174,7 +3175,7 @@ export function CreateFeatureForm({
               <input
                 className="creation-sheet__row-control"
                 type="checkbox"
-                checked={checkpoints[gate.key]}
+                checked={checkpoints[gate.key] === true}
                 onChange={(event) =>
                   setCheckpointOverrides((current) =>
                     withCheckpointChange(current, inherited.values, gate.key, event.target.checked),

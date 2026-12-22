@@ -29,7 +29,6 @@ type implementSystemPromptInput struct {
 	GuidelinesDir  string
 	AskingClause   string
 	CompletionTool string
-	Frontend       bool
 }
 
 // roleSystemPromptInput carries runtime values for a RoleSpec-backed
@@ -41,13 +40,6 @@ type roleSystemPromptInput struct {
 	GuidelinesDir  string
 	AskingClause   string
 	CompletionTool string
-	// RequiredSkillNames lists utility skills the role must read and apply,
-	// rather than merely advertising them as optional resources.
-	RequiredSkillNames []string
-	// RequiredSkillConditions optionally scopes a required skill's mandate
-	// (keyed by skill name): the skill is mandatory only when the clause
-	// applies to the iteration's work.
-	RequiredSkillConditions map[string]string
 	// SuppressSubagents omits the sub-agent calling-convention clause. Set for
 	// bounded helpers, which run with no configured sub-agents. Defaults false
 	// so every other session keeps the clause.
@@ -57,26 +49,13 @@ type roleSystemPromptInput struct {
 // buildImplementSystemPrompt renders the RoleSpec-backed system prompt for
 // one implement iteration.
 func buildImplementSystemPrompt(in implementSystemPromptInput) string {
-	requiredSkillNames := []string(nil)
-	var requiredSkillConditions map[string]string
-	if in.Frontend {
-		requiredSkillNames = []string{"frontend-design"}
-		// Later iterations are often mechanical fix-up loops where the skill
-		// adds no value; scope the read to visual work and let the design
-		// review axis backstop misapplication.
-		requiredSkillConditions = map[string]string{
-			"frontend-design": "this iteration creates new UI or visually reshapes existing UI (components, layout, styling, motion); skip for mechanical fixes, test repair, refactors, or other non-visual changes",
-		}
-	}
 	return buildRoleSystemPrompt(roleSystemPromptInput{
-		Spec:                    implementRoleSpec,
-		IterationDir:            in.IterationDir,
-		SkillsDir:               in.SkillsDir,
-		GuidelinesDir:           in.GuidelinesDir,
-		AskingClause:            in.AskingClause,
-		CompletionTool:          in.CompletionTool,
-		RequiredSkillNames:      requiredSkillNames,
-		RequiredSkillConditions: requiredSkillConditions,
+		Spec:           implementRoleSpec,
+		IterationDir:   in.IterationDir,
+		SkillsDir:      in.SkillsDir,
+		GuidelinesDir:  in.GuidelinesDir,
+		AskingClause:   in.AskingClause,
+		CompletionTool: in.CompletionTool,
 	})
 }
 
@@ -99,16 +78,11 @@ func buildRoleSystemPrompt(in roleSystemPromptInput) string {
 		skillPath = filepath.Join(in.SkillsDir, spec.SkillName, "SKILL.md")
 	}
 
-	requiredSkills := resolveSkillViews(in.RequiredSkillNames, in.SkillsDir)
-	for i := range requiredSkills {
-		requiredSkills[i].Condition = in.RequiredSkillConditions[requiredSkills[i].Name]
-	}
 	return prompts.MustRender(prompts.TemplateSystem, prompts.RoleSystemInput{
 		OutputRoots:          rootViews,
 		SkillPath:            skillPath,
-		RequiredSkills:       requiredSkills,
 		ArtifactPreflight:    artifactPreflightCommand(spec, in.IterationDir),
-		Preflight:            buildPreflightInput(spec.Phase, in.SkillsDir, in.GuidelinesDir, in.RequiredSkillNames...),
+		Preflight:            buildPreflightInput(spec.Phase, in.SkillsDir, in.GuidelinesDir),
 		ReadOnlyOutsideRoots: spec.ReadOnlyOutsideRoots,
 		SubagentsAvailable:   !in.SuppressSubagents,
 		RetryOutcomeAllowed:  spec.AllowsRetry,

@@ -5781,6 +5781,7 @@ body {
 }
 .cockpit__phase-status code[data-status='Interrupted']::before,
 .cockpit__phase-status code[data-status='ResearchNeedsReview']::before,
+.cockpit__phase-status code[data-status='LookNeedsReview']::before,
 .cockpit__phase-status code[data-status='FinalReviewNeedsReview']::before {
   color: var(--attention);
 }

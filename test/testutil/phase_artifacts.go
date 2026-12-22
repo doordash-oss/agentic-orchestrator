@@ -47,7 +47,7 @@ None.
 func PhaseMarkdown(phase string) string {
 	switch phase {
 	case "inquire":
-		return "# Research Questions\n\n1. Which components own repository initialization?\n"
+		return "# Research Questions\n\n1. Which components own repository initialization?\n\n# Pick a look\n\n**Needed:** no\n"
 	case "design":
 		return DesignDocumentMarkdown
 	default:

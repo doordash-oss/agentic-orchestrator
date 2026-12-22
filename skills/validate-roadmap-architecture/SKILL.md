@@ -19,6 +19,7 @@ You are reviewing a **roadmap**, not code and not a detailed phase plan. Do NOT:
 - Require exhaustive call-site inventories, full recovery contracts, or complete edge-case handling
 - Treat transitional architecture as a defect when the roadmap clearly stages the migration
 - Treat missing implementation detail as a blocking issue
+- Treat a first UI phase that builds all new main screens to an approved look or attached mockup as horizontal slicing. It is the required shape when one real path works end to end and the sample data is listed in its Stub Inventory
 
 The roadmap needs to provide **feature-wide structural direction**. Per-phase planning will determine exact mechanisms later.
 
@@ -58,6 +59,7 @@ Evaluate the roadmap against these five dimensions:
 ### 3. Integration Semantics
 - Are the important feature-wide integration points identified?
 - Are shared constraints established early enough for dependent phases to preserve them?
+- When screens first ship with sample data, does a later phase replace each Stub Inventory entry with real data without rebuilding the screens?
 - Is the sequencing plausible at a roadmap level, especially when later phases depend on earlier architectural prerequisites?
 - Are there any structural contradictions that would make later phase planning unsafe?
 - Are any missing architectural commitments so fundamental that later phase plans could not safely infer them?

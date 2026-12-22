@@ -73,7 +73,7 @@ func TestStructuredCompletionRejectsIncompleteInquiryThenCommitsRepairedArtifact
 			if _, err := os.Stat(filepath.Join(dir, PhaseCompleteFile)); !os.IsNotExist(err) {
 				t.Fatalf("rejected request wrote receipt: %v", err)
 			}
-			if err := os.WriteFile(artifact, []byte("# Research Questions\n\n1. Which component initializes repositories?\n"), 0600); err != nil {
+			if err := os.WriteFile(artifact, []byte("# Research Questions\n\n1. Which component initializes repositories?\n\n# Pick a look\n\n**Needed:** no\n"), 0600); err != nil {
 				return err
 			}
 			request.RequestID = "repaired"
@@ -217,7 +217,7 @@ func TestStructuredCompletionPromptAndHandoffUseTools(t *testing.T) {
 
 func TestStructuredCompletionAcknowledgmentFailurePreservesCommittedOutcome(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "questions.md"), []byte("# Research Questions\n\n1. Where is configuration loaded?\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "questions.md"), []byte("# Research Questions\n\n1. Where is configuration loaded?\n\n# Pick a look\n\n**Needed:** no\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	sess := newCompletionToolSession()
@@ -241,7 +241,7 @@ func TestStructuredCompletionAcknowledgmentFailurePreservesCommittedOutcome(t *t
 
 func TestStructuredBoundedHelperValidatesOutputBeforeCommitWithoutTerminalResult(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "questions.md"), []byte("# Research Questions\n\n1. Where is configuration loaded?\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "questions.md"), []byte("# Research Questions\n\n1. Where is configuration loaded?\n\n# Pick a look\n\n**Needed:** no\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	outputPath := filepath.Join(t.TempDir(), "response.txt")

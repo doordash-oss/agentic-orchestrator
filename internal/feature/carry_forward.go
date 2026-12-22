@@ -201,10 +201,10 @@ func carryForwardArtifactKey(key string, target Phase) bool {
 	case PhaseDesign:
 		return key == "inquire" || key == "research"
 	case PhasePlan:
-		return key == "inquire" || key == "research" || key == "design"
+		return key == "inquire" || key == "research" || key == LookArtifactKey || key == "design"
 	case PhaseImplement:
 		switch key {
-		case "inquire", "research", "design", "roadmap", "plan":
+		case "inquire", "research", LookArtifactKey, "design", "roadmap", "plan":
 			return true
 		}
 		return strings.HasPrefix(key, "phase-") && strings.HasSuffix(key, "-plan")
@@ -214,7 +214,7 @@ func carryForwardArtifactKey(key string, target Phase) bool {
 
 func carryForwardArtifactKeyForPartialImplement(key string, targetRoadmapPhase int) bool {
 	switch key {
-	case "inquire", "research", "design", "roadmap":
+	case "inquire", "research", LookArtifactKey, "design", "roadmap":
 		return true
 	}
 	if phase, kind, ok := roadmapArtifactKey(key); ok {
@@ -243,10 +243,10 @@ func carryForwardCostKey(key string, target Phase, targetRoadmapPhase int) bool 
 	case PhaseDesign:
 		return key == "knowledgebase" || key == "inquire" || key == "research"
 	case PhasePlan:
-		return key == "knowledgebase" || key == "inquire" || key == "research" || key == "design"
+		return key == "knowledgebase" || key == "inquire" || key == "research" || key == PhaseLook.DirName() || key == "design"
 	case PhaseImplement:
 		switch key {
-		case "knowledgebase", "inquire", "research", "design", "plan":
+		case "knowledgebase", "inquire", "research", PhaseLook.DirName(), "design", "plan":
 			return true
 		}
 		phase, kind, ok := roadmapArtifactKey(key)
@@ -267,15 +267,22 @@ func carryForwardCostKey(key string, target Phase, targetRoadmapPhase int) bool 
 }
 
 // carryForwardCostLedgers copies the surviving PhaseCosts, PhaseTimings, and
-// SessionCosts entries from the sealed run onto the forked run.
+// SessionCosts entries from the sealed run onto the forked run. The look's
+// entries also survive a rewind to Design when its rounds were carried.
 func carryForwardCostLedgers(oldRun, newRun *Run, target Phase, targetRoadmapPhase int) {
+	keep := func(key string) bool {
+		if target == PhaseDesign && key == PhaseLook.DirName() {
+			return newRun.Look != nil
+		}
+		return carryForwardCostKey(key, target, targetRoadmapPhase)
+	}
 	for k, v := range oldRun.PhaseCosts {
-		if carryForwardCostKey(k, target, targetRoadmapPhase) {
+		if keep(k) {
 			newRun.AddPhaseCost(k, v)
 		}
 	}
 	for k, v := range oldRun.PhaseTimings {
-		if !carryForwardCostKey(k, target, targetRoadmapPhase) {
+		if !keep(k) {
 			continue
 		}
 		if newRun.PhaseTimings == nil {
@@ -284,7 +291,7 @@ func carryForwardCostLedgers(oldRun, newRun *Run, target Phase, targetRoadmapPha
 		newRun.PhaseTimings[k] += v
 	}
 	for _, rec := range oldRun.SessionCosts {
-		if carryForwardCostKey(rec.PhaseKey, target, targetRoadmapPhase) {
+		if keep(rec.PhaseKey) {
 			newRun.SessionCosts = append(newRun.SessionCosts, rec)
 		}
 	}
@@ -383,8 +390,8 @@ func carryForwardRoadmapPhaseFrontend(old map[int]bool, target Phase, targetRoad
 		for phase, frontend := range old {
 			// A partial rewind carries the target phase's approved plan so it
 			// can be reimplemented. Keep its frontend classification with that
-			// plan; otherwise the implementation prompt treats a frontend phase
-			// as non-frontend and makes frontend-design optional.
+			// plan; otherwise the per-phase review treats a frontend phase as
+			// non-frontend and skips its Design axis.
 			if phase <= targetRoadmapPhase {
 				out[phase] = frontend
 			}

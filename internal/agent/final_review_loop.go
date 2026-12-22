@@ -871,11 +871,7 @@ func (s *featureFinalReviewLoopState) runFinalReviewAxis(ctx context.Context, it
 		FeedbackPath:          feedbackPath,
 	})
 	prompt += "\n" + buildReviewRoundSection(s.reviewRoundInput(iteration, run))
-	if cfg.Feature != nil {
-		if block := visualReferencesSection(cfg.Feature.Images, "conducting this final review"); block != "" {
-			prompt = block + prompt
-		}
-	}
+	prompt = visualContextSections(cfg.Feature, "conducting this final review") + prompt
 
 	// Only the active run is mounted; the containing feature state directory
 	// also contains sealed predecessor runs.
@@ -1044,7 +1040,7 @@ func (s *featureFinalReviewLoopState) runFix(run finalFixRun) finalFixResult {
 	cfg.CompletionTool = sessionConfig.CompletionTool
 
 	intent := resolvePromptIntent(cfg.Feature)
-	prompt := buildFinalFixPrompt(finalFixPromptOpts{
+	prompt := approvedLookSection(cfg.Feature, "applying this fix") + buildFinalFixPrompt(finalFixPromptOpts{
 		Repos:                 featureRepoViews(cfg.Feature),
 		Feedback:              run.Feedback,
 		FeedbackPath:          run.FeedbackPath,

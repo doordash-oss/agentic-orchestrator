@@ -36,7 +36,7 @@ func TestImplementPromptBranchBehavior(t *testing.T) {
 				Iteration:    1,
 			},
 			wantContains: []string{"**Plan**: /plan.md"},
-			wantOmit:     []string{"Reviewer feedback"},
+			wantOmit:     []string{"Reviewer feedback", "earlier answers"},
 		},
 		{
 			name: "optional_feedback_sections_emitted_when_inputs_populated",
@@ -167,6 +167,7 @@ func TestValidateSpecializedPromptBranches(t *testing.T) {
 
 func TestGoldenSnapshotsNoOrphanFiles(t *testing.T) {
 	retained := map[string]bool{
+		"approved_look":                            true,
 		"codex_design_system_rolespec":             true,
 		"codex_implement_system_rolespec":          true,
 		"autoreview_user":                          true,
@@ -185,6 +186,8 @@ func TestGoldenSnapshotsNoOrphanFiles(t *testing.T) {
 		"inquire_user_high":                        true,
 		"phase_plan_revision_user":                 true,
 		"phase_plan_user_autonomous":               true,
+		"pick_look_user_another_round":             true,
+		"pick_look_user_first_round":               true,
 		"pr_description_user_full":                 true,
 		"research_from_questions_user":             true,
 		"review_round_user_confirm_live_run":       true,

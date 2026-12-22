@@ -28,6 +28,8 @@ export {
   EFFORT_LABELS,
   GATE_FIELDS,
   applicableGates,
+  applicablePassGates,
+  offeredGates,
   applicablePhaseFields,
   type PhaseKey,
 } from './config/configModel';

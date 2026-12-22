@@ -22,7 +22,7 @@ limitations under the License.
  */
 import { useId, type ReactNode } from 'react';
 import type { Checkpoints, Inquireness } from '../../../../shared/ipc';
-import { GATE_FIELDS, INQUIRENESS_OPTIONS, applicableGates, pipelineLabel } from './configModel';
+import { INQUIRENESS_OPTIONS, applicableGates, offeredGates, pipelineLabel } from './configModel';
 import { AUTO_MODE_EFFECT, type WorkspaceAutoMode } from './configMerge';
 
 export interface Choice {
@@ -208,7 +208,7 @@ export function GatesGroup({
       ? applicableGates(pipeline)
       : [...applicableGates(pairPipelines[0]), ...applicableGates(pairPipelines[1])],
   );
-  const visible = GATE_FIELDS.filter((gate) => applicable.has(gate.key));
+  const visible = offeredGates(applicable, checkpoints);
   const shorter = pairPipelines === undefined && pipeline === 'medium';
   const set = (key: keyof Checkpoints, on: boolean) => {
     const next = { ...checkpoints, [key]: on };
@@ -233,7 +233,7 @@ export function GatesGroup({
           <label key={gate.key} className="config-editor__gate" data-forced={forced || undefined}>
             <input
               type="checkbox"
-              checked={forced ? true : checkpoints[gate.key]}
+              checked={forced || checkpoints[gate.key] === true}
               disabled={forced}
               onChange={(event) => set(gate.key, event.target.checked)}
             />

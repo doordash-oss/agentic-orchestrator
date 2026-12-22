@@ -1,0 +1,40 @@
+{{- /*
+  pick_look.user: the user prompt for one round of the Pick a look step. From
+  round 2 it carries the user's notes and the rounds they already saw. The
+  RoleSpec system prompt owns skill discovery, output roots, and completion.
+*/ -}}
+{{- define "pick_look.user" -}}
+# Mockup Round {{ .Round }}
+
+{{ if .PreviousRounds }}The user saw the mockups below and asked for another round.
+
+{{ if .Notes }}**The user's notes for this round**:
+
+> {{ blockquote .Notes }}
+
+{{ else }}They left no notes: make three new mockups from the same brief.
+
+{{ end }}Earlier rounds, oldest first:
+{{ range .PreviousRounds }}- {{ . }}
+{{ end }}
+{{ end }}## Feature Request
+
+**Name**: {{ .Name }}
+
+**Description**:
+
+> {{ blockquote .Description }}
+
+{{ if .Images }}Attached Images:
+{{ range $i, $p := .Images }}- [Image #{{ inc $i }}]: {{ $p }}
+{{ end }}
+{{ end }}{{ if .Attachments }}Attached Files:
+{{ range .Attachments }}- [{{ base . }}]: {{ . }}
+{{ end }}
+{{ end }}{{ if .Repos }}Target Repositories:
+{{ range .Repos }}- {{ .Name }} ({{ .Path }})
+{{ end }}
+{{ end }}{{ if .ResearchArtifactPath }}Research Document: {{ .ResearchArtifactPath }}
+
+{{ end }}{{ template "qa_files" .QAFiles }}
+{{- end -}}

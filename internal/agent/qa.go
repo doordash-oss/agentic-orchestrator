@@ -23,6 +23,19 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/ports"
 )
 
+const (
+	qaAnswersFile = "qa-answers.md"
+	qaFileHeader  = "# User Q&A — Phase Clarifications\n\n"
+)
+
+func qaBlock(pair ports.QAPair) string {
+	block := fmt.Sprintf("## Q: %s\n\n**A:** %s\n\n", pair.Question, pair.Answer)
+	if pair.AutoPicked {
+		block += fmt.Sprintf("_(auto-picked, confidence: %.2f)_\n\n", pair.Confidence)
+	}
+	return block
+}
+
 // WriteQAFile writes accumulated Q&A pairs to a markdown file in dir.
 // Returns the file path, or "" if there are no Q&A pairs.
 func WriteQAFile(qaLog []ports.QAPair, dir string) (string, error) {
@@ -31,19 +44,43 @@ func WriteQAFile(qaLog []ports.QAPair, dir string) (string, error) {
 	}
 
 	var b strings.Builder
-	b.WriteString("# User Q&A — Phase Clarifications\n\n")
+	b.WriteString(qaFileHeader)
 
 	for _, pair := range qaLog {
-		fmt.Fprintf(&b, "## Q: %s\n\n", pair.Question)
-		fmt.Fprintf(&b, "**A:** %s\n\n", pair.Answer)
-		if pair.AutoPicked {
-			fmt.Fprintf(&b, "_(auto-picked, confidence: %.2f)_\n\n", pair.Confidence)
-		}
+		b.WriteString(qaBlock(pair))
 	}
 
-	path := filepath.Join(dir, "qa-answers.md")
+	path := filepath.Join(dir, qaAnswersFile)
 	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
 		return "", fmt.Errorf("writing qa-answers.md: %w", err)
 	}
 	return path, nil
+}
+
+// appendQAFile adds the pairs that dir's answers file does not hold yet, so a
+// rerun or resumed session keeps what an earlier one recorded.
+func appendQAFile(qaLog []ports.QAPair, dir string) error {
+	path := filepath.Join(dir, qaAnswersFile)
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading qa-answers.md: %w", err)
+	}
+	body := string(data)
+	if body == "" {
+		body = qaFileHeader
+	}
+	added := false
+	for _, pair := range qaLog {
+		if block := qaBlock(pair); !strings.Contains(body, block) {
+			body += block
+			added = true
+		}
+	}
+	if !added {
+		return nil
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		return fmt.Errorf("writing qa-answers.md: %w", err)
+	}
+	return nil
 }

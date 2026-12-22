@@ -162,8 +162,8 @@ func TestDefaultCheckpointsForProfile(t *testing.T) {
 		want    Checkpoints
 	}{
 		{"medium: roadmap + phase-plan + manual publish", PipelineMedium, Checkpoints{RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}},
-		{"large: every applicable checkpoint", PipelineLarge, Checkpoints{InquiryReview: true, ResearchReview: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}},
-		{"moonshot: every applicable checkpoint", PipelineMoonshot, Checkpoints{InquiryReview: true, ResearchReview: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}},
+		{"large: every applicable checkpoint", PipelineLarge, Checkpoints{InquiryReview: true, ResearchReview: true, PickLook: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}},
+		{"moonshot: every applicable checkpoint", PipelineMoonshot, Checkpoints{InquiryReview: true, ResearchReview: true, PickLook: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -196,8 +196,8 @@ func TestPipelineProfileApplicableGates(t *testing.T) {
 		want    []GateIndex
 	}{
 		{"medium", PipelineMedium, []GateIndex{gateRoadmapReview, gatePhasePlanReview, gateManualPublish}},
-		{"large", PipelineLarge, []GateIndex{gateInquiryReview, gateResearchReview, gateDesignReview, gateRoadmapReview, gatePhasePlanReview, gateManualPublish}},
-		{"moonshot", PipelineMoonshot, []GateIndex{gateInquiryReview, gateResearchReview, gateDesignReview, gateRoadmapReview, gatePhasePlanReview, gateManualPublish}},
+		{"large", PipelineLarge, []GateIndex{gateInquiryReview, gateResearchReview, gatePickLook, gateDesignReview, gateRoadmapReview, gatePhasePlanReview, gateManualPublish}},
+		{"moonshot", PipelineMoonshot, []GateIndex{gateInquiryReview, gateResearchReview, gatePickLook, gateDesignReview, gateRoadmapReview, gatePhasePlanReview, gateManualPublish}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -220,7 +220,7 @@ func TestProjectGatesNormalizeCheckpointsForPersistence(t *testing.T) {
 		{
 			name:        "medium keeps planning and publish gates",
 			profile:     PipelineMedium,
-			input:       Checkpoints{InquiryReview: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true},
+			input:       Checkpoints{InquiryReview: true, PickLook: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true},
 			publishable: true,
 			want:        Checkpoints{RoadmapReview: true, PhasePlanReview: true, ManualPublish: true},
 			wantVisible: []GateIndex{gateRoadmapReview, gatePhasePlanReview, gateManualPublish},
@@ -228,10 +228,10 @@ func TestProjectGatesNormalizeCheckpointsForPersistence(t *testing.T) {
 		{
 			name:        "unpublished large forces manual publish while hiding the row",
 			profile:     PipelineLarge,
-			input:       Checkpoints{DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: false},
+			input:       Checkpoints{PickLook: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: false},
 			publishable: false,
-			want:        Checkpoints{DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true},
-			wantVisible: []GateIndex{gateInquiryReview, gateResearchReview, gateDesignReview, gateRoadmapReview, gatePhasePlanReview},
+			want:        Checkpoints{PickLook: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true},
+			wantVisible: []GateIndex{gateInquiryReview, gateResearchReview, gatePickLook, gateDesignReview, gateRoadmapReview, gatePhasePlanReview},
 		},
 	}
 

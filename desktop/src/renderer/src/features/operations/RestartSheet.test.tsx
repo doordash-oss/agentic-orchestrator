@@ -114,6 +114,14 @@ describe('RestartSheet', () => {
     );
   });
 
+  it('says that waiting mockups open again instead of being remade', () => {
+    renderSheet(failed({ status: 'LookNeedsReview', currentPhase: 'Design' }));
+    expect(screen.getByRole('region', { name: 'Mockups' })).toHaveTextContent(
+      'The same mockups open again. To get new ones, use Make another round instead.',
+    );
+    expect(screen.queryByRole('region', { name: 'Closes' })).not.toBeInTheDocument();
+  });
+
   it('applies the planning extension only during Plan', async () => {
     renderSheet(failed({ currentPhase: 'Plan', failure: budgetFailure }));
     expect(screen.getByRole('region', { name: 'Iteration budget' })).toHaveTextContent(

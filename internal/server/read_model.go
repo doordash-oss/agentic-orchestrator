@@ -1625,6 +1625,7 @@ func featureConfigDTO(f *feature.Feature) FeatureConfig {
 
 func checkpointsDTO(c feature.Checkpoints) Checkpoints {
 	return Checkpoints{
+		PickLook:        &c.PickLook,
 		InquiryReview:   c.InquiryReview,
 		ResearchReview:  c.ResearchReview,
 		DesignReview:    c.DesignReview,

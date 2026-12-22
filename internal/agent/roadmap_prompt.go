@@ -101,7 +101,7 @@ func refactorPassForkPoint(f *feature.Feature) string {
 // The prose lives in internal/agent/prompts/templates/roadmap.user.tmpl.
 func buildRoadmapPromptWithResearch(f *feature.Feature, designArtifactPath, researchArtifactPath string, qaFilePaths []string) string {
 	repos := featureRepoViews(f)
-	return prompts.MustRender(prompts.TemplateRoadmapUser, roadmapUserInput{
+	return approvedLookSection(f, "producing the roadmap") + prompts.MustRender(prompts.TemplateRoadmapUser, roadmapUserInput{
 		Name:                  f.Name,
 		Description:           f.Description,
 		ExitCriteria:          f.ExitCriteria,
@@ -156,7 +156,7 @@ func buildRoadmapRevisionPrompt(skillsDir, previousRoadmapPath, criticFeedback s
 // The roadmap assigns scope. The design supplies constraints, research
 // supplies facts, and prior Q&A carries earlier decisions.
 func buildPhasePlanPromptWithResearch(f *feature.Feature, roadmapPath, researchArtifactPath string, phase RoadmapPhase, qaFilePaths []string) string {
-	return prompts.MustRender(prompts.TemplatePhasePlanUser, phasePlanUserInput{
+	return visualContextSections(f, "planning this phase") + prompts.MustRender(prompts.TemplatePhasePlanUser, phasePlanUserInput{
 		Phase: phasePlanView{
 			Number:        phase.Number,
 			Name:          phase.Name,
@@ -188,7 +188,7 @@ func buildPhasePlanPromptWithResearch(f *feature.Feature, roadmapPath, researchA
 // The prose lives in
 // internal/agent/prompts/templates/phase_plan_revision.user.tmpl.
 func buildPhasePlanRevisionPrompt(f *feature.Feature, skillsDir, phasePlanPath, feedback string, phase RoadmapPhase, attempt int, approvals []axisApproval) string {
-	return prompts.MustRender(prompts.TemplatePhasePlanRevisionUser, phasePlanRevisionUserInput{
+	return visualContextSections(f, "revising the phase plan") + prompts.MustRender(prompts.TemplatePhasePlanRevisionUser, phasePlanRevisionUserInput{
 		Attempt: attempt,
 		Phase: phasePlanView{
 			Number: phase.Number,

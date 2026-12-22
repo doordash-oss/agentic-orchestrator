@@ -207,6 +207,7 @@ func TestParsePhaseNameUsesSharedDirParser(t *testing.T) {
 		{name: "final review alias", input: "final review", want: PhaseFinalReview},
 		{name: "review extra", input: "review", want: PhaseReview},
 		{name: "publish extra", input: "publish", want: PhasePublish},
+		{name: "look extra", input: "look", want: PhaseLook},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

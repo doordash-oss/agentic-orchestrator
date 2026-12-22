@@ -317,7 +317,7 @@ func telemetryTerminal(status feature.Status) bool {
 
 func reviewGateStatus(status feature.Status) bool {
 	switch status {
-	case feature.StatusPlanNeedsReview, feature.StatusPromptNeedsReview, feature.StatusInquiryNeedsReview, feature.StatusResearchNeedsReview, feature.StatusDesignNeedsReview:
+	case feature.StatusPlanNeedsReview, feature.StatusPromptNeedsReview, feature.StatusInquiryNeedsReview, feature.StatusResearchNeedsReview, feature.StatusLookNeedsReview, feature.StatusDesignNeedsReview:
 		return true
 	}
 	return false
@@ -1776,6 +1776,7 @@ func configSnapshotAttrs(s feature.ConfigSnapshot) map[string]any {
 		"checkpoints": map[string]any{
 			"inquiry_review":    s.Checkpoints.InquiryReview,
 			"research_review":   s.Checkpoints.ResearchReview,
+			"pick_look":         s.Checkpoints.PickLook,
 			"design_review":     s.Checkpoints.DesignReview,
 			"roadmap_review":    s.Checkpoints.RoadmapReview,
 			"phase_plan_review": s.Checkpoints.PhasePlanReview,

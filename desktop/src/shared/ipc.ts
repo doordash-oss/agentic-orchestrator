@@ -3534,6 +3534,7 @@ export const CreateFeatureInputSchema = z.strictObject({
     .strictObject({
       inquiryReview: z.boolean(),
       researchReview: z.boolean(),
+      pickLook: z.boolean().optional(),
       designReview: z.boolean(),
       roadmapReview: z.boolean(),
       phasePlanReview: z.boolean(),
@@ -3586,6 +3587,7 @@ export const LaunchRefactorChildRequestSchema = z.strictObject({
     .strictObject({
       inquiryReview: z.boolean(),
       researchReview: z.boolean(),
+      pickLook: z.boolean().optional(),
       designReview: z.boolean(),
       roadmapReview: z.boolean(),
       phasePlanReview: z.boolean(),
@@ -3640,6 +3642,7 @@ const CreationDefaultsSchema = z.strictObject({
       .strictObject({
         inquiryReview: z.boolean(),
         researchReview: z.boolean(),
+        pickLook: z.boolean().optional(),
         designReview: z.boolean(),
         roadmapReview: z.boolean(),
         phasePlanReview: z.boolean(),
@@ -4568,6 +4571,7 @@ const DraftPathSchema = z.string().min(1).max(4096);
 const SessionCheckpointsSchema = z.strictObject({
   inquiryReview: z.boolean(),
   researchReview: z.boolean(),
+  pickLook: z.boolean().optional(),
   designReview: z.boolean(),
   roadmapReview: z.boolean(),
   phasePlanReview: z.boolean(),
@@ -5186,6 +5190,20 @@ export function reviewKindLabel(reviewKind: string): string {
   return reviewKind.replace(/NeedsReview$/, '');
 }
 
+/** The status that waits for the user to choose between mockups, not to review a document. */
+export const LOOK_NEEDS_REVIEW_STATUS = 'LookNeedsReview';
+
+/** That status as an attention item's review kind. */
+export const LOOK_REVIEW_KIND = reviewKindLabel(LOOK_NEEDS_REVIEW_STATUS);
+
+/** What the app calls that step, everywhere. */
+export const PICK_A_LOOK = 'Pick a look';
+
+/** What a pending review asks for, from its kind (`Research` → `Research review`). */
+export function reviewRequestLabel(reviewKind: string): string {
+  return reviewKind === LOOK_REVIEW_KIND ? PICK_A_LOOK : `${reviewKind} review`;
+}
+
 /** The identity of exactly one unsaved review buffer. */
 const ReviewDraftKeySchema = z.strictObject({
   runtimeId: RuntimeIdSchema,
@@ -5368,6 +5386,88 @@ const ReviewDecisionResultSchema = z.discriminatedUnion('type', [
 ]);
 type ReviewDecisionResult = z.output<typeof ReviewDecisionResultSchema>;
 
+// --- Pick a look -------------------------------------------------------------
+
+export const LOOK_OPTION_IDS = ['A', 'B', 'C'] as const;
+const LookOptionIdSchema = z.enum(LOOK_OPTION_IDS);
+export type LookOptionId = z.output<typeof LookOptionIdSchema>;
+export const MAX_LOOK_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_LOOK_NOTES_LENGTH = 4000;
+const LOOK_IMAGE_URL_PREFIX = 'data:image/png;base64,';
+
+const LookScreenIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
+const LookRoundSchema = z.number().int().positive().max(1_000_000);
+
+export const LookSchema = z.strictObject({
+  featureId: FeatureIdSchema,
+  runNumber: z.number().int().nonnegative(),
+  state: z.enum(['making', 'ready', 'picked', 'skipped']),
+  round: LookRoundSchema,
+  screens: z
+    .array(z.strictObject({ id: LookScreenIdSchema, name: z.string().min(1).max(200) }))
+    .max(4),
+  options: z
+    .array(z.strictObject({ id: LookOptionIdSchema, summary: z.string().max(1000) }))
+    .max(LOOK_OPTION_IDS.length),
+  /** The picked option, or the earlier pick after a rewind. */
+  option: LookOptionIdSchema.optional(),
+  /** Bounded generously: the server counts characters, not UTF-16 units. */
+  notes: z
+    .string()
+    .max(MAX_LOOK_NOTES_LENGTH * 2)
+    .optional(),
+});
+export type Look = z.output<typeof LookSchema>;
+
+export const LookReadRequestSchema = z.strictObject({ featureId: FeatureIdSchema });
+type LookReadRequest = z.output<typeof LookReadRequestSchema>;
+
+export const LookImageRequestSchema = z.strictObject({
+  featureId: FeatureIdSchema,
+  round: LookRoundSchema,
+  option: LookOptionIdSchema,
+  screen: LookScreenIdSchema,
+});
+export type LookImageRequest = z.output<typeof LookImageRequestSchema>;
+
+/** One verified PNG as a data URL, with its size in pixels. */
+export const LookImageSchema = z.strictObject({
+  url: z
+    .string()
+    .startsWith(LOOK_IMAGE_URL_PREFIX)
+    .max(LOOK_IMAGE_URL_PREFIX.length + Math.ceil(MAX_LOOK_IMAGE_BYTES / 3) * 4),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+export type LookImage = z.output<typeof LookImageSchema>;
+
+const LookNotesSchema = z.string().max(MAX_LOOK_NOTES_LENGTH).optional();
+export const LookDecisionRequestSchema = z.discriminatedUnion('decision', [
+  z.strictObject({
+    featureId: FeatureIdSchema,
+    round: LookRoundSchema,
+    decision: z.literal('pick'),
+    option: LookOptionIdSchema,
+    notes: LookNotesSchema,
+  }),
+  z.strictObject({
+    featureId: FeatureIdSchema,
+    round: LookRoundSchema,
+    decision: z.literal('another_round'),
+    notes: LookNotesSchema,
+  }),
+  z.strictObject({
+    featureId: FeatureIdSchema,
+    round: LookRoundSchema,
+    decision: z.literal('skip'),
+  }),
+]);
+export type LookDecisionRequest = z.output<typeof LookDecisionRequestSchema>;
+
+/** `conflict`: the round is stale or the feature no longer waits for a pick. */
+const LookDecisionResultSchema = z.strictObject({ type: z.enum(['saved', 'conflict']) });
+export type LookDecisionResult = z.output<typeof LookDecisionResultSchema>;
+
 // --- Structured configuration (feature config, workspace defaults, model catalogue) ---
 
 /** Per-phase model assignments. Empty/omitted means "use the default". */
@@ -5395,6 +5495,8 @@ export type PhaseEffort = z.output<typeof PhaseEffortSchema>;
 const CheckpointsSchema = z.strictObject({
   inquiryReview: z.boolean(),
   researchReview: z.boolean(),
+  /** Absent when connected to a server that predates Pick a look. */
+  pickLook: z.boolean().optional(),
   designReview: z.boolean(),
   roadmapReview: z.boolean(),
   phasePlanReview: z.boolean(),
@@ -5860,6 +5962,12 @@ export const ipcContracts = {
     request: z.tuple([ReviewDecisionRequestSchema]),
     response: ReviewDecisionResultSchema,
   },
+  readLook: { request: z.tuple([LookReadRequestSchema]), response: LookSchema },
+  readLookImage: { request: z.tuple([LookImageRequestSchema]), response: LookImageSchema },
+  decideLook: {
+    request: z.tuple([LookDecisionRequestSchema]),
+    response: LookDecisionResultSchema,
+  },
   getFeatureConfig: {
     request: z.tuple([z.string().min(1).max(200)]),
     response: FeatureConfigSnapshotSchema,
@@ -6284,6 +6392,10 @@ export interface AgenticoApi {
   saveReview(request: ReviewSaveRequest): Promise<ReviewSaveResult>;
   validateReview(request: ReviewValidateRequest): Promise<ReviewValidation>;
   decideReview(request: ReviewDecisionRequest): Promise<ReviewDecisionResult>;
+  /** The active run's mockup round: what there is to choose from. */
+  readLook(request: LookReadRequest): Promise<Look>;
+  readLookImage(request: LookImageRequest): Promise<LookImage>;
+  decideLook(request: LookDecisionRequest): Promise<LookDecisionResult>;
   getFeatureConfig(featureId: string): Promise<FeatureConfigSnapshot>;
   updateFeatureConfig(request: FeatureConfigUpdateRequest): Promise<FeatureConfigSnapshot>;
   getWorkspaceDefaults(): Promise<WorkspaceDefaults>;

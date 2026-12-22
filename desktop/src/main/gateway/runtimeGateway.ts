@@ -100,6 +100,10 @@ export interface ApiRequestInit {
   body?: unknown;
   /** Trusted main-process override for server operations that legitimately run longer. */
   timeoutMs?: number;
+  /** Expect this media type instead of JSON: a success body is its bytes. */
+  accept?: string;
+  /** Response bound; defaults to the boundary cap. */
+  maxResponseBytes?: number;
 }
 
 /** The supervision surface the gateway needs from a spawned server child. */
@@ -162,6 +166,7 @@ export interface GatewayDeps {
       signal?: AbortSignal;
       maxResponseBytes?: number;
       retryTransient?: boolean;
+      accept?: string;
     },
   ): Promise<HttpResult>;
   /**
@@ -461,6 +466,8 @@ export class RuntimeGateway {
       const result = await this.deps.fetchJson(`${this.baseUrl}${path}`, {
         token: this.token,
         timeoutMs: init.timeoutMs ?? this.timeouts.apiRequestMs,
+        ...defined('accept', init.accept),
+        ...defined('maxResponseBytes', init.maxResponseBytes),
         ...(method === 'GET'
           ? { signal: this.connectionReads.signal, retryTransient: this.connectedKind === 'remote' }
           : { method, body: init.body ?? {} }),

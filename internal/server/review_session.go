@@ -336,6 +336,10 @@ func (s *reviewSessionService) resolveContext(featureID string) (reviewSessionCo
 	if !f.Status.IsNeedsReview() {
 		return reviewSessionContext{}, &ActionConflictError{Detail: fmt.Sprintf("feature %q is not paused on a review gate", featureID)}
 	}
+	if f.Status == feature.StatusLookNeedsReview {
+		return reviewSessionContext{}, &ActionConflictError{Detail: fmt.Sprintf(
+			"feature %q is waiting for a look to be picked: read %[2]s/%[1]s/look and decide with %[2]s/%[1]s/look/decision", featureID, apiPathFeatures)}
+	}
 	run := f.Run()
 	if run == nil || run.RunNumber <= 0 {
 		return reviewSessionContext{}, fmt.Errorf("active run is unavailable")

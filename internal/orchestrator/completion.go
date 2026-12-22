@@ -182,19 +182,7 @@ func (o *Orchestrator) onArtifactPhaseCompletedWithKey(
 	completeFn func(string) error,
 ) error {
 	if !input.Success {
-		if f, _ := o.deps.Store.Load(featureID); isTerminalForCompletion(f) {
-			return nil
-		}
-		// LastError keeps the "<Phase> phase failed: <detail>" format so
-		// downstream reporters (banners, observe-summary.yaml) can attribute
-		// the failure to a specific phase even when ErrorDetail is a bare
-		// technical string.
-		errMsg := fmt.Sprintf("%s phase session exited without success", input.Phase)
-		if input.ErrorDetail != "" {
-			errMsg = fmt.Sprintf("%s phase failed: %s", input.Phase, input.ErrorDetail)
-		}
-		o.emitPhaseCompleted(featureID, input.Phase, errors.New(errMsg))
-		return o.markFailedWithEvent(featureID, failureRecord(singleShotFailureCode(input), input.Phase, errMsg))
+		return o.onArtifactPhaseSessionFailed(featureID, input)
 	}
 
 	f, err := o.deps.Store.Load(featureID)
@@ -238,6 +226,24 @@ func (o *Orchestrator) onArtifactPhaseCompletedWithKey(
 	return o.advanceToNextPhase(featureID, input.Phase)
 }
 
+// onArtifactPhaseSessionFailed fails the feature when a single-shot artifact
+// session ended without a committed outcome.
+func (o *Orchestrator) onArtifactPhaseSessionFailed(featureID string, input PhaseCompletionInput) error {
+	if f, _ := o.deps.Store.Load(featureID); isTerminalForCompletion(f) {
+		return nil
+	}
+	// LastError keeps the "<Phase> phase failed: <detail>" format so
+	// downstream reporters (banners, observe-summary.yaml) can attribute
+	// the failure to a specific phase even when ErrorDetail is a bare
+	// technical string.
+	errMsg := fmt.Sprintf("%s phase session exited without success", input.Phase)
+	if input.ErrorDetail != "" {
+		errMsg = fmt.Sprintf("%s phase failed: %s", input.Phase, input.ErrorDetail)
+	}
+	o.emitPhaseCompleted(featureID, input.Phase, errors.New(errMsg))
+	return o.markFailedWithEvent(featureID, failureRecord(singleShotFailureCode(input), input.Phase, errMsg))
+}
+
 func artifactPhaseRoleMust(phase feature.Phase) agent.Role {
 	role, _ := artifactPhaseRole(phase)
 	return role
@@ -260,6 +266,8 @@ func artifactPhaseRole(phase feature.Phase) (agent.Role, bool) {
 		return agent.RoleResearcher, true
 	case feature.PhaseDesign:
 		return agent.RoleDesigner, true
+	case feature.PhaseLook:
+		return agent.RoleLookMaker, true
 	default:
 		return "", false
 	}

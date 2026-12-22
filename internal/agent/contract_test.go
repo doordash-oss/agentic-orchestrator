@@ -201,7 +201,7 @@ func TestContractRegistryArtifactPhaseRolesRequireMarkdown(t *testing.T) {
 		fileName string
 		body     string
 	}{
-		{"inquire", feature.PhaseInquire, RoleInquirer, "2026-05-07-inquire.md", "# Research Questions\n\n1. Which components own repository initialization?\n"},
+		{"inquire", feature.PhaseInquire, RoleInquirer, "2026-05-07-inquire.md", "# Research Questions\n\n1. Which components own repository initialization?\n\n# Pick a look\n\n**Needed:** no\n"},
 		{"research", feature.PhaseResearch, RoleResearcher, "2026-05-07-research.md", "# Research findings\n"},
 		{"design", feature.PhaseDesign, RoleDesigner, "2026-05-07-design.md", testutil.DesignDocumentMarkdown},
 	}

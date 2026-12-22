@@ -22,9 +22,23 @@ Clarifies intent and records structured questions and answers, probing the featu
 
 Investigates relevant code paths, existing patterns, and constraints, then writes findings for later phases, including a short "Conventions and Verification" section: the conventions each investigated area follows and the commands that verify changes there.
 
+### Pick a look
+
+A step between Research and Design, on Large and Moonshot, for features with a new app, new main screens or a redesign. Agentic Orchestrator makes three mockups of the main screens (options A, B and C) from a one-page brief, then pauses in `LookNeedsReview` until you decide:
+
+- **Pick** an option, with optional notes. It becomes the approved look, and the design, plans, implementation, reviews and fixes all follow it. Your notes win over the picture.
+- Ask for **another round**, with optional notes such as "B, but warmer".
+- **Skip**, and continue without a look.
+
+This decision is never answered automatically.
+
+Inquire records whether a look is needed in the `# Pick a look` section of its questions file, as `**Needed:** yes` or `no`. You can change it at the Inquiry Review gate. It is `no` when there is no UI, when the feature only makes small additions to existing screens, or when you already attached a mockup. The step does not run when its checkpoint is off, on Medium, or on refactor and review-feedback passes.
+
+After a rewind to Design, the last finished round is waiting for you again: keep the same option, choose another or ask for another round. A rewind to Plan or later keeps the approved look. A rewind to Research or earlier drops it.
+
 ### Design
 
-Compares implementation approaches and records a chosen direction with its trade-offs, distilling the exit criteria into the design's `## Acceptance Criteria` section — the acceptance authority that downstream phases judge against.
+Compares implementation approaches and records a chosen direction with its trade-offs, distilling the exit criteria into the design's `## Acceptance Criteria` section — the acceptance authority that downstream phases judge against. With an approved look or an attached mockup, the design refers to it for appearance and describes behaviour, states and the screens it doesn't show.
 
 ### Plan
 
@@ -33,9 +47,13 @@ Planning has two levels:
 1. a strategic roadmap divided into vertical phases (on design-less pipelines such as Medium, the roadmap distills the exit criteria into its `## Overall Exit Criteria` section); and
 2. a tactical plan for each roadmap phase: tasks with acceptance criteria, each tagged with the repository it belongs to (`**Repo:**`), a `**Frontend:**` metadata field, and one prose `## Verification` section saying which commands to run and what to look at.
 
+When a feature adds new main screens with an approved look or attached mockup, the first phase with UI builds all of those screens to match it. One real path works end to end and the rest shows sample data, which later phases replace. A later phase asks you before adding a control to a main screen that the look doesn't show.
+
 ### Implement
 
 Executes the approved phase plan in iterations. On every profile the implementer runs the plan's `## Verification` itself before reporting success, and writes free-form handoff notes to `progress.md` for the next session. Nothing parses those notes: whether an iteration succeeds or retries comes from the agent's completion outcome.
+
+For a phase that changes the UI, the implementer takes screenshots of the real app, compares them with the approved look, attached mockup or surrounding app, and fixes what differs. It saves the final ones in the iteration's `screenshots` folder, and asks you how to proceed when it can't take them.
 
 On Moonshot, each successful iteration is followed by a per-phase review that follows the review round rules below; its Functionality/Evidence reviewer runs the plan's verification itself. The handoff question asks whether to continue with guidance, accept and finish the phase, or stop, and stopping parks the feature as `Interrupted` in that phase. Medium and Large have no per-phase review and are verified at Final Review.
 
@@ -75,7 +93,8 @@ Frequently seen states include:
 | `Inquiring` | Inquiry is running |
 | `InquireReady` | Inquiry completed and the next phase is eligible |
 | `Researching` | Research is running |
-| `Designing` | Design is running |
+| `LookNeedsReview` | Three mockups are ready and wait for you to pick a look |
+| `Designing` | Design is running, or the mockups for Pick a look are being made |
 | `DesignReady` | Design completed and planning is eligible |
 | `PlanReady` | A roadmap or phase plan is needed |
 | `Planning` | Planning is running |
@@ -107,7 +126,7 @@ The cockpit exposes every action present in the server action catalogue:
 - **Resume** interrupted work, including a bulk resume action on the dashboard;
 - **Retry** a failed orchestration phase;
 - **Rewind** to an earlier phase, with a server-authored target picker, consequence preview, typed confirmation, and optional Advanced pipeline upgrade;
-- **Review** gates for inquiry, research, design, roadmap, phase plan, and manual publish checkpoints;
+- **Review** gates for inquiry, research, the look, design, roadmap, phase plan, and manual publish checkpoints;
 - **Artifact browsing** for plans, roadmaps, Q&A, and diffs, with markdown rendering;
 - **Live preview / logs** per run;
 - **Publish, Rebase card, Merge, Refactor card, Review-feedback card, Done, Clean worktree, and Delete** from the aftercare workspace; and
@@ -127,6 +146,7 @@ Checkpoint defaults are runtime configuration:
 |------------|--------------|
 | Inquiry Review | Research |
 | Research Review | Design |
+| Pick a look | Design |
 | Design Review | Plan |
 | Roadmap Review | Phase planning |
 | Phase Plan Review | Implementation |

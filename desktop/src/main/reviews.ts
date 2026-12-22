@@ -15,9 +15,7 @@ limitations under the License.
 */
 
 import { z } from 'zod';
-import { assertCompatibleApiVersion } from '../shared/apiVersion';
 import {
-  CanonicalErrorResponseSchema,
   ReviewDecisionResponseSchema,
   ReviewDraftValidationResponseSchema,
   ReviewSessionResponseSchema,
@@ -26,9 +24,8 @@ import {
   type ServerReviewDraftValidation,
   type ServerReviewSession,
 } from '../shared/api/parse';
-import { assertNoPrototypePollution, assertWithinByteSize } from '../shared/sanitize';
 import type { ApiRequestInit } from './gateway/runtimeGateway';
-import { serverRequest, mapServerError, type ServerTransport } from './serverClient';
+import { serverMutation, serverRequest, type ServerTransport } from './serverClient';
 
 const identifier = z.string().min(1).max(200);
 const revision = z.string().min(1).max(200);
@@ -75,10 +72,13 @@ export class ReviewService {
     });
   }
 
+  // A 409 is detected by its canonical code alone: the draft revision does not
+  // travel on the error body, so callers refetch the session to pick it up.
   async save(request: ReviewSaveRequest): Promise<ReviewMutationResult<ServerReviewSession>> {
     const input = validateWithSchema(request, ReviewSaveRequestSchema);
     const path = `/api/v1/features/${input.featureId}/reviews/${input.reviewId}/draft`;
-    const result = await this.mutate(
+    const result = await serverMutation(
+      this.transport,
       path,
       { base_revision: input.baseRevision, text: input.text },
       'PUT',
@@ -103,7 +103,7 @@ export class ReviewService {
   ): Promise<ReviewMutationResult<ServerReviewDecision>> {
     const input = validateWithSchema(request, ReviewDecisionRequestSchema);
     const path = `/api/v1/features/${input.featureId}/reviews/${input.reviewId}/decision`;
-    const result = await this.mutate(path, {
+    const result = await serverMutation(this.transport, path, {
       decision: input.decision,
       base_revision: input.baseRevision,
     });
@@ -115,34 +115,5 @@ export class ReviewService {
   private async getSession(path: string, init?: ApiRequestInit): Promise<ServerReviewSession> {
     const body = await serverRequest(this.transport, path, init);
     return validateWithSchema(body, ReviewSessionResponseSchema);
-  }
-
-  /**
-   * Runs one review mutation. A 409 is detected by its canonical code alone:
-   * the draft revision no longer travels on the error body, so callers
-   * refetch the session to pick up the current revision.
-   */
-  private async mutate(
-    path: string,
-    body: Record<string, unknown>,
-    method: 'POST' | 'PUT' = 'POST',
-  ): Promise<{ type: 'body'; body: unknown } | { type: 'conflict' }> {
-    const response = await this.transport.apiRequest(path, {
-      method,
-      body,
-    });
-    if (response.status >= 200 && response.status < 300) {
-      return { type: 'body', body: response.body };
-    }
-    if (response.status === 409) {
-      assertNoPrototypePollution(response.body);
-      assertWithinByteSize(JSON.stringify(response.body) ?? '');
-      const conflict = CanonicalErrorResponseSchema.safeParse(response.body);
-      if (conflict.success && conflict.data.error.code === 'conflict') {
-        assertCompatibleApiVersion(conflict.data.api_version);
-        return { type: 'conflict' };
-      }
-    }
-    throw mapServerError(response);
   }
 }

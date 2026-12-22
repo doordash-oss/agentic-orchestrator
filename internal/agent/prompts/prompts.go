@@ -58,6 +58,7 @@ const (
 	templateImplementationReviewAxisUser templateKey = "implementation_review_axis.user"
 	TemplateInquireUser                  templateKey = "inquire.user"
 	TemplatePhasePlanUser                templateKey = "phase_plan.user"
+	TemplatePickLookUser                 templateKey = "pick_look.user"
 	TemplatePhasePlanRevisionUser        templateKey = "phase_plan_revision.user"
 	TemplatePRDescriptionUser            templateKey = "pr_description.user"
 	TemplateResearchFromQuestionsUser    templateKey = "research_from_questions.user"
@@ -70,6 +71,7 @@ const (
 	TemplateValidateSpecializedUser      templateKey = "validate_specialized.user"
 
 	// Partials rendered directly from Go.
+	TemplateApprovedLook     templateKey = "approved_look"
 	TemplateVisualReferences templateKey = "visual_references"
 )
 

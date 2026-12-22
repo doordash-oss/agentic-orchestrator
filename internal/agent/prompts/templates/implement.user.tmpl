@@ -15,6 +15,13 @@
 
 The plan defines the phase scope. Consult relevant design sections for constraints and details the plan leaves open. Surface material conflicts before changing scope.
 {{- end }}
+{{- if .UserAnswerPaths }}
+
+**User's earlier answers**:
+{{- range .UserAnswerPaths }}
+- {{ . }}
+{{- end }}
+{{- end }}
 {{- if .ExitCriteria }}
 
 **Exit criteria**: {{ .ExitCriteria }}

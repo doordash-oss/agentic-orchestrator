@@ -20,7 +20,7 @@ limitations under the License.
  * preload API or stores state.
  */
 import type { FeatureSnapshot, OwnedError } from '../../../shared/ipc';
-import { ERROR_CLASS_LABELS } from '../../../shared/ipc';
+import { ERROR_CLASS_LABELS, LOOK_NEEDS_REVIEW_STATUS, PICK_A_LOOK } from '../../../shared/ipc';
 import type { ErrorSurfaceAction } from '../components/ErrorSurface';
 import { UNAVAILABLE_ACTION_REASON, catalogueReasonCopy } from '../../../shared/commands';
 
@@ -35,6 +35,7 @@ interface DashboardState {
 
 const STATUS_LABELS: Readonly<Record<string, string>> = {
   CodeReady: 'Code ready',
+  [LOOK_NEEDS_REVIEW_STATUS]: PICK_A_LOOK,
   SettingUpWorktrees: 'Setting up worktrees',
 };
 
@@ -122,6 +123,9 @@ export function dashboardState(snapshot: FeatureSnapshot): DashboardState {
   if (snapshot.status === 'Interrupted') {
     return { bucket: 'intervention', label: 'Interrupted', tone: 'attention' };
   }
+  if (snapshot.status === LOOK_NEEDS_REVIEW_STATUS) {
+    return { bucket: 'intervention', label: PICK_A_LOOK, tone: 'attention' };
+  }
   if (snapshot.status.endsWith('NeedsReview')) {
     return { bucket: 'intervention', label: 'Review needed', tone: 'attention' };
   }
@@ -193,13 +197,17 @@ export function displayPhaseLabel(phase: string): string {
     .replace(/[_\s]+/g, '-');
   return (
     spineStages('large').find((stage) => stage.id === normalized)?.label ??
-    RETIRED_PHASE_LABELS[normalized] ??
+    OTHER_PHASE_LABELS[normalized] ??
     phase
   );
 }
 
-/** Phases no profile schedules any more that older runs still record. */
-const RETIRED_PHASE_LABELS: Readonly<Record<string, string>> = {
+/**
+ * Recorded phase tags that are not stops on the spine: Pick a look, a step of
+ * Design, and phases no profile schedules any more that older runs still record.
+ */
+const OTHER_PHASE_LABELS: Readonly<Record<string, string>> = {
+  look: PICK_A_LOOK,
   'knowledge-base': 'Knowledge Base',
   knowledgebase: 'Knowledge Base',
 };
@@ -225,7 +233,8 @@ export function spineActiveIndexForPhase(
   currentPhase: string,
   stages: readonly SpineStage[],
 ): number {
-  const label = currentPhase === 'Final Review' ? 'Review' : currentPhase;
+  const label =
+    currentPhase === 'Final Review' ? 'Review' : currentPhase === 'Look' ? 'Design' : currentPhase;
   const normalizedLabel = label.trim().toLocaleLowerCase();
   const index = stages.findIndex(
     (stage) => stage.label.trim().toLocaleLowerCase() === normalizedLabel,
@@ -241,6 +250,7 @@ const STATUS_PHASE_LABELS: Readonly<Record<string, string>> = {
   Research: 'Research',
   Designing: 'Design',
   Design: 'Design',
+  Look: 'Design',
   Planning: 'Plan',
   Plan: 'Plan',
   PlanReady: 'Plan',

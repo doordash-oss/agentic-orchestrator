@@ -23,6 +23,8 @@ import {
   ERROR_CLASS_LABELS,
   isSupervisorAttentionItem,
   isSyntheticHelpItem,
+  LOOK_REVIEW_KIND,
+  PICK_A_LOOK,
   SUPERVISOR_CONTEXT_LABEL,
 } from '../shared/ipc';
 
@@ -184,6 +186,9 @@ function previewBody(
     : owner === undefined
       ? 'Runtime'
       : featureLabel(owner);
+  if (item.kind === 'review' && item.reviewKind === LOOK_REVIEW_KIND) {
+    return redactText(`${PICK_A_LOOK} for ${location}`).slice(0, NOTIFICATION_BODY_LIMIT);
+  }
   const summary = previewSummary(item);
   // The whole body is redacted before the cap, so a secret split by the
   // cap can never leave a recognisable prefix behind.

@@ -26,7 +26,7 @@ import (
 func buildDesignPrompt(f *feature.Feature, researchArtifactPath string, qaFilePaths []string) string {
 	repos, images, attachments := researchFeatureViews(f)
 
-	return prompts.MustRender(prompts.TemplateDesignUser, designUserInput{
+	return approvedLookSection(f, "designing") + prompts.MustRender(prompts.TemplateDesignUser, designUserInput{
 		Name:                  f.Name,
 		Description:           f.Description,
 		ExitCriteria:          f.ExitCriteria,

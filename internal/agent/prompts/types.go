@@ -22,17 +22,14 @@ type RepoView struct {
 	Path string
 }
 
-// SkillView is the per-skill projection used by the required and additional
-// skill sections in the system prompt. Name / Description / Topics come from
+// SkillView is the per-skill projection used by the additional skills section
+// in the system prompt. Name / Description / Topics come from
 // the SKILL.md frontmatter; Path is the absolute path the agent should read.
 type SkillView struct {
 	Name        string
 	Description string
 	Topics      string
 	Path        string
-	// Condition, when set on a required skill, scopes the mandate: the skill
-	// is mandatory only when the clause applies to the iteration's work.
-	Condition string
 }
 
 // GuidelineView is the per-language projection used by the "Guidelines"
@@ -63,7 +60,6 @@ type OutputRootView struct {
 type RoleSystemInput struct {
 	OutputRoots          []OutputRootView
 	SkillPath            string
-	RequiredSkills       []SkillView
 	ArtifactPreflight    string
 	Preflight            PreflightInput
 	ReadOnlyOutsideRoots bool
@@ -130,6 +126,15 @@ type AutonomousInquirenessInput struct{}
 type VisualReferencesInput struct {
 	Images []string
 	Label  string
+}
+
+// ApprovedLookInput is the data passed to the approved_look partial. Files are
+// the pictures and HTML sources next to LookPath. Label completes
+// "Before <label>, ...".
+type ApprovedLookInput struct {
+	LookPath string
+	Files    []string
+	Label    string
 }
 
 // QAFilesInput is the data passed to the qa_files partial. Lead is the

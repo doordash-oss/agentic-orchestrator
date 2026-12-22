@@ -36,6 +36,8 @@ import {
   isSubagentAttentionItem,
   isSupervisorAttentionItem,
   isSupervisorSessionId,
+  LOOK_REVIEW_KIND,
+  PICK_A_LOOK,
   SUBAGENT_ORIGIN_LABEL,
   SUPERVISOR_FEATURE_ID,
   type AttentionActionResult,
@@ -1276,7 +1278,9 @@ function AttentionDetailBody({
       <div className="attention-detail">
         <AttentionContextMeta item={item} />
         <p className="attention-detail__summary">
-          {item.reviewKind} review is waiting at {item.phase}.
+          {item.reviewKind === LOOK_REVIEW_KIND
+            ? 'The mockups are ready. Pick the look you want before the design is written.'
+            : `${item.reviewKind} review is waiting at ${item.phase}.`}
         </p>
         <div className="attention-detail__actions">
           <button
@@ -1284,7 +1288,7 @@ function AttentionDetailBody({
             className="attention-button attention-button--primary"
             onClick={() => onJump?.(item.featureId)}
           >
-            Open review
+            {item.reviewKind === LOOK_REVIEW_KIND ? PICK_A_LOOK : 'Open review'}
           </button>
         </div>
       </div>
@@ -1389,7 +1393,7 @@ function attentionAskLabel(item: Exclude<AttentionItem, { kind: 'recovery' }>): 
     case 'help':
       return item.waitingKind === 'question' ? 'Help request' : 'Agent waiting';
     case 'review':
-      return 'Review waiting';
+      return item.reviewKind === LOOK_REVIEW_KIND ? PICK_A_LOOK : 'Review waiting';
     case 'error':
       return ERROR_CLASS_LABELS[item.class];
     default: {

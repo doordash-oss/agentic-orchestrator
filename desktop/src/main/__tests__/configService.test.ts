@@ -89,6 +89,35 @@ describe('ConfigService effort routing', () => {
     },
   );
 
+  it.each([true, false, undefined])(
+    'round-trips Pick a look %s and never invents it for a server without it',
+    async (pickLook) => {
+      const gates = pickLook === undefined ? checkpoints : { ...checkpoints, pick_look: pickLook };
+      const settings = { models: {}, inquireness: 'medium', checkpoints: gates };
+      const { service, calls } = makeService((_path, init) =>
+        init?.method === 'POST'
+          ? { status: 200, body: { api_version: 'v1' } }
+          : {
+              status: 200,
+              body: {
+                api_version: 'v1',
+                feature_id: 'feat-1',
+                current: settings,
+                defaults: settings,
+                publishability: { manual_publish: true },
+              },
+            },
+      );
+      const { current } = await service.getFeatureConfig('feat-1');
+      expect(current.checkpoints.pickLook).toBe(pickLook);
+      await service.updateFeatureConfig({ featureId: 'feat-1', config: current });
+      expect(calls[1]?.init?.body).toMatchObject({ checkpoints: gates });
+      expect('pick_look' in (calls[1]?.init?.body as typeof settings).checkpoints).toBe(
+        pickLook !== undefined,
+      );
+    },
+  );
+
   it('round-trips workspace automatic-review enablement and reviewer selection', async () => {
     const runtimeConfig = {
       api_version: 'v1',

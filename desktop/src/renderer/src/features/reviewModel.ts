@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import type { SessionSummary } from '../../../shared/ipc';
+import { displayPhaseLabel } from './featureView';
 
 const REVIEW_AXIS_ORDER = [
   'Architecture',
@@ -122,7 +123,7 @@ export function orderRunSessions(sessions: readonly SessionSummary[]): SessionSu
 export function sessionDisplayLabel(session: SessionSummary): string {
   const explicit = session.label ?? session.repo;
   if (explicit !== undefined && explicit.trim() !== '') return explicit;
-  const phase = session.phase.trim();
+  const phase = displayPhaseLabel(session.phase).trim();
   if (phase === '') return session.kind;
   return phase.charAt(0).toLocaleUpperCase() + phase.slice(1);
 }

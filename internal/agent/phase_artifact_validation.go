@@ -92,7 +92,24 @@ func inquiryQuestionsViolations(body string) []string {
 			reasons = append(reasons, fmt.Sprintf("inquiry `%s` must contain a nonempty numbered list of research questions", heading))
 		}
 	}
+	if _, recorded := LookNeeded(body); !recorded {
+		reasons = append(reasons, "inquiry must contain a `# Pick a look` section with the line `**Needed:** yes` or `**Needed:** no`")
+	}
 	return reasons
+}
+
+var lookNeededRE = regexp.MustCompile(`(?i)^\*\*needed:\*\*[ \t]*(yes|no)\.?$`)
+
+// LookNeeded reads the questions file's `# Pick a look` section. recorded is
+// false when the file has no such section or no answer in it, which reads as
+// no look needed.
+func LookNeeded(body string) (needed, recorded bool) {
+	for _, line := range phaseMarkdownSections(body, 1)[normalizeHeading("# Pick a look")] {
+		if m := lookNeededRE.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			return strings.EqualFold(m[1], "yes"), true
+		}
+	}
+	return false, false
 }
 
 func designDocumentViolations(body string) []string {

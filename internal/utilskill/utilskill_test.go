@@ -40,24 +40,24 @@ func TestForPhaseReturnsCorrectSkills(t *testing.T) {
 		want  []string
 	}{
 		{
-			name:  "design includes frontend-design and guideline-reader",
+			name:  "design includes guideline-reader",
 			phase: feature.PhaseDesign,
-			want:  []string{"frontend-design", "guideline-reader"},
+			want:  []string{"guideline-reader"},
 		},
 		{
-			name:  "plan includes frontend-design and guideline-reader",
+			name:  "plan includes guideline-reader",
 			phase: feature.PhasePlan,
-			want:  []string{"frontend-design", "guideline-reader"},
+			want:  []string{"guideline-reader"},
 		},
 		{
-			name:  "implement includes frontend-design and guideline-reader",
+			name:  "implement includes guideline-reader",
 			phase: feature.PhaseImplement,
-			want:  []string{"frontend-design", "guideline-reader"},
+			want:  []string{"guideline-reader"},
 		},
 		{
-			name:  "review includes frontend-design and guideline-reader",
+			name:  "review includes guideline-reader",
 			phase: feature.PhaseReview,
-			want:  []string{"frontend-design", "guideline-reader"},
+			want:  []string{"guideline-reader"},
 		},
 		{
 			// Research intentionally does not surface guideline-reader:

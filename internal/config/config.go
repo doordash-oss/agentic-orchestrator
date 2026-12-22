@@ -220,6 +220,7 @@ func RoleNamed(name string) (role, bool) {
 type Checkpoints struct {
 	InquiryReview   bool `yaml:"inquiry_review" json:"inquiry_review,omitempty"`
 	ResearchReview  bool `yaml:"research_review" json:"research_review,omitempty"`
+	PickLook        bool `yaml:"pick_look" json:"pick_look"`
 	DesignReview    bool `yaml:"design_review" json:"design_review,omitempty"`
 	RoadmapReview   bool `yaml:"roadmap_review" json:"roadmap_review,omitempty"`
 	PhasePlanReview bool `yaml:"phase_plan_review" json:"phase_plan_review,omitempty"`
@@ -235,6 +236,7 @@ func (c *Checkpoints) UnmarshalYAML(value *yaml.Node) error {
 	type checkpointFields struct {
 		InquiryReview   *bool `yaml:"inquiry_review"`
 		ResearchReview  *bool `yaml:"research_review"`
+		PickLook        *bool `yaml:"pick_look"`
 		DesignReview    *bool `yaml:"design_review"`
 		RoadmapReview   *bool `yaml:"roadmap_review"`
 		PhasePlanReview *bool `yaml:"phase_plan_review"`
@@ -249,6 +251,7 @@ func (c *Checkpoints) UnmarshalYAML(value *yaml.Node) error {
 
 	c.InquiryReview = boolValueOrDefault(fields.InquiryReview, true)
 	c.ResearchReview = boolValueOrDefault(fields.ResearchReview, true)
+	c.PickLook = boolValueOrDefault(fields.PickLook, true)
 	c.DesignReview = boolValueOrDefault(fields.DesignReview, true)
 	c.RoadmapReview = boolValueOrDefault(fields.RoadmapReview, true)
 	c.PhasePlanReview = boolValueOrDefault(fields.PhasePlanReview, true)

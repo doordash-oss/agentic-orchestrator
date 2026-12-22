@@ -134,6 +134,14 @@ describe('paired saves', () => {
     expect(union.checkpoints.inquiryReview).toBe(true);
   });
 
+  it('leaves Pick a look out of a shared write: only the parent has one', () => {
+    const parent = { ...BASE, checkpoints: { ...BASE.checkpoints, pickLook: true } };
+    expect(pairedBaseline(parent, BASE).checkpoints).not.toHaveProperty('pickLook');
+    expect(
+      pairedBaseline({ ...BASE, pipeline: 'medium' as const }, parent).checkpoints,
+    ).not.toHaveProperty('pickLook');
+  });
+
   it('omits the unchanged optional group and splits when both changed', () => {
     const gates = { ...BASE, checkpoints: { ...BASE.checkpoints, designReview: true } };
     expect(planPairedSave(gates, BASE)).toEqual(

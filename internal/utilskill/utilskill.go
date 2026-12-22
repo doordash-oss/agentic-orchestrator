@@ -14,7 +14,7 @@
 
 // Package utilskill maintains a registry of utility skills and the phases
 // in which they should appear in the discovery preamble. Utility skills are
-// secondary skills (like frontend-design) that complement a phase's primary
+// secondary skills (like guideline-reader) that complement a phase's primary
 // skill when their domain is relevant to the task.
 package utilskill
 
@@ -36,14 +36,6 @@ type entry struct {
 // registry maps utility skill names to their advertisement policy. Add new
 // utility skills here.
 var registry = map[string]entry{
-	"frontend-design": {
-		phases: []feature.Phase{
-			feature.PhaseDesign,
-			feature.PhasePlan,
-			feature.PhaseImplement,
-			feature.PhaseReview,
-		},
-	},
 	"guideline-reader": {
 		// Excluded from Inquire and Research: those phases only ask
 		// clarifying questions or explore the codebase to answer them,

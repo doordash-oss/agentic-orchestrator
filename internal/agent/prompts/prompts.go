@@ -49,6 +49,7 @@ var tmpl = template.Must(
 type templateKey string
 
 const (
+	TemplateRemoteVerification           templateKey = "remote_verification"
 	TemplateAutoReviewFormatRetry        templateKey = "autoreview.format_retry"
 	TemplateAutoReviewUser               templateKey = "autoreview.user"
 	TemplateDesignUser                   templateKey = "design.user"

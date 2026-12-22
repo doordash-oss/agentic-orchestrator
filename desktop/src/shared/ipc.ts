@@ -5418,6 +5418,8 @@ const FeatureConfigSchema = z.strictObject({
   pipeline: z.string().max(50),
   inputNotifications: InputNotificationsModeSchema,
   automaticReviewMode: AutomaticReviewModeSchema,
+  /** Absent when connected to a server that predates verification branches. */
+  allowRemoteVerification: z.boolean().optional(),
 });
 export type FeatureConfig = z.output<typeof FeatureConfigSchema>;
 

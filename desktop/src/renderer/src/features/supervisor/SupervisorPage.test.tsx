@@ -524,7 +524,7 @@ describe('SupervisorPage conversation', () => {
     const state = supervisorState({ settings: CHOSEN, lifecycle: 'running' });
     const mock = await renderPage({ supervisorState: state });
     // The logo is decorative (aria-hidden) and exposes no role or name.
-    const mark = () => transcript().querySelector('.agentico-activity-mark');
+    const mark = () => transcript().querySelector('.turn-activity-mark');
     const pushState = (overrides: Partial<SupervisorState>) =>
       emit(mock, { type: 'state', ...envelope(state), state: { ...state, ...overrides } });
 
@@ -2775,7 +2775,10 @@ describe('SupervisorPage welcome', () => {
     const page = deferred<SupervisorTranscriptPage>();
     mock.api.getSupervisorTranscript.mockReturnValueOnce(page.promise);
     render(<Harness />);
-    expect(await screen.findByText(/^Loading the (supervisor|conversation)…$/)).toBeVisible();
+    expect(await screen.findByText('Loading the conversation…')).toBeVisible();
+    expect(screen.getByTestId('supervisor-model-chip')).toBeVisible();
+    await userEvent.setup().type(composer(), 'While loading');
+    expect(screen.getByRole('button', { name: /^Send/ })).toBeDisabled();
     expect(greeting()).toBeNull();
     await act(async () => page.resolve(supervisorTranscriptPage()));
     expect(greeting()).toBeVisible();
@@ -2991,8 +2994,6 @@ describe('SupervisorPage first-send handoff', () => {
     expect(screen.queryByRole('heading', { name: /^Good / })).toBeNull();
     expect(handoffArt()).not.toBeNull();
     expect(composer()).toHaveFocus();
-    const you = messageRow('Plan the release').querySelector('.handoff-mark');
-    expect(you).toHaveAttribute('data-kind', 'you');
     await act(async () => release());
   });
 
@@ -3028,7 +3029,7 @@ describe('SupervisorPage first-send handoff', () => {
     expect(handoffArt()).toBeNull();
   });
 
-  it('marks the reply that takes the turn with the meeting strokes', async () => {
+  it('identifies each speaker without adding decorative marks to messages', async () => {
     await renderPage({
       supervisorState: supervisorState({ settings: CHOSEN }),
       supervisorTranscript: supervisorTranscriptPage({
@@ -3045,15 +3046,9 @@ describe('SupervisorPage first-send handoff', () => {
         headSeq: 2,
       }),
     });
-    expect(transcript()).toHaveClass('conversation--margin');
-    expect(messageRow('Hello supervisor').querySelector('.handoff-mark')).toHaveAttribute(
-      'data-kind',
-      'you',
-    );
-    expect(messageRow('Hello, I am ready.').querySelector('.handoff-mark')).toHaveAttribute(
-      'data-kind',
-      'meet',
-    );
+    expect(messageRow('Hello supervisor')).toHaveAccessibleName('You');
+    expect(messageRow('Hello, I am ready.')).toHaveAccessibleName('Supervisor');
+    expect(transcript().querySelector('.handoff-mark')).toBeNull();
   });
 });
 

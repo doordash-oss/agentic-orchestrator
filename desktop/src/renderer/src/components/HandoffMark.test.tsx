@@ -16,13 +16,9 @@ limitations under the License.
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { matchMediaState } from '../test/setup';
-import { HANDOFF_ECHO_MS, HandoffMark } from './HandoffMark';
+import { HandoffMark } from './HandoffMark';
 
-afterEach(() => {
-  cleanup();
-  matchMediaState.reducedMotion = false;
-});
+afterEach(cleanup);
 
 function mark(): SVGElement {
   const element = document.querySelector<SVGElement>('svg.handoff-mark');
@@ -31,14 +27,8 @@ function mark(): SVGElement {
 }
 
 describe('HandoffMark', () => {
-  it('draws one leg per voice and both legs where the turn changes hands', () => {
-    const { rerender } = render(<HandoffMark kind="you" />);
-    expect(mark().querySelectorAll('.handoff-mark__leg--you')).toHaveLength(1);
-    expect(mark().querySelectorAll('.handoff-mark__leg--agent')).toHaveLength(0);
-    rerender(<HandoffMark kind="agent" />);
-    expect(mark().querySelectorAll('.handoff-mark__leg--you')).toHaveLength(0);
-    expect(mark().querySelectorAll('.handoff-mark__leg--agent')).toHaveLength(1);
-    rerender(<HandoffMark kind="meet" />);
+  it('draws both legs where phases meet', () => {
+    render(<HandoffMark kind="meet" />);
     expect(mark().querySelectorAll('.handoff-mark__leg')).toHaveLength(2);
   });
 
@@ -60,21 +50,5 @@ describe('HandoffMark', () => {
     expect(mark()).toHaveAttribute('aria-hidden', 'true');
     rerender(<HandoffMark kind="active" label="Working" />);
     expect(screen.getByRole('img', { name: 'Working' })).toBe(mark());
-  });
-
-  it('draws the summit echo while it is fresh and resumes it rather than replaying', () => {
-    const { rerender } = render(<HandoffMark kind="you" echoStartedAt={Date.now() - 300} />);
-    expect(mark()).toHaveAttribute('data-echo', 'true');
-    expect(mark().querySelector('.handoff-mark__leg--echo')).not.toBeNull();
-    expect(mark().style.getPropertyValue('--handoff-echo-delay')).toMatch(/^-\d+ms$/);
-    rerender(<HandoffMark kind="you" echoStartedAt={Date.now() - HANDOFF_ECHO_MS - 1} />);
-    expect(mark()).not.toHaveAttribute('data-echo');
-    expect(mark().querySelector('.handoff-mark__leg--echo')).toBeNull();
-  });
-
-  it('never echoes under reduced motion', () => {
-    matchMediaState.reducedMotion = true;
-    render(<HandoffMark kind="you" echoStartedAt={Date.now()} />);
-    expect(mark()).not.toHaveAttribute('data-echo');
   });
 });

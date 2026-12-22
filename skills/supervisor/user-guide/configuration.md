@@ -413,3 +413,89 @@ The same launch flags are accepted by `agentico server`.
 ```
 
 `knowledge-base/`, `overlays/`, and `child-kb/` directories that older versions created in `~/.agentic-orchestrator/` are not used or cleaned up by Agentico; you can delete them by hand.
+
+## Allow remote verification
+
+Use this feature setting when the approved plan requires CI on a different
+platform. The default is off. Enabling it pins the GitHub.com owner and
+repository of each configured origin, with no remote operation. Enable it
+only on trusted repositories. GitHub runs workflows present in the snapshot,
+so review push triggers, permissions, available secrets, visibility and
+runner budgets first. Workflows must avoid deployment and release actions.
+
+1. Confirm each local clone has one GitHub.com origin for fetch and push.
+   The server needs Git and an authenticated GitHub CLI with permission to
+   push the workflow and source. Use an explicit workflow trigger such as
+   `on: { push: { branches: ['verification/**'] } }`. Use read-only workflow
+   permissions where possible and upload redacted test artifacts.
+2. In the feature configuration turn on **Allow remote verification**. The
+   corresponding API setting is `current.allow_remote_verification`. It
+   stays local to the top-level feature and cannot change during paired edits.
+   Changes take effect for new sessions. Disabling blocks further requests in
+   open sessions. To change the approved origin, first disable and then
+   explicitly opt in to the new destination.
+3. When the plan calls for it, an implementer, final review fixer or QA
+   session runs `"$AGENTICO_BIN" verify-remote <repo>`, using the local
+   repository name. The session asks the orchestrator to push an isolated
+   snapshot to `verification/<feature-id>`. This command is unavailable
+   outside an authorized live session. Direct remote writes remain prohibited.
+4. Use the returned `repository`, `branch`, `sha` and `tree` to identify the
+   exact workflow run. Inspect it with `gh run list -R OWNER/REPO --event push
+   --branch BRANCH --commit SHA`, `gh run view RUN_ID -R OWNER/REPO` and
+   `gh run download RUN_ID -R OWNER/REPO --dir EVIDENCE_DIR`. Review logs
+   and artifacts in the permitted evidence directory. Missing runs, failed
+   checks and mismatched revisions cannot establish verification.
+
+### Monitor verification in progress
+
+Use `"$AGENTICO_BIN" verification-status <repo> <run-id>` during an enabled
+session. The read-only command checks the pinned origin, verification branch
+and snapshot identity. Compare its SHA, tree and workflow with the expected
+run. It lists active steps, their start times, the first unsuccessful step
+per job and available artifact names. If the result is truncated, inspect
+the remaining jobs and artifacts with the GitHub CLI. A missing update
+alone cannot distinguish slow work from a stalled process.
+
+Give long stages distinct workflow step names. Stream sanitized test
+names and durations, track elapsed time since real progress, and enforce
+inactivity limits calibrated to each stage. Upload small, uniquely named
+checkpoints after each stage, including failures. Count them against the
+artifact budget. Investigate failures as they appear while independent jobs
+finish. Checkpoints aid diagnosis only. Keep final evidence separate and
+require the full suite on the same verified snapshot.
+
+### Superseded verification runs
+
+Use workflow-level concurrency in each verification workflow. The workflow
+ref includes the workflow file and the branch. Other features and workflows
+remain independent. Keep `strategy.fail-fast: false` on a matrix when you want
+diagnostics from every job on the same snapshot.
+
+```yaml
+on:
+  push:
+    branches: ['verification/**']
+concurrency:
+  group: ${{ github.workflow_ref }}
+  cancel-in-progress: true
+```
+
+For older runs outside this group, an authorized session can request
+`"$AGENTICO_BIN" cancel-verification <repo> <run-id>`. The server checks the
+origin, feature branch ancestry, push metadata and a newer run of the same workflow
+at the branch tip. Only an active original attempt on an older snapshot is
+eligible. Use the numeric run ID, never a job ID. The receipt identifies the
+older snapshot and reports the requested run ID in `cancellation_requested`.
+Confirm the final state with `gh run view`. There is no force cancellation or
+permission to cancel directly. A cancelled run cannot verify the new tree.
+Both the CLI and server must support cancellation. The server’s GitHub CLI
+needs Actions write access to request cancellation. Workflow tokens can
+retain read-only permissions.
+
+Snapshots include current files and non-ignored additions. Inspect the tree
+for private data before requesting verification. The helper skips known
+credentials, signing keys and local agent files by name, which cannot detect
+all sensitive content. Submodules are unsupported. Snapshots have separate
+history from the worktree and default branch. Repeating a check creates a
+new commit, even when the tree is unchanged. The verification branch remains
+on the remote. Normal publishing, merge and release policies are unchanged.

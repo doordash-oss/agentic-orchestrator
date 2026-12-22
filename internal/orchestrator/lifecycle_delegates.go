@@ -34,6 +34,7 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
 	"github.com/doordash-oss/agentic-orchestrator/internal/git"
 	"github.com/doordash-oss/agentic-orchestrator/internal/ports"
+	"github.com/doordash-oss/agentic-orchestrator/internal/verification"
 )
 
 // resetPlanStatusForRoadmap resets the feature to StatusPlanReady and clears
@@ -232,9 +233,11 @@ func (o *Orchestrator) MergeFeatureLocal(featureID string) error {
 // plus their edits, so a zero-value field is a real "set this to empty"
 // operation, not "leave alone".
 type UpdateFeatureConfigInput struct {
-	Models      config.ModelConfig
-	Effort      config.EffortConfig
-	Inquireness feature.Inquireness
+	// nil preserves the feature-local opt-in, including on older clients.
+	AllowRemoteVerification *bool
+	Models                  config.ModelConfig
+	Effort                  config.EffortConfig
+	Inquireness             feature.Inquireness
 	// Checkpoints nil keeps the feature's current gates.
 	Checkpoints        *feature.Checkpoints
 	InputNotifications feature.InputNotificationsMode
@@ -258,13 +261,9 @@ func (o *Orchestrator) UpdateFeatureConfig(featureID string, input UpdateFeature
 
 func (o *Orchestrator) updateFeatureConfigLocked(featureID string, input UpdateFeatureConfigInput) (*feature.Feature, error) {
 	var mode feature.AutomaticReviewMode
-	var current *feature.Feature
-	if input.AutomaticReviewMode == nil || input.Checkpoints == nil {
-		loaded, err := o.deps.Store.Load(featureID)
-		if err != nil {
-			return nil, err
-		}
-		current = loaded
+	current, err := o.deps.Store.Load(featureID)
+	if err != nil {
+		return nil, err
 	}
 	if input.AutomaticReviewMode != nil {
 		mode = *input.AutomaticReviewMode
@@ -276,6 +275,9 @@ func (o *Orchestrator) updateFeatureConfigLocked(featureID string, input UpdateF
 		return nil, fmt.Errorf("detecting paired config target: %w", err)
 	}
 	if paired {
+		if input.AllowRemoteVerification != nil && *input.AllowRemoteVerification != current.AllowsRemoteVerification() {
+			return nil, errors.New("remote verification cannot change during paired configuration")
+		}
 		checkpoints := current.Checkpoints
 		if input.Checkpoints != nil {
 			checkpoints = *input.Checkpoints
@@ -318,12 +320,13 @@ func (o *Orchestrator) updateFeatureConfigRecord(featureID string, input UpdateF
 			return feature.ErrChildRelationshipClosed
 		}
 		before = feature.ConfigSnapshot{
-			Models:              f.Models,
-			Effort:              f.Effort,
-			Inquireness:         f.Inquireness,
-			Checkpoints:         f.Checkpoints,
-			InputNotifications:  feature.NormalizeInputNotificationsMode(f.InputNotifications),
-			AutomaticReviewMode: feature.NormalizeAutomaticReviewMode(f.AutomaticReviewMode),
+			Models:                  f.Models,
+			Effort:                  f.Effort,
+			Inquireness:             f.Inquireness,
+			Checkpoints:             f.Checkpoints,
+			InputNotifications:      feature.NormalizeInputNotificationsMode(f.InputNotifications),
+			AutomaticReviewMode:     feature.NormalizeAutomaticReviewMode(f.AutomaticReviewMode),
+			AllowRemoteVerification: f.AllowsRemoteVerification(),
 		}
 		f.Models = input.Models
 		f.Effort = input.Effort
@@ -335,13 +338,25 @@ func (o *Orchestrator) updateFeatureConfigRecord(featureID string, input UpdateF
 		f.Checkpoints = f.Pipeline.NormalizeCheckpoints(checkpoints, f.IsPublishable())
 		f.InputNotifications = feature.PersistInputNotificationsMode(input.InputNotifications)
 		f.AutomaticReviewMode = feature.PersistAutomaticReviewMode(mode)
+		if allow := input.AllowRemoteVerification; allow != nil && *allow != f.AllowsRemoteVerification() {
+			if *allow {
+				pins, err := verification.Origins(f)
+				if err != nil {
+					return err
+				}
+				f.VerificationOrigins = pins
+			} else {
+				f.VerificationOrigins = nil
+			}
+		}
 		after = feature.ConfigSnapshot{
-			Models:              f.Models,
-			Effort:              f.Effort,
-			Inquireness:         f.Inquireness,
-			Checkpoints:         f.Checkpoints,
-			InputNotifications:  feature.NormalizeInputNotificationsMode(f.InputNotifications),
-			AutomaticReviewMode: feature.NormalizeAutomaticReviewMode(f.AutomaticReviewMode),
+			Models:                  f.Models,
+			Effort:                  f.Effort,
+			Inquireness:             f.Inquireness,
+			Checkpoints:             f.Checkpoints,
+			InputNotifications:      feature.NormalizeInputNotificationsMode(f.InputNotifications),
+			AutomaticReviewMode:     feature.NormalizeAutomaticReviewMode(f.AutomaticReviewMode),
+			AllowRemoteVerification: f.AllowsRemoteVerification(),
 		}
 		return nil
 	})

@@ -20,6 +20,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/server"
 	"github.com/doordash-oss/agentic-orchestrator/internal/supervisor"
@@ -58,6 +59,26 @@ func compactedRecords(t *testing.T, records []supervisor.Record) (supervisor.Rec
 		t.Fatalf("checkpoint %d marker %d", checkpoint.Seq, marker.Seq)
 	}
 	return checkpoint, data, marker, notice
+}
+
+// waitCompactionRecords polls until the compaction marker is durable: Codex
+// captures its checkpoint asynchronously, after the turn is already idle.
+func (h *supervisorHarness) waitCompactionRecords() []supervisor.Record {
+	h.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		records := h.durableRecords()
+		for _, record := range records {
+			var m supervisor.MarkerData
+			if record.Kind == supervisor.KindMarker && json.Unmarshal(record.Data, &m) == nil && m.Marker == supervisor.MarkerCompacted {
+				return records
+			}
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatal("timed out waiting for the compaction marker")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func TestSupervisorClaudeCompactionCheckpointAndResume(t *testing.T) {
@@ -106,7 +127,7 @@ func TestSupervisorCodexCompactionCheckpointAndResume(t *testing.T) {
 	}
 	h.send(testutil.FakeCodexCompact, "compact")
 	h.waitLifecycle(server.SupervisorLifecycleIdle)
-	_, checkpoint, _, marker := compactedRecords(t, h.durableRecords())
+	_, checkpoint, _, marker := compactedRecords(t, h.waitCompactionRecords())
 	if checkpoint.Summary != "" || checkpoint.NativeBaseline == nil || checkpoint.NativeBaseline.Harness != "codex" || marker.Summary != "" {
 		t.Fatalf("checkpoint = %+v marker = %+v", checkpoint, marker)
 	}

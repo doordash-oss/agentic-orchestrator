@@ -2534,6 +2534,8 @@ export interface components {
             pipeline?: string;
             /** @enum {string} */
             input_notifications?: "default" | "enabled" | "muted";
+            /** @description Allow implementation and QA sessions to request a verification-only snapshot push to the feature's pinned GitHub origins. Disabled by default. Omit on updates to preserve the choice. */
+            allow_remote_verification?: boolean;
             /** @enum {string} */
             automatic_review_mode?: "default" | "enabled" | "disabled" | "dangerously_skip_permissions";
         };

@@ -209,7 +209,8 @@ func (h *apiHandler) handleSupervisorTranscript(w http.ResponseWriter, r *http.R
 	for _, rec := range page.Items {
 		items = append(items, supervisorRecordDTO(rec, st.WorkDir))
 	}
-	writeJSON(w, http.StatusOK, SupervisorTranscriptResponse{
+	w.Header().Add("Vary", "Accept-Encoding")
+	writeReadJSON(w, r, SupervisorTranscriptResponse{
 		APIVersion:     APIVersion,
 		ConversationID: st.ConversationID,
 		Items:          items,

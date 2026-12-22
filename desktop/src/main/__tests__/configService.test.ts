@@ -16,6 +16,7 @@ limitations under the License.
 
 import { describe, expect, it } from 'vitest';
 import { ConfigService } from '../configService';
+import type { FeatureConfig } from '../../shared/ipc';
 import type { ApiRequestInit, HttpResult } from '../gateway/runtimeGateway';
 
 interface Call {
@@ -385,6 +386,9 @@ function fakeServer(opts: {
                 effort: body.effort,
                 inquireness: body.inquireness,
                 input_notifications: body.input_notifications,
+                ...(body.allow_remote_verification === undefined
+                  ? {}
+                  : { allow_remote_verification: body.allow_remote_verification }),
                 ...(body.checkpoints === undefined ? {} : { checkpoints: body.checkpoints }),
                 ...(body.automatic_review_mode === undefined
                   ? {}
@@ -421,6 +425,28 @@ function fakeServer(opts: {
 }
 
 describe('ConfigService verified saves', () => {
+  it('opts in explicitly, verifies readback and omits the flag on unrelated edits', async () => {
+    const server = fakeServer({
+      configs: { 'feat-1': wireConfig({ allow_remote_verification: false }) },
+    });
+    const save = async (change: Partial<FeatureConfig>) => {
+      const target = await server.service.readFeatureConfigTarget({ featureId: 'feat-1' });
+      return server.service.saveFeatureConfigTarget({
+        featureId: 'feat-1',
+        binding: target.binding,
+        activeRun: target.activeRun,
+        expected: target.snapshot.current,
+        config: { ...target.snapshot.current, ...change },
+      });
+    };
+    expect((await save({ allowRemoteVerification: true })).outcome).toBe('saved');
+    expect(server.writes[0]?.body.allow_remote_verification).toBe(true);
+    expect((await save({ inquireness: 'high' })).outcome).toBe('saved');
+    expect(server.writes[1]?.body).not.toHaveProperty('allow_remote_verification');
+    expect((await save({ allowRemoteVerification: false })).outcome).toBe('saved');
+    expect(server.writes[2]?.body.allow_remote_verification).toBe(false);
+  });
+
   it('derives Manual publish eligibility from repository publishability, not its checked value', async () => {
     const off = { ...checkpoints, manual_publish: false };
     const { service } = fakeServer({

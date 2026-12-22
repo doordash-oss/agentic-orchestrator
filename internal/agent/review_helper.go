@@ -233,6 +233,7 @@ func (pr *PhaseRunner) runReviewHelper(ctx context.Context, cfg reviewHelperConf
 		permHandler = permission.Guarded(boundedHandler)
 	}
 	command, env, sessOpts, err := pr.BuildSession(BuildSessionOpts{
+		Role:               cfg.Role,
 		Model:              cfg.Model,
 		Prompt:             prompt,
 		SystemPrompt:       systemPrompt,

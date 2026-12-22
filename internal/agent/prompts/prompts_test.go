@@ -39,12 +39,6 @@ var updateGolden = flag.Bool("update", false, "rewrite .golden files with curren
 // testSkills will silently drop it and the goldens will under-represent
 // reality.
 var testSkillFixtures = map[string]SkillView{
-	"frontend-design": {
-		Name:        "frontend-design",
-		Description: "Create distinctive, production-grade frontend interfaces with high design quality.",
-		Topics:      "UI, UX, frontend, design, components",
-		Path:        "/skills/frontend-design/SKILL.md",
-	},
 	"guideline-reader": {
 		Name:        "guideline-reader",
 		Description: "Navigate the language-specific coding guidelines to follow best practices, idioms, and conventions when writing or reviewing code.",

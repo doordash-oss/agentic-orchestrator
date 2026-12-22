@@ -1718,7 +1718,7 @@ func TestBuildSession_SkillsInjection(t *testing.T) {
 		PIDDir:       filepath.Join(dir, "pid"),
 		PermHandler:  permHandlerFor(false, nil, ""),
 		WorkDir:      dir,
-		Phase:        feature.PhaseImplement, // has utility skills (frontend-design)
+		Phase:        feature.PhaseImplement, // has utility skills (guideline-reader)
 	})
 	if err != nil {
 		t.Fatalf("BuildSession() error: %v", err)
@@ -1852,7 +1852,7 @@ func TestAvailabilityContract(t *testing.T) {
 	if strings.Contains(systemPrompt, "## Available Skills") {
 		t.Error("skills preamble injected after reconciliation failure")
 	}
-	if strings.Contains(systemPrompt, "frontend-design") {
+	if strings.Contains(systemPrompt, "guideline-reader") {
 		t.Error("skill name appeared in prompt after reconciliation failure")
 	}
 }
@@ -1882,7 +1882,7 @@ func TestBuildSession_SkillsInjection_Codex(t *testing.T) {
 		PIDDir:       filepath.Join(dir, "pid"),
 		PermHandler:  permHandlerFor(false, nil, ""),
 		WorkDir:      dir,
-		Phase:        feature.PhaseImplement, // has utility skills (frontend-design)
+		Phase:        feature.PhaseImplement, // has utility skills (guideline-reader)
 	})
 	if err != nil {
 		t.Fatalf("BuildSession() error: %v", err)

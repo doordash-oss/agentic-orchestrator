@@ -27,7 +27,7 @@ import (
 	skillsFS "github.com/doordash-oss/agentic-orchestrator/skills"
 )
 
-const expectedEmbeddedSkillCount = 26
+const expectedEmbeddedSkillCount = 25
 
 func TestParseSkillFile(t *testing.T) {
 	tests := []struct {
@@ -171,18 +171,18 @@ func TestParseEmbedded(t *testing.T) {
 		t.Fatalf("ParseEmbedded() returned %d skills, want %d", len(skills), expectedEmbeddedSkillCount)
 	}
 
-	fd, ok := skills["frontend-design"]
+	reader, ok := skills["guideline-reader"]
 	if !ok {
-		t.Fatal("missing expected skill: frontend-design")
+		t.Fatal("missing expected skill: guideline-reader")
 	}
-	if fd.Name != "frontend-design" {
-		t.Errorf("frontend-design Name = %q, want %q", fd.Name, "frontend-design")
+	if reader.Name != "guideline-reader" {
+		t.Errorf("guideline-reader Name = %q, want %q", reader.Name, "guideline-reader")
 	}
-	if fd.Description == "" {
-		t.Error("frontend-design has empty Description")
+	if reader.Description == "" {
+		t.Error("guideline-reader has empty Description")
 	}
-	if fd.Body == "" {
-		t.Error("frontend-design has empty Body")
+	if reader.Body == "" {
+		t.Error("guideline-reader has empty Body")
 	}
 
 	// All entries must have non-empty Description and Body
@@ -213,21 +213,21 @@ func TestReconcileSkills(t *testing.T) {
 		t.Fatalf("expected %d skill directories, got %d", expectedEmbeddedSkillCount, len(entries))
 	}
 
-	// frontend-design/SKILL.md exists with correct content
-	skillPath := filepath.Join(skillsDir, "frontend-design", "SKILL.md")
+	// guideline-reader/SKILL.md exists with correct content
+	skillPath := filepath.Join(skillsDir, "guideline-reader", "SKILL.md")
 	data, err := os.ReadFile(skillPath)
 	if err != nil {
 		t.Fatalf("reading reconciled file: %v", err)
 	}
 	content := string(data)
-	if !strings.Contains(content, "name: frontend-design") {
-		t.Error("reconciled file missing 'name: frontend-design'")
+	if !strings.Contains(content, "name: guideline-reader") {
+		t.Error("reconciled file missing 'name: guideline-reader'")
 	}
 	if !strings.Contains(content, "description:") {
 		t.Error("reconciled file missing 'description:'")
 	}
-	for _, companion := range []string{"ATTRIBUTION.md", "LICENSE.txt"} {
-		companionPath := filepath.Join(skillsDir, "frontend-design", companion)
+	for _, companion := range []string{"ATTRIBUTION.md", "LICENSE.upstream.txt"} {
+		companionPath := filepath.Join(skillsDir, "design", companion)
 		data, err := os.ReadFile(companionPath)
 		if err != nil {
 			t.Fatalf("reading reconciled provenance file %s: %v", companionPath, err)
@@ -298,9 +298,9 @@ func TestReconcileSkills(t *testing.T) {
 
 func TestReconcileSkills_PartialFailureThenRetry(t *testing.T) {
 	skillsDir := filepath.Join(t.TempDir(), "skills")
-	os.MkdirAll(filepath.Join(skillsDir, "frontend-design"), 0o755)
+	os.MkdirAll(filepath.Join(skillsDir, "guideline-reader"), 0o755)
 	// Block SKILL.md path with a directory
-	blockedPath := filepath.Join(skillsDir, "frontend-design", "SKILL.md")
+	blockedPath := filepath.Join(skillsDir, "guideline-reader", "SKILL.md")
 	os.Mkdir(blockedPath, 0o755)
 
 	err := ReconcileSkills(skillsDir)
@@ -315,11 +315,11 @@ func TestReconcileSkills_PartialFailureThenRetry(t *testing.T) {
 	}
 
 	// Assert file now has correct content
-	data, err := os.ReadFile(filepath.Join(skillsDir, "frontend-design", "SKILL.md"))
+	data, err := os.ReadFile(filepath.Join(skillsDir, "guideline-reader", "SKILL.md"))
 	if err != nil {
 		t.Fatalf("reading retried file: %v", err)
 	}
-	if !strings.Contains(string(data), "frontend-design") {
+	if !strings.Contains(string(data), "guideline-reader") {
 		t.Error("retried file missing expected content")
 	}
 }
@@ -334,6 +334,8 @@ func TestReconcileSkills_RemovesRetiredSkills(t *testing.T) {
 		filepath.Join("chat", "user-guide", "index.md"):   "old guide",
 		filepath.Join("knowledge-reader", "SKILL.md"):     "---\ndescription: old\n---\n",
 		filepath.Join("build-knowledge-base", "SKILL.md"): "---\ndescription: old\n---\n",
+		filepath.Join("frontend-design", "SKILL.md"):      "---\ndescription: old\n---\n",
+		filepath.Join("frontend-design", "LICENSE.txt"):   "old license",
 		filepath.Join("my-skill", "SKILL.md"):             "---\ndescription: mine\n---\nbody\n",
 		filepath.Join("my-skill", "notes", "private.md"):  "user notes",
 	}
@@ -351,7 +353,7 @@ func TestReconcileSkills_RemovesRetiredSkills(t *testing.T) {
 		t.Fatalf("ReconcileSkills() error: %v", err)
 	}
 
-	for _, name := range []string{"chat", "knowledge-reader", "build-knowledge-base"} {
+	for _, name := range []string{"chat", "knowledge-reader", "build-knowledge-base", "frontend-design"} {
 		if _, err := os.Lstat(filepath.Join(skillsDir, name)); !os.IsNotExist(err) {
 			t.Fatalf("retired %s skill should be removed, stat err = %v", name, err)
 		}

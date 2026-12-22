@@ -62,8 +62,6 @@ Add no palette, type, layout or component ideas of your own. The brief is not th
 
 Start one sub-agent per option, in parallel, each with a fresh context. Give it ONLY the brief, the technical rules below, its output directory, how to render, and any logo or brand file the user attached. Don't pass on the conversation, the research, another option, or a style you chose for it. If sub-agents aren't available, make the options one at a time from the brief alone.
 
-Don't load the `frontend-design` skill or pass it on; tests showed no benefit.
-
 Technical rules for the makers:
 
 - One self-contained HTML file per screen: inline CSS and SVG, no network, no external fonts or scripts.

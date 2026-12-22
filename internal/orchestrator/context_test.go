@@ -17,10 +17,15 @@ package orchestrator
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/doordash-oss/agentic-orchestrator/internal/agent"
+	"github.com/doordash-oss/agentic-orchestrator/internal/errcat"
 	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
+	"github.com/doordash-oss/agentic-orchestrator/internal/session"
+	"github.com/doordash-oss/agentic-orchestrator/test/testutil/mocks"
 )
 
 func TestResolveArtifactPathDoesNotAliasOldArtifactToDesign(t *testing.T) {
@@ -119,5 +124,76 @@ func TestCollectQAFilePaths_SkipsLegacyCycleDirs(t *testing.T) {
 
 	if got := o.collectQAFilePaths(f); len(got) != 0 {
 		t.Errorf("collectQAFilePaths returned %d paths from a legacy refactor-N tree, want 0; got=%v", len(got), got)
+	}
+}
+
+// Phase planners read what the user told earlier phase planners; nobody else
+// gets those files.
+func TestStartRoadmapPhasePlan_PassesEarlierPhasePlanAnswers(t *testing.T) {
+	stateDir := t.TempDir()
+	f := &feature.Feature{
+		ID:                  "feat-plan-answers",
+		ActiveRun:           1,
+		RunCount:            1,
+		Status:              feature.StatusPlanning,
+		CurrentPhase:        feature.PhasePlan,
+		CurrentRoadmapPhase: 3,
+		Pipeline:            feature.PipelineLarge,
+		Repos:               []feature.FeatureRepo{{Name: "repo1", Path: stateDir}},
+	}
+	runDir := agent.ActiveRunDir(stateDir, f)
+	write := func(rel, body string) string {
+		path := filepath.Join(runDir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	roadmap := write("roadmap/roadmap.md", "# Roadmap\n\n## Phase 1: A\n\n### Goal\nA.\n\n## Phase 2: B\n\n### Goal\nB.\n\n## Phase 3: C\n\n### Goal\nC.\n")
+	f.Artifacts = map[string]string{"roadmap": roadmap}
+	earlier := []string{write("phase-01/plan/qa-answers.md", "# qa\n"), write("phase-02/plan/qa-answers.md", "# qa\n")}
+	own := write("phase-03/plan/qa-answers.md", "# qa\n")
+
+	store, mgr := newFanoutStoreManager(t, f)
+	prompts := make(chan string, 1)
+	sm := mocks.NewMockSessionManager()
+	pr := &agent.PhaseRunner{SessionManager: sm, FeatureStore: store, StateDir: stateDir}
+	pr.BuildSessionFn = func(opts agent.BuildSessionOpts) ([]string, []string, *session.SessionOpts, error) {
+		select {
+		case prompts <- opts.Prompt:
+		default:
+		}
+		return nil, nil, nil, session.ErrShuttingDown
+	}
+	failed := make(chan struct{}, 1)
+	o := New(Deps{Manager: mgr, Store: store, Sessions: sm, PhaseRunner: pr}, Hooks{
+		OnFeatureFailed: func(string, errcat.Code, errcat.Class, string) { failed <- struct{}{} },
+	})
+	if _, err := o.startRoadmapPhasePlan(f.ID, f); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case prompt := <-prompts:
+		for _, path := range earlier {
+			if !strings.Contains(prompt, path) {
+				t.Errorf("phase 3 planner prompt does not list %s", path)
+			}
+		}
+		if strings.Contains(prompt, own) {
+			t.Errorf("phase 3 planner prompt lists its own answers %s", own)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the phase planner never started")
+	}
+	select {
+	case <-failed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the planning loop did not end")
+	}
+	if got := o.collectQAFilePaths(f); len(got) != 0 {
+		t.Errorf("collectQAFilePaths() = %v, want no phase plan answers", got)
 	}
 }

@@ -31,8 +31,8 @@ func TestInquiryArtifactContract(t *testing.T) {
 		body string
 		want string
 	}{
-		{name: "codebase questions", body: "# Research Questions\n\n1. Where is repository initialization implemented?\n"},
-		{name: "codebase and web questions", body: "# Codebase Research Questions\n\n1. Which git library is in use?\n\n# Web Research Questions\n\n1. What authentication methods does its documentation support?\n"},
+		{name: "codebase questions", body: "# Research Questions\n\n1. Where is repository initialization implemented?\n\n# Pick a look\n\n**Needed:** no\n"},
+		{name: "codebase and web questions", body: "# Codebase Research Questions\n\n1. Which git library is in use?\n\n# Web Research Questions\n\n1. What authentication methods does its documentation support?\n\n# Pick a look\n\n**Needed:** no\n"},
 		{name: "unfinished interview", body: "# Inquiry: Repository management\n\n## Findings\nThe picker supports initialization.\n\n## Pending design decision\nHow should users choose the workspace root?\n\nThis question was presented to the user; no answer has been received.\n\n## Remaining inquiry scope\nClarify authentication and collision handling.\n", want: "inquiry must contain either"},
 		{name: "empty questions section", body: "# Research Questions\n", want: "nonempty numbered list"},
 		{name: "empty list item", body: "# Research Questions\n\n1. \n", want: "nonempty numbered list"},
@@ -43,7 +43,10 @@ func TestInquiryArtifactContract(t *testing.T) {
 		{name: "fenced template", body: "```markdown\n# Research Questions\n\n1. Which components exist?\n```\n", want: "inquiry must contain either"},
 		{name: "fenced list", body: "# Research Questions\n\n~~~markdown\n1. Which components exist?\n~~~\n", want: "nonempty numbered list"},
 		{name: "list outside section", body: "# Research Questions\n\n# Interview notes\n\n1. Which components exist?\n", want: "nonempty numbered list"},
-		{name: "heading case", body: "# Research questions:\n\n1. Which library is used?\n"},
+		{name: "heading case", body: "# Research questions:\n\n1. Which library is used?\n\n# Pick a look\n\n**Needed:** no\n"},
+		{name: "look needed", body: "# Research Questions\n\n1. Which screen is used?\n\n# Pick a look\n\n**Needed:** yes\n**Why:** a new screen.\n"},
+		{name: "look section missing", body: "# Research Questions\n\n1. Which library is used?\n", want: "Pick a look"},
+		{name: "look answer unclear", body: "# Research Questions\n\n1. Which library is used?\n\n# Pick a look\n\n**Needed:** maybe\n", want: "Pick a look"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

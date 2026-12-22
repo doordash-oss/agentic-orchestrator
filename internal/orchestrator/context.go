@@ -149,17 +149,34 @@ func (o *Orchestrator) phasePlanDirForFeature(f *feature.Feature, phase int) str
 // tryLoadPhasePlan in lifecycle_delegates.go.)
 
 // collectQAFilePaths gathers Q&A answer files from earlier phases (inquire,
-// research, design, roadmap) so they can be passed to planning prompts.
-// Missing files are gracefully skipped via os.Stat.
+// research, look, design, roadmap) so they can be passed to planning prompts.
 func (o *Orchestrator) collectQAFilePaths(f *feature.Feature) []string {
+	return o.qaFilePathsIn(f, append(qaDirsBeforeDesign(f), "design", "roadmap"))
+}
+
+// qaDirsBeforeDesign lists the run-relative directories whose answers Design
+// and each round of mockups start from.
+func qaDirsBeforeDesign(f *feature.Feature) []string {
+	dirs := []string{"inquire", "research"}
+	if f != nil && f.Look != nil {
+		for round := 1; round <= f.Look.Round; round++ {
+			dirs = append(dirs, agent.LookRoundDir("", round))
+		}
+	}
+	return dirs
+}
+
+// qaFilePathsIn returns the Q&A answer files that exist in the given
+// run-relative directories.
+func (o *Orchestrator) qaFilePathsIn(f *feature.Feature, dirs []string) []string {
 	baseDir := o.stateDir()
 	if baseDir == "" || f == nil {
 		return nil
 	}
 	runDir := agent.ActiveRunDir(baseDir, f)
 	var paths []string
-	for _, phase := range []string{"inquire", "research", "design", "roadmap"} {
-		qaPath := filepath.Join(runDir, phase, "qa-answers.md")
+	for _, dir := range dirs {
+		qaPath := filepath.Join(runDir, dir, "qa-answers.md")
 		if _, err := os.Stat(qaPath); err == nil {
 			paths = append(paths, qaPath)
 		}

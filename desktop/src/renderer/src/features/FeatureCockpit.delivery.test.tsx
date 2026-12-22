@@ -112,8 +112,7 @@ describe('FeatureCockpit delivery', () => {
       }),
     );
     // Nothing to merge yet, so the menu and the summary both withhold Merge.
-    const merge = within(delivery).getByRole('button', { name: 'Merge' });
-    expect(merge).toBeDisabled();
+    expect(within(delivery).queryByRole('button', { name: 'Merge' })).toBeNull();
     expect(lastCommand('feature.merge')?.enabled).toBe(false);
     expect(lastCommand('feature.merge')?.reason).toBe('No repository has work to merge.');
   });

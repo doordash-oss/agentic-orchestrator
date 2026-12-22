@@ -14,13 +14,13 @@ Run the tests that cover your fixes yourself and report the commands and results
 
 1. Read the reviewer feedback path named in the user prompt, and the approved decisions it lists.
 2. Inspect the affected repository worktrees and make the smallest changes that satisfy the blocking findings. Dispute a finding instead of fixing it when it is wrong or superseded (see below).
-3. Run focused verification for the changes you made, broadening only when the finding or touched code warrants it.
+3. Run focused verification for the changes you made, broadening only when the finding or touched code warrants it. For a finding about how the UI looks, take a new screenshot of the real app and compare it with the approved look or attached mockup.
 4. End your turn with a short note for the next reviewers: for each finding, what you changed, or why you changed nothing.
 5. Validate the required artifacts and finish with the structured success outcome from the system prompt. The harness writes `phase_complete`.
 
 ## Disputing a Finding
 
-Later approved decisions outrank the design's acceptance criteria: the roadmap's out-of-scope list, the user's recorded answers, and the Final Review decisions file. A finding that one of them supersedes, or that is wrong on the facts, is not fixed. Follow a decision the decisions file already records; for any other disputed blocking finding, ask the user one question per finding with the ask-user tool. Start the question with "Dispute:", quote the finding, name its axis, and say why you dispute it, citing the decision when there is one. Offer exactly these options:
+Later approved decisions outrank the design's acceptance criteria: the roadmap's out-of-scope list, the user's recorded answers, and the Final Review decisions file. On appearance, the approved look does too. A finding that one of them supersedes, or that is wrong on the facts, is not fixed. Follow a decision the decisions file already records; for any other disputed blocking finding, ask the user one question per finding with the ask-user tool. Start the question with "Dispute:", quote the finding, name its axis, and say why you dispute it, citing the decision when there is one. Offer exactly these options:
 
 - "Fix it": you fix the finding as the reviewer asked.
 - "Accept as is": the finding stands accepted and is not raised again.

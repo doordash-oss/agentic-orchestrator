@@ -299,11 +299,7 @@ func runImplementationReviewAxis(cfg ImplementConfig, sm ports.SessionManager, i
 	if input.RoundSection != nil {
 		reviewPrompt += "\n" + input.RoundSection(run)
 	}
-	if cfg.Feature != nil {
-		if block := visualReferencesSection(cfg.Feature.Images, "reviewing this iteration"); block != "" {
-			reviewPrompt = block + reviewPrompt
-		}
-	}
+	reviewPrompt = visualContextSections(cfg.Feature, "reviewing this iteration") + reviewPrompt
 
 	reviewID := implementationReviewSessionID(cfg, axisSlug, iteration)
 	helper := &PhaseRunner{

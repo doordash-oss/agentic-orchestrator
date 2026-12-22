@@ -165,6 +165,7 @@ func TestPhaseRequiresGrilling(t *testing.T) {
 		want  bool
 	}{
 		{PhaseInquire, true},
+		{PhaseLook, true},
 		{PhaseDesign, true},
 		{PhasePlan, true},
 		{PhaseResearch, false},

@@ -43,54 +43,6 @@ func TestImplementSystemPromptFromRoleSpec(t *testing.T) {
 	}
 }
 
-func TestImplementSystemPromptFrontendDesignRequirement(t *testing.T) {
-	const frontendDesignPath = "/skills/frontend-design/SKILL.md"
-	tests := []struct {
-		name         string
-		frontend     bool
-		wantContains []string
-		wantOmit     []string
-	}{
-		{
-			name:     "frontend phase requires frontend-design",
-			frontend: true,
-			wantContains: []string{
-				"## Required Skills",
-				"when: this iteration creates new UI or visually reshapes existing UI",
-			},
-		},
-		{
-			name:     "non-frontend phase keeps frontend-design optional",
-			frontend: false,
-			wantOmit: []string{"## Required Skills"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := buildImplementSystemPrompt(implementSystemPromptInput{
-				IterationDir: "/state/feat-x/run-001/phase-01/implement/iteration-02",
-				SkillsDir:    "/skills",
-				Frontend:     tt.frontend,
-			})
-			for _, want := range tt.wantContains {
-				if !strings.Contains(got, want) {
-					t.Fatalf("buildImplementSystemPrompt(frontend=%v) missing %q in:\n%s", tt.frontend, want, got)
-				}
-			}
-			for _, unwanted := range tt.wantOmit {
-				if strings.Contains(got, unwanted) {
-					t.Fatalf("buildImplementSystemPrompt(frontend=%v) unexpectedly contains %q in:\n%s", tt.frontend, unwanted, got)
-				}
-			}
-			// Exactly one entry: the required list when frontend, the optional
-			// Additional Skills table otherwise.
-			if count := strings.Count(got, frontendDesignPath); count != 1 {
-				t.Fatalf("buildImplementSystemPrompt(frontend=%v) %s count = %d, want 1:\n%s", tt.frontend, frontendDesignPath, count, got)
-			}
-		})
-	}
-}
-
 func TestRoleSystemPromptIncludesArtifactPreflightCommand(t *testing.T) {
 	got := buildRoleSystemPrompt(roleSystemPromptInput{
 		Spec:         researcherRoleSpec,

@@ -123,7 +123,7 @@ describe('MarkDoneSheet', () => {
     const { onDelivered, onRefresh } = renderSheet();
     expect(
       await screen.findByText(
-        /It changes status only: it does not\s+push, merge or remove anything/,
+        /Only the feature status changes. Agentico won’t push, merge or remove anything/,
       ),
     ).toBeVisible();
     expect(screen.queryByRole('checkbox')).toBeNull();
@@ -198,7 +198,7 @@ describe('MarkDoneSheet', () => {
       () => new Promise((resolve) => (release = resolve)),
     );
     const { onDelivered } = renderSheet();
-    await screen.findByText(/changes status only/);
+    await screen.findByText(/Only the feature status changes/);
     await userEvent.click(markDone());
     await userEvent.click(markDone());
     await waitFor(() => expect(mock.api.dispatchFeatureAction).toHaveBeenCalledTimes(1));
@@ -214,7 +214,7 @@ describe('MarkDoneSheet', () => {
     server.preflight = deliveredPreflight();
     renderSheet();
     await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-    await screen.findByText(/changes status only/);
+    await screen.findByText(/Only the feature status changes/);
     expect(markDone()).toBeEnabled();
   });
 
@@ -224,7 +224,7 @@ describe('MarkDoneSheet', () => {
       canonicalRejection('E_OPERATION_CHECK_SAVE_FAILED'),
     );
     renderSheet();
-    await screen.findByText(/changes status only/);
+    await screen.findByText(/Only the feature status changes/);
     await userEvent.click(markDone());
     expect(await screen.findByRole('button', { name: 'Retry saving' })).toBeVisible();
     expect(mock.api.dispatchFeatureAction).not.toHaveBeenCalled();
@@ -242,7 +242,7 @@ describe('MarkDoneSheet', () => {
       }),
     );
     renderSheet();
-    await screen.findByText(/changes status only/);
+    await screen.findByText(/Only the feature status changes/);
     await userEvent.click(markDone());
     expect(await screen.findByText(/it will not be sent again/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Mark done' })).toBeNull();
@@ -253,7 +253,7 @@ describe('MarkDoneSheet', () => {
     server.preflight = deliveredPreflight();
     mock.api.dispatchFeatureAction.mockRejectedValue(canonicalRejection('E_REQUEST_TIMEOUT'));
     const { onDelivered } = renderSheet();
-    await screen.findByText(/changes status only/);
+    await screen.findByText(/Only the feature status changes/);
     await userEvent.click(markDone());
     expect(await screen.findByText(/keeps\s+this with Check again/)).toBeVisible();
     expect(onDelivered).not.toHaveBeenCalled();

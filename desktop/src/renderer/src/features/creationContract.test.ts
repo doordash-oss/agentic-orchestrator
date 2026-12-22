@@ -95,6 +95,17 @@ describe('effective checkpoints', () => {
     expect(withCheckpointChange(on, inherited, 'roadmapReview', false)).toEqual({});
   });
 
+  it('offers Pick a look only where the server reports it and the depth runs it', () => {
+    const inherited = { ...WORKSPACE.checkpoints!, pickLook: true };
+    expect(effectiveCheckpoints(inherited, {}, 'large').pickLook).toBe(true);
+    expect(effectiveCheckpoints(inherited, { pickLook: false }, 'large').pickLook).toBe(false);
+    expect(effectiveCheckpoints(inherited, {}, 'medium').pickLook).toBe(false);
+    expect(reviewStopsText(inherited, 'large')).toBe('Inquiry review, Pick a look');
+    expect(effectiveCheckpoints(WORKSPACE.checkpoints!, {}, 'large')).not.toHaveProperty(
+      'pickLook',
+    );
+  });
+
   it('passes the inherited draft publishing through untouched', () => {
     expect(effectiveCheckpoints(inherited, {}, 'medium').draftPublish).toBe(true);
   });

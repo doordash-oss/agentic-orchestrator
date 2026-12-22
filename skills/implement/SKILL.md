@@ -35,7 +35,7 @@ Never create or edit `phase_complete`.
 
 ## Disputing a Review Finding
 
-Later approved decisions outrank the plan's acceptance criteria: the roadmap's out-of-scope list, the user's recorded answers, and the phase's review decisions file. A reviewer finding that one of them supersedes, or that is wrong on the facts, is not fixed. Follow a decision the decisions file already records; for any other disputed blocking finding, call the formal AskUserQuestion control once per finding. Start the question with "Dispute:", quote the finding, name its axis, and say why you dispute it, citing the decision when there is one. Offer exactly these options:
+Later approved decisions outrank the plan's acceptance criteria: the roadmap's out-of-scope list, the user's recorded answers, and the phase's review decisions file. On appearance, the approved look does too. A reviewer finding that one of them supersedes, or that is wrong on the facts, is not fixed. Follow a decision the decisions file already records; for any other disputed blocking finding, call the formal AskUserQuestion control once per finding. Start the question with "Dispute:", quote the finding, name its axis, and say why you dispute it, citing the decision when there is one. Offer exactly these options:
 
 - "Fix it": you fix the finding as the reviewer asked.
 - "Accept as is": the finding stands accepted and is not raised again.
@@ -52,6 +52,12 @@ Parallelize independent non-trivial Tasks. Give each worker the exact Task and a
 You and your workers verify each change with focused checks as you go. Save broader checks for when the phase is implemented unless required earlier or needed to proceed. After fixes, rerun affected checks and any required final gates. Before reporting success, complete the plan's `## Verification` yourself, running commands from each repo's root and inspecting the requested behavior. An older plan without `## Verification` keeps its checks under `## Success Criteria`; treat that section as the verification. Save any screenshots, logs, or recordings you produce under `{iteration_dir}`.
 
 Never report a result you did not observe. Document any check you could not run and why. If you need authorization or a decision to proceed, use the formal AskUserQuestion control and continue after the answer.
+
+## Check the Screens
+
+For a plan with `**Frontend:** true`, finish by taking screenshots of every screen you changed in the real app. Compare them side by side with the approved look or attached mockup; screens it doesn't show use the same style. With neither, compare them with the surrounding app, or with each other in a new app. Fix the visible differences and anything that looks unfinished, then take them again. Save the final ones under `{iteration_dir}/screenshots`.
+
+The design's Testing Decisions name how to take them. If you can't, and neither the design nor the user's earlier answers listed in your prompt say what to do instead, ask the user how to proceed. Never skip this silently.
 
 ## Completion
 

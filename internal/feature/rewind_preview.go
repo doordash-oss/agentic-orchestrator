@@ -178,8 +178,8 @@ func ParsePhaseDirName(name string) (Phase, bool) {
 
 // ParsePhaseName is the strict phase-name parser shared by the REST mutation
 // module and the validate-artifacts command. It accepts every name
-// ParsePhaseDirName accepts plus the review and publish aliases, which have no
-// phase directory of their own.
+// ParsePhaseDirName accepts plus review, publish, and look, which are not
+// rewind targets.
 func ParsePhaseName(in string) (Phase, error) {
 	if phase, ok := ParsePhaseDirName(in); ok {
 		return phase, nil
@@ -189,6 +189,8 @@ func ParsePhaseName(in string) (Phase, error) {
 		return PhaseReview, nil
 	case "publish":
 		return PhasePublish, nil
+	case "look":
+		return PhaseLook, nil
 	default:
 		return PhaseResearch, fmt.Errorf("unknown phase %q", in)
 	}

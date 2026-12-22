@@ -1016,7 +1016,7 @@ func buildSpecializedValidationPromptForArtifact(f *feature.Feature, planPath, r
 		roadmapPath = f.ArtifactPath("roadmap")
 	}
 
-	return prompts.MustRender(prompts.TemplateValidateSpecializedUser, validateSpecializedUserInput{
+	return visualContextSections(f, "evaluating the plan") + prompts.MustRender(prompts.TemplateValidateSpecializedUser, validateSpecializedUserInput{
 		Name:                f.Name,
 		Description:         intent.Description,
 		ExitCriteria:        intent.ExitCriteria,
@@ -1505,7 +1505,7 @@ func roadmapPlanKind() planArtifactKind {
 			return buildRoadmapPromptWithResearch(cfg.Feature, cfg.DesignArtifactPath, cfg.initialPlanningResearchArtifactPath(), cfg.QAFilePaths)
 		},
 		revisionPrompt: func(cfg planLoopConfig, previousPath, criticFeedback string, attempt int, approvals []axisApproval) string {
-			return buildRoadmapRevisionPrompt(cfg.SkillsDir, previousPath, criticFeedback, attempt, approvals)
+			return visualContextSections(cfg.Feature, "revising the roadmap") + buildRoadmapRevisionPrompt(cfg.SkillsDir, previousPath, criticFeedback, attempt, approvals)
 		},
 		validate: runRoadmapMultiValidatorPlanValidation,
 		recordApproved: func(cfg planLoopConfig, planArtifactPath string) error {

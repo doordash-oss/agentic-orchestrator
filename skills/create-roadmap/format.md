@@ -31,11 +31,11 @@ Every phase is a vertical slice. It MUST contain:
 
 Stubs are a tactic, not a universal roadmap requirement.
 
-- Phase 1 may include **Stub Inventory** only when it intentionally leaves named fake, skeletal, or placeholder behavior for later phases.
+- Phase 1, or the first UI phase, may include **Stub Inventory** only when it intentionally leaves named fake, skeletal, or placeholder behavior for later phases.
 - Later phases may include **Retires Stubs** only when they retire named stubs from an earlier **Stub Inventory**.
 - If the feature is simple, already well-bounded, or safer to implement without fake behavior, omit both sections.
 
-A phase that joins independent concerns with "and", retires more than 3-4 explicit stubs, or whose goal reads as "extract most of X" is too large and should be split.
+A phase that joins independent concerns with "and", retires more than 3-4 explicit stubs, or whose goal reads as "extract most of X" is too large and should be split. The exception is the first UI phase that builds all new main screens to an approved look or attached mockup: it stays one phase, and its **Stub Inventory** lists everything that shows sample data.
 
 ## Phase Header Rule
 

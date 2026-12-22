@@ -22,37 +22,32 @@ limitations under the License.
 import type { FeatureSnapshot, RunDetailView } from '../../../shared/ipc';
 import { spineStages } from './featureView';
 
-interface PhasesFact {
-  /** Pipeline stage count, for the fully completed pip row. */
-  stages: number;
-  /** Plain-language summary, or null when the run detail carries no per-phase record. */
-  summary: string | null;
-}
-
-/**
- * The phases-run fact: the pipeline's stage count (which drives the pip row)
- * plus a summary counted from the run detail's per-phase timing record. No
- * rewind or answered-checkpoint claim appears — the read model does not carry
- * either for a sealed run.
- */
-export function phasesFact(snapshot: FeatureSnapshot, run: RunDetailView | null): PhasesFact {
-  const stages = spineStages(snapshot.pipeline);
-  const recorded = run?.timing?.byPhase ?? run?.cost?.byPhase;
-  if (recorded === undefined) return { stages: stages.length, summary: null };
-  const recordedLabels = new Set(
-    Object.keys(recorded).map((key) => key.trim().toLocaleLowerCase()),
-  );
-  const ran = stages.filter((stage) =>
-    recordedLabels.has(stage.label.trim().toLocaleLowerCase()),
-  ).length;
+/** Absence is distinct from a recorded zero. Timing and cost may cover different phases. */
+export function phasesFact(snapshot: FeatureSnapshot, run: RunDetailView | null) {
+  function byName(record: Record<string, number> | undefined) {
+    return new Map(
+      Object.entries(record ?? {}).map(([key, value]) => [key.trim().toLowerCase(), value]),
+    );
+  }
+  const time = byName(run?.timing?.byPhase);
+  const cost = byName(run?.cost?.byPhase);
+  const entries = spineStages(snapshot.pipeline).map(({ label }) => {
+    const key = label.toLowerCase();
+    const seconds = time.get(key);
+    const usd = cost.get(key);
+    return { label, seconds, usd, recorded: seconds !== undefined || usd !== undefined };
+  });
+  const stages = entries.length;
+  const ran = entries.filter((entry) => entry.recorded).length;
   return {
-    stages: stages.length,
+    entries,
+    stages,
     summary:
       ran === 0
         ? null
-        : ran >= stages.length
-          ? `All ${stages.length} phases recorded`
-          : `${ran} of ${stages.length} phases recorded`,
+        : ran === stages
+          ? `All ${stages} phases recorded`
+          : `${ran} of ${stages} phases recorded`,
   };
 }
 

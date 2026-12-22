@@ -12,6 +12,10 @@ Make every change in these worktrees. Other checkouts of the same repositories e
 
 The plan defines the phase scope. Consult relevant design sections for constraints and details the plan leaves open. Surface material conflicts before changing scope.
 
+**User's earlier answers**:
+- /state/feat-x/run-1/design/qa-answers.md
+- /state/feat-x/run-1/phase-01/implement/iteration-01/qa-answers.md
+
 **Exit criteria**: Relevant tests pass.
 
 Continue unfinished work from the current worktree.

@@ -92,7 +92,7 @@ describe('DeliverySummary', () => {
     renderSummary();
     const region = screen.getByRole('region', { name: 'Feature aftercare' });
     const heading = within(region).getByRole('heading', { level: 2 });
-    expect(heading).toHaveTextContent('The work is ready to go out');
+    expect(heading).toHaveTextContent('Ready for delivery');
     expect(heading).toHaveAttribute('tabindex', '-1');
   });
 
@@ -152,8 +152,7 @@ describe('DeliverySummary', () => {
     ).toBeVisible();
   });
 
-  it('collapses delivered repositories behind a count and keeps not-delivered ones quiet', async () => {
-    const user = userEvent.setup();
+  it('shows delivered pull requests immediately and keeps not-delivered repositories quiet', () => {
     renderSummary({
       snapshot: deliverySnapshot({ repos: ['api', 'web', 'tools'] }),
       preflight: deliveryPreflight([
@@ -162,11 +161,11 @@ describe('DeliverySummary', () => {
         preflightRepo('tools', { publishable: false, touched: false, status: 'ineligible' }),
       ]),
     });
-    const disclosure = screen.getByText('1 delivered');
-    const delivered = screen.getByRole('list', { name: 'Delivered' });
-    expect(delivered).not.toBeVisible();
-    await user.click(disclosure);
+    const delivered = screen.getByRole('list', { name: 'Pull requests' });
     expect(within(delivered).getByRole('listitem')).toHaveTextContent('Published');
+    expect(
+      within(delivered).getByRole('button', { name: 'Open api pull request #1 on GitHub' }),
+    ).toBeVisible();
     const quiet = screen.getByRole('list', { name: 'Not delivered' });
     expect(within(quiet).getByText('Untouched')).toBeVisible();
     expect(within(quiet).getByText('Local only')).toBeVisible();
@@ -186,22 +185,36 @@ describe('DeliverySummary', () => {
     expect(props.onRetryPreflight).toHaveBeenCalledOnce();
   });
 
-  it('presents the four verbs with one primary and visible reasons', async () => {
+  it('retires unavailable actions after Done while retaining history and cleanup', () => {
+    const disabled = { code: 'closed', message: 'Feature is done' };
+    renderSummary({
+      snapshot: deliverySnapshot({
+        status: 'Done',
+        repos: ['api'],
+        actions: [
+          deliveryAction('cleanup'),
+          ...['publish', 'merge', 'mark-done', 'rebase', 'refactor', 'review-feedback'].map((id) =>
+            deliveryAction(id, false, disabled),
+          ),
+        ],
+      }),
+      preflight: deliveryPreflight([
+        preflightRepo('api', { status: 'completed', prUrl: 'https://x.test/api/pull/42' }),
+      ]),
+    });
+    expect(screen.getByRole('heading', { name: 'Feature complete' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Follow-up actions' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Completed steps' })).toHaveTextContent('Published');
+    expect(screen.queryByText(disabled.message)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Clean up' })).toBeEnabled();
+  });
+
+  it('omits unrelated verbs and gives the next action a single primary button', async () => {
     const user = userEvent.setup();
     const props = renderSummary();
     const actions = screen.getByRole('group', { name: 'Delivery actions' });
     const buttons = within(actions).getAllByRole('button');
-    expect(buttons.map((b) => b.textContent)).toEqual([
-      'Publish',
-      'Merge',
-      'Mark done',
-      'Clean up',
-    ]);
-    expect(within(actions).getByRole('button', { name: 'Merge' })).toBeDisabled();
-    expect(within(actions).getByText('No repository has work to merge.')).toBeVisible();
-    expect(within(actions).getByRole('button', { name: 'Merge' })).toHaveAccessibleDescription(
-      'No repository has work to merge.',
-    );
+    expect(buttons.map((b) => b.textContent)).toEqual(['Mark done', 'Clean up', 'Publish']);
     const publish = within(actions).getByRole('button', { name: 'Publish' });
     expect(buttons.filter((button) => button.closest('[data-primary]'))).toEqual([publish]);
     await user.click(publish);
@@ -234,15 +247,13 @@ describe('DeliverySummary', () => {
     const user = userEvent.setup();
     const props = renderSummary();
     const passes = screen.getByRole('region', { name: 'Follow-up actions' });
-    expect(within(passes).getByRole('button', { name: /Start a refactor pass/ })).toBeEnabled();
-    expect(
-      within(passes).getByRole('button', { name: /Bring branches up to date/ }),
-    ).toBeDisabled();
+    expect(within(passes).getByRole('button', { name: /Plan refactor/ })).toBeEnabled();
+    expect(within(passes).getByRole('button', { name: /Start rebase pass/ })).toBeDisabled();
     expect(within(passes).getByText('No repository is behind.')).toBeVisible();
     expect(within(passes).getByRole('button', { name: /Address review feedback/ })).toBeDisabled();
     expect(within(passes).queryByRole('button', { name: /Publish|Merge/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Publish' })).toHaveLength(1);
-    await user.click(within(passes).getByRole('button', { name: /Start a refactor pass/ }));
+    await user.click(within(passes).getByRole('button', { name: /Plan refactor/ }));
     expect(props.onPassAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'refactor' }));
   });
 

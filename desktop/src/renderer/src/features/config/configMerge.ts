@@ -18,6 +18,7 @@ limitations under the License.
  * Reconciling a configuration draft with fresh server values, the consent
  * scope for skipping permissions, and the split a paired save needs.
  */
+import { PICK_A_LOOK } from '../../../../shared/ipc';
 import type {
   AutomaticReviewMode,
   Checkpoints,
@@ -171,6 +172,7 @@ function gateUnits<T extends { checkpoints: Checkpoints }>(): MergeUnit<T>[] {
   return [
     single('inquiryReview', 'Inquiry review'),
     single('researchReview', 'Research review'),
+    single('pickLook', PICK_A_LOOK),
     single('designReview', 'Design review'),
     {
       id: 'gate.roadmap',
@@ -331,10 +333,12 @@ export function pairedBaseline(addressed: FeatureConfig, other: FeatureConfig): 
     else effort[key] = level;
   }
   const gates = applicableGates(addressed.pipeline);
-  const checkpoints = { ...addressed.checkpoints };
+  let checkpoints = { ...addressed.checkpoints };
   for (const gate of applicableGates(other.pipeline)) {
-    if (!gates.has(gate)) checkpoints[gate] = other.checkpoints[gate];
+    if (!gates.has(gate)) checkpoints = { ...checkpoints, [gate]: other.checkpoints[gate] };
   }
+  // A pass never picks a look, so a shared write leaves the parent's choice alone.
+  delete checkpoints.pickLook;
   return { ...addressed, models, effort, checkpoints };
 }
 

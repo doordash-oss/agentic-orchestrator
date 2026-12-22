@@ -185,6 +185,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/features/{feature_id}/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the active run's mockup round and its state. 404 when the run has no Pick a look step. */
+        get: operations["getFeatureLook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/features/{feature_id}/look/rounds/{round}/options/{option}/screens/{screen}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One mockup picture as image/png. */
+        get: operations["getFeatureLookImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/features/{feature_id}/look/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pick an option, ask for another round, or continue without a look. 409 when the feature is not waiting for a pick or the round is stale. */
+        post: operations["decideFeatureLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/features/{feature_id}/rewind/preview": {
         parameters: {
             query?: never;
@@ -2965,9 +3016,52 @@ export interface components {
             state?: components["schemas"]["SupervisorState"];
             request?: components["schemas"]["ControlRequest"];
         };
+        LookScreen: {
+            id: string;
+            name: string;
+        };
+        LookOption: {
+            /** @enum {string} */
+            id: "A" | "B" | "C";
+            summary: string;
+        };
+        LookResponse: {
+            api_version: string;
+            feature_id: string;
+            run_number: number;
+            /** @enum {string} */
+            state: "making" | "ready" | "picked" | "skipped";
+            round: number;
+            /** @description Empty while the round is being made. */
+            screens: components["schemas"]["LookScreen"][];
+            /** @description Empty while the round is being made. */
+            options: components["schemas"]["LookOption"][];
+            /** @description The picked option, or the earlier pick after a rewind to Design. */
+            option?: string;
+            notes?: string;
+        };
+        LookDecisionRequest: {
+            round: number;
+            /** @enum {string} */
+            decision: "pick" | "another_round" | "skip";
+            /**
+             * @description Required for pick, rejected otherwise.
+             * @enum {string}
+             */
+            option?: "A" | "B" | "C";
+            /** @description For pick and another_round. */
+            notes?: string;
+        };
+        LookDecisionResponse: {
+            api_version: string;
+            feature_id: string;
+            decision: string;
+            result: string;
+        };
         Checkpoints: {
             inquiry_review: boolean;
             research_review: boolean;
+            pick_look?: boolean;
             design_review: boolean;
             roadmap_review: boolean;
             phase_plan_review: boolean;
@@ -3691,6 +3785,26 @@ export interface components {
                 "application/json": components["schemas"]["RunSessionListResponse"];
             };
         };
+        /** @description The active run's mockup round and its state. */
+        LookResponse: {
+            headers: {
+                "X-Agentico-Seq": components["headers"]["Sequence"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["LookResponse"];
+            };
+        };
+        /** @description The recorded decision on a round of mockups. */
+        LookDecisionResponse: {
+            headers: {
+                "X-Agentico-Seq": components["headers"]["Sequence"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["LookDecisionResponse"];
+            };
+        };
         /** @description Server-authored, side-effect-free rewind preview. */
         RewindPreviewResponse: {
             headers: {
@@ -4347,6 +4461,72 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["ReviewSessionDecisionResponse"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["ErrorResponse"];
+        };
+    };
+    getFeatureLook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feature_id: components["parameters"]["FeatureID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["LookResponse"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ErrorResponse"];
+        };
+    };
+    getFeatureLookImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feature_id: components["parameters"]["FeatureID"];
+                round: number;
+                option: string;
+                screen: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ErrorResponse"];
+        };
+    };
+    decideFeatureLook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF defense-in-depth for local browser-origin mutations. Bearer auth is still required. */
+                "X-Agentico-Client": components["parameters"]["TrustedMutationHeader"];
+            };
+            path: {
+                feature_id: components["parameters"]["FeatureID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookDecisionRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["LookDecisionResponse"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["ErrorResponse"];
         };

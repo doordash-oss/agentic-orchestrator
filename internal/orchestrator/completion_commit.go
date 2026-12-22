@@ -78,6 +78,11 @@ func (o *Orchestrator) singleShotCompletionContract(f *feature.Feature, phase fe
 			return "", "", fmt.Errorf("resolving %s completion contract: role is not registered", phase)
 		}
 		return role, filepath.Join(agent.ActiveRunDir(baseDir, f), phase.DirName()), nil
+	case feature.PhaseLook:
+		if f.Look == nil {
+			return "", "", fmt.Errorf("resolving %s completion contract: no round is being made", phase)
+		}
+		return agent.RoleLookMaker, agent.LookRoundDir(agent.ActiveRunDir(baseDir, f), f.Look.Round), nil
 	default:
 		return "", "", fmt.Errorf("resolving completion contract: phase %s is not single-shot", phase)
 	}

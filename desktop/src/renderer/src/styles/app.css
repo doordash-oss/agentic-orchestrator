@@ -5388,11 +5388,6 @@ body {
   gap: var(--space-2);
 }
 
-/* Aftercare has no segmented control of its own — just the popup, trailing. */
-.cockpit__stage-bar--aftercare {
-  justify-content: flex-end;
-}
-
 /* Keep all four views in the same order even when one is unavailable. */
 .cockpit__segmented {
   display: flex;
@@ -5786,6 +5781,7 @@ body {
 }
 .cockpit__phase-status code[data-status='Interrupted']::before,
 .cockpit__phase-status code[data-status='ResearchNeedsReview']::before,
+.cockpit__phase-status code[data-status='LookNeedsReview']::before,
 .cockpit__phase-status code[data-status='FinalReviewNeedsReview']::before {
   color: var(--attention);
 }

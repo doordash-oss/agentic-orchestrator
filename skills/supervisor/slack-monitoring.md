@@ -42,7 +42,7 @@ Use event sequence/request ID and revision to distinguish a new event from a dup
 
 Each DM should make clear which feature (and child, when relevant) changed, what happened, whether work is waiting, and what the user can do next. Include real links returned by the tools when available; do not invent deep links.
 
-For a question, relay its text and options. For a review, summarize the artifact and the available decisions. For a permission, show the requested operation and scope. For a failure, explain the cause and remediation. Preserve separate question/request identities when several need answers.
+For a question, relay its text and options. For a review, summarize the artifact and the available decisions. For a look to pick, give the three option summaries and point to the pictures in the desktop app. For a permission, show the requested operation and scope. For a failure, explain the cause and remediation. Preserve separate question/request identities when several need answers.
 
 Use a fresh DM message for a new phase or decision, then keep replies, action results and resolution together in that message's thread. Treat both threaded replies and unthreaded messages as supported input; if an unthreaded “yes” could refer to several requests, ask which one in Slack.
 

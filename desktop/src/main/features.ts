@@ -510,6 +510,7 @@ export class FeatureService {
         checkpoints: {
           inquiry_review: validated.checkpoints.inquiryReview,
           research_review: validated.checkpoints.researchReview,
+          ...defined('pick_look', validated.checkpoints.pickLook),
           design_review: validated.checkpoints.designReview,
           roadmap_review: validated.checkpoints.roadmapReview,
           phase_plan_review: validated.checkpoints.phasePlanReview,
@@ -1342,6 +1343,7 @@ function workspaceCheckpoints(
   return {
     inquiryReview: checkpoints.inquiry_review ?? false,
     researchReview: checkpoints.research_review ?? false,
+    ...defined('pickLook', checkpoints.pick_look),
     designReview: checkpoints.design_review ?? false,
     roadmapReview: checkpoints.roadmap_review ?? false,
     phasePlanReview: checkpoints.phase_plan_review ?? false,

@@ -149,6 +149,26 @@ describe('buildSidebarModel — Needs you', () => {
     expect(rowPresentation(model.rows.get('parent')!).detail).toBe('Answer 1 question');
   });
 
+  it('names a look to pick instead of counting it as a review', () => {
+    const model = buildSidebarModel(
+      [snapshot('look', 'LookNeedsReview', '2026-07-01T00:00:00Z', { currentPhase: 'Design' })],
+      [
+        {
+          kind: 'review',
+          id: 'review:look:1:design:LookNeedsReview',
+          featureId: 'look',
+          waitingSince: '2026-07-30T10:00:00Z',
+          reviewKind: 'Look',
+          phase: 'design',
+        },
+      ],
+    );
+    expect(rowPresentation(model.rows.get('look')!)).toStrictEqual({
+      compact: 'Waiting',
+      detail: 'Pick a look',
+    });
+  });
+
   it('distinguishes a pause with no request from a question to answer', () => {
     const model = buildSidebarModel(
       [

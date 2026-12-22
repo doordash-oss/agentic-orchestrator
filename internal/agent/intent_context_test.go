@@ -124,7 +124,7 @@ func TestResolvePromptIntentMissingHeadingFallsBackToRaw(t *testing.T) {
 }
 
 func TestBuildImplementPromptOmitsEmptyExitCriteria(t *testing.T) {
-	without := buildImplementPrompt("/plan.md", "", "", "", "", 1, nil)
+	without := buildImplementPrompt("/plan.md", "", "", "", "", nil, 1, nil)
 	if strings.Contains(without, "**Exit criteria**") {
 		t.Fatalf("empty exit criteria must not render a header:\n%s", without)
 	}
@@ -201,7 +201,7 @@ func TestStrategicAndPhaseContext(t *testing.T) {
 	for _, prompt := range []string{
 		buildPhasePlanPromptWithResearch(f, "/approved.md", "/research.md", phase, nil),
 		buildPhasePlanRevisionPrompt(f, "", "/phase.md", "feedback", phase, 2, nil),
-		buildImplementPrompt("/phase.md", design, "", "", "", 2, nil), check,
+		buildImplementPrompt("/phase.md", design, "", "", "", nil, 2, nil), check,
 	} {
 		if !strings.Contains(prompt, design) || strings.Contains(prompt, f.Description) || strings.Contains(prompt, "Preserve scrolling.") {
 			t.Errorf("phase must receive design by reference only: %s", prompt)
@@ -247,7 +247,7 @@ func TestRewoundPromptArtifactPaths(t *testing.T) {
 	roadmap := filepath.Join(dir, "roadmap/roadmap.md")
 	plan := buildPhasePlanPromptWithResearch(got, roadmap, got.ResearchArtifactPath(), RoadmapPhase{Number: 1}, nil)
 	validator := buildSpecializedValidationPromptForArtifact(got, "/plan.md", "", "", testPlanValidatorAxis(t, "validate-phase-plan-scope"), validationArtifactPhasePlan, planValidationExtras{})
-	impl := buildImplementPrompt("/plan.md", got.DesignArtifactPath(), "", "", "", 1, nil)
+	impl := buildImplementPrompt("/plan.md", got.DesignArtifactPath(), "", "", "", nil, 1, nil)
 	for _, prompt := range []string{plan, validator, impl} {
 		if !strings.Contains(prompt, design) {
 			t.Errorf("missing active design %q in %s", design, prompt)

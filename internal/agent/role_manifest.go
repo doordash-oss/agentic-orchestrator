@@ -25,6 +25,7 @@ var roleSpecs = append(
 		phasePlanReviserRoleSpec,
 		inquirerRoleSpec,
 		researcherRoleSpec,
+		lookMakerRoleSpec,
 		designerRoleSpec,
 		finalReviewFixerRoleSpec,
 	}, planValidatorRoleSpecs...),

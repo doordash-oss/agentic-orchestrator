@@ -174,6 +174,8 @@ const (
 // work (PhaseStarted) or short-circuited with no work (PhaseNoOp).
 type phaseStartResult struct {
 	Outcome phaseStartOutcome
+	// Look marks a Design start that launched a round of mockups instead.
+	Look bool
 }
 
 // Orchestrator coordinates feature lifecycle and external operations.
@@ -568,8 +570,8 @@ func (o *Orchestrator) startFeatureLocked(featureID string) error {
 
 // startPhase dispatches to the phase-specific starter. On PhaseStarted it
 // emits a PhaseStarted event, fires OnPhaseStarted, and returns (phase,
-// true, nil) — the requested phase that actually launched work. On
-// PhaseNoOp it returns
+// true, nil) — the phase that actually launched work, which is Look when a
+// Design start makes a round of mockups first. On PhaseNoOp it returns
 // (0, false, nil) so callers can distinguish "nothing started" from an
 // error.
 //
@@ -613,6 +615,9 @@ func (o *Orchestrator) startPhase(featureID string, phase feature.Phase) (featur
 
 	switch result.Outcome {
 	case PhaseStarted:
+		if result.Look {
+			phase = feature.PhaseLook
+		}
 		o.emitPhaseStarted(featureID, phase)
 		return phase, true, nil
 	case PhaseNoOp:
@@ -734,7 +739,8 @@ func (o *Orchestrator) startResearch(featureID string) (phaseStartResult, error)
 		})
 }
 
-// startDesign starts the Design phase. Fails if the research
+// startDesign starts the Design phase, or the Pick a look step that comes
+// before it when the run still needs one. Fails if the research
 // artifact is missing. Collects QA files from inquire/research. Idempotent
 // for recovery resume: when the feature is already StatusDesigning,
 // StartDesign is skipped because the
@@ -745,7 +751,18 @@ func (o *Orchestrator) startDesign(featureID string) (phaseStartResult, error) {
 	if err != nil {
 		return phaseStartResult{}, fmt.Errorf("loading feature: %w", err)
 	}
-	if f.Status != feature.StatusDesigning {
+	look, err := o.pendingLook(f)
+	if err != nil {
+		return phaseStartResult{}, err
+	}
+	switch {
+	case look != nil && look.State == feature.LookReady:
+		return phaseStartResult{Outcome: PhaseNoOp}, o.openLookGate(featureID)
+	case look != nil:
+		if err := o.deps.Manager.StartLook(featureID, *look); err != nil {
+			return phaseStartResult{}, fmt.Errorf("start look: %w", err)
+		}
+	case f.Status != feature.StatusDesigning:
 		if err := o.deps.Manager.StartPhase(featureID, feature.PhaseDesign); err != nil {
 			return phaseStartResult{}, fmt.Errorf("start design: %w", err)
 		}
@@ -754,18 +771,18 @@ func (o *Orchestrator) startDesign(featureID string) (phaseStartResult, error) {
 	if researchPath == "" {
 		return phaseStartResult{}, errors.New("research phase did not produce an artifact; cannot proceed to design")
 	}
-	// QA file paths from inquire/research specifically (design's own qa
-	// does not exist yet).
-	var qaFilePaths []string
-	baseDir := o.stateDir()
-	if baseDir != "" {
-		runDir := agent.ActiveRunDir(baseDir, f)
-		for _, phase := range []string{"inquire", "research"} {
-			qaPath := filepath.Join(runDir, phase, "qa-answers.md")
-			if _, statErr := os.Stat(qaPath); statErr == nil {
-				qaFilePaths = append(qaFilePaths, qaPath)
+	// Design's own qa does not exist yet.
+	qaFilePaths := o.qaFilePathsIn(f, qaDirsBeforeDesign(f))
+	if look != nil {
+		result, err := o.runSingleShotArtifactPhase(featureID, f, feature.PhaseLook, agent.LookRoundDir("", look.Round), nil, func() (string, error) {
+			sessionID, err := o.deps.PhaseRunner.RunLook(f, researchPath, qaFilePaths, look.Round, look.Notes)
+			if err != nil {
+				return "", fmt.Errorf("run look: %w", err)
 			}
-		}
+			return sessionID, nil
+		})
+		result.Look = true
+		return result, err
 	}
 	return o.runSingleShotArtifactPhase(featureID, f, feature.PhaseDesign, "design", nil, func() (string, error) {
 		sessionID, err := o.deps.PhaseRunner.RunDesign(f, researchPath, qaFilePaths)
@@ -860,15 +877,15 @@ func (o *Orchestrator) startRoadmapPhasePlan(featureID string, f *feature.Featur
 		return phaseStartResult{}, fmt.Errorf("phase %d not found in roadmap", f.CurrentRoadmapPhase)
 	}
 
-	qaFilePaths := o.collectQAFilePaths(f)
-
-	var priorPhasePlanPaths []string
+	var priorPlanDirs, priorPhasePlanPaths []string
 	for i := 1; i < currentPhase.Number; i++ {
+		priorPlanDirs = append(priorPlanDirs, filepath.Join(fmt.Sprintf("phase-%02d", i), "plan"))
 		key := fmt.Sprintf("phase-%d-plan", i)
 		if path := o.resolveArtifactPath(f, key); path != "" {
 			priorPhasePlanPaths = append(priorPhasePlanPaths, path)
 		}
 	}
+	qaFilePaths := append(o.collectQAFilePaths(f), o.qaFilePathsIn(f, priorPlanDirs)...)
 
 	if o.deps.PhaseRunner != nil {
 		if err := agent.RecordReadOnlyRepoBaseline(context.Background(), o.deps.CmdRunner, f, o.planReadOnlyGuardDir(f)); err != nil {
@@ -1168,6 +1185,8 @@ func (o *Orchestrator) HandlePhaseCompletion(featureID string, input PhaseComple
 		return o.onArtifactPhaseCompleted(featureID, input, "inquire", func(id string) error { return o.deps.Manager.Transition(id, feature.StatusInquireReady) })
 	case feature.PhaseResearch:
 		return o.onArtifactPhaseCompleted(featureID, input, "research", func(id string) error { return o.deps.Manager.Transition(id, feature.StatusDesignReady) })
+	case feature.PhaseLook:
+		return o.onLookCompleted(featureID, input)
 	case feature.PhaseDesign:
 		// Validate against the legacy "design" on-disk subdirectory but
 		// persist the canonical Design artifact key so downstream consumers

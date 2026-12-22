@@ -179,6 +179,7 @@ export function deliverySummaryModel(input: DeliverySummaryInput): DeliverySumma
       attention,
       outstanding: outstandingRepos,
       delivered: delivered.length,
+      allPublished: delivered.every((row) => row.state === 'published'),
     }),
     outstanding,
     delivered,
@@ -221,21 +222,21 @@ function copyOf(input: {
   attention: readonly RepoDelivery[];
   outstanding: readonly RepoDelivery[];
   delivered: number;
+  allPublished: boolean;
 }): { headline: string; subline: string } {
   const { snapshot, preflightState, attention, outstanding, delivered } = input;
   const done = snapshot.status === 'Done';
-  const run = runClause(
-    snapshot.activeRun,
-    input.run?.timing?.totalSeconds ?? snapshot.timing?.totalSeconds,
-    done,
-  );
+  const seconds = input.run?.timing?.totalSeconds ?? snapshot.timing?.totalSeconds;
+  const run = [`Run #${snapshot.activeRun}`, seconds === undefined ? null : formatDuration(seconds)]
+    .filter(Boolean)
+    .join(' · ');
   if (preflightState === 'loading') {
-    return { headline: restingHeadline(snapshot.status), subline: `${run} Checking delivery…` };
+    return { headline: restingHeadline(snapshot.status), subline: `${run} · Checking delivery…` };
   }
   if (preflightState === 'failed') {
     return {
       headline: 'Delivery status couldn’t be read',
-      subline: `${run} Refresh to check what still needs delivering.`,
+      subline: `${run} · Refresh to check delivery.`,
     };
   }
   const counts = countsClause(outstanding.length, delivered);
@@ -259,39 +260,34 @@ function copyOf(input: {
         ? 'Done, with work still to deliver'
         : 'Done, with updates still to deliver'
       : firstDelivery
-        ? 'The work is ready to go out'
-        : 'New work is waiting to be delivered';
+        ? 'Ready for delivery'
+        : 'Updates ready for delivery';
   } else if (done) {
-    headline = 'This feature is closed out';
+    headline = 'Feature complete';
   } else if (delivered > 0) {
-    headline = 'Everything is delivered';
+    headline = input.allPublished ? 'Changes published' : 'Delivery complete';
   } else {
-    headline = 'Nothing is waiting to be delivered';
+    headline = 'No pending delivery';
   }
-  return { headline, subline: counts === '' ? run : `${run} ${counts}` };
+  return { headline, subline: counts === '' ? run : `${run} · ${counts}` };
 }
 
 function restingHeadline(status: string): string {
   switch (status) {
     case 'CodeReady':
-      return 'The work is ready to go out';
+      return 'Ready for delivery';
     case 'Done':
-      return 'This feature is closed out';
+      return 'Feature complete';
     default:
-      return 'The work is at rest';
+      return 'Delivery summary';
   }
-}
-
-function runClause(run: number, seconds: number | undefined, done: boolean): string {
-  if (seconds === undefined) return `Run #${run} ${done ? 'is closed' : 'has finished'}.`;
-  return `Run #${run} ${done ? 'closed after' : 'finished after'} ${formatDuration(seconds)} of work.`;
 }
 
 function countsClause(outstanding: number, delivered: number): string {
   const parts: string[] = [];
   if (outstanding > 0) parts.push(`${repositories(outstanding)} still to deliver`);
-  if (delivered > 0) parts.push(`${delivered} delivered`);
-  return parts.length === 0 ? '' : `${parts.join(' · ')}.`;
+  if (delivered > 0) parts.push(`${repositories(delivered)} delivered`);
+  return parts.join(' · ');
 }
 
 function repositories(count: number): string {

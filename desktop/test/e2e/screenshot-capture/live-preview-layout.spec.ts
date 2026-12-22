@@ -287,9 +287,7 @@ test('aftercare keeps its delivery summary legible at rest', async ({ page }) =>
     // The rail is a run-facing instrument — aftercare has no active run to
     // show, so it renders none of the rail's DOM either.
     await expect(page.locator('.phase-rail')).toHaveCount(0);
-    await expect(
-      desk.getByRole('heading', { level: 2, name: 'Everything is delivered' }),
-    ).toBeVisible();
+    await expect(desk.getByRole('heading', { level: 2, name: 'Changes published' })).toBeVisible();
     // The summary is the surface's own content: completed steps and evidence
     // stay inspectable, and the facts live behind the inspector toggle.
     await expect(desk.getByRole('region', { name: 'Completed steps' })).toBeVisible();
@@ -361,7 +359,7 @@ test('aftercare names later unpublished work apart from first delivery', async (
   const aftercare = page.getByRole('region', { name: 'Feature aftercare' });
   await expect(aftercare).toBeVisible();
   await expect(
-    aftercare.getByRole('heading', { level: 2, name: 'New work is waiting to be delivered' }),
+    aftercare.getByRole('heading', { level: 2, name: 'Updates ready for delivery' }),
   ).toBeVisible();
   const later = aftercare.getByRole('list', { name: 'Later work' });
   await expect(later).toContainText('3 commits');
@@ -375,7 +373,7 @@ test('aftercare names later unpublished work apart from first delivery', async (
 
   // Delivery verbs live on the summary; the wide toolbar carries none.
   const verbs = aftercare.getByRole('group', { name: 'Delivery actions' });
-  await expect(verbs.getByRole('button', { name: 'Publish updates', exact: true })).toBeVisible();
+  await expect(verbs.getByRole('button', { name: 'Publish updates', exact: true })).toBeEnabled();
   const toolbar = page.getByRole('group', { name: 'Feature actions' });
   await expect(toolbar.getByRole('button', { name: 'Publish updates', exact: true })).toHaveCount(
     0,

@@ -201,7 +201,7 @@ test('rebase pass: behind feature → card click → pass workspace → completi
     await expect(startRebase).toBeVisible();
     const verbs = aftercare.getByRole('group', { name: 'Delivery actions' });
     // Nothing is waiting to publish yet: the pull-request branch is at the feature tip.
-    await expect(verbs.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+    await expect(verbs.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
     await expect(verbs.getByRole('button', { name: 'Publish updates', exact: true })).toHaveCount(
       0,
     );
@@ -296,7 +296,7 @@ test('rebase pass: behind feature → card click → pass workspace → completi
     await expect(publishUpdates).toBeDisabled();
     await expect(publishUpdates).toHaveAccessibleDescription(/status is Done/);
     await expect(verbs.getByText(/status is Done/).first()).toBeVisible();
-    const earlierPublish = aftercare.getByRole('button', { name: /^Published · partial record$/ });
+    const earlierPublish = aftercare.getByRole('button', { name: /^Published Partial record$/ });
     await activate(page, earlierPublish);
     await expect(earlierPublish).toHaveAttribute('aria-expanded', 'true');
     const publishRecord = aftercare.getByRole('region', { name: 'Published — record' });

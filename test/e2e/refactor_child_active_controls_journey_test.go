@@ -179,11 +179,11 @@ func TestRefactorChildActiveControlsJourney(t *testing.T) {
 	const wantInquireness = "high"
 	configResp, err := client.UpdateFeatureConfig(t.Context(), childID, server.FeatureConfigMutationRequest{
 		Inquireness: wantInquireness,
-		Checkpoints: &feature.Checkpoints{
+		Checkpoints: &server.CheckpointsRequest{Checkpoints: feature.Checkpoints{
 			RoadmapReview:   true,
 			PhasePlanReview: true,
 			ManualPublish:   true,
-		},
+		}},
 	})
 	if err != nil {
 		t.Fatalf("UpdateFeatureConfig() error = %v", err)

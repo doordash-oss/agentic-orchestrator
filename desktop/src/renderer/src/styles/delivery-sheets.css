@@ -184,3 +184,58 @@ limitations under the License.
     margin: 0;
   }
 }
+
+.delivery-sheet__clear {
+  color: var(--ok);
+  font-weight: 600;
+}
+.delivery-sheet__clear::before {
+  content: '✓';
+  margin-right: 8px;
+}
+.delivery-cleanup {
+  & .operation-ledger__group {
+    border: 0;
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    background: var(--content);
+  }
+  & .operation-ledger__heading {
+    color: var(--text);
+    font: var(--type-control);
+    font-weight: 600;
+  }
+  & .operation-ledger__list {
+    display: flex;
+    gap: 4px 20px;
+    flex-wrap: wrap;
+  }
+  & .operation-ledger__entry {
+    border: none;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 2px 0;
+  }
+  & [data-rail='kept'] .operation-ledger__gutter::before {
+    content: '✓';
+    color: var(--ok);
+  }
+  & .delivery-sheet__row > .operation-ledger__gutter {
+    grid-row: auto;
+  }
+  & .delivery-sheet__row {
+    grid-template-columns: 1ch 7rem minmax(0, 1fr);
+  }
+  & .delivery-sheet__pending {
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 480px) {
+  .delivery-cleanup .delivery-sheet__row {
+    grid-template-columns: 1ch minmax(0, 1fr);
+  }
+  .delivery-cleanup .delivery-sheet__route {
+    grid-column: 2;
+  }
+}

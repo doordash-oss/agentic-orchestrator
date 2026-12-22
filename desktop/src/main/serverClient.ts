@@ -92,6 +92,33 @@ export async function serverRequest(
   throw mapServerError(result);
 }
 
+/**
+ * Performs one mutation whose 409 is an expected answer: a canonical
+ * `conflict` resolves as such, so callers refetch and explain it. Every
+ * other failure throws as in `serverRequest`.
+ */
+export async function serverMutation(
+  transport: ServerTransport,
+  path: string,
+  body: Record<string, unknown>,
+  method: 'POST' | 'PUT' = 'POST',
+): Promise<{ type: 'body'; body: unknown } | { type: 'conflict' }> {
+  const response = await transport.apiRequest(path, { method, body });
+  if (response.status >= 200 && response.status < 300) {
+    return { type: 'body', body: response.body };
+  }
+  if (response.status === 409) {
+    assertNoPrototypePollution(response.body);
+    assertWithinByteSize(JSON.stringify(response.body) ?? '');
+    const conflict = CanonicalErrorResponseSchema.safeParse(response.body);
+    if (conflict.success && conflict.data.error.code === 'conflict') {
+      assertCompatibleApiVersion(conflict.data.api_version);
+      return { type: 'conflict' };
+    }
+  }
+  throw mapServerError(response);
+}
+
 /** Applies byte, pollution, and API-version gates to already-decoded JSON. */
 function assertSafeParsedPayload(body: unknown): void {
   assertNoPrototypePollution(body);

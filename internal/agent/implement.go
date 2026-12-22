@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -444,6 +445,19 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 					return nil, fmt.Errorf("clearing stale review of iteration %d: %w", i, err)
 				}
 			}
+			runDir := cfg.RunDir
+			if runDir == "" {
+				runNumber := cfg.Feature.ActiveRun
+				if runNumber <= 0 {
+					runNumber = 1
+				}
+				runDir = filepath.Join(cfg.StateDir, "runs", feature.RunDirName(runNumber))
+			}
+			userAnswers := append(userAnswerPaths(runDir), implementAnswerPaths(runDir)...)
+			if gate != nil {
+				// implementContext already points at the phase's own decisions.
+				userAnswers = slices.DeleteFunc(userAnswers, func(p string) bool { return p == gate.decisionsPath() })
+			}
 			// Build prompt
 			prompt := buildImplementPrompt(
 				cfg.PlanPath,
@@ -451,18 +465,16 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 				cfg.ExitCriteria,
 				reviewerFeedback,
 				helpAnswers,
+				userAnswers,
 				i,
 				featureRepoViews(cfg.Feature),
 			)
-			// Re-inject user-attached visual references (mockups, design
-			// comps, desired-state screenshots) on every implement
-			// iteration. They communicate intent that text-only phase
-			// plans can't carry; without this they die at Design.
-			if cfg.Feature != nil {
-				if block := visualReferencesSection(cfg.Feature.Images, "implementing this iteration"); block != "" {
-					prompt = block + prompt
-				}
-			}
+			// Re-inject the approved look and user-attached visual
+			// references (mockups, design comps, desired-state
+			// screenshots) on every implement iteration. They communicate
+			// intent that text-only phase plans can't carry; without this
+			// they die at Design.
+			prompt = visualContextSections(cfg.Feature, "implementing this iteration") + prompt
 			if gate != nil {
 				prompt = gate.implementContext() + prompt
 			}
@@ -477,7 +489,6 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 				GuidelinesDir:  cfg.GuidelinesDir,
 				AskingClause:   sessionConfig.AskingClause,
 				CompletionTool: sessionConfig.CompletionTool,
-				Frontend:       cfg.Feature != nil && cfg.Feature.RoadmapPhaseFrontend(cfg.Feature.CurrentRoadmapPhase),
 			})
 
 			// Derive repo name for permission scoping. cfg.RepoName is empty for
@@ -493,14 +504,6 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 			// sealed predecessor runs and must remain orchestrator-private. The opts
 			// are kept so a crash-resume attempt can rebuild the same session with
 			// ResumeSessionID set.
-			runDir := cfg.RunDir
-			if runDir == "" {
-				runNumber := cfg.Feature.ActiveRun
-				if runNumber <= 0 {
-					runNumber = 1
-				}
-				runDir = filepath.Join(cfg.StateDir, "runs", feature.RunDirName(runNumber))
-			}
 			dirs := append([]string{runDir}, cfg.AdditionalDirs...)
 			implBuildOpts := BuildSessionOpts{
 				Role:               roleImplementer,
@@ -643,13 +646,22 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 				})
 			}
 
+			// recordAnswers keeps what the user answered in the session that
+			// just ended.
+			recordAnswers := func() {
+				if gate != nil {
+					implementerNote = gate.recordSession(i, iterDir, sess)
+				}
+				if err := appendQAFile(gate.ordinaryAnswers(sess.QALog()), iterDir); err != nil {
+					log.Printf("implement: %v", err)
+				}
+			}
+
 			waitResult = WaitForPhaseOutcome(sess, implWaitOptions(sess, implSessionCtx, sessionID))
 			agentStatus = waitResult.Status
-			// Review decisions are recorded before any interrupt check, so a
-			// stop right after the user answers keeps the answer.
-			if gate != nil {
-				implementerNote = gate.recordSession(i, iterDir, sess)
-			}
+			// Answers are recorded before any interrupt check, so a stop right
+			// after the user answers keeps the answer.
+			recordAnswers()
 
 			// App shutdown should not serialize an in-flight iteration as FAILED.
 			// Leaving the iteration incomplete (no meta.yaml) allows restart to replay
@@ -705,9 +717,7 @@ func runImplementationLoop(cfg ImplementConfig, sm ports.SessionManager) (result
 
 						waitResult = WaitForPhaseOutcome(sess, implWaitOptions(sess, implSessionCtx, sessionID))
 						agentStatus = waitResult.Status
-						if gate != nil {
-							implementerNote = gate.recordSession(i, iterDir, sess)
-						}
+						recordAnswers()
 						if agentStatus == agentStatusFailed && sm != nil && waitForShutdownIntent(sm, shutdownDetectionGrace) {
 							endInterruptedSession()
 							return &LoopResult{FinalStatus: "interrupted", Iterations: i - 1}, nil
@@ -1412,7 +1422,7 @@ func runReviewGate(cfg ImplementConfig, sm ports.SessionManager, iteration int, 
 // iteration. Role-internal artifact paths, resource catalogs, and static
 // verification discovery live in the RoleSpec-backed system prompt and
 // skills/implement/SKILL.md.
-func buildImplementPrompt(planPath, designPath, exitCriteria, feedback, helpAnswers string, iteration int, repos []prompts.RepoView) string {
+func buildImplementPrompt(planPath, designPath, exitCriteria, feedback, helpAnswers string, userAnswers []string, iteration int, repos []prompts.RepoView) string {
 	return prompts.MustRender(prompts.TemplateImplementUser, implementUserInput{
 		PlanPath:           planPath,
 		DesignArtifactPath: designPath,
@@ -1420,6 +1430,7 @@ func buildImplementPrompt(planPath, designPath, exitCriteria, feedback, helpAnsw
 		ExitCriteria:       exitCriteria,
 		Feedback:           feedback,
 		HelpAnswers:        helpAnswers,
+		UserAnswerPaths:    userAnswers,
 		Iteration:          iteration,
 	})
 }

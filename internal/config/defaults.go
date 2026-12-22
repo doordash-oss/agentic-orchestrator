@@ -35,6 +35,7 @@ func NewDefault() *Config {
 			Checkpoints: Checkpoints{
 				InquiryReview:   true,
 				ResearchReview:  true,
+				PickLook:        true,
 				DesignReview:    true,
 				RoadmapReview:   true,
 				PhasePlanReview: true,

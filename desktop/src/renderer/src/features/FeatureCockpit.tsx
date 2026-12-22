@@ -40,6 +40,8 @@ import {
 import {
   attentionOwnerFeatureId,
   isPendingReviewStatus,
+  LOOK_NEEDS_REVIEW_STATUS,
+  PICK_A_LOOK,
   isSyntheticHelpItem,
   type AttentionError,
   type ErrorReference,
@@ -62,6 +64,7 @@ import { CurrentRunInspection, type RunMetrics } from './CurrentRunInspection';
 import { classifyHold, railSegments, railTrio } from './phaseRail';
 import { PhaseRail } from './PhaseRailRow';
 import { ReviewSurface } from './ReviewSurface';
+import { LookSurface } from './look/LookSurface';
 import { ReviewSpaceClaim } from './sidebar/reviewSpace';
 import { ReviewClosedMarker } from './reviewDraft/ReviewDraftNotices';
 import { FeatureConfigPanel, type FeatureConfigDismissGuard } from './ConfigEditor';
@@ -2109,7 +2112,7 @@ export function FeatureCockpit({
       const free =
         active === null ||
         active === document.body ||
-        (root !== null && root.contains(active) && active.closest('.review-doc') !== null);
+        (root !== null && root.contains(active) && active.closest('.review-doc, .look') !== null);
       if (!free) return;
       const heading = root?.querySelector<HTMLElement>('.request-sequence__heading') ?? null;
       (heading ?? decisionOutcomeRef.current)?.focus({ preventScroll: false });
@@ -2357,7 +2360,7 @@ export function FeatureCockpit({
     },
     {
       id: 'document',
-      label: 'Review doc',
+      label: snapshot.status === LOOK_NEEDS_REVIEW_STATUS ? PICK_A_LOOK : 'Review doc',
       available: documentAvailable,
       reason: isArchiveMode ? sealedReason : 'No review is waiting for you.',
     },
@@ -2889,7 +2892,12 @@ export function FeatureCockpit({
               </>
             );
           })();
-  const aftercareCompletionControls = isNarrow ? deliveryMenu : null;
+  const aftercareCompletionControls = (
+    <>
+      {runSwitcher}
+      {isNarrow ? deliveryMenu : null}
+    </>
+  );
   /** Cancel or Close: focus returns to the control that opened it, or the summary. */
   const closeDeliveryDialog = (): void => {
     setDeliveryDialog(null);
@@ -2923,7 +2931,8 @@ export function FeatureCockpit({
         cockpitRoot?.querySelector<HTMLElement>(`#delivery-step-${stepIndex}`) ??
         cockpitRoot?.querySelector<HTMLElement>('.aftercare-workspace__headline');
       if (record !== null && record !== undefined) {
-        record.focus();
+        record.focus({ preventScroll: true });
+        record.scrollIntoView?.({ block: 'nearest' });
         return;
       }
       // A held reading view keeps the reader where they were; the result
@@ -3263,11 +3272,6 @@ export function FeatureCockpit({
                 inspectorOpen={inspectorOpen}
                 onToggleInspector={toggleInspector}
               />
-              {runSwitcher === null ? null : (
-                <div className="cockpit__stage-bar cockpit__stage-bar--aftercare">
-                  <div className="cockpit__stage-bar-trailing">{runSwitcher}</div>
-                </div>
-              )}
               {standaloneAttention}
               {isNarrow && inspectorOpen ? (
                 <InspectorDrawer onClose={closeInspector}>
@@ -3631,14 +3635,27 @@ export function FeatureCockpit({
                       <ReviewSpaceClaim
                         visitKey={`review:${featureId}:${snapshot.activeRun}:${snapshot.status}:${snapshot.currentRoadmapPhase ?? ''}`}
                       />
-                      <ReviewSurface
-                        featureId={featureId}
-                        ownerLabel={ownerLabel}
-                        focusOnOpen={reviewFocusOnOpen}
-                        onOpened={() => setReviewFocusOnOpen(false)}
-                        onDecided={setDecisionOutcome}
-                        onResolved={() => refreshFeature({ silent: true })}
-                      />
+                      {snapshot.status === LOOK_NEEDS_REVIEW_STATUS ? (
+                        <LookSurface
+                          key={`${serverKey}:${featureId}:${snapshot.activeRun}`}
+                          serverKey={serverKey}
+                          featureId={featureId}
+                          workSeconds={snapshot.timing?.totalSeconds}
+                          focusOnOpen={reviewFocusOnOpen}
+                          onOpened={() => setReviewFocusOnOpen(false)}
+                          onDecided={setDecisionOutcome}
+                          onResolved={() => refreshFeature({ silent: true })}
+                        />
+                      ) : (
+                        <ReviewSurface
+                          featureId={featureId}
+                          ownerLabel={ownerLabel}
+                          focusOnOpen={reviewFocusOnOpen}
+                          onOpened={() => setReviewFocusOnOpen(false)}
+                          onDecided={setDecisionOutcome}
+                          onResolved={() => refreshFeature({ silent: true })}
+                        />
+                      )}
                     </div>
                   ) : null}
 

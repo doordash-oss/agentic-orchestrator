@@ -79,3 +79,38 @@ test('the large view shows the whole picture', async ({ page }) => {
   const box = (await picture.boundingBox())!;
   expect(box.width / box.height).toBeCloseTo(1440 / 900, 1);
 });
+
+// Where macOS draws the window controls for the trafficLightPosition in
+// src/main/index.ts, measured on a real window.
+const WINDOW_CONTROLS = { left: 18, top: 20, right: 78, bottom: 34 };
+
+for (const size of [
+  { width: 1280, height: 800 },
+  { width: 400, height: 480 },
+]) {
+  test(`the large view stays clear of the macOS window controls at ${String(size.width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await openLook(page, 'screens=4&shape=desktop&platform=darwin');
+    const openPicture = page.getByRole('button', { name: 'Open Plan, option A' });
+    await openPicture.click();
+    const viewer = page.getByRole('dialog', { name: 'Mockup' });
+    const box = (await viewer.boundingBox())!;
+    const overlaps =
+      box.x < WINDOW_CONTROLS.right &&
+      box.x + box.width > WINDOW_CONTROLS.left &&
+      box.y < WINDOW_CONTROLS.bottom &&
+      box.y + box.height > WINDOW_CONTROLS.top;
+    expect(overlaps, `viewer at ${JSON.stringify(box)}`).toBe(false);
+    await expect(viewer.getByRole('img')).toBeInViewport({ ratio: 1 });
+    await expect(viewer.getByRole('button', { name: 'Close' })).toBeInViewport({ ratio: 1 });
+
+    // The strip beside the controls is still backdrop.
+    await page.mouse.click(WINDOW_CONTROLS.right + 40, WINDOW_CONTROLS.top);
+    await expect(viewer).toBeHidden();
+    await openPicture.click();
+    await page.keyboard.press('Escape');
+    await expect(viewer).toBeHidden();
+  });
+}

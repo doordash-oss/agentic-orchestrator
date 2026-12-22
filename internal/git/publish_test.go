@@ -199,6 +199,91 @@ func TestBranchDiffPreviews_UpdateAndAdd(t *testing.T) {
 	}
 }
 
+func TestBranchDiffPreviews_NestedUntrackedFiles(t *testing.T) {
+	t.Parallel()
+
+	repo := testutil.InitGitRepo(t)
+	testutil.CommitFile(t, repo, ".gitignore", "*.tmp\n", "ignore temporary files")
+	testutil.CreateBranch(t, repo, "feature/test")
+	if err := os.MkdirAll(filepath.Join(repo, "new dir", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"new dir/a.txt", "new dir/sub/b.txt", "new dir/ignored.tmp", "with spaces.txt"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	previews, err := BranchDiffPreviews(repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"new dir/a.txt", "new dir/sub/b.txt", "with spaces.txt"}
+	if len(previews) != len(want) {
+		t.Fatalf("previews = %+v, want %v", previews, want)
+	}
+	for i, name := range want {
+		p := previews[i]
+		if p.Path != name || p.Operation != "add" || !strings.Contains(p.Patch, "+"+name) {
+			t.Errorf("preview for %q = %+v", name, p)
+		}
+	}
+}
+
+func TestBranchDiffPreviews_NestedSymlink(t *testing.T) {
+	t.Parallel()
+
+	repo := testutil.InitGitRepo(t)
+	if err := os.Mkdir(filepath.Join(repo, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../README.md", filepath.Join(repo, "dir", "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	previews, err := BranchDiffPreviews(repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(previews) != 1 || !strings.HasSuffix(previews[0].Patch, "+../README.md") {
+		t.Fatalf("want the link target path in the preview, got %+v", previews)
+	}
+}
+
+func TestBranchDiffPreviews_LiteralPaths(t *testing.T) {
+	t.Parallel()
+
+	repo := testutil.InitGitRepo(t)
+	runGit(t, repo, "config", "core.quotePath", "true")
+	names := []string{"[id].txt", "i.txt", "東京.txt"}
+	for _, name := range names {
+		testutil.CommitFile(t, repo, name, "original\n", "add file")
+	}
+	testutil.CreateBranch(t, repo, "feature/test")
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	previews, err := BranchDiffPreviews(repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(previews) != len(names) {
+		t.Fatalf("previews = %+v, want %v", previews, names)
+	}
+	for i, name := range names {
+		p := previews[i]
+		if p.Path != name || p.AddedLines != 1 || !strings.Contains(p.Patch, "+"+name) {
+			t.Errorf("preview for %q = %+v", name, p)
+		}
+		single, err := SingleFileDiffPreview(repo, "main", name)
+		if err != nil || single == nil || single.Fingerprint != p.Fingerprint {
+			t.Errorf("single preview for %q = %+v, %v; want %+v", name, single, err, p)
+		}
+	}
+}
+
 func TestBranchDiffPreviews_CommittedFeatureChange(t *testing.T) {
 	t.Parallel()
 

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/doordash-oss/agentic-orchestrator/internal/agent/prompts"
 	"github.com/doordash-oss/agentic-orchestrator/internal/autoreview"
 	"github.com/doordash-oss/agentic-orchestrator/internal/config"
 	"github.com/doordash-oss/agentic-orchestrator/internal/feature"
@@ -29,6 +30,7 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/internal/observe"
 	"github.com/doordash-oss/agentic-orchestrator/internal/permission"
 	"github.com/doordash-oss/agentic-orchestrator/internal/ports"
+	"github.com/doordash-oss/agentic-orchestrator/internal/verification"
 )
 
 // PhaseRunner handles launching agent sessions for each feature phase.
@@ -874,6 +876,7 @@ func resolveUnifiedWorkDir(f *feature.Feature, stateDir string) (workDir string,
 
 // BuildSessionOpts holds parameters for BuildSession.
 type BuildSessionOpts struct {
+	Role            Role
 	FeatureID       string
 	Model           string
 	Prompt          string
@@ -919,6 +922,18 @@ type BuildSessionOpts struct {
 	// AutomaticReviewMode is resolved from FeatureID for fresh sessions. It is
 	// ignored when AutoReview already contains a crash-resume snapshot.
 	AutomaticReviewMode feature.AutomaticReviewMode
+}
+
+func (o BuildSessionOpts) canVerifyRemotely() bool {
+	switch o.Role {
+	case roleImplementer:
+		return o.Phase == feature.PhaseImplement
+	case roleFinalReviewFixer:
+		return o.Phase == feature.PhaseReview
+	case roleImplementationReviewQA:
+		return o.Phase == feature.PhaseFinalReview
+	}
+	return false
 }
 
 // buildSessionFunc is the callback signature for session creation via the registry.
@@ -1027,13 +1042,20 @@ func (pr *PhaseRunner) BuildSession(opts BuildSessionOpts) (cmd []string, env []
 		return pr.BuildSessionFn(opts)
 	}
 
-	if opts.AutoReview.Enabled == nil && opts.FeatureID != "" {
+	var verificationFeature *feature.Feature
+	if (opts.AutoReview.Enabled == nil || opts.canVerifyRemotely()) && opts.FeatureID != "" {
 		if pr.FeatureStore != nil {
 			f, loadErr := pr.FeatureStore.Load(opts.FeatureID)
 			if loadErr != nil {
 				return nil, nil, nil, fmt.Errorf("loading feature %q for automatic review: %w", opts.FeatureID, loadErr)
 			}
-			opts.AutomaticReviewMode = feature.NormalizeAutomaticReviewMode(f.AutomaticReviewMode)
+			if opts.AutoReview.Enabled == nil {
+				opts.AutomaticReviewMode = feature.NormalizeAutomaticReviewMode(f.AutomaticReviewMode)
+			}
+			if opts.canVerifyRemotely() && f.AllowsRemoteVerification() {
+				verificationFeature = f
+				opts.SystemPrompt += "\n\n" + prompts.MustRender(prompts.TemplateRemoteVerification, nil)
+			}
 		}
 	}
 
@@ -1142,6 +1164,17 @@ func (pr *PhaseRunner) BuildSession(opts BuildSessionOpts) (cmd []string, env []
 		return nil, nil, nil, fmt.Errorf("building command for %s: %w", prov.Name(), err)
 	}
 	env = appendAgenticoBinEnv(env)
+	if verificationFeature != nil && !toolFree {
+		endpoint, cleanup, err := verification.Serve(pr.FeatureStore.Load, verificationFeature)
+		if err != nil {
+			for _, fn := range cleanups {
+				fn()
+			}
+			return nil, nil, nil, fmt.Errorf("opening verification session: %w", err)
+		}
+		cleanups = append(cleanups, cleanup)
+		env = SetEnv(env, verification.SessionEnv, endpoint)
+	}
 
 	contextWindow := prov.ContextWindowForModel(bareModel)
 
@@ -1166,8 +1199,12 @@ func (pr *PhaseRunner) BuildSession(opts BuildSessionOpts) (cmd []string, env []
 	// Snapshot the automatic-review settings and decorate the permission
 	// handler. The snapshot is returned so it can be stored in sessOpts for
 	// the implement loop to copy back into BuildSessionOpts on crash-resume.
+	baseHandler := permission.WrapGeneralPhaseHandlerWithSafeCreate(opts.PermHandler, commandWritableRoots)
+	if verificationFeature != nil && !toolFree {
+		baseHandler = permission.WrapRemoteVerification(baseHandler, verificationFeature.VerificationOrigins)
+	}
 	permHandler, arSnap := pr.decorateWithAutoReview(
-		permission.WrapGeneralPhaseHandlerWithSafeCreate(opts.PermHandler, commandWritableRoots),
+		baseHandler,
 		opts.PermHandler,
 		&opts,
 		opts.WorkDir,

@@ -1762,6 +1762,7 @@ func (o *Observer) ServerUpdate(from, to, result string) {
 // JSONL encoder renders stable keys rather than Go struct tags.
 func configSnapshotAttrs(s feature.ConfigSnapshot) map[string]any {
 	return map[string]any{
+		"allow_remote_verification": s.AllowRemoteVerification,
 		"models": map[string]any{
 			"inquiry":        s.Models.Inquiry,
 			"research":       s.Models.Research,

@@ -98,6 +98,9 @@ test('configuration, workspace, and restart journey against the packaged app', a
     await expect(editor).toBeVisible({ timeout: 15_000 });
     await expect(editor.getByRole('group', { name: 'Models' })).toBeVisible();
     await expect(editor.getByRole('group', { name: 'Behavior' })).toBeVisible();
+    const verification = editor.getByRole('checkbox', { name: 'Allow remote verification' });
+    await expect(verification).toBeVisible();
+    await expect(verification).not.toBeChecked();
     await expect(editor.getByRole('group', { name: 'Gates' })).toBeVisible();
     transcript.step('structured config form visible with Models / Behavior / Gates groups');
 
@@ -186,6 +189,7 @@ test('configuration, workspace, and restart journey against the packaged app', a
     });
     expect(persisted.models.implementation).toBe(chosenModel);
     expect(persisted.inquireness).toBe('high');
+    expect(persisted.allowRemoteVerification).toBe(false);
     expect(persisted.automaticReviewMode).toBe('dangerously_skip_permissions');
     expect(persisted.checkpoints.researchReview).toBe(!researchGateWasChecked);
     transcript.step(

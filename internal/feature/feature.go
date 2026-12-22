@@ -456,12 +456,13 @@ func (c Checkpoints) AutoPublish() bool { return !c.ManualPublish }
 // audit-diff and hook transport. Passed by value; fields mirror the
 // feature-level fields on Feature.
 type ConfigSnapshot struct {
-	Models              config.ModelConfig
-	Effort              config.EffortConfig
-	Inquireness         Inquireness
-	Checkpoints         Checkpoints
-	InputNotifications  InputNotificationsMode
-	AutomaticReviewMode AutomaticReviewMode
+	AllowRemoteVerification bool
+	Models                  config.ModelConfig
+	Effort                  config.EffortConfig
+	Inquireness             Inquireness
+	Checkpoints             Checkpoints
+	InputNotifications      InputNotificationsMode
+	AutomaticReviewMode     AutomaticReviewMode
 }
 
 type InputNotificationsMode string
@@ -628,6 +629,10 @@ type Feature struct {
 	// InputNotifications overrides global notification behavior for this
 	// feature's "waiting for input" alerts. Empty means "use global default".
 	InputNotifications InputNotificationsMode `yaml:"input_notifications,omitempty"`
+	// VerificationOrigins pins GitHub destinations at explicit opt-in. An empty
+	// set is always disabled. Never copy this capability to child features.
+	VerificationOrigins map[string]string `yaml:"verification_origins,omitempty"`
+
 	// AutomaticReviewMode overrides the workspace Automatic Review setting for
 	// fresh sessions. Empty/default inherits the current workspace setting.
 	AutomaticReviewMode AutomaticReviewMode `yaml:"automatic_review_mode,omitempty"`
@@ -1044,6 +1049,11 @@ func (f *Feature) EffectivePipeline() PipelineProfile {
 		return PipelineMoonshot
 	}
 	return f.Pipeline
+}
+
+// AllowsRemoteVerification reports whether this top-level feature has opted in.
+func (f *Feature) AllowsRemoteVerification() bool {
+	return !f.IsChild() && len(f.VerificationOrigins) > 0
 }
 
 // IsPublishable returns true when ALL repos have an origin remote.

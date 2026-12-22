@@ -3418,3 +3418,21 @@ func TestCompletionPreflightRepoCarriesPendingDeliveryFields(t *testing.T) {
 		t.Errorf("pending_dirty_file_total = %v; want 2", decoded["pending_dirty_file_total"])
 	}
 }
+
+func TestRemoteVerificationReadModel(t *testing.T) {
+	t.Parallel()
+	store, f := seedReadFeature(t)
+	handler := NewHandler(baseReadHandlerOptions(store))
+	for _, enabled := range []bool{false, true} {
+		if enabled {
+			f.VerificationOrigins = map[string]string{"sample": "owner/repo"}
+			if err := store.Save(f); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body := getJSONMap(t, handler, "/api/v1/features/"+f.ID+"/config")
+		if body["current"].(map[string]any)["allow_remote_verification"] != enabled || body["defaults"].(map[string]any)["allow_remote_verification"] != false {
+			t.Fatalf("unexpected remote verification read model: %v", body)
+		}
+	}
+}

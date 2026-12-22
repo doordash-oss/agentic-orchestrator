@@ -16,6 +16,7 @@ package orchestrator_test
 
 import (
 	"errors"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -331,4 +332,40 @@ func TestUpdateFeatureConfig_NextAskUserAutoPickUsesEditedInquireness(t *testing
 	if stored := loadStoredFeature(t, fs, f.ID); stored.Inquireness != feature.InquirenessNone {
 		t.Fatalf("stored Inquireness = %q, want none", stored.Inquireness)
 	}
+}
+
+func TestRemoteVerificationConfig(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	run("init", "-q")
+	f := &feature.Feature{ID: "sample", Status: feature.StatusPlanNeedsReview, Repos: []feature.FeatureRepo{{Name: "sample", Path: dir}}}
+	fs, lc := newStoredFeatureFixture(t, f)
+	o := orchestrator.New(orchestrator.Deps{Manager: lc, Store: fs}, orchestrator.Hooks{})
+	yes, no := true, false
+	update := func(value *bool, wantErr bool, wantPin string) {
+		t.Helper()
+		_, err := o.UpdateFeatureConfig(f.ID, orchestrator.UpdateFeatureConfigInput{AllowRemoteVerification: value})
+		if (err != nil) != wantErr {
+			t.Fatalf("error = %v", err)
+		}
+		loaded := loadStoredFeature(t, fs, f.ID)
+		if loaded.VerificationOrigins["sample"] != wantPin || loaded.AllowsRemoteVerification() != (wantPin != "") || loaded.Status != feature.StatusPlanNeedsReview {
+			t.Fatalf("pins %v, status %v", loaded.VerificationOrigins, loaded.Status)
+		}
+	}
+	update(nil, false, "")
+	update(&yes, true, "")
+	run("remote", "add", "origin", "https://github.com/team/sample.git")
+	update(&yes, false, "team/sample")
+	update(nil, false, "team/sample")
+	run("remote", "set-url", "origin", "https://github.com/team/other.git")
+	update(&yes, false, "team/sample")
+	update(&no, false, "")
+	run("remote", "set-url", "--push", "origin", "https://github.com/other/elsewhere.git")
+	update(&yes, true, "")
 }

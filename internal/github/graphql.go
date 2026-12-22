@@ -17,12 +17,16 @@ package github
 import "fmt"
 
 // ReviewThreadMap returns comment-database-ID → thread node ID for every
-// unresolved review thread on a PR (first 100 threads).
+// unresolved review thread on a PR.
 func (c *client) ReviewThreadMap(owner, repo string, number int) (map[int]string, error) {
-	var resp struct {
+	type response struct {
 		Repository struct {
 			PullRequest struct {
 				ReviewThreads struct {
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
 					Nodes []struct {
 						ID         string `json:"id"`
 						IsResolved bool   `json:"isResolved"`
@@ -36,31 +40,43 @@ func (c *client) ReviewThreadMap(owner, repo string, number int) (map[int]string
 			} `json:"pullRequest"`
 		} `json:"repository"`
 	}
-	query := `query($owner: String!, $name: String!, $number: Int!) {
+	query := `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
         nodes { id isResolved comments(first: 1) { nodes { databaseId } } }
       }
     }
   }
 }`
 	variables := map[string]interface{}{"owner": owner, "name": repo, "number": number}
-	if err := c.gql.Do(query, variables, &resp); err != nil {
-		return nil, fmt.Errorf("fetching review threads: %w", err)
-	}
 	result := make(map[int]string)
-	for _, thread := range resp.Repository.PullRequest.ReviewThreads.Nodes {
-		if thread.IsResolved {
-			continue
+	for {
+		var resp response
+		if err := c.gql.Do(query, variables, &resp); err != nil {
+			return nil, fmt.Errorf("fetching review threads: %w", err)
 		}
-		for _, comment := range thread.Comments.Nodes {
-			if comment.DatabaseID != 0 {
-				result[comment.DatabaseID] = thread.ID
+		page := resp.Repository.PullRequest.ReviewThreads
+		for _, thread := range page.Nodes {
+			if thread.IsResolved {
+				continue
+			}
+			for _, comment := range thread.Comments.Nodes {
+				if comment.DatabaseID != 0 {
+					result[comment.DatabaseID] = thread.ID
+				}
 			}
 		}
+		if !page.PageInfo.HasNextPage {
+			return result, nil
+		}
+		cursor := page.PageInfo.EndCursor
+		if cursor == "" || cursor == variables["after"] {
+			return nil, fmt.Errorf("fetching review threads: missing or repeated end cursor")
+		}
+		variables["after"] = cursor
 	}
-	return result, nil
 }
 
 // ResolveReviewThread marks one review thread resolved.

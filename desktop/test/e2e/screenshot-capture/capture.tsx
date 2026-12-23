@@ -784,6 +784,10 @@ if (themeParam === 'light' || themeParam === 'dark') {
   document.documentElement.dataset['theme'] = themeParam;
 }
 
+// The app marks its platform before first paint (main.tsx); scenes opt in.
+const platformParam = new URLSearchParams(window.location.search).get('platform');
+if (platformParam !== null) document.documentElement.dataset['platform'] = platformParam;
+
 const container = document.getElementById('root');
 if (!container) throw new Error('#root missing');
 

@@ -15,6 +15,7 @@
 package github_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,16 +26,32 @@ import (
 	"github.com/doordash-oss/agentic-orchestrator/test/testutil"
 )
 
-func TestReviewThreadMapReturnsUnresolvedThreadsOnly(t *testing.T) {
+const firstReviewThreadPage = `{"data":{"repository":{"pullRequest":{"reviewThreads":{
+	"pageInfo":{"hasNextPage":true,"endCursor":"next"},
+	"nodes":[{"id":"PRRT_abc","isResolved":false,"comments":{"nodes":[{"databaseId":100}]}}]
+}}}}}`
+
+func TestReviewThreadMapReturnsUnresolvedThreadsAcrossPages(t *testing.T) {
 	fake := testutil.InstallFakeGitHubAPI(t)
 	fake.Mux.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), "reviewThreads") {
-			t.Errorf("query = %s; want reviewThreads query", body)
+		var req struct {
+			Query     string
+			Variables struct{ After string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decoding request: %v", err)
+			return
+		}
+		if fake.RequestCount("POST /graphql") == 1 {
+			fmt.Fprint(w, firstReviewThreadPage)
+			return
+		}
+		if req.Variables.After != "next" || !strings.Contains(req.Query, "after: $after") {
+			t.Errorf("expected query to follow the first page cursor, got %+v", req)
 		}
 		fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
-			{"id":"PRRT_abc","isResolved":false,"comments":{"nodes":[{"databaseId":100}]}},
-			{"id":"PRRT_def","isResolved":true,"comments":{"nodes":[{"databaseId":200}]}}
+			{"id":"PRRT_def","isResolved":true,"comments":{"nodes":[{"databaseId":200}]}},
+			{"id":"PRRT_ghi","isResolved":false,"comments":{"nodes":[{"databaseId":300}]}}
 		]}}}}}`)
 	})
 
@@ -43,8 +60,25 @@ func TestReviewThreadMapReturnsUnresolvedThreadsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReviewThreadMap() error = %v", err)
 	}
-	if len(threads) != 1 || threads[100] != "PRRT_abc" {
-		t.Fatalf("threads = %v; want only unresolved 100→PRRT_abc", threads)
+	if len(threads) != 2 || threads[100] != "PRRT_abc" || threads[300] != "PRRT_ghi" {
+		t.Fatalf("threads = %v; want only unresolved threads from both pages", threads)
+	}
+}
+
+func TestReviewThreadMapDiscardsPartialResultsOnError(t *testing.T) {
+	fake := testutil.InstallFakeGitHubAPI(t)
+	fake.Mux.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
+		if fake.RequestCount("POST /graphql") > 1 {
+			http.Error(w, "second page unavailable", http.StatusBadGateway)
+			return
+		}
+		fmt.Fprint(w, firstReviewThreadPage)
+	})
+
+	client, _ := github.ForHost("github.com")
+	threads, err := client.ReviewThreadMap("acme", "widgets", 7)
+	if err == nil || threads != nil {
+		t.Fatalf("ReviewThreadMap() = %v, %v; want nil map and an error", threads, err)
 	}
 }
 

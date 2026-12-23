@@ -144,7 +144,7 @@ type CreatePRParams struct {
 
 // CreatePR opens a pull request and returns its URL. An empty Base
 // targets the repository's default branch. If GitHub answers 422 with
-// "already exists", the existing open PR's URL is returned instead
+// "already exists", the open PR for the same head and base is returned
 // (the branch push that preceded the call already updated it).
 func (c *client) CreatePR(p CreatePRParams) (string, error) {
 	base := p.Base
@@ -176,8 +176,8 @@ func (c *client) CreatePR(p CreatePRParams) (string, error) {
 		var open []struct {
 			HTMLURL string `json:"html_url"`
 		}
-		lookup := fmt.Sprintf("repos/%s/%s/pulls?head=%s&state=open",
-			p.Owner, p.Repo, url.QueryEscape(p.Owner+":"+p.Head))
+		lookup := fmt.Sprintf("repos/%s/%s/pulls?head=%s&base=%s&state=open",
+			p.Owner, p.Repo, url.QueryEscape(p.Owner+":"+p.Head), url.QueryEscape(base))
 		if lookupErr := c.rest.Get(lookup, &open); lookupErr == nil && len(open) > 0 {
 			return open[0].HTMLURL, nil
 		}

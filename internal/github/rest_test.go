@@ -143,8 +143,9 @@ func TestCreatePRReturnsExistingURLOn422AlreadyExists(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Query().Get("head") != "acme:feature/x" || r.URL.Query().Get("state") != "open" {
-			t.Errorf("lookup query = %s; want head=acme:feature/x state=open", r.URL.RawQuery)
+		query := r.URL.Query()
+		if query.Get("head") != "acme:feature/x" || query.Get("state") != "open" || query.Get("base") != "main" {
+			t.Errorf("lookup query = %s; want head=acme:feature/x state=open base=main", r.URL.RawQuery)
 		}
 		fmt.Fprint(w, `[{"html_url":"https://github.com/acme/widgets/pull/5"}]`)
 	})
@@ -153,6 +154,31 @@ func TestCreatePRReturnsExistingURLOn422AlreadyExists(t *testing.T) {
 	url, err := client.CreatePR(github.CreatePRParams{Owner: "acme", Repo: "widgets", Head: "feature/x", Base: "main", Title: "T"})
 	if err != nil || url != "https://github.com/acme/widgets/pull/5" {
 		t.Fatalf("CreatePR() = %q, %v; want existing PR URL on 422", url, err)
+	}
+}
+
+func TestCreatePRRecoversExistingPRForDefaultBase(t *testing.T) {
+	fake := testutil.InstallFakeGitHubAPI(t)
+	fake.HandleJSON("/repos/acme/widgets", 200, `{"default_branch":"release/1+hotfix"}`)
+	fake.Mux.HandleFunc("/repos/acme/widgets/pulls", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			fmt.Fprint(w, `{"message":"Validation Failed","errors":[{"message":"A pull request already exists for acme:feature/x."}]}`)
+			return
+		}
+		// The same head also has a newer PR targeting main.
+		if r.URL.Query().Get("base") != "release/1+hotfix" {
+			fmt.Fprint(w, `[{"html_url":"https://github.com/acme/widgets/pull/9"},{"html_url":"https://github.com/acme/widgets/pull/5"}]`)
+			return
+		}
+		fmt.Fprint(w, `[{"html_url":"https://github.com/acme/widgets/pull/5"}]`)
+	})
+
+	client, _ := github.ForHost("github.com")
+	url, err := client.CreatePR(github.CreatePRParams{Owner: "acme", Repo: "widgets", Head: "feature/x", Title: "T"})
+	if err != nil || url != "https://github.com/acme/widgets/pull/5" {
+		t.Fatalf("CreatePR() = %q, %v; want existing PR targeting the default branch", url, err)
 	}
 }
 

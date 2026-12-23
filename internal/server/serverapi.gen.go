@@ -422,6 +422,93 @@ func (e InitializeRepositoryResponseResult) Valid() bool {
 	}
 }
 
+// Defines values for LookDecisionRequestDecision.
+const (
+	AnotherRound LookDecisionRequestDecision = "another_round"
+	Pick         LookDecisionRequestDecision = "pick"
+	Skip         LookDecisionRequestDecision = "skip"
+)
+
+// Valid indicates whether the value is a known member of the LookDecisionRequestDecision enum.
+func (e LookDecisionRequestDecision) Valid() bool {
+	switch e {
+	case AnotherRound:
+		return true
+	case Pick:
+		return true
+	case Skip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LookDecisionRequestOption.
+const (
+	LookDecisionRequestOptionA LookDecisionRequestOption = "A"
+	LookDecisionRequestOptionB LookDecisionRequestOption = "B"
+	LookDecisionRequestOptionC LookDecisionRequestOption = "C"
+)
+
+// Valid indicates whether the value is a known member of the LookDecisionRequestOption enum.
+func (e LookDecisionRequestOption) Valid() bool {
+	switch e {
+	case LookDecisionRequestOptionA:
+		return true
+	case LookDecisionRequestOptionB:
+		return true
+	case LookDecisionRequestOptionC:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LookOptionID.
+const (
+	LookOptionIDA LookOptionID = "A"
+	LookOptionIDB LookOptionID = "B"
+	LookOptionIDC LookOptionID = "C"
+)
+
+// Valid indicates whether the value is a known member of the LookOptionID enum.
+func (e LookOptionID) Valid() bool {
+	switch e {
+	case LookOptionIDA:
+		return true
+	case LookOptionIDB:
+		return true
+	case LookOptionIDC:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LookResponseState.
+const (
+	Making  LookResponseState = "making"
+	Picked  LookResponseState = "picked"
+	Ready   LookResponseState = "ready"
+	Skipped LookResponseState = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the LookResponseState enum.
+func (e LookResponseState) Valid() bool {
+	switch e {
+	case Making:
+		return true
+	case Picked:
+		return true
+	case Ready:
+		return true
+	case Skipped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OriginComparisonStatus.
 const (
 	OriginComparisonStatusAhead    OriginComparisonStatus = "ahead"
@@ -1859,6 +1946,21 @@ func (e UpdateFeatureConfigParamsXAgenticoClient) Valid() bool {
 	}
 }
 
+// Defines values for DecideFeatureLookParamsXAgenticoClient.
+const (
+	DecideFeatureLookParamsXAgenticoClientLocal DecideFeatureLookParamsXAgenticoClient = "local"
+)
+
+// Valid indicates whether the value is a known member of the DecideFeatureLookParamsXAgenticoClient enum.
+func (e DecideFeatureLookParamsXAgenticoClient) Valid() bool {
+	switch e {
+	case DecideFeatureLookParamsXAgenticoClientLocal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateReviewSessionParamsXAgenticoClient.
 const (
 	CreateReviewSessionParamsXAgenticoClientLocal CreateReviewSessionParamsXAgenticoClient = "local"
@@ -2326,13 +2428,13 @@ func (e InspectWorkspaceRepositorySourcesParamsXAgenticoClient) Valid() bool {
 
 // Defines values for UpdateWorkspaceRepositorySourceParamsXAgenticoClient.
 const (
-	Local UpdateWorkspaceRepositorySourceParamsXAgenticoClient = "local"
+	UpdateWorkspaceRepositorySourceParamsXAgenticoClientLocal UpdateWorkspaceRepositorySourceParamsXAgenticoClient = "local"
 )
 
 // Valid indicates whether the value is a known member of the UpdateWorkspaceRepositorySourceParamsXAgenticoClient enum.
 func (e UpdateWorkspaceRepositorySourceParamsXAgenticoClient) Valid() bool {
 	switch e {
-	case Local:
+	case UpdateWorkspaceRepositorySourceParamsXAgenticoClientLocal:
 		return true
 	default:
 		return false
@@ -2502,13 +2604,14 @@ type CascadeDiagnostic = feature.CascadeDiagnostic
 
 // Checkpoints defines model for Checkpoints.
 type Checkpoints struct {
-	DesignReview    bool `json:"design_review"`
-	DraftPublish    bool `json:"draft_publish"`
-	InquiryReview   bool `json:"inquiry_review"`
-	ManualPublish   bool `json:"manual_publish"`
-	PhasePlanReview bool `json:"phase_plan_review"`
-	ResearchReview  bool `json:"research_review"`
-	RoadmapReview   bool `json:"roadmap_review"`
+	DesignReview    bool  `json:"design_review"`
+	DraftPublish    bool  `json:"draft_publish"`
+	InquiryReview   bool  `json:"inquiry_review"`
+	ManualPublish   bool  `json:"manual_publish"`
+	PhasePlanReview bool  `json:"phase_plan_review"`
+	PickLook        *bool `json:"pick_look,omitempty"`
+	ResearchReview  bool  `json:"research_review"`
+	RoadmapReview   bool  `json:"roadmap_review"`
 }
 
 // ChildLaunchResponse defines model for ChildLaunchResponse.
@@ -3290,6 +3393,69 @@ type LivePreviewResponse struct {
 	Session    *SessionSummary     `json:"session,omitempty"`
 	Timing     Timing              `json:"timing"`
 	Transcript []TranscriptMessage `json:"transcript"`
+}
+
+// LookDecisionRequest defines model for LookDecisionRequest.
+type LookDecisionRequest struct {
+	Decision LookDecisionRequestDecision `json:"decision"`
+
+	// Notes For pick and another_round.
+	Notes string `json:"notes,omitempty"`
+
+	// Option Required for pick, rejected otherwise.
+	Option LookDecisionRequestOption `json:"option,omitempty"`
+	Round  int                       `json:"round"`
+}
+
+// LookDecisionRequestDecision defines model for LookDecisionRequest.Decision.
+type LookDecisionRequestDecision string
+
+// LookDecisionRequestOption Required for pick, rejected otherwise.
+type LookDecisionRequestOption string
+
+// LookDecisionResponse defines model for LookDecisionResponse.
+type LookDecisionResponse struct {
+	APIVersion string `json:"api_version"`
+	Decision   string `json:"decision"`
+	FeatureID  string `json:"feature_id"`
+	Result     string `json:"result"`
+}
+
+// LookOption defines model for LookOption.
+type LookOption struct {
+	ID      LookOptionID `json:"id"`
+	Summary string       `json:"summary"`
+}
+
+// LookOptionID defines model for LookOption.ID.
+type LookOptionID string
+
+// LookResponse defines model for LookResponse.
+type LookResponse struct {
+	APIVersion string `json:"api_version"`
+	FeatureID  string `json:"feature_id"`
+	Notes      string `json:"notes,omitempty"`
+
+	// Option The picked option, or the earlier pick after a rewind to Design.
+	Option string `json:"option,omitempty"`
+
+	// Options Empty while the round is being made.
+	Options   []LookOption `json:"options"`
+	Round     int          `json:"round"`
+	RunNumber int          `json:"run_number"`
+
+	// Screens Empty while the round is being made.
+	Screens []LookScreen      `json:"screens"`
+	State   LookResponseState `json:"state"`
+}
+
+// LookResponseState defines model for LookResponse.State.
+type LookResponseState string
+
+// LookScreen defines model for LookScreen.
+type LookScreen struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Model defines model for Model.
@@ -5516,6 +5682,15 @@ type UpdateFeatureConfigParams struct {
 // UpdateFeatureConfigParamsXAgenticoClient defines parameters for UpdateFeatureConfig.
 type UpdateFeatureConfigParamsXAgenticoClient string
 
+// DecideFeatureLookParams defines parameters for DecideFeatureLook.
+type DecideFeatureLookParams struct {
+	// XAgenticoClient CSRF defense-in-depth for local browser-origin mutations. Bearer auth is still required.
+	XAgenticoClient DecideFeatureLookParamsXAgenticoClient `json:"X-Agentico-Client"`
+}
+
+// DecideFeatureLookParamsXAgenticoClient defines parameters for DecideFeatureLook.
+type DecideFeatureLookParamsXAgenticoClient string
+
 // GetRepositoryDiffParams defines parameters for GetRepositoryDiff.
 type GetRepositoryDiffParams struct {
 	// FilePath Optional single-file path to fetch bounded diff content for. Without this parameter, the response lists all changed files with summaries only.
@@ -5962,6 +6137,9 @@ type RunFeatureSubactionJSONRequestBody RunFeatureSubactionJSONBody
 
 // UpdateFeatureConfigJSONRequestBody defines body for UpdateFeatureConfig for application/json ContentType.
 type UpdateFeatureConfigJSONRequestBody UpdateFeatureConfigJSONBody
+
+// DecideFeatureLookJSONRequestBody defines body for DecideFeatureLook for application/json ContentType.
+type DecideFeatureLookJSONRequestBody = LookDecisionRequest
 
 // CreateReviewSessionJSONRequestBody defines body for CreateReviewSession for application/json ContentType.
 type CreateReviewSessionJSONRequestBody CreateReviewSessionJSONBody

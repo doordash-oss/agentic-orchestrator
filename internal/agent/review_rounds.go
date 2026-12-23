@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -373,14 +374,28 @@ func existingPath(path string) string {
 }
 
 // userAnswerPaths lists the user's recorded answers across the run: phase
-// answers and the decisions from each phase's review.
+// answers and the decisions from each phase's review. Answers to implement
+// sessions are left out; only later implement sessions read those.
 func userAnswerPaths(runDir string) []string {
 	var paths []string
 	for _, pattern := range []string{"*/qa-answers.md", "*/*/qa-answers.md", "implement/" + reviewDecisionsFile, "*/implement/" + reviewDecisionsFile} {
 		matches, _ := filepath.Glob(filepath.Join(runDir, pattern))
 		paths = append(paths, matches...)
 	}
+	implement := implementAnswerPaths(runDir)
+	paths = slices.DeleteFunc(paths, func(p string) bool { return slices.Contains(implement, p) })
 	sort.Strings(paths)
+	return paths
+}
+
+// implementAnswerPaths lists the user's answers to the run's implement
+// sessions, with or without a roadmap phase directory.
+func implementAnswerPaths(runDir string) []string {
+	var paths []string
+	for _, pattern := range []string{"implement/iteration-*/" + qaAnswersFile, "*/implement/iteration-*/" + qaAnswersFile} {
+		matches, _ := filepath.Glob(filepath.Join(runDir, pattern))
+		paths = append(paths, matches...)
+	}
 	return paths
 }
 

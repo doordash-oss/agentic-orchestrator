@@ -41,5 +41,6 @@ type implementUserInput struct {
 	ExitCriteria       string
 	Feedback           string
 	HelpAnswers        string
+	UserAnswerPaths    []string
 	Iteration          int
 }

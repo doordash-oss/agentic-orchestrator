@@ -33,6 +33,7 @@ import '../../../src/renderer/src/styles/run-evidence.css';
 import '../../../src/renderer/src/styles/evidence-viewer.css';
 import '../../../src/renderer/src/styles/recorded-session.css';
 import '../../../src/renderer/src/styles/review-document.css';
+import '../../../src/renderer/src/styles/look.css';
 import '../../../src/renderer/src/styles/changes.css';
 import '../../../src/renderer/src/styles/review-feedback.css';
 import '../../../src/renderer/src/styles/operations.css';
@@ -73,6 +74,7 @@ import { installOperationsFixture, OperationsScene } from './operations-scenes';
 import { installPassesFixture, PassesScene } from './passes-scenes';
 import { ConnectionScene, installConnectionFixture } from './connection-scenes';
 import { installSetupFixture, SetupScene } from './setup-scenes';
+import { installLookFixture, LookScene } from './look-scenes';
 import { installReviewDocumentFixture, ReviewDocumentScene } from './review-document-scenes';
 
 function getScene(): string {
@@ -768,6 +770,9 @@ function CaptureApp() {
   if (scene === 'setup') {
     return <SetupScene />;
   }
+  if (scene === 'look') {
+    return <LookScene />;
+  }
   if (scene === 'review-document') {
     return <ReviewDocumentScene />;
   }
@@ -778,6 +783,10 @@ const themeParam = new URLSearchParams(window.location.search).get('theme');
 if (themeParam === 'light' || themeParam === 'dark') {
   document.documentElement.dataset['theme'] = themeParam;
 }
+
+// The app marks its platform before first paint (main.tsx); scenes opt in.
+const platformParam = new URLSearchParams(window.location.search).get('platform');
+if (platformParam !== null) document.documentElement.dataset['platform'] = platformParam;
 
 const container = document.getElementById('root');
 if (!container) throw new Error('#root missing');
@@ -790,6 +799,7 @@ if (['operations', 'delivery', 'recovery'].includes(getScene()))
 if (getScene() === 'passes') installPassesFixture();
 if (getScene() === 'connection') installConnectionFixture();
 if (getScene() === 'setup') installSetupFixture();
+if (getScene() === 'look') installLookFixture();
 if (getScene() === 'review-document') installReviewDocumentFixture();
 
 createRoot(container).render(

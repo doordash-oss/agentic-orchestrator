@@ -41,6 +41,7 @@ If the roadmap or plan references human decisions, those are **binding**.
 
 - The plan must not pull in work assigned to later phases unless the roadmap explicitly allows it.
 - Extra work is acceptable only when it is necessary to complete a roadmap-assigned deliverable in this phase.
+- When there is an approved look or attached mockup, the plan may add a control it doesn't show to a main screen only if the user asked for it or agreed to it, as the feature request, design, roadmap or plan states. Otherwise it is a FAIL: name the control and ask for it to be moved to a secondary screen or an existing menu with its behaviour kept, since the reviser cannot ask the user. Controls that belong only to a state the look doesn't show (empty, error, loading, permission) are fine.
 
 ### 3. Repo Scope Boundary
 
@@ -92,4 +93,5 @@ Only CHANGES_REQUESTED when:
 - A roadmap-assigned deliverable is omitted, deferred, or re-labeled
 - The plan invents a local sub-phase split
 - The plan creates new plan-level deferrals
+- The plan adds a control to a main screen that the look or mockup doesn't show and the user neither asked for nor agreed to
 - A repo tag or repo reference is outside `Feature.Repos`

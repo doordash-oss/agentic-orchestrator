@@ -14,21 +14,17 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/**
- * The evidence rows under the delivery summary: changes with their coverage,
- * verification through the run record, each repository's pull request in
- * plain language, the phases run with configuration, and past passes.
- *
- * Each row states what it knows and how much of it: partial totals carry
- * their coverage, missing repositories are named with why, and a failed read
- * offers a read-only Retry instead of reading as zero.
- */
-import { useId, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import {
+  ArrowUpRightIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  RefreshIcon,
+  SettingsIcon,
+} from '../../components/icons';
 import type { FeatureSnapshot, RelationshipChildView, RunDetailView } from '../../../../shared/ipc';
-import { phasesFact } from '../aftercareReceipt';
-import { spineStages } from '../featureView';
-import { archiveRailSegments } from '../phaseRail';
-import { PhaseRailTrack } from '../PhaseRailRow';
+import { phasesFact, sentenceCase } from '../aftercareReceipt';
+import { formatDuration } from '../featureView';
 import { RefactorHistory } from '../refactor/RefactorHistory';
 import type { RepoDelivery } from './deliveryRepos';
 import { pullRequestLabel } from './deliverySummaryModel';
@@ -47,6 +43,7 @@ export interface DeliveryEvidenceProps {
   evidence: Evidence;
   onRetryRepo(repo: string): void;
   onRetryReview(): void;
+  onReviewComments?(): void;
   onOpenRunRecord(): void;
   onOpenChanges(): void;
   onOpenConfiguration(): void;
@@ -66,6 +63,7 @@ export function DeliveryEvidence({
   evidence,
   onRetryRepo,
   onRetryReview,
+  onReviewComments,
   onOpenRunRecord,
   onOpenChanges,
   onOpenConfiguration,
@@ -74,52 +72,166 @@ export function DeliveryEvidence({
   passReceiptFor,
   focusPassHistoryId = null,
 }: DeliveryEvidenceProps): React.ReactElement {
-  const titleId = useId();
   const pullRequests = pullRequestRows(snapshot, repos);
   const phases = phasesFact(snapshot, run);
-  const phaseSegments = archiveRailSegments(spineStages(snapshot.pipeline), phases.stages - 1);
-  const multiRepo = pullRequests.length > 1;
+  const longest = Math.max(1, ...phases.entries.map((entry) => entry.seconds ?? 0));
+  const review = evidence.review;
 
   return (
-    <section className="delivery-evidence" aria-labelledby={titleId}>
-      <h3 className="delivery-summary__section-title" id={titleId}>
-        Evidence
-      </h3>
-      <dl className="delivery-evidence__rows">
-        <EvidenceRow label="Changes" action="View changes" onAction={onOpenChanges}>
-          <ChangesCell repos={evidence.repos} onRetryRepo={onRetryRepo} />
-        </EvidenceRow>
-        <EvidenceRow label="Verification" action="View run record" onAction={onOpenRunRecord}>
-          <span className="delivery-evidence__quiet">Check results stay in the run record.</span>
-        </EvidenceRow>
-        {pullRequests.map((row) => (
-          <EvidenceRow
-            key={row.repo}
-            label={multiRepo ? `Pull request · ${row.repo}` : 'Pull request'}
-            action="Open on GitHub"
-            actionLabel={`Open ${row.repo} pull request ${row.label} on GitHub`}
-            external
-            onAction={() => onOpenPullRequest(row.url)}
-          >
-            <code className="delivery-evidence__mono">{row.label}</code>
-            <span>{[...row.clauses, ...commentClause(row.repo, evidence.review)].join(' · ')}</span>
-          </EvidenceRow>
-        ))}
-        <EvidenceRow label="Phases run" action="Configuration" onAction={onOpenConfiguration}>
-          <span className="delivery-evidence__pips">
-            <PhaseRailTrack segments={phaseSegments} label="Phases run" tone="sealed" />
-          </span>
-          {phases.summary === null ? null : <span>{phases.summary}</span>}
-        </EvidenceRow>
-      </dl>
-      {pullRequests.length > 0 && evidence.review.status === 'failed' ? (
-        <p className="delivery-evidence__note" role="note">
-          Review comments couldn’t be read: {evidence.review.error.title}.{' '}
-          <button type="button" className="delivery-summary__link" onClick={onRetryReview}>
-            Retry reading comments
-          </button>
-        </p>
+    <section className="delivery-evidence" aria-label="Evidence">
+      {pullRequests.length > 0 ? (
+        <section className="delivery-summary__section">
+          <div className="delivery-evidence__heading">
+            <h3 className="delivery-summary__section-title">
+              {pullRequests.length === 1 ? 'Pull request' : 'Pull requests'}
+            </h3>
+            {review.status === 'ready' || review.status === 'loading' ? (
+              <button
+                type="button"
+                className="delivery-icon-button"
+                aria-label="Refresh review comments"
+                title="Refresh review comments"
+                disabled={review.status === 'loading'}
+                onClick={onRetryReview}
+              >
+                <RefreshIcon />
+              </button>
+            ) : null}
+          </div>
+          <ul className="delivery-prs" aria-label="Pull requests">
+            {pullRequests.map((row) => (
+              <li className="delivery-pr" key={row.repo}>
+                <div className="delivery-pr__top">
+                  <button
+                    type="button"
+                    className="delivery-pr__open"
+                    aria-label={`Open ${row.repo} pull request ${row.label} on GitHub`}
+                    onClick={() => onOpenPullRequest(row.url)}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      width="19"
+                      height="19"
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <circle cx="4" cy="4" r="2" />
+                      <circle cx="4" cy="16" r="2" />
+                      <circle cx="16" cy="16" r="2" />
+                      <path d="M4 6v8M16 14V8q0-4-4-4H9m2.5-2.5L9 4l2.5 2.5" />
+                    </svg>
+                    <span>{row.repo}</span>
+                    <code>{row.label}</code>
+                    <ArrowUpRightIcon />
+                  </button>
+                  <CopyPullRequest key={row.url} row={row} />
+                </div>
+                {row.branch ? (
+                  <div className="delivery-pr__route">
+                    <code>{row.branch}</code>
+                    {row.base ? (
+                      <>
+                        <span aria-hidden="true">→</span>
+                        <span className="sr-only">to</span>
+                        <code>{row.base}</code>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div className="delivery-pr__facts">
+                  {row.clauses.map((clause) => (
+                    <span key={clause}>{clause}</span>
+                  ))}
+                  <ReviewCount repo={row.repo} review={review} onReview={onReviewComments} />
+                </div>
+              </li>
+            ))}
+          </ul>
+          {review.status === 'failed' ? (
+            <p className="delivery-evidence__note" role="note">
+              Review comments couldn’t be read. {review.error.title}{' '}
+              <button type="button" className="delivery-summary__link" onClick={onRetryReview}>
+                Retry reading comments
+              </button>
+            </p>
+          ) : null}
+        </section>
       ) : null}
+
+      <section className="delivery-summary__section">
+        <div className="delivery-evidence__heading">
+          <h3 className="delivery-summary__section-title">Run details</h3>
+          <button type="button" className="delivery-evidence__link" onClick={onOpenConfiguration}>
+            <SettingsIcon />
+            Configuration
+          </button>
+        </div>
+        <div className="delivery-run">
+          <div className="delivery-run__row">
+            <ChangesCell repos={evidence.repos} onRetryRepo={onRetryRepo} />
+            <button type="button" className="delivery-evidence__link" onClick={onOpenChanges}>
+              View changes
+              <ChevronRightIcon />
+            </button>
+          </div>
+          <div className="delivery-run__row">
+            <span>Verification &amp; logs</span>
+            <button type="button" className="delivery-evidence__link" onClick={onOpenRunRecord}>
+              View run record
+              <ChevronRightIcon />
+            </button>
+          </div>
+          {phases.summary === null ? (
+            <div className="delivery-run__row">
+              <span className="delivery-summary__quiet">Phase details unavailable</span>
+              {run?.cost !== undefined ? <code>${run.cost.totalUsd.toFixed(2)}</code> : null}
+            </div>
+          ) : (
+            <details className="delivery-phases" aria-label="Phases run">
+              <summary>
+                <span className="delivery-phases__track" aria-hidden="true">
+                  {phases.entries.map((entry) => (
+                    <span key={entry.label} data-recorded={entry.recorded} title={entry.label} />
+                  ))}
+                </span>
+                <span>{phases.summary}</span>
+                {run?.cost !== undefined ? <code>${run.cost.totalUsd.toFixed(2)}</code> : null}
+                <ChevronRightIcon />
+              </summary>
+              <table aria-label="Time and cost by phase">
+                <thead>
+                  <tr>
+                    <th>Phase</th>
+                    <th>Time</th>
+                    <th>Cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {phases.entries.map(({ label, seconds, usd }) => (
+                    <tr key={label}>
+                      <th scope="row">{label}</th>
+                      <td>
+                        <span className="delivery-phases__time">
+                          {seconds !== undefined ? (
+                            <meter aria-hidden="true" min={0} max={longest} value={seconds} />
+                          ) : null}
+                          <span>{seconds === undefined ? '—' : formatDuration(seconds)}</span>
+                        </span>
+                      </td>
+                      <td>{usd === undefined ? '—' : `$${usd.toFixed(2)}`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="delivery-evidence__note">A dash means no value was recorded.</p>
+            </details>
+          )}
+        </div>
+      </section>
       <RefactorHistory
         entries={snapshot.childHistory ?? []}
         {...(snapshot.childHistoryTotal === undefined ? {} : { total: snapshot.childHistoryTotal })}
@@ -136,36 +248,32 @@ export function DeliveryEvidence({
   );
 }
 
-function EvidenceRow({
-  label,
-  action,
-  actionLabel,
-  external = false,
-  onAction,
-  children,
-}: {
-  label: string;
-  action: string;
-  actionLabel?: string;
-  external?: boolean;
-  onAction(): void;
-  children: ReactNode;
-}): React.ReactElement {
+function CopyPullRequest({ row }: { row: PullRequestRow }) {
+  const [result, setResult] = useState<'copied' | 'failed' | null>(null);
+  useEffect(() => {
+    if (result === null) return;
+    const timer = window.setTimeout(() => setResult(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [result]);
   return (
-    <div className="delivery-evidence__row">
-      <dt className="delivery-evidence__label">{label}</dt>
-      <dd className="delivery-evidence__fact">
-        <span className="delivery-evidence__body">{children}</span>
-        <button
-          type="button"
-          className="delivery-summary__button"
-          {...(actionLabel === undefined ? {} : { 'aria-label': actionLabel })}
-          onClick={onAction}
-        >
-          {action}
-          {external ? <span aria-hidden="true"> ↗</span> : null}
-        </button>
-      </dd>
+    <div className="delivery-pr__copy">
+      <span role="status">
+        {result === 'copied' ? 'Copied' : result === 'failed' ? 'Copy failed' : null}
+      </span>
+      <button
+        type="button"
+        className="delivery-icon-button"
+        title="Copy pull request link"
+        aria-label={`Copy ${row.repo} pull request link`}
+        onClick={() => {
+          void window.agentico.writeClipboardText(row.url).then(
+            () => setResult('copied'),
+            () => setResult('failed'),
+          );
+        }}
+      >
+        <CopyIcon />
+      </button>
     </div>
   );
 }
@@ -203,10 +311,32 @@ function ChangesCell({
   onRetryRepo(repo: string): void;
 }): React.ReactElement {
   // Only repositories whose read is not a plain success are itemised.
-  const notes = repos.filter((repo) => repo.status !== 'ready');
+  const notes = repos.filter(
+    (repo) =>
+      repo.status === 'reclaimed' ||
+      repo.status === 'failed' ||
+      (repos.length > 1 && repo.status === 'loading'),
+  );
+  const coverage = changesCoverage(repos);
+  const total = coverage.additions + coverage.deletions;
+  const addedBlocks =
+    coverage.additions === 0
+      ? 0
+      : coverage.deletions === 0
+        ? 10
+        : Math.max(1, Math.min(9, Math.round((10 * coverage.additions) / total)));
   return (
-    <span className="delivery-evidence__changes">
-      <span className="delivery-evidence__mono">{changesSummary(repos)}</span>
+    <div className="delivery-evidence__changes">
+      <span className="delivery-diff">
+        <span className="delivery-evidence__mono">{changesSummary(repos)}</span>
+        {total > 0 ? (
+          <span className="delivery-diff__scale" aria-hidden="true">
+            {Array.from({ length: 10 }, (_, index) => (
+              <i key={index} data-added={index < addedBlocks} />
+            ))}
+          </span>
+        ) : null}
+      </span>
       {notes.length === 0 || repos.length === 0 ? null : (
         <ul className="delivery-evidence__repo-notes" aria-label="Repositories not fully read">
           {notes.map((repo) => (
@@ -230,7 +360,7 @@ function ChangesCell({
           ))}
         </ul>
       )}
-    </span>
+    </div>
   );
 }
 
@@ -254,6 +384,8 @@ interface PullRequestRow {
   url: string;
   label: string;
   clauses: string[];
+  branch: string | undefined;
+  base: string | undefined;
 }
 
 /**
@@ -276,8 +408,21 @@ function pullRequestRows(
     const state = stateClause(repo);
     if (state !== null) clauses.push(state);
     const freshness = (repo?.freshness ?? status?.freshness ?? '').trim().toLocaleLowerCase();
-    if (freshness !== '' && freshness !== 'unknown') clauses.push(freshness);
-    rows.set(name, { repo: name, url, label: pullRequestLabel(url), clauses });
+    if (freshness !== '' && freshness !== 'unknown') {
+      clauses.push(
+        freshness === 'up_to_date' && repo?.baseBranch
+          ? `Up to date with ${repo.baseBranch}`
+          : sentenceCase(freshness),
+      );
+    }
+    rows.set(name, {
+      repo: name,
+      url,
+      label: pullRequestLabel(url),
+      clauses,
+      branch: repo?.branch,
+      base: repo?.baseBranch,
+    });
   }
   return [...rows.values()];
 }
@@ -287,7 +432,7 @@ function stateClause(repo: RepoDelivery | undefined): string | null {
     case undefined:
       return null;
     case 'published':
-      return 'Published from this run';
+      return 'Published';
     case 'unpublished':
       return 'Later commits not pushed yet';
     case 'failed':
@@ -299,21 +444,37 @@ function stateClause(repo: RepoDelivery | undefined): string | null {
   }
 }
 
-function commentClause(repo: string, review: ReviewEvidence): string[] {
+function ReviewCount({
+  repo,
+  review,
+  onReview,
+}: {
+  repo: string;
+  review: ReviewEvidence;
+  onReview: (() => void) | undefined;
+}) {
   switch (review.status) {
     case 'none':
-      return [];
+      return null;
     case 'loading':
-      return ['checking comments…'];
+      return <span>Checking comments…</span>;
     case 'failed':
-      return ['comments couldn’t be read'];
+      return <span>Comments unavailable</span>;
     case 'ready': {
       const count = review.result.repos.find((group) => group.repo === repo)?.comments.length ?? 0;
-      return [
-        count === 0
-          ? 'no unresolved comments'
-          : `${count} unresolved comment${count === 1 ? '' : 's'}`,
-      ];
+      if (count === 0) return <span>No unresolved comments</span>;
+      const text = plural(count, 'unresolved comment', 'unresolved comments');
+      return (
+        <span data-attention="true">
+          {onReview ? (
+            <button type="button" className="delivery-summary__link" onClick={onReview}>
+              {text}
+            </button>
+          ) : (
+            text
+          )}
+        </span>
+      );
     }
   }
 }

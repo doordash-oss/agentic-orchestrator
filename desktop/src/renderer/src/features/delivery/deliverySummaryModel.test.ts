@@ -197,7 +197,7 @@ describe('not delivered', () => {
     expect(model.checking).toBe(true);
     expect(model.notDelivered).toEqual([]);
     expect(model.outstanding).toEqual([]);
-    expect(model.headline).toBe('The work is ready to go out');
+    expect(model.headline).toBe('Ready for delivery');
   });
 });
 

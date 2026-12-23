@@ -37,6 +37,7 @@ import './styles/run-evidence.css';
 import './styles/evidence-viewer.css';
 import './styles/recorded-session.css';
 import './styles/review-document.css';
+import './styles/look.css';
 import './styles/changes.css';
 import './styles/review-feedback.css';
 import './styles/operations.css';

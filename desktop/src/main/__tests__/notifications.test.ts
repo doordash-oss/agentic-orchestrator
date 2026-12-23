@@ -281,6 +281,28 @@ describe('AttentionNotificationCoordinator delivery scope', () => {
     return { coordinator, create, activate, clicks };
   }
 
+  it('asks to pick a look in its own words', () => {
+    const { coordinator, create } = harness();
+    coordinator.update(
+      {
+        items: [
+          {
+            kind: 'review',
+            id: 'review:feature-1:1:design:LookNeedsReview',
+            featureId: 'feature-1',
+            waitingSince: '2026-12-01T10:00:00.000Z',
+            reviewKind: 'Look',
+            phase: 'design',
+          },
+        ],
+      },
+      { ...READ, previewEnabled: true },
+    );
+    expect(create.mock.calls.map(([options]) => options.body)).toEqual([
+      'Pick a look for Search revamp',
+    ]);
+  });
+
   it('stays quiet on repeated reads and on A–B–A with the same request', () => {
     const { coordinator, create } = harness();
     coordinator.update({ items: [permission('p-1')] }, READ);

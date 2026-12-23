@@ -63,12 +63,13 @@ type PairedConfigResult struct {
 // applyPairedConfig writes the Review configuration axes from input onto the
 // feature. Checkpoints are persisted as the single canonical paired value
 // without per-record pipeline filtering; each pipeline ignores inapplicable
-// gates at execution time. Pipeline identity is never touched.
+// gates at execution time. Pipeline identity is never touched. Pick a look
+// stays off on a child whatever the input says.
 func applyPairedConfig(f *Feature, input PairedConfigInput) ConfigSnapshot {
 	f.Models = input.Models
 	f.Effort = input.Effort
 	f.Inquireness = input.Inquireness
-	f.Checkpoints = input.Checkpoints
+	f.Checkpoints = input.Checkpoints.withPickLook(input.Checkpoints.PickLook && f.Parent == nil)
 	f.InputNotifications = PersistInputNotificationsMode(input.InputNotifications)
 	f.AutomaticReviewMode = PersistAutomaticReviewMode(input.AutomaticReviewMode)
 	return configSnapshotOf(f)
@@ -149,6 +150,12 @@ func (s *Store) UpdatePairedConfig(
 	}
 	if submittedPipeline != "" && submittedPipeline.IsValid() && submittedPipeline != addressedPipeline {
 		return nil, fmt.Errorf("%w: submitted %s, addressed record %s", ErrPipelineMismatch, submittedPipeline, addressedPipeline)
+	}
+
+	if addressedID == child.ID {
+		// The child always reports the gate as off, so an edit addressed to it
+		// says nothing about the parent's choice.
+		input.Checkpoints.PickLook = parent.Checkpoints.PickLook
 	}
 
 	parentBefore := configSnapshotOf(parent)

@@ -39,12 +39,6 @@ var updateGolden = flag.Bool("update", false, "rewrite .golden files with curren
 // testSkills will silently drop it and the goldens will under-represent
 // reality.
 var testSkillFixtures = map[string]SkillView{
-	"frontend-design": {
-		Name:        "frontend-design",
-		Description: "Create distinctive, production-grade frontend interfaces with high design quality.",
-		Topics:      "UI, UX, frontend, design, components",
-		Path:        "/skills/frontend-design/SKILL.md",
-	},
 	"guideline-reader": {
 		Name:        "guideline-reader",
 		Description: "Navigate the language-specific coding guidelines to follow best practices, idioms, and conventions when writing or reviewing code.",
@@ -187,6 +181,7 @@ type ImplementUserInput struct {
 	ExitCriteria       string
 	Feedback           string
 	HelpAnswers        string
+	UserAnswerPaths    []string
 	Iteration          int
 }
 
@@ -213,6 +208,19 @@ type ReviewUserInput struct {
 	PhaseType    string
 
 	FeedbackPath string
+}
+
+type PickLookUserInput struct {
+	Name                 string
+	Description          string
+	Images               []string
+	Attachments          []string
+	Repos                []RepoView
+	ResearchArtifactPath string
+	QAFiles              QAFilesInput
+	Round                int
+	Notes                string
+	PreviousRounds       []string
 }
 
 type FinalFixUserInput struct {
@@ -362,6 +370,47 @@ func TestGoldenSnapshots(t *testing.T) {
 					Inquireness: GrillMeInquirenessInput{Level: "medium"},
 				}
 				return MustRender(TemplateDesignUser, in)
+			},
+		},
+		{
+			name: "approved_look",
+			render: func() string {
+				return MustRender(TemplateApprovedLook, ApprovedLookInput{
+					LookPath: "/state/feat-x/run-1/look/approved/look.md",
+					Files:    []string{"/state/feat-x/run-1/look/approved/plan.html", "/state/feat-x/run-1/look/approved/plan.png"},
+					Label:    "designing",
+				})
+			},
+		},
+		{
+			name: "pick_look_user_first_round",
+			render: func() string {
+				return MustRender(TemplatePickLookUser, PickLookUserInput{
+					Name:        "Trip planner",
+					Description: "Plan a trip.\nShow the weather.",
+					Repos:       []RepoView{{Name: "app", Path: "/repos/app"}},
+					Round:       1,
+				})
+			},
+		},
+		{
+			name: "pick_look_user_another_round",
+			render: func() string {
+				return MustRender(TemplatePickLookUser, PickLookUserInput{
+					Name:                 "Trip planner",
+					Description:          "Plan a trip.",
+					Images:               []string{"/tmp/logo.png"},
+					Attachments:          []string{"/tmp/notes.pdf"},
+					Repos:                []RepoView{{Name: "app", Path: "/repos/app"}},
+					ResearchArtifactPath: "/state/feat-x/run-1/research/research.md",
+					QAFiles: QAFilesInput{
+						Paths: []string{"/state/feat-x/run-1/inquire/qa-answers.md"},
+						Lead:  "Read these Q&A files for important context about their intent and preferences:",
+					},
+					Round:          3,
+					Notes:          "B, but warmer.\nBigger numbers.",
+					PreviousRounds: []string{"/state/feat-x/run-1/look/round-01", "/state/feat-x/run-1/look/round-02"},
+				})
 			},
 		},
 		{
@@ -628,6 +677,7 @@ func TestGoldenSnapshots(t *testing.T) {
 					Repos:              []RepoView{{Name: "api", Path: "/state/worktrees/feat-x/api"}, {Name: "web", Path: "/state/worktrees/feat-x/web"}},
 					ExitCriteria:       "Relevant tests pass.",
 					Feedback:           "## Findings\n- **High**: retry loop has no backoff.",
+					UserAnswerPaths:    []string{"/state/feat-x/run-1/design/qa-answers.md", "/state/feat-x/run-1/phase-01/implement/iteration-01/qa-answers.md"},
 					Iteration:          2,
 				})
 			},

@@ -313,6 +313,66 @@ describe('FeatureCockpit snapshot rendering', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows the mockups instead of a review document while a look waits to be picked', async () => {
+    const mock = installAgenticoMock({
+      feature: featureSnapshot({
+        status: 'LookNeedsReview',
+        currentPhase: 'Design',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [],
+      }),
+    });
+    vi.mocked(mock.api.readLook).mockResolvedValue({
+      featureId: FEATURE_ID,
+      runNumber: 1,
+      state: 'ready',
+      round: 1,
+      screens: [{ id: 'plan', name: 'Plan' }],
+      options: [
+        { id: 'A', summary: 'Map first.' },
+        { id: 'B', summary: 'One clear answer.' },
+        { id: 'C', summary: 'A timeline.' },
+      ],
+    });
+    renderCockpit(mock);
+    expect(await screen.findByRole('radiogroup', { name: 'Pick a look' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Pick a look' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(mock.api.openReview).not.toHaveBeenCalled();
+    expect(mock.api.readReview).not.toHaveBeenCalled();
+  });
+
+  it('shows a newer round when the feature worked while its changes were missed', async () => {
+    const waiting = (totalSeconds: number) =>
+      featureSnapshot({
+        status: 'LookNeedsReview',
+        currentPhase: 'Design',
+        setup: { status: 'done', attempt: 1, tasks: [] },
+        actions: [],
+        timing: { totalSeconds },
+      });
+    const mock = installAgenticoMock({ feature: waiting(60) });
+    const look = {
+      featureId: FEATURE_ID,
+      runNumber: 1,
+      state: 'ready' as const,
+      round: 1,
+      screens: [{ id: 'plan', name: 'Plan' }],
+      options: [{ id: 'A' as const, summary: 'Map first.' }],
+    };
+    vi.mocked(mock.api.readLook).mockResolvedValue(look);
+    renderCockpit(mock);
+    await screen.findByRole('radiogroup', { name: 'Pick a look' });
+
+    vi.mocked(mock.api.readLook).mockResolvedValue({ ...look, round: 2 });
+    mock.api.getFeature.mockResolvedValue(waiting(400));
+    mock.emitAppEvent({ type: 'invalidated', kind: 'resync' });
+    expect(await screen.findByText('Round 2')).toBeVisible();
+    expect(mock.api.readLook).toHaveBeenCalledTimes(2);
+  });
+
   it('offers the fixed Review doc and Live segments during a pending review', async () => {
     const mock = installAgenticoMock({
       feature: featureSnapshot({
@@ -403,10 +463,8 @@ describe('FeatureCockpit snapshot rendering', () => {
     expect(aftercare).toBeVisible();
     expect(screen.queryByRole('tablist', { name: 'Stage view' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'View run record' })).toBeVisible();
-    expect(await screen.findByRole('heading', { name: 'Everything is delivered' })).toBeVisible();
-    expect(
-      await within(aftercare).findByText(/^Run #8 finished after 4h 05m of work\./),
-    ).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Changes published' })).toBeVisible();
+    expect(await within(aftercare).findByText(/^Run #8 · 4h 05m/)).toBeVisible();
   });
 
   it('keeps feature-scoped attention actionable from published aftercare', async () => {
@@ -546,7 +604,7 @@ describe('FeatureCockpit snapshot rendering', () => {
     // The card reads the new "Start rebase pass" label and reworded description.
     const card = within(aftercare).getByRole('button', { name: /Start rebase pass/ });
     expect(card).toBeVisible();
-    expect(card).toHaveTextContent(/merges each behind repository/);
+    expect(card).toHaveTextContent(/Immediately merge target branches/);
     await user.click(card);
 
     // Exactly one zero-input launch call; no dialog is mounted at any point.
@@ -2189,9 +2247,7 @@ describe('FeatureCockpit convergence', () => {
 
     expect(await screen.findByRole('region', { name: 'Feature aftercare' })).toBeVisible();
     expect(screen.queryByRole('tablist', { name: 'Stage view' })).not.toBeInTheDocument();
-    expect(
-      await screen.findByRole('heading', { name: 'The work is ready to go out' }),
-    ).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Ready for delivery' })).toBeVisible();
   });
 
   it('refetches on invalidations for this feature and on resync, ignoring others', async () => {

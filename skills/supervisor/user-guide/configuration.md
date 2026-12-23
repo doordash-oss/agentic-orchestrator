@@ -243,6 +243,7 @@ defaults:
   checkpoints:
     inquiry_review: true
     research_review: true
+    pick_look: true
     design_review: true
     roadmap_review: true
     phase_plan_review: true
@@ -253,6 +254,7 @@ defaults:
 | ------------------- | -------------------- | ------- |
 | `inquiry_review`    | Research phase       | `true`  |
 | `research_review`   | Design phase         | `true`  |
+| `pick_look`         | Design phase         | `true`  |
 | `design_review`     | Plan phase           | `true`  |
 | `roadmap_review`    | Phase planning       | `true`  |
 | `phase_plan_review` | Implementation phase | `true`  |
@@ -261,6 +263,8 @@ defaults:
 When a feature is created, these defaults are projected through the selected pipeline profile (see [Feature Lifecycle — Checkpoints](feature-lifecycle.md#checkpoints)). The Electron creation wizard's Review step edits individual checkpoints per feature before creation; change `config.yaml` only when you want different persistent defaults.
 
 Omitted checkpoint fields in `defaults.checkpoints` or repo `pipeline_gates` default to `true` when the checkpoint is compatible with the selected pipeline. Config saves write all checkpoint fields explicitly.
+
+`pick_look` turns on the Pick a look step for Large and Moonshot features. It runs only when Inquire finds that the work is a new app, new main screens or a redesign: three mockups of the main screens are made before Design, and the feature waits until you pick one, ask for another round or continue without a look. Set it to `false` to always go straight to Design. It is never used on Medium or on refactor, rebase and review-feedback children. Features created by older versions keep running without it.
 
 The runtime honors `phase_plan_review: true` with `roadmap_review: false`, although the usual configuration keeps Phase Plan Review subordinate to Roadmap Review.
 
@@ -314,6 +318,7 @@ repos:
       moonshot:
         inquiry_review: true
         research_review: true
+        pick_look: true
         design_review: true
         roadmap_review: true
         phase_plan_review: true

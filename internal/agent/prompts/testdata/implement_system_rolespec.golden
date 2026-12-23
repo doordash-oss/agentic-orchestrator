@@ -63,7 +63,6 @@ In addition to the skill(s) already loaded in your system instructions, the foll
 
 | Skill | Description | Topics | Path |
 |-------|-------------|--------|------|
-| frontend-design | Create distinctive, production-grade frontend interfaces with high design quality. | UI, UX, frontend, design, components | /skills/frontend-design/SKILL.md |
 | guideline-reader | Navigate the language-specific coding guidelines to follow best practices, idioms, and conventions when writing or reviewing code. | guidelines, coding standards, best practices, idioms, conventions, error handling, concurrency, naming, testing, style | /skills/guideline-reader/SKILL.md |
 
 

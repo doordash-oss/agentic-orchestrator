@@ -45,6 +45,7 @@ var allRoles = []Role{
 	roleImplementationReviewDesign,
 	RoleInquirer,
 	RoleResearcher,
+	RoleLookMaker,
 	RoleDesigner,
 }
 
@@ -56,6 +57,7 @@ func TestRoleContractsResolveArtifactPaths(t *testing.T) {
 	phasePlanAttempt := filepath.Join(base, "phase-02", "plan", "attempt-03")
 	inquireDir := filepath.Join(base, "runs", "run-001", "inquire")
 	researchDir := filepath.Join(base, "runs", "run-001", "research")
+	lookDir := filepath.Join(base, "runs", "run-001", "look", "round-01")
 	designDir := filepath.Join(base, "runs", "run-001", "design")
 	reviewIter := filepath.Join(base, "runs", "run-001", "review", "iteration-03")
 	axisDir := filepath.Join(reviewIter, "craft")
@@ -90,6 +92,7 @@ func TestRoleContractsResolveArtifactPaths(t *testing.T) {
 		{feature.PhasePlan, rolePlanPhaseReviser, phasePlanAttempt, phasePlanPaths},
 		{feature.PhaseInquire, RoleInquirer, inquireDir, map[string]string{"phase_markdown_artifact": inquireDir}},
 		{feature.PhaseResearch, RoleResearcher, researchDir, map[string]string{"phase_markdown_artifact": researchDir}},
+		{feature.PhaseLook, RoleLookMaker, lookDir, map[string]string{"brief": filepath.Join(lookDir, "brief.md"), "options": filepath.Join(lookDir, "options.json")}},
 		{feature.PhaseDesign, RoleDesigner, designDir, map[string]string{"phase_markdown_artifact": designDir}},
 		// The fixer has no required artifacts.
 		{feature.PhaseReview, roleFinalReviewFixer, reviewIter, map[string]string{}},
@@ -295,6 +298,7 @@ func TestRoleOutputRootsArePinned(t *testing.T) {
 		rolePlanPhaseReviser:                          planRoots,
 		RoleInquirer:                                  {"phase_dir=" + iter},
 		RoleResearcher:                                {"phase_dir=" + iter},
+		RoleLookMaker:                                 {"phase_dir=" + iter},
 		RoleDesigner:                                  {"phase_dir=" + iter},
 		roleFinalReviewFixer:                          {"iteration_dir=" + iter},
 		roleValidateRoadmapArchitecture:               validatorRoots,

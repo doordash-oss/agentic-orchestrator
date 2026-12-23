@@ -248,6 +248,15 @@ type UpdateFeatureConfigInput struct {
 	Pipeline feature.PipelineProfile
 }
 
+// FeatureCheckpoints returns the feature's current review gates.
+func (o *Orchestrator) FeatureCheckpoints(featureID string) (feature.Checkpoints, error) {
+	f, err := o.deps.Store.Load(featureID)
+	if err != nil {
+		return feature.Checkpoints{}, err
+	}
+	return f.Checkpoints, nil
+}
+
 // UpdateFeatureConfig writes the editable config axes and returns the
 // updated feature. Under the relationship read lock it routes a parent with
 // an active child, or the active child itself, through the paired update and

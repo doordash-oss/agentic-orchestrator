@@ -45,6 +45,10 @@ const (
 	// profiles that enable it; this phase covers the cross-cutting "final pass
 	// over all repos" that used to be inlined inside RunMultiRepoOrchestrator.
 	PhaseFinalReview
+	// PhaseLook tags the Pick a look sessions, artifacts, costs, and timings.
+	// It is a sub-step of Design, never a lifecycle phase of its own: while
+	// mockups are made CurrentPhase stays PhaseDesign.
+	PhaseLook
 )
 
 // DesignArtifactKey is the artifact-map key for the Design phase output.
@@ -80,6 +84,14 @@ func (f *Feature) ResearchArtifactPath() string {
 	return f.ArtifactPath(researchArtifactKey)
 }
 
+// LookArtifactKey is the artifact-map key for the look the user approved.
+const LookArtifactKey = "look"
+
+// LookArtifactPath returns the path to the active run's approved look.
+func (f *Feature) LookArtifactPath() string {
+	return f.ArtifactPath(LookArtifactKey)
+}
+
 // LogicalOrder returns the execution/display sequence order for the phase.
 // This avoids breaking existing serialized Phase values (iota-based) while
 // providing the correct ordering for progress bar display and done checks.
@@ -91,7 +103,7 @@ func (p Phase) logicalOrder() int {
 		return 1
 	case PhaseResearch:
 		return 2
-	case PhaseDesign:
+	case PhaseDesign, PhaseLook:
 		return 3
 	case PhasePlan:
 		return 4
@@ -141,6 +153,8 @@ func (p Phase) String() string {
 		return "Final Review"
 	case PhasePublish:
 		return "Publish"
+	case PhaseLook:
+		return "Look"
 	default:
 		return fmt.Sprintf("Phase(%d)", int(p))
 	}
@@ -170,19 +184,22 @@ func (p Phase) DirName() string {
 		return "review"
 	case PhasePublish:
 		return "publish"
+	case PhaseLook:
+		return "look"
 	default:
 		return fmt.Sprintf("phase%d", int(p))
 	}
 }
 
 // RequiresGrilling reports whether a phase relies on the [grill-me] directive
-// — i.e. whether its prompt expects the agent to interview the user. Used by
+// — i.e. whether its prompt expects the agent to interview the user — or, for
+// Look, must be able to ask when it can't make the mockups. Used by
 // session builders to override the user's Claude Code "auto" default mode,
 // which would otherwise inject a "work without stopping for clarifying
 // questions" system-reminder that suppresses grilling.
 func (p Phase) RequiresGrilling() bool {
 	switch p {
-	case PhaseInquire, PhaseDesign, PhasePlan:
+	case PhaseInquire, PhaseLook, PhaseDesign, PhasePlan:
 		return true
 	default:
 		return false
@@ -268,6 +285,9 @@ const (
 	// StatusSettingUpWorktrees marks durable first-run setup before any phase
 	// session starts. It is active work, but not a formal pipeline phase.
 	StatusSettingUpWorktrees
+	// StatusLookNeedsReview pauses a feature until the user picks one of the
+	// mockups, asks for another round, or continues without a look.
+	StatusLookNeedsReview
 )
 
 func (s Status) String() string {
@@ -320,6 +340,8 @@ func (s Status) String() string {
 		return "FinalReviewing"
 	case StatusSettingUpWorktrees:
 		return "SettingUpWorktrees"
+	case StatusLookNeedsReview:
+		return "LookNeedsReview"
 	default:
 		return fmt.Sprintf("Status(%d)", int(s))
 	}
@@ -336,7 +358,8 @@ func (s Status) IsNeedsReview() bool {
 		s == StatusPromptNeedsReview ||
 		s == StatusInquiryNeedsReview ||
 		s == StatusResearchNeedsReview ||
-		s == StatusDesignNeedsReview
+		s == StatusDesignNeedsReview ||
+		s == StatusLookNeedsReview
 }
 
 // NeedsReviewForPhase returns the NeedsReview status appropriate for the given target phase.
@@ -405,6 +428,7 @@ func (s *Status) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		"Reviewing":           statusReviewing,
 		"FinalReviewing":      StatusFinalReviewing,
 		"SettingUpWorktrees":  StatusSettingUpWorktrees,
+		"LookNeedsReview":     StatusLookNeedsReview,
 		// A feature persisted while paused on the removed need-user-input
 		// gate resumes as an ordinary interrupted implement phase.
 		"NeedUserInput": StatusInterrupted,
@@ -426,6 +450,7 @@ func (s *Status) UnmarshalYAML(unmarshal func(interface{}) error) error {
 type Checkpoints struct {
 	InquiryReview   bool `yaml:"inquiry_review,omitempty" json:"inquiry_review,omitempty"`
 	ResearchReview  bool `yaml:"research_review,omitempty" json:"research_review,omitempty"`
+	PickLook        bool `yaml:"pick_look,omitempty" json:"pick_look,omitempty"`
 	DesignReview    bool `yaml:"design_review,omitempty" json:"design_review,omitempty"`
 	RoadmapReview   bool `yaml:"roadmap_review,omitempty" json:"roadmap_review,omitempty"`
 	PhasePlanReview bool `yaml:"phase_plan_review,omitempty" json:"phase_plan_review,omitempty"`
@@ -735,6 +760,10 @@ type Feature struct {
 	RoadmapPhaseType            string       `yaml:"-"`
 	RoadmapPhaseFrontendByPhase map[int]bool `yaml:"-"`
 
+	// Look tracks the Pick a look step (transient shadow). Nil when the run
+	// has no such step.
+	Look *LookState `yaml:"-"`
+
 	// Transient: populated by Store.Load, not serialized. Exposed via Run().
 	run         *Run   `yaml:"-"`
 	artifactDir string // Active run directory supplied by the store.
@@ -836,6 +865,7 @@ func (f *Feature) syncShadowsToRun() {
 	r.RoadmapPhaseType = f.RoadmapPhaseType
 	r.MaxPlanIterations = f.MaxPlanIterations
 	r.CurrentPhaseStatus = f.CurrentPhaseStatus
+	r.Look = f.Look
 }
 
 // syncRunToShadows copies run-scoped fields from f.run into Feature's shadow
@@ -870,6 +900,7 @@ func (f *Feature) syncRunToShadows() {
 	f.RoadmapPhaseType = r.RoadmapPhaseType
 	f.MaxPlanIterations = r.MaxPlanIterations
 	f.CurrentPhaseStatus = r.CurrentPhaseStatus
+	f.Look = r.Look
 }
 
 // HasTerminalFailure reports whether the active run carries a stored
@@ -948,7 +979,8 @@ var validTransitions = map[Status][]Status{
 	StatusInquiring:           {StatusInquireReady, StatusFailed, StatusInterrupted},
 	StatusInquireReady:        {StatusResearching, StatusFailed},
 	StatusDesignReady:         {StatusDesigning, StatusFailed},
-	StatusDesigning:           {StatusPlanReady, StatusFailed, StatusInterrupted},
+	StatusDesigning:           {StatusPlanReady, StatusLookNeedsReview, StatusFailed, StatusInterrupted},
+	StatusLookNeedsReview:     {StatusDesigning, StatusFailed},
 	StatusPlanReady:           {StatusPlanning, StatusFailed},
 	StatusPlanning:            {StatusImplementReady, StatusPlanNeedsReview, StatusFailed, StatusInterrupted},
 	StatusImplementReady:      {StatusImplementing, StatusFailed},

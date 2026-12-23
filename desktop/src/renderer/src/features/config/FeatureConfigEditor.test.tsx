@@ -152,6 +152,35 @@ describe('feature-only verification permission', () => {
   );
 });
 
+describe('Pick a look', () => {
+  const pickLook = { checkpoints: { ...CURRENT.checkpoints, pickLook: false } };
+
+  it('sits between Research review and Design review, and saves', async () => {
+    const mock = setup(target(pickLook));
+    const user = userEvent.setup();
+    render(<FeatureConfigEditor featureId="feat-1" />);
+    await ready();
+    const gates = within(screen.getByRole('group', { name: 'Gates' }))
+      .getAllByRole('checkbox')
+      .map((gate) => gate.closest('label')?.querySelector('b')?.textContent);
+    expect(gates.slice(1, 4)).toEqual(['Research review', 'Pick a look', 'Design review']);
+    await user.click(screen.getByRole('checkbox', { name: /^Pick a look/ }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(sent(mock)[0]?.config.checkpoints.pickLook).toBe(true));
+  });
+
+  it.each([
+    ['a server without it', target()],
+    ['a medium feature', target({ ...pickLook, pipeline: 'medium' })],
+    ['a paired edit', paired(pickLook, pickLook)],
+  ])('is not offered for %s', async (_name, snapshot) => {
+    setup(snapshot);
+    render(<FeatureConfigEditor featureId="feat-1" />);
+    await ready();
+    expect(screen.queryByRole('checkbox', { name: /^Pick a look/ })).toBeNull();
+  });
+});
+
 describe('models and effort (feature scope)', () => {
   it('falls back to the catalogue and offers the workspace model once, explaining the copy', async () => {
     setup(target({}, {}, mockWorkspaceDefaults({ models: { implementation: 'opus' } })));

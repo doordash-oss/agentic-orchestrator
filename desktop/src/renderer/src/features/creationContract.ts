@@ -95,6 +95,10 @@ export function effectiveCheckpoints(
   return {
     inquiryReview: gates.has('inquiryReview') && merged.inquiryReview,
     researchReview: gates.has('researchReview') && merged.researchReview,
+    // Left out for a server that doesn't report it.
+    ...(inherited.pickLook === undefined
+      ? {}
+      : { pickLook: gates.has('pickLook') && merged.pickLook === true }),
     designReview: gates.has('designReview') && merged.designReview,
     roadmapReview: gates.has('roadmapReview') && merged.roadmapReview,
     phasePlanReview: gates.has('phasePlanReview') && merged.phasePlanReview,
@@ -296,8 +300,8 @@ export function inheritedChanges(
     if (beforeGates[gate.key] !== afterGates[gate.key]) {
       changes.push({
         label: gate.label,
-        before: onOff(beforeGates[gate.key]),
-        after: onOff(afterGates[gate.key]),
+        before: onOff(beforeGates[gate.key] === true),
+        after: onOff(afterGates[gate.key] === true),
       });
     }
   }

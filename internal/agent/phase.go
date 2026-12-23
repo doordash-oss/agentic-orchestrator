@@ -443,6 +443,43 @@ func (pr *PhaseRunner) RunDesign(f *feature.Feature, researchOutput string, qaFi
 	})
 }
 
+// RunLook starts the Pick a look session for one round of mockups. It uses
+// the model configured for planning. notes are what the user asked for in this
+// round. Returns the session ID. The session runs asynchronously.
+func (pr *PhaseRunner) RunLook(f *feature.Feature, researchOutput string, qaFilePaths []string, round int, notes string) (string, error) {
+	repos, images, attachments := researchFeatureViews(f)
+	runDir := ActiveRunDir(pr.StateDir, f)
+	var previousRounds []string
+	for r := 1; r < round; r++ {
+		previousRounds = append(previousRounds, LookRoundDir(runDir, r))
+	}
+	return pr.runInteractivePhase(f, interactivePhaseConfig{
+		Prompt: buildPickLookPrompt(pickLookUserInput{
+			Name:                 f.Name,
+			Description:          f.Description,
+			Images:               images,
+			Attachments:          attachments,
+			Repos:                repos,
+			ResearchArtifactPath: researchOutput,
+			QAFiles: prompts.QAFilesInput{
+				Paths: append([]string(nil), qaFilePaths...),
+				Lead:  "Read these Q&A files for important context about their intent and preferences:",
+			},
+			Round:          round,
+			Notes:          notes,
+			PreviousRounds: previousRounds,
+		}),
+		Spec:            lookMakerRoleSpec,
+		DirName:         LookRoundDir("", round),
+		SkillName:       lookMakerRoleSpec.SkillName,
+		SessionSuffix:   "-look",
+		Phase:           feature.PhaseLook,
+		ConfiguredModel: f.Models.Planning,
+		ModelRole:       llm.PhasePlanning,
+		AgentNames:      []string{},
+	})
+}
+
 // RunPlanningWithValidation starts the planning loop with validation gate.
 // This runs asynchronously and returns a channel that receives the result.
 // qaFilePaths are paths to Q&A files from earlier phases (inquire, research, design).

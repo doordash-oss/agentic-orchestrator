@@ -65,6 +65,7 @@ describe('displayStatusLabel', () => {
     expect(displayStatusLabel('SettingUpWorktrees')).toBe('Setting up worktrees');
     expect(displayStatusLabel('CodeReady')).toBe('Code ready');
     expect(displayStatusLabel('ResearchNeedsReview')).toBe('Research needs review');
+    expect(displayStatusLabel('LookNeedsReview')).toBe('Pick a look');
   });
 });
 
@@ -297,6 +298,7 @@ describe('displayPhaseLabel', () => {
   it('uses cockpit labels for known storage phase ids and preserves unknown values', () => {
     expect(displayPhaseLabel('knowledge-base')).toBe('Knowledge Base');
     expect(displayPhaseLabel('implement')).toBe('Implement');
+    expect(displayPhaseLabel('Look')).toBe('Pick a look');
     expect(displayPhaseLabel('History-Run-6.Md')).toBe('History-Run-6.Md');
   });
 });
@@ -336,6 +338,9 @@ describe('spineActiveIndex', () => {
     expect(spineActiveIndexForPhase('Final Review', stages)).toBe(6);
     expect(spineActiveIndexForPhase('Implement', stages)).toBe(5);
     expect(spineActiveIndexForPhase('implement', stages)).toBe(5);
+    expect(spineActiveIndexForPhase('Look', stages)).toBe(
+      spineActiveIndexForPhase('Design', stages),
+    );
     expect(spineActiveIndexForPhase('Unknown', stages)).toBe(0);
   });
 });

@@ -20,7 +20,7 @@ Each recipe is a sequence of single, bare helper calls. Run them one at a time, 
 6. To change its config, read the current config first:
    `"$AGENTICO_BIN" api GET /api/v1/features/{feature_id}/config`
 7. Send the whole `current` object back with only the user's change applied (the endpoint replaces the config; an omitted field resets):
-   `"$AGENTICO_BIN" api POST /api/v1/features/{feature_id}/config '{"models":{"implementation":"opus"},"effort":{},"inquireness":"medium","checkpoints":{"inquiry_review":false,"research_review":false,"design_review":false,"roadmap_review":true,"phase_plan_review":true,"manual_publish":true,"draft_publish":false},"pipeline":"medium","input_notifications":"default","automatic_review_mode":"default"}'`
+   `"$AGENTICO_BIN" api POST /api/v1/features/{feature_id}/config '{"models":{"implementation":"opus"},"effort":{},"inquireness":"medium","checkpoints":{"inquiry_review":false,"research_review":false,"pick_look":false,"design_review":false,"roadmap_review":true,"phase_plan_review":true,"manual_publish":true,"draft_publish":false},"pipeline":"medium","input_notifications":"default","automatic_review_mode":"default"}'`
 8. Validate the change:
    `"$AGENTICO_BIN" api GET /api/v1/features/{feature_id}/config`
    Report the `current` values that changed.
@@ -71,6 +71,19 @@ Relay the question to the user and send only their answer. Never answer on the u
 3. Submit the decision with the latest `draft_revision`:
    `"$AGENTICO_BIN" api POST /api/v1/features/{feature_id}/reviews/{review_id}/decision '{"decision":"proceed","base_revision":"{draft_revision}"}'`
 4. Validate: `"$AGENTICO_BIN" api GET /api/v1/features/{feature_id}` shows the gate cleared and the next phase.
+
+### Pick a look
+
+A feature in `LookNeedsReview` waits for the user to choose between three looks, A, B and C. The choice is always the user's: never pick, ask for another round or skip for them, and never suggest that you already did.
+
+1. Read the options:
+   `"$AGENTICO_BIN" api GET /api/v1/features/{feature_id}/look`
+2. Tell the user the round, the screens, and each option's `summary` in order. The pictures are on the feature's page in the desktop app; ask the user to look at them there. Then ask whether they want A, B or C, another round, or to continue without a look, and whether they have notes.
+3. Submit exactly what the user answered, with the `round` you read and their notes in their own words:
+   `"$AGENTICO_BIN" api POST /api/v1/features/{feature_id}/look/decision '{"round":1,"decision":"pick","option":"B","notes":"Make the clock bigger."}'`
+   For another round, send `"decision":"another_round"` with the notes and no `option`. To continue without a look, send `"decision":"skip"`.
+   A 409 means the round was already decided or replaced: go back to step 1 instead of sending it again.
+4. Validate: `"$AGENTICO_BIN" api GET /api/v1/features/{feature_id}` shows the feature moving again. After another round it returns to `LookNeedsReview` with new options.
 
 ## Inspect a run
 

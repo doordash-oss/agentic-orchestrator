@@ -137,9 +137,9 @@ func DefaultCheckpointsForProfile(profile PipelineProfile) Checkpoints {
 	case PipelineMedium:
 		return Checkpoints{RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}
 	case PipelineLarge, PipelineMoonshot:
-		return Checkpoints{InquiryReview: true, ResearchReview: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}
+		return Checkpoints{InquiryReview: true, ResearchReview: true, PickLook: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}
 	default:
-		return Checkpoints{InquiryReview: true, ResearchReview: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}
+		return Checkpoints{InquiryReview: true, ResearchReview: true, PickLook: true, DesignReview: true, RoadmapReview: true, PhasePlanReview: true, ManualPublish: true}
 	}
 }
 
@@ -149,6 +149,7 @@ type GateIndex int
 const (
 	gateInquiryReview GateIndex = iota
 	gateResearchReview
+	gatePickLook
 	gateDesignReview
 	gateRoadmapReview
 	gatePhasePlanReview
@@ -167,9 +168,9 @@ func (p PipelineProfile) applicableGates() []GateIndex {
 	case PipelineMedium:
 		return []GateIndex{gateRoadmapReview, gatePhasePlanReview, gateManualPublish}
 	case PipelineLarge, PipelineMoonshot:
-		return []GateIndex{gateInquiryReview, gateResearchReview, gateDesignReview, gateRoadmapReview, gatePhasePlanReview, gateManualPublish}
+		return []GateIndex{gateInquiryReview, gateResearchReview, gatePickLook, gateDesignReview, gateRoadmapReview, gatePhasePlanReview, gateManualPublish}
 	default:
-		return []GateIndex{gateInquiryReview, gateResearchReview, gateDesignReview, gateRoadmapReview, gatePhasePlanReview, gateManualPublish}
+		return []GateIndex{gateInquiryReview, gateResearchReview, gatePickLook, gateDesignReview, gateRoadmapReview, gatePhasePlanReview, gateManualPublish}
 	}
 }
 
@@ -184,6 +185,9 @@ func (p PipelineProfile) filterCheckpoints(cp Checkpoints) Checkpoints {
 	}
 	if !applicable[gateResearchReview] {
 		cp.ResearchReview = false
+	}
+	if !applicable[gatePickLook] {
+		cp.PickLook = false
 	}
 	if !applicable[gateDesignReview] {
 		cp.DesignReview = false
@@ -245,6 +249,7 @@ func CheckpointsFromConfig(c config.Checkpoints) Checkpoints {
 	return Checkpoints{
 		InquiryReview:   c.InquiryReview,
 		ResearchReview:  c.ResearchReview,
+		PickLook:        c.PickLook,
 		DesignReview:    c.DesignReview,
 		RoadmapReview:   c.RoadmapReview,
 		PhasePlanReview: c.PhasePlanReview,
@@ -258,6 +263,7 @@ func FeatureCheckpointsToConfig(fc Checkpoints) config.Checkpoints {
 	return config.Checkpoints{
 		InquiryReview:   fc.InquiryReview,
 		ResearchReview:  fc.ResearchReview,
+		PickLook:        fc.PickLook,
 		DesignReview:    fc.DesignReview,
 		RoadmapReview:   fc.RoadmapReview,
 		PhasePlanReview: fc.PhasePlanReview,

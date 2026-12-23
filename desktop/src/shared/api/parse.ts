@@ -87,6 +87,7 @@ export const ServerEffortDefaultsSchema = ServerModelDefaultsSchema.omit({
 export const ServerCheckpointsSchema = z.object({
   inquiry_review: z.boolean().optional(),
   research_review: z.boolean().optional(),
+  pick_look: z.boolean().optional(),
   design_review: z.boolean().optional(),
   roadmap_review: z.boolean().optional(),
   phase_plan_review: z.boolean().optional(),
@@ -352,6 +353,27 @@ export const ReviewDecisionResponseSchema = z.object({
   result: z.string().min(1),
 });
 export type ServerReviewDecision = z.output<typeof ReviewDecisionResponseSchema>;
+
+// --- Pick a look (GET/POST /api/v1/features/{id}/look) ------------------------
+export const LookResponseSchema = z.object({
+  api_version: z.string(),
+  feature_id: z.string().min(1),
+  run_number: z.number().int().nonnegative(),
+  state: z.enum(['making', 'ready', 'picked', 'skipped']),
+  round: z.number().int().positive(),
+  screens: z.array(z.object({ id: z.string(), name: z.string() })),
+  options: z.array(z.object({ id: z.enum(['A', 'B', 'C']), summary: z.string() })),
+  option: z.string().optional(),
+  notes: z.string().optional(),
+});
+type ServerLook = z.output<typeof LookResponseSchema>;
+export const LookDecisionResponseSchema = z.object({
+  api_version: z.string(),
+  feature_id: z.string().min(1),
+  decision: z.string(),
+  result: z.string(),
+});
+type ServerLookDecision = z.output<typeof LookDecisionResponseSchema>;
 
 // --- Runtime config (GET /api/v1/config/runtime) — workspace-roots subset ---
 // Only the fields the desktop setup flow consumes; the full response has
@@ -1879,6 +1901,8 @@ type _reviewDecisionSubset = DriftGuard<
   components['schemas']['ReviewSessionDecisionResponse'],
   ServerReviewDecision
 >;
+type _lookSubset = DriftGuard<Wire['LookResponse'], ServerLook>;
+type _lookDecisionSubset = DriftGuard<Wire['LookDecisionResponse'], ServerLookDecision>;
 type _runListSubset = DriftGuard<components['schemas']['RunListResponse'], RunListResponse>;
 type _runDetailSubset = DriftGuard<components['schemas']['RunDetailResponse'], RunDetailResponse>;
 type _runSessionListSubset = DriftGuard<

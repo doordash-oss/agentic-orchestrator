@@ -432,6 +432,7 @@ func persistedPhase(name string) (feature.Phase, bool) {
 		feature.PhaseResearch, feature.PhasePlan, feature.PhaseImplement,
 		feature.PhasePublish, feature.PhaseReview, feature.PhaseKnowledgeBase,
 		feature.PhaseInquire, feature.PhaseDesign, feature.PhaseFinalReview,
+		feature.PhaseLook,
 	} {
 		if phase.String() == name {
 			return phase, true

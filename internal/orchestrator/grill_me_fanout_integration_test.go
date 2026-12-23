@@ -70,9 +70,8 @@ func newFanoutStoreManager(t *testing.T, f *feature.Feature) (*feature.Store, *f
 //	(iv) for Design and Roadmap (which have downstream consumers of
 //	    collectQAFilePaths), asserts the path is surfaced to the next phase.
 //
-// Phase-Plan deliberately does not propagate qa-answers.md downstream
-// (see plan §`What We're NOT Doing`), so the phase-plan row asserts
-// persistence only.
+// Phase-Plan answers reach only later phase planners, not
+// collectQAFilePaths, so the phase-plan row asserts persistence only.
 func TestGrillMeFanout_PrimaryBuilders_EndToEnd(t *testing.T) {
 	cases := []struct {
 		name             string

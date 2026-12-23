@@ -24,7 +24,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CanonicalErrorException, redactText, requestTimeoutError } from '../../shared/errors';
+import {
+  buildCanonicalError,
+  CanonicalErrorException,
+  redactText,
+  requestTimeoutError,
+} from '../../shared/errors';
 import type { KnownServer, ServersPrefs } from '../../shared/ipc';
 import {
   assertNoPrototypePollution,
@@ -263,6 +268,8 @@ export async function fetchJson(
     maxResponseBytes?: number;
     /** Remote reads can recover from a dropped connection within the same deadline. */
     retryTransient?: boolean;
+    /** Expect this media type: a success body is its bytes; a failure is still JSON. */
+    accept?: string;
   },
 ): Promise<{ status: number; body: unknown }> {
   const controller = new AbortController();
@@ -273,7 +280,9 @@ export async function fetchJson(
   }, requestOptions.timeoutMs);
   try {
     const method = requestOptions.method ?? 'GET';
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = {
+      Accept: requestOptions.accept ?? 'application/json',
+    };
     if (requestOptions.token !== undefined) {
       headers['Authorization'] = `Bearer ${requestOptions.token}`;
     }
@@ -298,12 +307,19 @@ export async function fetchJson(
         redirect: 'error',
         ...defined('body', payload as string),
       });
-    const { status, text } = await readResponse(
+    const maxBytes = requestOptions.maxResponseBytes ?? MAX_PAYLOAD_BYTES;
+    const { status, payload: received } = await readResponse<string | Uint8Array>(
       request,
       signal,
       method === 'GET' && requestOptions.retryTransient === true,
+      (response) =>
+        requestOptions.accept !== undefined && response.ok
+          ? readBoundedBytes(response, maxBytes)
+          : response.text(),
     );
-    assertWithinByteSize(text, requestOptions.maxResponseBytes ?? MAX_PAYLOAD_BYTES);
+    if (typeof received !== 'string') return { status, body: received };
+    const text = received;
+    assertWithinByteSize(text, maxBytes);
     let body: unknown;
     if (text !== '') {
       body = JSON.parse(text);
@@ -322,11 +338,12 @@ export async function fetchJson(
 
 /** One retry shares the original deadline and server-switch signal. Keep
  * decoding and payload validation outside this transport-only retry loop. */
-async function readResponse(
+async function readResponse<T>(
   request: () => Promise<Response>,
   signal: AbortSignal,
   retry: boolean,
-): Promise<{ status: number; text: string }> {
+  read: (response: Response) => Promise<T>,
+): Promise<{ status: number; payload: T }> {
   for (;;) {
     try {
       const response = await request();
@@ -335,7 +352,7 @@ async function readResponse(
         (response.status !== 502 && response.status !== 504) ||
         response.headers.has('retry-after')
       ) {
-        return { status: response.status, text: await response.text() };
+        return { status: response.status, payload: await read(response) };
       }
       await response.body?.cancel();
     } catch (error) {
@@ -344,6 +361,24 @@ async function readResponse(
     retry = false;
     await delay(150, undefined, { signal });
   }
+}
+
+/** Reads a binary body, giving up as soon as it passes `maxBytes`. */
+async function readBoundedBytes(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for await (const chunk of response.body ?? []) {
+    total += chunk.byteLength;
+    if (total > maxBytes) {
+      throw new CanonicalErrorException(
+        buildCanonicalError('E_PAYLOAD_TOO_LARGE', {
+          params: { bytes: `more than ${String(maxBytes)}`, limit: String(maxBytes) },
+        }),
+      );
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 /** Node fetch wraps socket failures (including interrupted body reads) in a TypeError. */

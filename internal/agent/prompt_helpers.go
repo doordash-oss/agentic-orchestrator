@@ -175,8 +175,8 @@ func classifyContextRead(filePath, skillsDir, guidelinesDir string) (category st
 // Centralized so all phase-specific prompt builders share one source of
 // truth for which orientation surfaces fire and how Skills / Guidelines
 // are resolved.
-func buildPreflightInput(phase feature.Phase, skillsDir string, guidelinesDir string, requiredSkillNames ...string) prompts.PreflightInput {
-	skillViews := resolveAdditionalSkills(phase, skillsDir, requiredSkillNames...)
+func buildPreflightInput(phase feature.Phase, skillsDir string, guidelinesDir string) prompts.PreflightInput {
+	skillViews := resolveAdditionalSkills(phase, skillsDir)
 	guidelineViews := resolveGuidelineViews(guidelinesDir)
 	return prompts.PreflightInput{
 		Guidelines:    guidelineViews,
@@ -220,29 +220,14 @@ func resolveGuidelineViews(guidelinesDir string) []prompts.GuidelineView {
 }
 
 // resolveAdditionalSkills returns the SkillView rows that should populate
-// the RoleSpec system prompt's "Additional Skills" table for this phase,
-// excluding skills that the caller promotes to mandatory guidance.
+// the RoleSpec system prompt's "Additional Skills" table for this phase.
 // Returns nil when skillsDir is empty (no skill paths to advertise) or
 // when the phase has no registered utility skills.
-func resolveAdditionalSkills(phase feature.Phase, skillsDir string, excludedNames ...string) []prompts.SkillView {
+func resolveAdditionalSkills(phase feature.Phase, skillsDir string) []prompts.SkillView {
 	if skillsDir == "" {
 		return nil
 	}
-	names := utilskill.ForPhase(phase)
-	if len(excludedNames) > 0 {
-		excluded := make(map[string]struct{}, len(excludedNames))
-		for _, name := range excludedNames {
-			excluded[name] = struct{}{}
-		}
-		filtered := names[:0]
-		for _, name := range names {
-			if _, skip := excluded[name]; !skip {
-				filtered = append(filtered, name)
-			}
-		}
-		names = filtered
-	}
-	return resolveSkillViews(names, skillsDir)
+	return resolveSkillViews(utilskill.ForPhase(phase), skillsDir)
 }
 
 // resolveSkillViews resolves named embedded skills into prompt rows.

@@ -299,6 +299,12 @@ const (
 // preflight allow-list.
 const routeSegmentConfig = "config"
 
+// Feature sub-route segments of the Pick a look endpoints.
+const (
+	routeSegmentLook     = "look"
+	routeSegmentDecision = "decision"
+)
+
 // entityFeature is the resource/entity-type name for a feature. It's used as
 // a generic-error-message noun and as the DTO discriminator for "feature"
 // scoped resources (Resource.Type, ActionScope.Type, etc).
@@ -457,6 +463,10 @@ func (h *apiHandler) handleFeatureRoutes(w http.ResponseWriter, r *http.Request)
 	featureID := parts[0]
 	if len(parts) > 1 && parts[1] == "reviews" {
 		h.handleReviewSessionRoute(w, r, featureID, parts[2:])
+		return
+	}
+	if len(parts) > 1 && parts[1] == routeSegmentLook {
+		h.handleLookRoute(w, r, featureID, parts[2:])
 		return
 	}
 	if len(parts) == 3 && parts[2] == "preflight" {

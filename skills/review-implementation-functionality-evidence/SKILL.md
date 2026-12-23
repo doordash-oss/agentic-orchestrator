@@ -38,7 +38,7 @@ Own functionality and acceptance for the current phase:
 
 Apply phase-aware criteria:
 - Tracer-bullet phases must prove the named vertical path; intentional stubs are acceptable only when the plan explicitly calls for them.
-- Tdd-fill-in and collapsed phases must implement the assigned real behavior and retire stubs assigned to this phase.
+- Tdd-fill-in and collapsed phases must implement the assigned real behavior and retire stubs assigned to this phase. Sample data the plan names is acceptable in any phase.
 
 ## Review Rounds
 

@@ -225,6 +225,8 @@ var retiredSkills = []string{
 	// The Knowledge Base phase was removed.
 	"build-knowledge-base",
 	"knowledge-reader",
+	// UI work follows the approved look or mockup instead.
+	"frontend-design",
 }
 
 // removeRetiredSkills deletes each retired skill's top-level directory under

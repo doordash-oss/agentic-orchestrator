@@ -29,17 +29,6 @@ applicable license text are embedded beside the affected assets; skill
 companion files are also reconciled into each Agentic Orchestrator state
 directory.
 
-anthropics/skills (https://github.com/anthropics/skills)
-
-    skills/frontend-design is adapted from Anthropic's frontend-design skill,
-    originally authored by Keith Lazuka and updated by William Qian.
-
-    Pinned source:
-    https://github.com/anthropics/skills/blob/2235be7c60b551f5de82ade908fd3816455afcda/skills/frontend-design/SKILL.md
-
-    Licensed under the Apache License, Version 2.0. The complete license and
-    attribution are embedded beside the Agentic Orchestrator skill.
-
 mattpocock/skills (https://github.com/mattpocock/skills)
 
     Copyright (c) 2026 Matt Pocock

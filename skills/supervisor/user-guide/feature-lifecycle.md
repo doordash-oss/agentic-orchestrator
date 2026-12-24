@@ -47,6 +47,17 @@ Planning has two levels:
 1. a strategic roadmap divided into vertical phases (on design-less pipelines such as Medium, the roadmap distills the exit criteria into its `## Overall Exit Criteria` section); and
 2. a tactical plan for each roadmap phase: tasks with acceptance criteria, each tagged with the repository it belongs to (`**Repo:**`), a `**Frontend:**` metadata field, and one prose `## Verification` section saying which commands to run and what to look at.
 
+On Large and Moonshot, separate reviewers check each plan in parallel before any code is written. If one requests changes, the plan is revised and checked again. Medium skips them.
+
+| Reviewer | Checks | Runs on |
+|----------|--------|---------|
+| Architecture | Pattern consistency, module boundaries and dependency direction | Roadmaps |
+| Structural | Completeness, required sections and executable tasks | Phase plans |
+| Scope | Requirement coverage, phase sizing and over-engineering | Roadmaps and phase plans |
+| Security | Authentication, injection and data protection | High-risk features |
+| Performance | Scalability, query efficiency and resource use | High-risk features |
+| Testing | Coverage, edge cases and regression protection | Phase plans of high-risk features |
+
 When a feature adds new main screens with an approved look or attached mockup, the first phase with UI builds all of those screens to match it. One real path works end to end and the rest shows sample data, which later phases replace. A later phase asks you before adding a control to a main screen that the look doesn't show.
 
 ### Implement

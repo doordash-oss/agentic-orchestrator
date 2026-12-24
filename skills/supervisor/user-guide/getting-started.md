@@ -8,11 +8,11 @@ The desktop app is the primary interface. `agentico` is the local server and adm
 
 - **At least one provider CLI** — Claude, Codex, and OpenCode are co-equal backends; one ready provider is enough:
   - **`claude` CLI >= 2.1.81** — authenticate with `claude auth login`
-  - **`codex` CLI >= 0.116.0** — authenticate with `codex login`
+  - **`codex` CLI >= 0.153.2** — authenticate with `codex login`
   - **`opencode` CLI >= 1.17.9** — authenticate with `opencode auth login`
 - **`gh` CLI** — used when the Publish phase creates pull requests
 - **git** — used for branches and worktrees
-- **Go 1.25+** — required only to build the server CLI from source
+- **Go 1.26+** — required only to build the server CLI from source
 
 ## Installation
 

@@ -194,7 +194,7 @@ Agentic Orchestrator needs at least one authenticated provider CLI. Claude, Code
 | Provider | CLI        | Minimum version | Authenticate                               | Readiness check      |
 | -------- | ---------- | --------------- | ------------------------------------------ | -------------------- |
 | Claude   | `claude`   | 2.1.81          | `claude auth login` or `ANTHROPIC_API_KEY` | `claude auth status` |
-| Codex    | `codex`    | 0.116.0         | `codex login`                              | `codex login status` |
+| Codex    | `codex`    | 0.153.2         | `codex login`                              | `codex login status` |
 | OpenCode | `opencode` | 1.17.9          | `opencode auth login`                      | `opencode models`    |
 
 Restrict the orchestrator to the CLIs you actually have with `--providers <list>` (e.g. `--providers claude,codex,opencode` or `--providers opencode`). With no flag, every installed and ready provider is registered.

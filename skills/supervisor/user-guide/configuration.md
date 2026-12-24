@@ -56,9 +56,7 @@ resolved reviewer, so reviewer-model changes apply only to new sessions.
 Each feature can override the workspace setting with **Auto mode** in its
 configuration (`automatic_review_mode`: `default`, `enabled`, or `disabled`).
 A Bash permission prompt that automatic review would have handled also offers
-**Enable auto mode (this feature only)**, with **Enable auto mode (all
-features)** behind its chevron; either choice allows the pending command and
-enables the corresponding scope.
+to turn it on; see [Answering a Request](permissions.md#answering-a-request).
 
 Automatic selection uses the fixed provider order Claude → OpenCode → Codex
 and chooses the first eligible provider's preferred cheap model. A
@@ -260,7 +258,7 @@ defaults:
 | `phase_plan_review` | Implementation phase | `true`  |
 | `manual_publish`    | Publish step         | `true`  |
 
-When a feature is created, these defaults are projected through the selected pipeline profile (see [Feature Lifecycle — Checkpoints](feature-lifecycle.md#checkpoints)). The Electron creation wizard's Review step edits individual checkpoints per feature before creation; change `config.yaml` only when you want different persistent defaults.
+When a feature is created, these defaults are projected through the selected pipeline profile (see [Feature Lifecycle — Checkpoints](feature-lifecycle.md#checkpoints)). The creation wizard's **Contract** step changes them for one feature. To change the defaults, use **Settings → Workspace defaults** or edit `config.yaml`.
 
 Omitted checkpoint fields in `defaults.checkpoints` or repo `pipeline_gates` default to `true` when the checkpoint is compatible with the selected pipeline. Config saves write all checkpoint fields explicitly.
 
@@ -279,7 +277,7 @@ The runtime honors `phase_plan_review: true` with `roadmap_review: false`, altho
 
 ## Inquireness
 
-`defaults.inquireness` controls how often the harness surfaces planning questions to you. Valid values: `none` (hide eligible confidence-qualified answers unless manual input is required), `medium` (surface key planning questions), `high` (surface more planning questions). Default: `medium`.
+`defaults.inquireness` controls how often the harness surfaces planning questions to you. Valid values: `none` (hide eligible confidence-qualified answers unless manual input is required), `medium` (surface key planning questions), `high` (surface more planning questions). Default: `high`. The creation wizard calls this setting **Planning questions**.
 
 Supported [grill-me] planning phases may include multiple-choice answers with confidence scores. When an answer meets the current inquireness threshold, the harness accepts it for the session and records it in `qa-answers.md` with an auto-picked confidence annotation.
 
@@ -306,7 +304,7 @@ workspace_roots:
   - /Users/you/Work
 ```
 
-Directories scanned for git repositories at startup. Discovered repositories appear in the Electron **New feature** form. A workspace root is selected during first launch; you can add and remove workspace roots later from the desktop Settings panel, which refreshes discovery immediately.
+Directories scanned for git repositories at startup. Discovered repositories appear on the **Repositories** step of the **New feature** wizard, where **Browse for folder** can also add a root. You can add and remove roots in **Settings → Workspace roots**, which refreshes discovery immediately. On a remote server, its administrator manages the roots.
 
 ## Repository Configuration
 
@@ -331,7 +329,7 @@ The `pipeline_gates` map is keyed by pipeline profile name and overrides the def
 
 ## Pipeline Preferences
 
-`defaults.pipeline_preferences` stores model and inquireness preferences by pipeline profile. The Electron creation wizard's Review step overrides these preferences per feature before creation; edit `config.yaml` only when you want different persistent defaults.
+`defaults.pipeline_preferences` stores model and inquireness preferences by pipeline profile. The creation wizard's **Contract** step overrides them for one feature.
 
 ## Notifications
 
@@ -341,7 +339,7 @@ The runtime configuration retains one notification preference:
 | ---------------------------------- | ------------------------------------------------------------------ |
 | `notifications.mute_feature_input` | Suppresses notifications when an agent is waiting for manual input |
 
-Electron notification controls and OS attention notifications are delivered. The desktop Settings panel toggles a notification preview that includes feature name, attention type, and detail when enabled, and the app fires native OS notifications for attention events honoring the runtime mute setting. Edit `config.yaml` directly only for headless server installs.
+In the app, this is **Input alerts** in **Settings → Workspace defaults**, and each feature can override it. **Settings → Notifications → Show details in notifications** adds the request type, feature name, and detail to system notifications.
 
 ## Observability
 
@@ -401,8 +399,6 @@ Plain `agentico` starts or focuses the installed Electron desktop app. Launch fl
 | `--dangerously-skip-permissions` | Skip all permission prompts                                                                         | `false`                               |
 | `--help`, `-h`                   | Print usage                                                                                         | -                                     |
 | `--version`, `-v`                | Print version                                                                                       | -                                     |
-
-The same launch flags are accepted by `agentico server`.
 
 ## State Directory Layout
 

@@ -16,7 +16,7 @@ The desktop app is the primary interface. `agentico` is the local server and adm
 
 ## Installation
 
-Install the desktop package for your platform from the project’s GitHub Releases page, then open **Agentic Orchestrator** from the operating system. The desktop package contains the matched `agentico` server.
+Install the desktop package for your platform from the project’s GitHub Releases page, then open **Agentico**. The desktop package contains the matched `agentico` server.
 
 For headless use or development, install the standalone server CLI:
 
@@ -36,58 +36,58 @@ Run `agentico server` only when you want a foreground server. See [Configuration
 
 ## First Desktop Launch
 
-The first-launch setup is a gated desktop flow backed by fresh server readiness data:
+Until a provider is ready, the app opens on **Set up Agentico**, which has three steps:
 
-1. **Providers** — install and sign in to a provider in its own external terminal flow, then select **Check again**. The desktop app never handles provider credentials.
-2. **Models** — the runtime verifies that usable models are available.
-3. **Workspace** — select **Choose workspace folder…**. The runtime stores the workspace root and discovers repositories beneath it.
-4. **Repository** — select an existing repository. If you choose a plain directory, the app asks for explicit consent before initializing it as a git repository.
+1. **Providers** — connect at least one provider. Each row says what is missing and gives the command that fixes it. Select **Copy**, run the command in a terminal on the machine that runs the server, then select **Check again**. The app never handles provider credentials.
+2. **Models** — the server confirms that your providers offer usable models.
+3. **Ready** — names anything else that blocks the server, such as an invalid configuration.
 
-When every readiness gate passes, the app opens the **Home** workspace. If at least one provider is ready but setup is incomplete, the app opens the Supervisor page with a setup banner instead; see [Finishing setup later](supervisor-conversation.md#finishing-setup-later). Agentico creates runtime data under `~/.agentic-orchestrator/`.
+Select **Set up later** to go straight to the app. Setup doesn't ask for a folder or repository; you choose those when you create a feature.
+
+After setup, the app opens on the **Supervisor** page. If a provider is ready but something else is not, that page shows a setup banner; see [Finishing setup later](supervisor-conversation.md#finishing-setup-later). Agentico creates runtime data under `~/.agentic-orchestrator/`.
+
+The sidebar keeps **Supervisor** at the top and lists features in three groups: **Needs you**, **Running**, and **Ready & past**.
 
 ## Create a Feature
 
-The **Features** list appears first on Home so work needing intervention stays prominent. Select **New feature** to open the creation wizard, which has four steps:
+Select **New feature** (Cmd/Ctrl+N). The wizard has four steps:
 
-1. **What** — enter a **Name** and optional **Description**. Paste or drop images into the description, and use the `@` file picker to attach files with fuzzy autocomplete.
-2. **Where** — select one or more currently discovered **Repositories**. Browse workspace directories and initialize new repositories on the fly with explicit consent.
-3. **Pipeline** — choose a profile (Medium / Large / Moonshot) and review the effective checkpoint summary.
-4. **Review** — adjust per-phase models, risk level, checkpoints, exit criteria, inquireness, and skill scoping, then select **Create feature**.
+1. **Repositories** — select one or more repositories. If yours isn't listed, use **Browse for folder** (on a remote server, enter **Folder path on the server**), **Create a repository…**, or **Clone a repository…**. Under **Local source**, choose whether work starts from **Default branches** or **Current branches**.
+2. **Describe** — enter a **Name** and an optional **Description**. Type `@` to reference repository files, and paste or drop images and files to attach them.
+3. **Depth** — choose Medium, Large, or Moonshot. See [Pipeline Profiles](feature-lifecycle.md#pipeline-profiles).
+4. **Contract** — check the run summary and change the review stops, models, risk, planning questions, or exit criteria.
 
-The wizard prefills from the runtime's pipeline, model, and inquireness defaults; every value on the Review step can be overridden per feature before creation.
+The wizard starts from the server's **Workspace defaults**. What you change here applies only to this feature.
 
-Creation opens a feature tab and starts durable setup. The tab shows setup tasks, attempts, safe errors, and a server-authorized **Retry setup** control when setup fails. Retry continues the same feature and re-runs only unfinished setup tasks.
+**Start immediately** is on by default, so the last button reads **Create and start**. Turn it off to create the feature and start it yourself later. Either way, the feature's page opens and setup runs. If setup fails, **Retry setup** continues the same feature and re-runs only unfinished setup tasks.
 
 ## Start and Watch Work
 
-After setup completes, the feature tab shows **Ready to start**. Select **Start** only when the runtime action catalogue enables it; if Start is disabled, the reasons shown beside it come from the server.
+A feature you didn't start immediately shows **Ready to start** once setup completes. Select **Start**.
 
-Once the runtime reports an active run, the same tab updates in place with:
+The phase rail at the top of the feature's page shows how far the run has got. Below it are four tabs:
 
-- a phase spine and authoritative feature status;
-- a **Signal trace** that backfills the current session and then receives live output;
-- expandable groups for routine tool, task, progress, and file activity;
-- a **Validated source** inspector for the selected trace entry; and
-- a connecting, live, stale, resetting, or unavailable stream status.
+| Tab | Shows |
+|-----|-------|
+| **Live** | What the agents are doing, as a **Conversation** or a **Signal trace** |
+| **Changes** | The code changes so far |
+| **Review doc** | The document waiting for your review; named **Pick a look** when mockups are waiting |
+| **Files** | Run artifacts and logs |
 
-The timeline follows new output while you are at the newest entry. Scrolling back preserves your reading position and reveals **Jump to live**. Select an entry to inspect its validated source record; select **Close raw inspector** to clear the inspector.
+**Signal trace** folds routine activity into groups. Select **source** beside an entry, or a line inside a group, to open its **Validated source** record.
 
-Workspace tabs respond to Left Arrow and Right Arrow while focus is on a tab. The desktop app also exposes a full keyboard map, a command palette (Cmd/Ctrl+K), and a help overlay (Cmd/Ctrl+/) listing every reachable action and its shortcut.
+Questions and permission requests appear on the feature's page and in the **Attention inbox**, the bell in the toolbar.
+
+Cmd/Ctrl+K opens the command palette, and Cmd/Ctrl+/ lists the keyboard shortcuts.
 
 ## Stop Work
 
-When the server action catalogue authorizes Stop, select **Stop** in the feature tab. The impact dialog names the feature, active phase, and affected live-session count.
+Select **Stop** on the feature's page. The dialog names the run and phase and lists the live sessions it would interrupt.
 
 - **Keep running** or Escape closes the dialog without changing the feature.
-- **Confirm stop** asks the runtime to stop the feature and waits for authoritative refreshed state.
+- **Stop feature** interrupts the sessions. Their transcripts stay readable.
 
-Validated transcript content remains available after the stream finishes. After Stop, the feature cockpit continues to expose catalogue-driven Resume, Retry phase, Rewind, and post-publish actions as the server authorizes them.
-
-## Current Desktop Scope
-
-The Electron app delivers first-launch readiness, the intervention-first Home list, the four-step creation wizard, feature creation and durable setup, server-authorized Start/Stop/Resume/Retry/Rewind, live transcript history, raw inspection, reconnect/reset presentation, theme selection, app-owned server recovery, permission decisions, planning and review gates, artifact browsing and editing, runtime and feature configuration editing, post-publish actions (publish, rebase, merge, refactor, review comments, Done, cleanup, delete), desktop notifications, recovery, the Supervisor conversation, and in-app updates.
-
-Every action is reachable through a labeled desktop control and is authorized by the current server action catalogue. Do not use retired terminal-era shortcuts; the desktop app exposes its own keyboard map, command palette, and help overlay.
+Use **Resume** to continue where the work stopped. **Restart** and **Rewind** are under **More actions** (⋯). See [Feature Lifecycle](feature-lifecycle.md#electron-lifecycle-controls).
 
 ## State Directory
 

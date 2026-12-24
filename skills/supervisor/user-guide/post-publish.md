@@ -1,52 +1,44 @@
 # Post-Publish Workflows
 
-The Agentic Orchestrator runtime has workflows for continuing work after a feature reaches `CodeReady` or `Published`. The Electron app exposes these workflows through the completion workspace and feature cockpit, authorized by the server action catalogue. This page explains their engine semantics and where each one surfaces in the desktop app.
+When a feature reaches `CodeReady`, `Published`, or `Done`, its page becomes the **delivery summary**. The summary lists what is **Still to deliver**, what was **Delivered**, and the **Completed steps**. The buttons at the top deliver or close out the work. **Follow-up passes** start more work on the same feature. An action that isn't available shows the server's reason.
 
-Do not use retired terminal shortcuts to start these actions. Each post-publish action is reachable through a labeled desktop control.
+## Delivery Actions
 
-## Rebase
+### Publish
 
-The Rebase card in the aftercare workspace launches a rebase child pipeline with one click — no modal, no preflight. The child pipeline merges each behind repo's resolved target branch into the feature branch (merge, not rebase — no history rewriting). Integration lands on the parent's feature branch as a revertable merge commit through the existing child-integration transaction. After integration, the parent auto-publishes if configured, otherwise drops to `CodeReady`.
+**Publish** opens a pull request for each repository you select. It reads **Publish updates** when the pull requests are already open and only later commits need pushing.
 
-If nothing is behind, creation shows an "already up to date" notice instead of spawning a child. On a failed local merge in the completion workspace, a text hint (no button) points to the Rebase card in the feature's aftercare workspace.
+### Merge
 
-**Desktop control:** the aftercare workspace exposes a Rebase card for code-ready and published features.
+**Merge** is for features that aren't set up to publish. It merges the feature branch into each repository's local base branch and marks the feature done, committing uncommitted changes first if you agree. It reads **Merge updates** when only later commits remain. If a merge stops on a conflict or a branch is behind its base, the dialog offers **Start rebase pass**; review the merge again afterwards.
 
-## Review Feedback
+### Mark done
 
-The review-feedback child pass is a child feature that fetches unresolved pull-request feedback, addresses each comment, replies with outcomes, and resolves inline threads. Like the rebase child, it runs as a self-contained feature with its own pipeline and integrates back into the parent on completion.
+**Mark done** changes only the feature's status to `Done`. It doesn't push, merge, or remove anything, and it asks you to confirm if work is still undelivered.
 
-**Desktop control:** the aftercare workspace exposes a Review-feedback card for features with open PR feedback.
+### Clean up
 
-## Refactor
+**Clean up** removes the feature's worktrees. Branches, run history, artifacts, and pull request metadata are kept. Uncommitted changes in a worktree can be lost, so the dialog marks the worktrees that have any and asks you to confirm. It isn't available while work is running.
 
-The refactor child pass creates a child feature with a new objective, sending the work back through an appropriate planning and implementation pipeline:
+## Follow-up Passes
+
+A pass is a child feature with its own pipeline. It integrates into the parent's feature branch when it completes. Only one pass runs at a time, and the parent's other actions are locked until it finishes. To abandon a pass, use **Discard pass…**.
+
+### Rebase
+
+**Start rebase pass** starts at once, with no dialog. The pass merges each repository's target branch into any feature branch that is behind it. It merges rather than rebases, so history isn't rewritten. Integration lands on the parent's feature branch as a revertable merge commit. The parent then publishes automatically if configured to, and otherwise returns to `CodeReady`.
+
+If nothing is behind, the app says **Already up to date** and creates no pass.
+
+### Refactor
+
+**Plan refactor** sends the work back through planning and implementation with a new objective. The dialog has three steps: **What**, **Pipeline**, and **Review**.
 
 - Medium starts from planning.
 - Large and Moonshot include the earlier inquiry, research, and design work.
 
-The child feature retains the parent's repository identity and publish state, and integrates back into the parent on completion.
+The pass keeps the parent's repositories and publish state.
 
-**Desktop control:** the aftercare workspace exposes a Refactor card with an objective prompt and pipeline selector.
+### Review feedback
 
-## Merge
-
-For a non-publishable local repository, merge can commit remaining work, merge the feature branch into its local base branch, and mark the feature complete.
-
-**Desktop control:** the completion workspace exposes a Merge action with confirmation.
-
-## Done
-
-Marking a feature Done transitions its durable status and writes summary data such as timing, cost, and per-repository state after eligible work is complete.
-
-**Desktop control:** the completion workspace exposes a Done action on the detail view.
-
-## Clean Worktree
-
-Worktree cleanup removes an isolated feature worktree after it is no longer needed. Durable feature state remains, and a later engine workflow can recreate the worktree when supported.
-
-**Desktop control:** the completion workspace exposes a Cleanup action after completion; confirm that no active session uses the worktree before triggering it.
-
-## What the App Surfaces
-
-For a feature that has reached a terminal or post-implementation state, the Electron app shows its authoritative row on Home and opens its feature tab. Current-run transcript content remains available when the runtime exposes it. The aftercare workspace delivers Rebase, Refactor, and Review-feedback cards, plus publish, merge, Done, worktree cleanup, and delete controls, an artifact browser, a diff viewer, and a pull-request review surface.
+**Address review feedback** is available once the feature has a pull request. Select the unresolved comments to work on, then launch the pass. It addresses each comment, replies with the outcome, and resolves inline threads.

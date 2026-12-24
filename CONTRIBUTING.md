@@ -30,7 +30,7 @@ Use [GitHub Issues](https://github.com/doordash-oss/agentic-orchestrator/issues)
 
 ## Development Setup
 
-See [README.md](README.md#prerequisites) for prerequisites and [AGENTS.md](AGENTS.md) for the full verification playbook.
+See the [install guide](docs/install.md#1-see-what-is-already-there) for prerequisites (building from source also needs Go 1.26+) and [AGENTS.md](AGENTS.md) for the full verification playbook.
 
 ```bash
 git clone https://github.com/doordash-oss/agentic-orchestrator.git

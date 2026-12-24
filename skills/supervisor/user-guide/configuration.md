@@ -17,20 +17,28 @@ The `defaults.models` section assigns a model to each phase role:
 ```yaml
 defaults:
   models:
+    inquiry: "sonnet[200K]"
     research: "sonnet[200K]"
-    planning: "opus[1M]"
-    implementation: "opus[1M]"
+    planning: "sonnet[200K]"
+    implementation: "sonnet[200K]"
     review: "gpt-5.4[272K]"
     utilities: "sonnet[200K]"
 ```
 
-| Role             | Default         | Used For                             |
-| ---------------- | --------------- | ------------------------------------ |
-| `research`       | `sonnet[200K]`  | Research, inquiry, design phases     |
-| `planning`       | `opus[1M]`      | Plan creation and roadmap generation |
-| `implementation` | `opus[1M]`      | Code implementation                  |
-| `review`         | `gpt-5.4[272K]` | Final Review loop                    |
-| `utilities`      | `sonnet[200K]`  | Supervisor conversation, utility skills |
+| Role             | Built-in default | Used For                                                             |
+| ---------------- | ---------------- | -------------------------------------------------------------------- |
+| `inquiry`        | `sonnet[200K]`   | Inquire phase                                                        |
+| `research`       | `sonnet[200K]`   | Research phase                                                       |
+| `planning`       | `sonnet[200K]`   | Pick a look, design, roadmap, and phase plans                        |
+| `implementation` | `sonnet[200K]`   | Code implementation and Final Review fixes                           |
+| `review`         | `gpt-5.4[272K]`  | Plan review, implementation review, and Final Review                 |
+| `utilities`      | `sonnet[200K]`   | No phase today; the Supervisor conversation has its own model picker |
+
+On first launch, Agentico replaces the built-in defaults with a model from the providers that are ready. Every role gets the provider's recommended model: `sonnet[200K]` when only Claude is ready, `gpt-5.4[272K]` when only Codex is, and `codex:gpt-5.4[272K]` when both are. OpenCode recommends no model, so with only OpenCode ready the choice follows advertised price and context size. After first launch, the built-in default applies only to a role missing from the config; a missing `inquiry` uses the `research` model.
+
+To prefer other models, list them in order per role under the top-level `model_recommendations` key (see `docs/model-selection.md`). Models set in `defaults.models` take precedence.
+
+`defaults.effort` sets reasoning effort for the same roles: `auto`, `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`. The default, `auto`, follows the pipeline profile.
 
 ## Automatic Bash Review
 
@@ -54,11 +62,10 @@ running sessions from their next Bash request. Each session snapshots its
 resolved reviewer, so reviewer-model changes apply only to new sessions.
 
 Each feature can override the workspace setting with **Auto mode** in its
-configuration (`automatic_review_mode`: `default`, `enabled`, or `disabled`).
+configuration (`automatic_review_mode`: `default`, `enabled`, `disabled`, or
+`dangerously_skip_permissions`).
 A Bash permission prompt that automatic review would have handled also offers
-**Enable auto mode (this feature only)**, with **Enable auto mode (all
-features)** behind its chevron; either choice allows the pending command and
-enables the corresponding scope.
+to turn it on; see [Answering a Request](permissions.md#answering-a-request).
 
 Automatic selection uses the fixed provider order Claude → OpenCode → Codex
 and chooses the first eligible provider's preferred cheap model. A
@@ -187,7 +194,7 @@ Agentic Orchestrator needs at least one authenticated provider CLI. Claude, Code
 | Provider | CLI        | Minimum version | Authenticate                               | Readiness check      |
 | -------- | ---------- | --------------- | ------------------------------------------ | -------------------- |
 | Claude   | `claude`   | 2.1.81          | `claude auth login` or `ANTHROPIC_API_KEY` | `claude auth status` |
-| Codex    | `codex`    | 0.116.0         | `codex login`                              | `codex login status` |
+| Codex    | `codex`    | 0.153.2         | `codex login`                              | `codex login status` |
 | OpenCode | `opencode` | 1.17.9          | `opencode auth login`                      | `opencode models`    |
 
 Restrict the orchestrator to the CLIs you actually have with `--providers <list>` (e.g. `--providers claude,codex,opencode` or `--providers opencode`). With no flag, every installed and ready provider is registered.
@@ -260,9 +267,9 @@ defaults:
 | `phase_plan_review` | Implementation phase | `true`  |
 | `manual_publish`    | Publish step         | `true`  |
 
-When a feature is created, these defaults are projected through the selected pipeline profile (see [Feature Lifecycle — Checkpoints](feature-lifecycle.md#checkpoints)). The Electron creation wizard's Review step edits individual checkpoints per feature before creation; change `config.yaml` only when you want different persistent defaults.
+When a feature is created, these defaults are projected through the selected pipeline profile (see [Feature Lifecycle — Checkpoints](feature-lifecycle.md#checkpoints)). The creation wizard's **Contract** step changes them for one feature. To change the defaults, use **Settings → Workspace defaults** or edit `config.yaml`.
 
-Omitted checkpoint fields in `defaults.checkpoints` or repo `pipeline_gates` default to `true` when the checkpoint is compatible with the selected pipeline. Config saves write all checkpoint fields explicitly.
+Omitted checkpoint fields in `defaults.checkpoints` or repo `pipeline_gates` default to `true` when the checkpoint is compatible with the selected pipeline. Config saves write all checkpoint fields explicitly. The same map accepts `draft_publish` (default `false`), which opens pull requests as drafts.
 
 `pick_look` turns on the Pick a look step for Large and Moonshot features. It runs only when Inquire finds that the work is a new app, new main screens or a redesign: three mockups of the main screens are made before Design, and the feature waits until you pick one, ask for another round or continue without a look. Set it to `false` to always go straight to Design. It is never used on Medium or on refactor, rebase and review-feedback children. Features created by older versions keep running without it.
 
@@ -279,7 +286,7 @@ The runtime honors `phase_plan_review: true` with `roadmap_review: false`, altho
 
 ## Inquireness
 
-`defaults.inquireness` controls how often the harness surfaces planning questions to you. Valid values: `none` (hide eligible confidence-qualified answers unless manual input is required), `medium` (surface key planning questions), `high` (surface more planning questions). Default: `medium`.
+`defaults.inquireness` controls how often the harness surfaces planning questions to you. Valid values: `none` (hide eligible confidence-qualified answers unless manual input is required), `medium` (surface key planning questions), `high` (surface more planning questions). Default: `high`. The creation wizard calls this setting **Planning questions**.
 
 Supported [grill-me] planning phases may include multiple-choice answers with confidence scores. When an answer meets the current inquireness threshold, the harness accepts it for the session and records it in `qa-answers.md` with an auto-picked confidence annotation.
 
@@ -306,7 +313,7 @@ workspace_roots:
   - /Users/you/Work
 ```
 
-Directories scanned for git repositories at startup. Discovered repositories appear in the Electron **New feature** form. A workspace root is selected during first launch; you can add and remove workspace roots later from the desktop Settings panel, which refreshes discovery immediately.
+Directories scanned for git repositories at startup. Discovered repositories appear on the **Repositories** step of the **New feature** wizard, where **Browse for folder** can also add a root. You can add and remove roots in **Settings → Workspace roots**, which refreshes discovery immediately. On a remote server, its administrator manages the roots.
 
 ## Repository Configuration
 
@@ -331,7 +338,7 @@ The `pipeline_gates` map is keyed by pipeline profile name and overrides the def
 
 ## Pipeline Preferences
 
-`defaults.pipeline_preferences` stores model and inquireness preferences by pipeline profile. The Electron creation wizard's Review step overrides these preferences per feature before creation; edit `config.yaml` only when you want different persistent defaults.
+`defaults.pipeline_preferences` stores model, effort, and inquireness preferences by pipeline profile. The creation wizard's **Contract** step overrides them for one feature.
 
 ## Notifications
 
@@ -341,7 +348,7 @@ The runtime configuration retains one notification preference:
 | ---------------------------------- | ------------------------------------------------------------------ |
 | `notifications.mute_feature_input` | Suppresses notifications when an agent is waiting for manual input |
 
-Electron notification controls and OS attention notifications are delivered. The desktop Settings panel toggles a notification preview that includes feature name, attention type, and detail when enabled, and the app fires native OS notifications for attention events honoring the runtime mute setting. Edit `config.yaml` directly only for headless server installs.
+In the app, this is **Input alerts** in **Settings → Workspace defaults**, and each feature can override it. **Settings → Notifications → Show details in notifications** adds the request type, feature name, and detail to system notifications.
 
 ## Observability
 
@@ -382,13 +389,30 @@ durable outbox contract.
 Startup-only settings for the headless server. They are read once at launch
 and are not part of the runtime-config REST surface.
 
-| Field  | Default | Description                                                                                                                        |
-| ------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `name` | `""`    | Server display name. Precedence: `--name` flag > `server.name` > generated name persisted in the runtime directory (max 64 chars). |
+```yaml
+server:
+  name: build-box
+  updates:
+    policy: auto
+    window: "02:00-05:00"
+```
+
+| Field                    | Default     | Description                                                                                                                        |
+| ------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                   | `""`        | Server display name. Precedence: `--name` flag > `server.name` > generated name persisted in the runtime directory (max 64 chars). |
+| `updates.policy`         | `notify`    | `off`, `notify`, or `auto`. Precedence: `--updates` flag > `AGENTICO_UPDATES` > `server.updates.policy`.                           |
+| `updates.check_interval` | `6h`        | Time between release checks, as a Go duration such as `30m`.                                                                       |
+| `updates.window`         | `""`        | Local time range, `HH:MM-HH:MM`, in which an automatic install may start. It can cross midnight. Empty means any time.             |
+| `updates.channel`        | `stable`    | Release channel. Only `stable` is supported.                                                                                       |
+| `updates.strategy`       | `quiesce`   | `idle` or `quiesce`. Both wait until the server is idle in this release.                                                           |
+
+`off` disables release checks and installs. `notify` checks for releases but installs one only when asked. `auto` also installs each newer release once the server is idle, and never stops work to do it. An invalid value stops the server from starting.
 
 ## Launch Flags
 
-Plain `agentico` starts or focuses the installed Electron desktop app. Launch flags configure the explicit `agentico server [flags]` foreground loopback REST runtime for headless automation. The packaged desktop app launches and supervises its matched bundled runtime automatically.
+Plain `agentico` starts or focuses the installed Electron desktop app. Launch flags configure the explicit `agentico server [flags]` foreground REST runtime for headless automation. The packaged desktop app launches and supervises its matched bundled runtime automatically.
+
+By default the server is reachable only from its own machine. A `--listen` host other than `127.0.0.1`, `localhost`, or `[::1]`, including the wildcards `0.0.0.0` and `[::]`, exposes it on the network over plain HTTP. Startup then prints a security notice and a connection string containing the bearer token; anyone who has that string has full access. Use one only on a trusted network or VPN, and an SSH tunnel anywhere else. A port alone, such as `8080` or `:8080`, stays on `127.0.0.1`.
 
 | Flag                             | Description                                                                                         | Default                               |
 | -------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------- |
@@ -396,13 +420,12 @@ Plain `agentico` starts or focuses the installed Electron desktop app. Launch fl
 | `--state-dir <path>`             | State directory path                                                                                | `~/.agentic-orchestrator/features`    |
 | `--providers <list>`             | Comma-separated provider list (e.g., `claude,codex,opencode`)                                       | all detected                          |
 | `--refresh-models`               | Refresh provider model catalogs before the server becomes ready                                     | `false`                               |
-| `--listen [host:]port`           | Bind address (loopback hosts only: `127.0.0.1`, `localhost`, `[::1]`)                               | ephemeral `127.0.0.1` port            |
+| `--listen [host:]port`           | Bind address. Any host other than loopback exposes the server on the network, as described above    | ephemeral `127.0.0.1` port            |
 | `--name <name>`                  | Server display name (max 64 chars; overrides `server.name` config and the persisted generated name) | generated, persisted per runtime dir  |
+| `--updates <policy>`             | Release update policy: `off`, `notify`, or `auto` (see [Server](#server-server))                    | `notify`                              |
 | `--dangerously-skip-permissions` | Skip all permission prompts                                                                         | `false`                               |
 | `--help`, `-h`                   | Print usage                                                                                         | -                                     |
 | `--version`, `-v`                | Print version                                                                                       | -                                     |
-
-The same launch flags are accepted by `agentico server`.
 
 ## State Directory Layout
 

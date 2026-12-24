@@ -15,11 +15,16 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/doordash-oss/agentic-orchestrator/internal/llm/claude"
+	"github.com/doordash-oss/agentic-orchestrator/internal/llm/codex"
+	"github.com/doordash-oss/agentic-orchestrator/internal/llm/opencode"
 )
 
 // Guards live docs contract: desktop app plus foreground server launch guidance.
@@ -27,7 +32,6 @@ func TestUserFacingDocsDescribeLaunchSurface(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 
 	for _, rel := range []string{
-		"README.md",
 		filepath.Join("skills", "supervisor", "user-guide", "configuration.md"),
 	} {
 		body, err := os.ReadFile(filepath.Join(repoRoot, rel))
@@ -73,10 +77,14 @@ func TestUserFacingDocsAdvertiseRenamedProduct(t *testing.T) {
 	requiredByDoc := map[string][]string{
 		"README.md": {
 			"Agentic Orchestrator",
-			"agentico",
-			"github.com/doordash-oss/agentic-orchestrator/cmd/agentico",
-			"go build -o bin/agentico ./cmd/agentico",
-			"~/.agentic-orchestrator/",
+			"Agentico",
+			"doordash-oss/agentic-orchestrator/main/docs/install.md",
+			"doordash-oss/agentic-orchestrator/agentico-desktop",
+		},
+		filepath.Join("docs", "install.md"): {
+			"Agentico",
+			"doordash-oss/agentic-orchestrator/agentico-desktop",
+			"opencode auth login",
 		},
 		filepath.Join("skills", "supervisor", "user-guide", "getting-started.md"): {
 			"Agentic Orchestrator",
@@ -131,21 +139,12 @@ func TestUserFacingDocsAdvertiseRenamedProduct(t *testing.T) {
 // that OpenCode is documented as a co-equal, supported provider path — install,
 // authenticate, minimum version, model-ID semantics, permission mediation,
 // managed-session isolation, zero-cost pricing fallback, and troubleshooting —
-// and that the README and chat user guide no longer present Claude or Codex as
+// and that the user guide no longer presents Claude or Codex as
 // the only supported provider path.
 func TestUserFacingDocsDescribeOpenCodeProviderPath(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 
 	requiredByDoc := map[string][]string{
-		"README.md": {
-			"OpenCode CLI >= 1.17.9",
-			"opencode.ai/install",
-			"opencode auth login",
-			"opencode models",
-			"opencode:anthropic/claude-sonnet-4-5",
-			"--providers opencode",
-			"global OpenCode configuration",
-		},
 		filepath.Join("skills", "supervisor", "user-guide", "configuration.md"): {
 			"Provider Selection",
 			"opencode:anthropic/claude-sonnet-4-5",
@@ -188,12 +187,9 @@ func TestUserFacingDocsDescribeOpenCodeProviderPath(t *testing.T) {
 		}
 	}
 
-	// The README chat description and getting-started prerequisites must not
-	// frame a single provider as the sole/primary supported backend.
+	// The getting-started prerequisites must not frame a single provider as the
+	// sole/primary supported backend.
 	bannedSoleProviderFraming := map[string][]string{
-		"README.md": {
-			"read-only Claude session",
-		},
 		filepath.Join("skills", "supervisor", "user-guide", "getting-started.md"): {
 			"the primary AI agent backend",
 		},
@@ -219,11 +215,6 @@ func TestUserFacingDocsDescribeOpenCodeProviderPath(t *testing.T) {
 	// (TestApplyCatalogModelDefaultsToConfig_OpenCodeOnlyPersistsBareBackendIDs)
 	// and provider_test.go (TestFallbackRouting_RegistryLevel) for the behavior.
 	requiredModelIDSemantics := map[string][]string{
-		"README.md": {
-			"plain alias",
-			"bare slash-form",
-			"provider-neutral per-phase defaults",
-		},
 		filepath.Join("skills", "supervisor", "user-guide", "configuration.md"): {
 			"plain alias",
 			"bare slash-form",
@@ -248,10 +239,6 @@ func TestUserFacingDocsDescribeOpenCodeProviderPath(t *testing.T) {
 	// OpenCode default — both contradict single-provider OpenCode configs and
 	// bare slash-form resolution.
 	bannedModelIDClaims := map[string][]string{
-		"README.md": {
-			"selected only through the explicit",
-			"never silently routes to OpenCode",
-		},
 		filepath.Join("skills", "supervisor", "user-guide", "configuration.md"): {
 			"selected only through the explicit",
 			"never routes to OpenCode",
@@ -267,6 +254,31 @@ func TestUserFacingDocsDescribeOpenCodeProviderPath(t *testing.T) {
 		for _, token := range banned {
 			if strings.Contains(text, token) {
 				t.Errorf("%s still contains inaccurate OpenCode model-ID claim %q", rel, token)
+			}
+		}
+	}
+}
+
+// The install docs must state the CLI versions the providers require.
+func TestInstallDocsStateProviderMinimumVersions(t *testing.T) {
+	versions := map[string][3]int{
+		"claude":   (&claude.Provider{}).MinVersion(),
+		"codex":    (&codex.Provider{}).MinVersion(),
+		"opencode": (&opencode.Provider{}).MinVersion(),
+	}
+	for _, rel := range []string{
+		filepath.Join("docs", "install.md"),
+		filepath.Join("skills", "supervisor", "user-guide", "configuration.md"),
+		filepath.Join("skills", "supervisor", "user-guide", "getting-started.md"),
+	} {
+		body, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", rel, err)
+		}
+		for provider, v := range versions {
+			want := fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2])
+			if !strings.Contains(string(body), want) {
+				t.Errorf("%s does not state the minimum %s version %s", rel, provider, want)
 			}
 		}
 	}
@@ -337,7 +349,6 @@ func TestVerificationDocsDescribeFastSuiteContract(t *testing.T) {
 	pointerDocs := []string{
 		"AGENTS.md",
 		"CONTRIBUTING.md",
-		"README.md",
 	}
 	canonicalDocs := []string{
 		filepath.Join("docs", "testing-baseline.md"),

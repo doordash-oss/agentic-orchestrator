@@ -10,7 +10,7 @@ A feature is Agentic Orchestrator’s durable unit of work. It owns isolated git
 | **Large** | Inquire → Research → Design → roadmap loop → Final Review → Publish | Most complex features |
 | **Moonshot** | Same sequence as Large, with per-phase review after each successful implementation iteration | High-risk or ambiguous work |
 
-The Electron creation wizard exposes a pipeline-profile picker (Medium / Large / Moonshot) and a Review step for per-feature model, checkpoint, risk, exit-criteria, and inquireness editors. Defaults still come from `config.yaml`, but every value can be overridden per feature before creation.
+You choose the profile on the creation wizard's **Depth** step. The **Contract** step then lets you change the review stops, models, risk, planning questions, and exit criteria for that feature. Defaults come from **Settings → Workspace defaults**, which are stored in `config.yaml`.
 
 ## Phases
 
@@ -26,9 +26,9 @@ Investigates relevant code paths, existing patterns, and constraints, then write
 
 A step between Research and Design, on Large and Moonshot, for features with a new app, new main screens or a redesign. Agentic Orchestrator makes three mockups of the main screens (options A, B and C) from a one-page brief, then pauses in `LookNeedsReview` until you decide:
 
-- **Pick** an option, with optional notes. It becomes the approved look, and the design, plans, implementation, reviews and fixes all follow it. Your notes win over the picture.
-- Ask for **another round**, with optional notes such as "B, but warmer".
-- **Skip**, and continue without a look.
+- **Use this look** picks an option, with optional notes. It becomes the approved look, and the design, plans, implementation, reviews and fixes all follow it. Your notes win over the picture.
+- **Make another round** asks for new mockups, with optional notes such as "B, but warmer".
+- **Continue without a look** skips the step.
 
 This decision is never answered automatically.
 
@@ -46,6 +46,17 @@ Planning has two levels:
 
 1. a strategic roadmap divided into vertical phases (on design-less pipelines such as Medium, the roadmap distills the exit criteria into its `## Overall Exit Criteria` section); and
 2. a tactical plan for each roadmap phase: tasks with acceptance criteria, each tagged with the repository it belongs to (`**Repo:**`), a `**Frontend:**` metadata field, and one prose `## Verification` section saying which commands to run and what to look at.
+
+On Large and Moonshot, separate reviewers check each plan in parallel before any code is written. If one requests changes, the plan is revised and checked again. Medium skips them.
+
+| Reviewer | Checks | Runs on |
+|----------|--------|---------|
+| Architecture | Pattern consistency, module boundaries and dependency direction | Roadmaps |
+| Structural | Completeness, required sections and executable tasks | Phase plans |
+| Scope | Requirement coverage, phase sizing and over-engineering | Roadmaps and phase plans |
+| Security | Authentication, injection and data protection | High-risk features |
+| Performance | Scalability, query efficiency and resource use | High-risk features |
+| Testing | Coverage, edge cases and regression protection | Phase plans of high-risk features |
 
 When a feature adds new main screens with an approved look or attached mockup, the first phase with UI builds all of those screens to match it. One real path works end to end and the rest shows sample data, which later phases replace. A later phase asks you before adding a control to a main screen that the look doesn't show.
 
@@ -116,27 +127,27 @@ State saved by older versions still loads. A feature that was paused waiting for
 
 ## Electron Lifecycle Controls
 
-Home orders feature rows by operational need: intervention states first, active work next, startable work after that, then inactive and completed work. Each row shows repository, server status, current phase, priority, and a safe failure message when present. Select **Open** or **Show tab** to enter the feature cockpit.
+The sidebar groups features by what they need:
 
-The cockpit exposes every action present in the server action catalogue:
+- **Needs you** — failed, waiting for an answer or review, or paused.
+- **Running** — agents are working, or a follow-up pass is.
+- **Ready & past** — ready to start, code ready, published, or done.
 
-- **Run setup** or **Retry setup** for durable setup tasks;
-- **Start** for a ready feature;
-- **Stop** for active work, behind an impact confirmation;
-- **Resume** interrupted work, including a bulk resume action on the dashboard;
-- **Retry** a failed orchestration phase;
-- **Rewind** to an earlier phase, with a server-authored target picker, consequence preview, typed confirmation, and optional Advanced pipeline upgrade;
-- **Review** gates for inquiry, research, the look, design, roadmap, phase plan, and manual publish checkpoints;
-- **Artifact browsing** for plans, roadmaps, Q&A, and diffs, with markdown rendering;
-- **Live preview / logs** per run;
-- **Publish, Rebase card, Merge, Refactor card, Review-feedback card, Done, Clean worktree, and Delete** from the aftercare workspace; and
-- the **Supervisor** conversation.
+Select a feature to open its page. The main actions are buttons at the top, and the rest are under **More actions** (⋯). An action that isn't available shows the server's reason.
 
-Disabled controls display every server-provided reason. Successful actions are confirmed only after refreshed feature and session snapshots arrive.
+- **Run setup** or **Retry setup** runs durable setup tasks.
+- **Start** begins a ready feature.
+- **Stop** interrupts active work after you confirm.
+- **Resume** continues interrupted work where it stopped.
+- **Retry** repeats the step that failed.
+- **Restart** runs the current phase again, after you confirm.
+- **Rewind** seals the current run and starts a new one from an earlier phase. Choose the phase, review what changes, then type `REWIND` to confirm. **Advanced** offers a pipeline upgrade.
+- **Edit configuration…** changes the feature's models, behavior, and gates.
+- **Delete** removes the feature and its passes.
 
-An active run appears as a semantic **Signal trace**. It combines bounded transcript history with live output, groups routine records, preserves selected raw records, and shows stream health. After a confirmed Stop, the completed transcript remains inspectable and Home reorders from the new authoritative state.
+To resume or retry several features at once, open **Recovery** and use **Bulk resume / retry**.
 
-A capability becomes available in the desktop app only when a labeled control is present and authorized by the current server snapshot. Do not substitute retired terminal keybindings for these actions.
+See [Start and Watch Work](getting-started.md#start-and-watch-work) for the tabs on a feature's page and [Post-Publish Workflows](post-publish.md) for delivery and follow-up passes.
 
 ## Checkpoints
 
@@ -152,8 +163,10 @@ Checkpoint defaults are runtime configuration:
 | Phase Plan Review | Implementation |
 | Manual Publish | Publish |
 
-The desktop app displays checkpoint status in its feature list and cockpit, and resolving these checkpoint states is delivered through the review workspace.
+A feature waiting for a review moves to **Needs you** in the sidebar. Open its **Review doc** tab to read and edit the document. **Save draft** keeps your edits, **Iterate** sends the document back for another pass, and **Approve** continues the run. The look has its own **Pick a look** tab.
+
+Manual Publish works differently: the feature rests at `CodeReady` under **Ready & past**, and you publish it from the [delivery summary](post-publish.md).
 
 ## Timing and Cost
 
-The runtime records phase timing and accumulated provider cost in feature state. The feature cockpit surfaces elapsed time and accumulated cost in the current-run inspection panel.
+The runtime records phase timing and accumulated provider cost in feature state. The inspector on the feature's page shows both under **This run**, as **Total elapsed** and **Total cost**.

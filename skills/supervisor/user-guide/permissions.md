@@ -1,14 +1,12 @@
 # Permissions
 
-Agentic Orchestrator mediates provider tool use through session handlers and cached permission rules. This page separates the runtime permission model from the controls exposed by the Electron app.
+Agentic Orchestrator mediates provider tool use through session handlers and cached permission rules.
 
-## Desktop Availability
+## Answering a Request
 
-Permission request cards with **Allow once**, **Allow and remember**, and **Deny** controls are delivered in the Electron app. They surface in the global attention inbox and in the feature cockpit. The live **Signal trace** can show validated tool activity, but resolving a permission request uses the dedicated prompt cards.
+A permission request appears in the **Attention inbox** (the bell in the toolbar) and on the feature's page. Choose **Allow once** or **Deny**. **Allow and remember**, under **More options**, also saves a rule for similar commands.
 
-When **Auto mode** is off and the pending Bash command is one that automatic review would have handled, the card adds a split button beside Allow once and Deny: **Enable auto mode (this feature only)**, with **Enable auto mode (all features)** behind its chevron. Both allow the pending command once and turn automatic review on for the chosen scope; the running session applies the change from its next Bash request. The button tooltip says whether the command would have run through the deterministic fast path or gone to the reviewer model.
-
-Do not use superseded single-key permission shortcuts. When a workflow is blocked on a permission request, use the inbox or cockpit card to answer it, or start workflows with permission rules appropriate for the provider and repository, or use the server launch option described below in a trusted environment.
+If **Auto mode** is off and would have handled the pending Bash command, **More options** also shows **Also turn on auto mode**. It says whether the command would have run on its own or gone to the reviewer model. Choose **This feature only** or **All features**, then select **Allow and turn on auto mode**. This allows the pending command once and turns automatic review on for that scope. Running sessions apply the change from their next Bash request.
 
 ## Auto mode settings
 
@@ -70,7 +68,7 @@ Each default is a wildcard pattern such as `Bash(ls *)`. On launch, missing defa
 
 ## Pattern Inference
 
-When an **Allow & Remember** decision is available through a compatible client, the runtime infers a bounded wildcard pattern from the command. It unwraps the shell input, uses the last command in a chain, removes piped suffixes, tokenizes the command, and retains a recognized subcommand when useful.
+When an **Allow and remember** decision is available, the runtime infers a bounded wildcard pattern from the command. It unwraps the shell input, uses the last command in a chain, removes piped suffixes, tokenizes the command, and retains a recognized subcommand when useful.
 
 | Command | Inferred pattern |
 |---------|------------------|
@@ -124,12 +122,12 @@ The Supervisor conversation on OpenCode keeps your own OpenCode configuration an
 Starting a foreground server with `--dangerously-skip-permissions` auto-approves gated tool surfaces:
 
 ```bash
-agentico --dangerously-skip-permissions
+agentico server --dangerously-skip-permissions
 ```
 
 OpenCode’s question surface still pauses for you so `AskUserQuestion` retains the same semantics as Claude and Codex. Read-only mounts remain non-writable.
 
-This flag removes a significant safety boundary. Use it only for trusted repositories, prompts, dependencies, and provider sessions. The Electron app surfaces permission state through the attention inbox and cockpit cards; confirm the server launch arguments outside the app when you start the server headless.
+This flag removes a significant safety boundary. Use it only for trusted repositories, prompts, dependencies, and provider sessions.
 
 ## Evaluation Order
 
@@ -151,8 +149,8 @@ single retry. Two consecutive timeouts start a 30-second cooldown with a
 half-open retry; two consecutive provider or protocol failures disable the
 model path for the session. If no reviewer is available, deterministic
 approvals still fast-path while other requests proceed to the compatible
-permission client. Step 5 is resolved through the Electron attention inbox or
-feature cockpit permission cards.
+permission client. You answer step 5 in the attention inbox or on the feature's
+page.
 
 See
 [Configuration — Automatic Bash Review](configuration.md#automatic-bash-review)

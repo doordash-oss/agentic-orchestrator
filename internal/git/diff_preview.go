@@ -91,11 +91,10 @@ func BranchDiffPreviews(worktreePath, baseBranch string) ([]diffPreview, error) 
 // base branch (committed + uncommitted tracked changes), plus untracked
 // files which git diff does not see.
 func branchDiffEntries(worktreePath, base string) ([]statusEntry, error) {
-	out, err := readGitCmd(worktreePath, "diff", "--find-renames", "--no-ext-diff", "--name-status", base).CombinedOutput()
+	entries, err := trackedEntries(worktreePath, base)
 	if err != nil {
-		return nil, fmt.Errorf("git diff --name-status %s: %s: %w", base, strings.TrimSpace(string(out)), err)
+		return nil, err
 	}
-	entries := parseNameStatus(string(out))
 	untracked, err := untrackedEntries(worktreePath)
 	if err != nil {
 		return nil, err
@@ -103,59 +102,63 @@ func branchDiffEntries(worktreePath, base string) ([]statusEntry, error) {
 	return append(entries, untracked...), nil
 }
 
-func parseNameStatus(out string) []statusEntry {
-	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(out, "\r\n", "\n"), "\n"), "\n")
-	entries := make([]statusEntry, 0, len(lines))
-	for _, raw := range lines {
-		line := strings.TrimRight(raw, "\r")
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) < 2 {
-			continue
-		}
-		entry := statusEntry{path: parts[1], operation: "update"}
-		if len(parts) == 3 {
-			entry.oldPath = parts[1]
-			entry.path = parts[2]
-			entry.operation = "rename"
-		}
+// Preview paths are filenames, never Git patterns. Keep diagnostics out of
+// the machine-readable listings and the patch text.
+func previewGitOutput(worktreePath string, args ...string) ([]byte, error) {
+	cmd := readGitCmd(worktreePath, append([]string{"--literal-pathspecs"}, args...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(stderr.String()), err)
+	}
+	return out, nil
+}
+
+// Use NUL-delimited paths in both listings. Git otherwise quotes some names
+// for display, and a quoted name cannot be passed back to Git or os.ReadFile.
+func trackedEntries(worktreePath, base string, paths ...string) ([]statusEntry, error) {
+	args := []string{"diff", "--find-renames", "--no-ext-diff", "--name-status", "-z", base, "--"}
+	out, err := previewGitOutput(worktreePath, append(args, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	var entries []statusEntry
+	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	for len(fields) >= 2 {
+		status, path := fields[0], fields[1]
+		fields = fields[2:]
+		entry := statusEntry{path: path, operation: "update"}
 		switch {
-		case strings.HasPrefix(parts[0], "R"):
+		case strings.HasPrefix(status, "R"), strings.HasPrefix(status, "C"):
+			if len(fields) == 0 {
+				return nil, fmt.Errorf("missing destination for %s %q", status, path)
+			}
+			entry.oldPath, entry.path = path, fields[0]
+			fields = fields[1:]
 			entry.operation = "rename"
-		case strings.HasPrefix(parts[0], "D"):
+		case status == "D":
 			entry.operation = "delete"
-		case strings.HasPrefix(parts[0], "A"):
+		case status == "A":
 			entry.operation = "add"
-		default:
-			entry.operation = "update"
 		}
 		entries = append(entries, entry)
 	}
-	return entries
+	return entries, nil
 }
 
-func untrackedEntries(worktreePath string) ([]statusEntry, error) {
-	out, err := readGitCmd(worktreePath, "status", "--porcelain").CombinedOutput()
+func untrackedEntries(worktreePath string, paths ...string) ([]statusEntry, error) {
+	// Unlike status, ls-files lists files inside new directories individually.
+	args := []string{"ls-files", "--others", "--exclude-standard", "-z", "--"}
+	out, err := previewGitOutput(worktreePath, append(args, paths...)...)
 	if err != nil {
-		return nil, fmt.Errorf("git status --porcelain: %s: %w", strings.TrimSpace(string(out)), err)
+		return nil, err
 	}
-	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
-	entries := make([]statusEntry, 0)
-	for _, raw := range lines {
-		line := strings.TrimRight(raw, "\r")
-		if len(line) < 4 {
-			continue
+	var entries []statusEntry
+	for path := range strings.SplitSeq(string(out), "\x00") {
+		if path != "" {
+			entries = append(entries, statusEntry{path: path, operation: "add"})
 		}
-		if line[:2] != "??" {
-			continue
-		}
-		rest := strings.TrimSpace(line[3:])
-		if rest == "" {
-			continue
-		}
-		entries = append(entries, statusEntry{path: rest, operation: "add"})
 	}
 	return entries, nil
 }
@@ -171,16 +174,30 @@ func branchEntryPatch(worktreePath, base string, entry statusEntry) (string, err
 		args = append(args, entry.oldPath)
 	}
 	args = append(args, entry.path)
-	cmd := readGitCmd(worktreePath, args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("git diff preview %s: %s: %w", entry.path, strings.TrimSpace(string(out)), err)
-	}
-	return string(out), nil
+	out, err := previewGitOutput(worktreePath, args...)
+	return string(out), err
 }
 
 func untrackedFilePatch(worktreePath, relPath string) (string, error) {
-	content, err := os.ReadFile(filepath.Join(worktreePath, relPath))
+	path := filepath.Join(worktreePath, relPath)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	var content []byte
+	mode := "100644"
+	switch {
+	case info.Mode().IsRegular():
+		content, err = os.ReadFile(path)
+	case info.Mode()&os.ModeSymlink != 0:
+		// Newly discovered links should show their target name, not its contents.
+		mode = "120000"
+		var target string
+		target, err = os.Readlink(path)
+		content = []byte(target)
+	default:
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -190,7 +207,7 @@ func untrackedFilePatch(worktreePath, relPath string) (string, error) {
 	}
 	var diff strings.Builder
 	fmt.Fprintf(&diff, "diff --git a/%s b/%s\n", relPath, relPath)
-	diff.WriteString("new file mode 100644\n")
+	fmt.Fprintf(&diff, "new file mode %s\n", mode)
 	diff.WriteString("--- /dev/null\n")
 	fmt.Fprintf(&diff, "+++ b/%s\n", relPath)
 	fmt.Fprintf(&diff, "@@ -0,0 +1,%d @@\n", len(lines))
@@ -252,24 +269,20 @@ func SingleFileDiffPreview(worktreePath, baseBranch, relPath string) (*diffPrevi
 // singleFileBranchStatus checks whether a specific file differs from the base
 // branch (tracked) or is untracked. Returns nil if the file has no changes.
 func singleFileBranchStatus(worktreePath, base, relPath string) (*statusEntry, error) {
-	out, err := readGitCmd(worktreePath, "diff", "--find-renames", "--no-ext-diff", "--name-status", base, "--", relPath).CombinedOutput()
+	entries, err := trackedEntries(worktreePath, base, relPath)
 	if err != nil {
-		return nil, fmt.Errorf("git diff --name-status %s -- %s: %s: %w", base, relPath, strings.TrimSpace(string(out)), err)
+		return nil, err
 	}
-	entries := parseNameStatus(string(out))
-	if len(entries) > 0 {
-		return &entries[0], nil
+	if len(entries) == 0 {
+		entries, err = untrackedEntries(worktreePath, relPath)
+		if err != nil {
+			return nil, err
+		}
 	}
-	statusOut, err := readGitCmd(worktreePath, "status", "--porcelain", "--", relPath).CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("git status %s: %s: %w", relPath, strings.TrimSpace(string(statusOut)), err)
-	}
-	statusLine := strings.TrimRight(string(statusOut), "\r\n")
-	if strings.TrimSpace(statusLine) == "" || len(statusLine) < 4 {
-		return nil, nil
-	}
-	if statusLine[:2] == "??" {
-		return &statusEntry{path: relPath, operation: "add"}, nil
+	for _, entry := range entries {
+		if entry.path == relPath {
+			return &entry, nil
+		}
 	}
 	return nil, nil
 }
